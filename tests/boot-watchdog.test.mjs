@@ -28,6 +28,7 @@ function run(t, options = {}) {
   const jumps = path.join(dir, 'jumps');
   writeFileSync(jumps, options.absent ? '0\n' : '1\n');
   const calls = path.join(dir, 'calls');
+  writeFileSync(path.join(agh, 'scripts/vpn-compat.sh'), '#!/bin/sh\necho "vpn-compat $*" >> "$CALLS"\n');
   const iptables = path.join(dir, 'iptables');
   writeFileSync(iptables, `#!/bin/sh
 printf '%s %s\\n' "\${0##*/}" "$*" >> "$CALLS"
@@ -177,6 +178,11 @@ test('a healthy enabled core is left alone even when firewall queries would fail
   assert.equal(r.residual, true);
   assert.equal(r.log, '');
   assert.equal(r.calls, '');
+});
+
+test('a healthy core retries cleanup when takeover is off even without VPN compatibility', t => {
+  const r = run(t, { alive: true, takeover: 'off', env: { PASSES: '2' } });
+  assert.match(r.calls, /vpn-compat watch/);
 });
 
 test('the running monitor detects a later core exit and cleans only its redirect', t => {
