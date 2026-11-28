@@ -543,7 +543,9 @@ function classifyObservedDomain(item) {
   if (domainInList(domain, state.lists.whitelist)) return { label: '白名单', tone: 'yellow', add: false };
   if (domainInList(domain, state.lists.blacklist)) return { label: '个人规则', tone: 'green', add: false };
   const reason = String(item.reason || '');
-  if (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason))) return { label: '订阅已拦截', tone: 'green', add: false };
+  const policyLabels = { FilteredSafeBrowsing: '安全浏览拦截', FilteredParental: '家长控制拦截', FilteredInvalid: '无效域名', FilteredSafeSearch: '安全搜索已改写', FilteredBlockedService: '服务策略拦截' };
+  if (Object.prototype.hasOwnProperty.call(policyLabels, reason)) return { label: policyLabels[reason], tone: 'yellow', add: false };
+  if (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason))) return { label: '已命中过滤规则', tone: 'green', add: false };
   const adHint = /(^|[.-])(ad|ads|advert|advertising|adserver|gdt|ssp|dsp|tracker|tracking|track|analytics|telemetry|beacon|promotion|promo|click|stat|metrics)([.-]|$)/i.test(domain);
   return adHint ? { label: '疑似广告/跟踪', tone: 'yellow', add: true } : { label: '未识别，需核对', tone: '', add: true };
 }
