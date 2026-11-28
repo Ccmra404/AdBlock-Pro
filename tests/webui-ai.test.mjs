@@ -53,6 +53,26 @@ test('AI settings summarize saved endpoint, model, and hidden key status', () =>
   assert.match(markup, /留空保留原密钥/);
   assert.doesNotMatch(markup, /fixture-only-key/);
 });
+test('provider presets fill compatible endpoints without sending or reusing an unsaved key', async () => {
+  const h = harness(); ready(h); h.state.aiSettingsOpen = true;
+  const form = { elements: { endpoint: { value: 'https://api.deepseek.com/chat/completions' }, model: { value: 'deepseek-flash' }, key: { value: 'fixture-only-key' } } };
+  h.nodes.set('#ai-config-form', form);
+  const change = async value => h.handlers.change({ target: { value, matches: selector => selector === '#ai-provider-preset' } });
+  assert.match(h.aiSettingsMarkup(), /硅基流动/);
+  assert.match(h.aiSettingsMarkup(), /OpenRouter/);
+  await change('siliconflow');
+  assert.equal(form.elements.endpoint.value, 'https://api.siliconflow.cn/v1/chat/completions');
+  assert.equal(form.elements.model.value, '');
+  assert.equal(form.elements.key.value, '');
+  assert.equal(h.pending.length, 0);
+  form.elements.key.value = 'fixture-only-key';
+  await change('unknown');
+  assert.equal(form.elements.key.value, 'fixture-only-key');
+  await change('deepseek');
+  assert.equal(form.elements.model.value, 'deepseek-flash');
+  assert.equal(form.elements.key.value, '');
+  assert.equal(h.pending.length, 0);
+});
 test('switching between raw and AI results reuses the result without extra requests', async () => {
   const h = harness(); ready(h); h.state.aiResults = result.results;
   const raw = { open: false, hidden: true, classList: { toggle(_, value) { raw.hidden = value; } } }; h.nodes.set('#observe-results', raw);
@@ -74,6 +94,13 @@ test('base URLs are normalized without accepting HTTP, credentials or query para
   assert.equal(h.normalizeAIEndpoint('https://gateway.example/v1/'), 'https://gateway.example/v1/chat/completions');
   assert.equal(h.normalizeAIEndpoint('https://api.deepseek.com/chat/completions'), 'https://api.deepseek.com/chat/completions');
   for (const url of ['http://gateway.example', 'https://u:p@gateway.example', 'https://gateway.example?key=x', 'https://gateway.example/#x']) assert.throws(() => h.normalizeAIEndpoint(url));
+});
+test('local Ollama addresses normalize to the compatible endpoint', () => {
+  const h = harness();
+  assert.equal(h.normalizeAIEndpoint('http://127.0.0.1:11434/v1'), 'http://127.0.0.1:11434/v1/chat/completions');
+  assert.equal(h.normalizeAIEndpoint('http://192.168.1.2:11434/v1'), 'http://192.168.1.2:11434/v1/chat/completions');
+  h.state.aiSettingsOpen = true;
+  assert.match(h.aiSettingsMarkup(), /Ollama（本机）/);
 });
 test('external analysis waits for explicit consent and sends only the selected domain snapshot', async () => {
   const h = harness(); ready(h); h.requestAIAnalysis();
@@ -122,6 +149,43 @@ test('personal import refreshes existing lists and previews only nonoverlapping 
   assert.equal(h.pending.length, 0); assert.match(h.nodes.get('#modal').innerHTML, /合并导入 1 个/);
   assert.deepEqual(Array.from(h.state.lists.whitelist), ['login.example']);
   assert.deepEqual(Array.from(h.state.lists.blacklist), ['existing.example']);
+});
+test('three AI candidates can be imported when both personal lists are empty', async () => {
+  const h = harness(); ready(h);
+  h.state.aiResults = ['one.example', 'two.example', 'three.example'].map(domain => ({ domain, verdict: 'ad', reason: '' }));
+  h.state.aiSelected = h.state.aiResults.map(item => item.domain);
+  const importing = h.importAIResults();
+  assert.equal(h.pending.length, 2);
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  await importing;
+  assert.match(h.nodes.get('#modal').innerHTML, /合并导入 3 个/);
+});
+test('AI import waits for a newer list refresh before deciding that empty lists overlap', async () => {
+  const h = harness(); ready(h);
+  h.state.lists.blacklist = ['one.example', 'two.example', 'three.example'];
+  h.state.aiResults = h.state.lists.blacklist.map(domain => ({ domain, verdict: 'ad', reason: '' }));
+  h.state.aiSelected = h.state.aiResults.map(item => item.domain);
+  const importing = h.importAIResults();
+  const replacement = vm.runInContext("loadList('blacklist', true)", h.context);
+  assert.equal(h.pending.length, 3);
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  await Promise.all([replacement, importing]);
+  assert.match(h.nodes.get('#modal').innerHTML, /合并导入 3 个/);
+});
+test('AI import identifies the blocking-list overlap even when the allow list is empty', async () => {
+  const h = harness(); ready(h);
+  h.state.aiResults = [{ domain: 'ads.example', verdict: 'ad', reason: '' }];
+  h.state.aiSelected = ['ads.example'];
+  const importing = h.importAIResults();
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  h.pending.shift().resolve({ errno: 0, stdout: 'sub.ads.example\n' });
+  await importing;
+  assert.match(h.state.aiError, /ads\.example 与拦截名单 sub\.ads\.example 重叠/);
+  assert.equal(h.pending.length, 0);
 });
 test('keys are transported separately from logs and never persisted in browser storage or markup', async () => {
   const h = harness(); ready(h);

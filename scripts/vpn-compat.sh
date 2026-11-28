@@ -230,14 +230,16 @@ start_guard() {
 
 watch() {
   local detected previous count
-  [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ] || exit 0
   [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ] || {
     previous=$(current_state)
-    "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || { describe_safely error; exit 1; }
+    if [ "$("$BB" sh "$FIREWALL" status 2>/dev/null)" != absent ]; then
+      "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || { describe_safely error; exit 1; }
+    fi
     clear_pause takeover-off
     [ "$previous" = none ] || describe_safely off
     exit 0
   }
+  [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ] || exit 0
   detect_tunnel; detected=$?
   case "$detected" in
     0) set_pause vpn ;;
