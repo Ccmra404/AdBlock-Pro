@@ -5,6 +5,7 @@
 ## 配置接口
 
 - DeepSeek 预设：`https://api.deepseek.com/chat/completions`，模型 `deepseek-flash`。
+- 也可选择硅基流动、OpenRouter 或 OpenAI 预设填入接口地址，再填写服务商提供且支持 JSON 对象输出的模型 ID 和 API 密钥。预设只填表，不会发送请求或自动保存。
 - 其他服务：填写支持 **OpenAI Chat Completions + JSON 对象输出** 的 HTTPS 接口和模型 ID。地址填至 `/v1` 等基础路径时，界面会补上 `/chat/completions`。
 - 可使用 OpenRouter 等兼容服务，或自己的 LiteLLM / New API 网关。不代表所有厂商原生协议均受支持，也不需要在手机运行网关。
 - 在模块界面填写自己的密钥。修改模型可留空保留同一接口的密钥；更换接口必须重新填写密钥，避免误发给其他服务。

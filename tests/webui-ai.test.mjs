@@ -53,6 +53,26 @@ test('AI settings summarize saved endpoint, model, and hidden key status', () =>
   assert.match(markup, /留空保留原密钥/);
   assert.doesNotMatch(markup, /fixture-only-key/);
 });
+test('provider presets fill compatible endpoints without sending or reusing an unsaved key', async () => {
+  const h = harness(); ready(h); h.state.aiSettingsOpen = true;
+  const form = { elements: { endpoint: { value: 'https://api.deepseek.com/chat/completions' }, model: { value: 'deepseek-flash' }, key: { value: 'fixture-only-key' } } };
+  h.nodes.set('#ai-config-form', form);
+  const change = async value => h.handlers.change({ target: { value, matches: selector => selector === '#ai-provider-preset' } });
+  assert.match(h.aiSettingsMarkup(), /硅基流动/);
+  assert.match(h.aiSettingsMarkup(), /OpenRouter/);
+  await change('siliconflow');
+  assert.equal(form.elements.endpoint.value, 'https://api.siliconflow.cn/v1/chat/completions');
+  assert.equal(form.elements.model.value, '');
+  assert.equal(form.elements.key.value, '');
+  assert.equal(h.pending.length, 0);
+  form.elements.key.value = 'fixture-only-key';
+  await change('unknown');
+  assert.equal(form.elements.key.value, 'fixture-only-key');
+  await change('deepseek');
+  assert.equal(form.elements.model.value, 'deepseek-flash');
+  assert.equal(form.elements.key.value, '');
+  assert.equal(h.pending.length, 0);
+});
 test('switching between raw and AI results reuses the result without extra requests', async () => {
   const h = harness(); ready(h); h.state.aiResults = result.results;
   const raw = { open: false, hidden: true, classList: { toggle(_, value) { raw.hidden = value; } } }; h.nodes.set('#observe-results', raw);
