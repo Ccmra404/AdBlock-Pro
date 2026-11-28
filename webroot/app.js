@@ -169,7 +169,7 @@ function sourceRows() {
     const enabled = source.enabled === 'enabled';
     const renaming = state.sourceRenameUrl === source.url;
     const editing = state.sourceEditUrl === source.url;
-    const detail = source.url === 'shared' ? '维护者审核的共享抓包规则' : source.id === 'goodbyeads' ? `${source.url} · 拦截与放行成对更新；与秋风部分重复，按需选择` : source.url;
+    const detail = source.url === 'shared' ? '维护者审核的共享抓包规则' : source.id === 'goodbyeads' ? `${source.url} · 拦截与放行成对更新；与秋风部分重复，按需选择` : ['hagezi-light', 'hagezi-pro-mini'].includes(source.id) ? `${source.url} · 两个 HaGeZi 版本择一使用，可能与其他规则重复` : source.url;
     const shared = source.url === 'shared' ? state.status?.dns_filter_json?.filters?.find(x => x.url?.endsWith('/adblock-pro-shared-app-rules.txt')) : null;
     const actions = `<div class="source-actions"><button class="btn" data-action="source-toggle" data-url="${esc(source.url)}" data-enabled="${source.enabled}">${enabled ? '移出目录' : '加入目录'}</button>${source.url === 'shared' ? '' : `<button class="btn" data-action="source-url-open" data-url="${esc(source.url)}">修改链接</button>`}<button class="btn" data-action="source-rename-open" data-url="${esc(source.url)}">编辑来源名称</button><button class="btn btn-danger" data-action="source-delete" data-url="${esc(source.url)}">移除目录项</button></div>`;
     const rename = renaming ? `<form class="source-rename-form btn-row" data-url="${esc(source.url)}"><input class="field" name="name" maxlength="64" value="${esc(source.label)}" aria-label="规则来源名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="source-rename-cancel">取消</button></form>` : '';
@@ -543,7 +543,9 @@ function classifyObservedDomain(item) {
   if (domainInList(domain, state.lists.whitelist)) return { label: '白名单', tone: 'yellow', add: false };
   if (domainInList(domain, state.lists.blacklist)) return { label: '个人规则', tone: 'green', add: false };
   const reason = String(item.reason || '');
-  if (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason))) return { label: '订阅已拦截', tone: 'green', add: false };
+  const policyLabels = { FilteredSafeBrowsing: '安全浏览拦截', FilteredParental: '家长控制拦截', FilteredInvalid: '无效域名', FilteredSafeSearch: '安全搜索已改写', FilteredBlockedService: '服务策略拦截' };
+  if (Object.prototype.hasOwnProperty.call(policyLabels, reason)) return { label: policyLabels[reason], tone: 'yellow', add: false };
+  if (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason))) return { label: '已命中过滤规则', tone: 'green', add: false };
   const adHint = /(^|[.-])(ad|ads|advert|advertising|adserver|gdt|ssp|dsp|tracker|tracking|track|analytics|telemetry|beacon|promotion|promo|click|stat|metrics)([.-]|$)/i.test(domain);
   return adHint ? { label: '疑似广告/跟踪', tone: 'yellow', add: true } : { label: '未识别，需核对', tone: '', add: true };
 }
