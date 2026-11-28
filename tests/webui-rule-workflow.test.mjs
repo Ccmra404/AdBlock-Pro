@@ -315,6 +315,20 @@ test('results start collapsed, preserve the user toggle across renders, and offe
  h.state.lists.whitelist=['ads.example'];assert.doesNotMatch(h.observationRows(),/data-action="observe-allow"/);
 });
 
+test('observation identifies safety policies and does not call safe-search rewriting a subscription block',()=>{
+ const h=harness();
+ h.state.observationDomains=[
+  {domain:'safe.example',count:1,reason:'FilteredSafeBrowsing'},
+  {domain:'parental.example',count:1,reason:'FilteredParental'},
+  {domain:'search.example',count:1,reason:'FilteredSafeSearch'},
+ ];
+ const rows=h.observationRows();
+ assert.match(rows,/安全浏览拦截/);
+ assert.match(rows,/家长控制拦截/);
+ assert.match(rows,/安全搜索已改写/);
+ assert.doesNotMatch(rows,/订阅已拦截/);
+});
+
 test('observed domains can be selected in batches and exports contain only chosen domains',()=>{
  const h=harness();
  h.state.observation={id:'123',active:false,appLabel:'Banking App',appPackage:'com.private.bank'};
