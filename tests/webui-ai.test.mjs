@@ -95,6 +95,13 @@ test('base URLs are normalized without accepting HTTP, credentials or query para
   assert.equal(h.normalizeAIEndpoint('https://api.deepseek.com/chat/completions'), 'https://api.deepseek.com/chat/completions');
   for (const url of ['http://gateway.example', 'https://u:p@gateway.example', 'https://gateway.example?key=x', 'https://gateway.example/#x']) assert.throws(() => h.normalizeAIEndpoint(url));
 });
+test('local Ollama addresses normalize to the compatible endpoint', () => {
+  const h = harness();
+  assert.equal(h.normalizeAIEndpoint('http://127.0.0.1:11434/v1'), 'http://127.0.0.1:11434/v1/chat/completions');
+  assert.equal(h.normalizeAIEndpoint('http://192.168.1.2:11434/v1'), 'http://192.168.1.2:11434/v1/chat/completions');
+  h.state.aiSettingsOpen = true;
+  assert.match(h.aiSettingsMarkup(), /Ollama（本机）/);
+});
 test('external analysis waits for explicit consent and sends only the selected domain snapshot', async () => {
   const h = harness(); ready(h); h.requestAIAnalysis();
   assert.equal(h.pending.length, 0); assert.match(h.nodes.get('#modal').innerHTML, /api.deepseek.com/);
