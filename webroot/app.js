@@ -9,6 +9,7 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const state = { page: 'home', theme: localStorage.getItem('abp-theme') === 'dark' ? 'dark' : 'light', status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
+Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
@@ -559,6 +560,14 @@ function selectedObservationDomains() {
   return [...new Set(state.selectedObservationDomains || [])].filter(domain => validObservedDomain(domain) && observed.has(domain));
 }
 const observationDomainIndexes = new WeakMap();
+function filteredObservationDomains() {
+  const query = state.observationSearch.trim().toLowerCase();
+  return state.observationDomains.filter(item => {
+    const reason = String(item.reason || '');
+    const blocked = reason !== 'FilteredSafeSearch' && (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason)));
+    return (!query || item.domain.toLowerCase().includes(query)) && (state.observationFilter !== 'blocked' || blocked);
+  });
+}
 function observationExportText() {
   const selected = selectedObservationDomains();
   return selected.length ? `${selected.join('\n')}\n` : '';
@@ -566,12 +575,13 @@ function observationExportText() {
 function observationSelectionTools(selected = selectedObservationDomains()) {
   const selectedSet = new Set(selected);
   const start = state.observationPage * OBSERVATION_PAGE_SIZE;
-  const visible = state.observationDomains.slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
+  const filtered = filteredObservationDomains();
+  const visible = filtered.slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
   const allVisibleSelected = visible.length > 0 && visible.every(domain => selectedSet.has(domain));
   const disabled = selected.length ? '' : 'disabled';
   const aiDisabled = state.aiBusy || !selected.length || selected.length > 50;
   const aiLabel = state.aiBusy ? 'AI 分析中…' : selected.length > 50 ? 'AI 一次最多 50 个' : `AI 分析所选（${selected.length}）`;
-  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${state.observationDomains.length ? '' : 'disabled'}>全选全部</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button><button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">先勾选候选域名；复制、导出和导入只处理勾选的域名，不含应用名、设备标识或原始 DNS 日志。提交共享候选请前往共享规则库。</p></div>`;
+  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button><button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入处理全部已选域名，不含应用名、设备标识或原始 DNS 日志。提交共享候选请前往共享规则库。</p></div>`;
 }
 function observationAIPrompt() {
   return `请分析下面这些在短时 DNS 观察中出现的候选域名。观察期间可能混入后台应用请求，请将每项谨慎分为“疑似广告/跟踪”“疑似正常服务”“无法判断”，说明判断依据，不要声称仅凭域名可以确定。只返回输入中已有的域名，不要编造域名。最后只输出可导入的纯文本，不要代码围栏、解释文字或列表标记：\n[拦截名单]\n<仅放入有较强广告/跟踪证据的域名>\n\n[放行名单]\n<确认属于必要服务且用户希望放行的域名>\n\n候选域名：\n${selectedObservationDomains().join('\n')}`;
@@ -602,11 +612,13 @@ function renderObservationSelection() {
 }
 function observationRows() {
   if (!state.observationDomains.length) return `<div class="empty-state">本次没有记录到经过 AdGuard Home 的 DNS 域名。旧域名只要在本次观察中再次查询也会显示；缓存、应用自带 DoH/HTTPDNS 或绕过模块的 VPN 请求可能不可见。</div>`;
-  const candidateCount = state.observationDomains.length;
+  const filtered = filteredObservationDomains();
+  if (!filtered.length) return '<div class="empty-state">没有符合条件的域名，请调整搜索或筛选条件。</div>';
+  const candidateCount = filtered.length;
   const pageCount = Math.ceil(candidateCount / OBSERVATION_PAGE_SIZE);
   state.observationPage = Math.min(state.observationPage, pageCount - 1);
   const start = state.observationPage * OBSERVATION_PAGE_SIZE;
-  const visible = state.observationDomains.slice(start, start + OBSERVATION_PAGE_SIZE);
+  const visible = filtered.slice(start, start + OBSERVATION_PAGE_SIZE);
   const selected = new Set(selectedObservationDomains());
   return `${visible.map(item => {
     const classification = classifyObservedDomain(item);
@@ -622,7 +634,7 @@ function observationPanel() {
   const error = state.observationError ? `<div class="notice warn observe-error">${icon('info')}<span>${esc(state.observationError)}${observation?.id ? ` <button class="btn btn-plain" data-action="observe-retry">重试读取</button>` : ''}</span></div>` : '';
   const truncation = state.observationTruncated ? '<div class="notice warn" role="status">请求量较高或后续分页读取失败，本次最多读取 2,000 条 DNS 记录，结果可能不完整。</div>' : '';
   const debugNotice = DEBUG_BUILD && observation && !active ? `<p class="field-help">${state.debugSaveError ? esc(state.debugSaveError) : '调试版会在本机保留脱敏后的域名摘要 24 小时，供电脑通过 ADB 读取；不保存原始 DNS 日志。'}</p>` : '';
-  const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 显示观察窗口内查到的域名，重复请求合并计数；以前出现过的域名再次查询也会显示。观察记录来自整台设备的 DNS，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或绕过模块的 VPN 请求可能不可见。</p>${truncation}${debugNotice}<div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
+  const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 显示观察窗口内查到的域名，重复请求合并计数；以前出现过的域名再次查询也会显示。观察记录来自整台设备的 DNS，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或绕过模块的 VPN 请求可能不可见。</p>${truncation}${debugNotice}<div class="btn-row"><label>搜索域名<input id="observation-search" class="field" type="search" placeholder="输入域名" value="${esc(state.observationSearch)}"></label><label>结果筛选<select id="observation-filter" class="field"><option value="all" ${state.observationFilter === 'all' ? 'selected' : ''}>全部域名</option><option value="blocked" ${state.observationFilter === 'blocked' ? 'selected' : ''}>已拦截</option></select></label></div><div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
   return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">域名观察</h2><p class="section-sub">选择本机应用，自动重新打开并观察开屏请求</p></div><div class="btn-row">${tag('仅本机处理')}<button class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button></div></div><p class="field-help observe-help">输入应用名称或包名并选择匹配项。开始后会重新打开这个应用，结束后返回本页查看。这里只能记录经过 AdGuard Home 的 DNS 请求；结果不会自动上传，AI 分析需另行确认。</p><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div id="observe-app-results" class="app-results">${applicationResults()}</div>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
 }
 function aiSettingsMarkup() {
@@ -1203,7 +1215,7 @@ async function startJob(action, argument = '', metadata = {}) {
   if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法启动后台任务');
   if (action === '--observe') {
     state.observation = { id, startedAt: Date.now(), duration: Number(argument), appLabel: String(metadata.appLabel || ''), appPackage: String(metadata.appPackage || ''), active: true };
-    state.observationDomains = []; state.selectedObservationDomains = []; state.observationPage = 0; state.observationError = ''; state.observationTruncated = false; state.observationResultsOpen = false;
+    state.observationDomains = []; state.selectedObservationDomains = []; state.observationPage = 0; state.observationSearch = ''; state.observationFilter = 'all'; state.observationError = ''; state.observationTruncated = false; state.observationResultsOpen = false;
     localStorage.setItem(OBSERVE_SESSION_KEY, JSON.stringify(state.observation));
   }
   state.job = { id, action }; localStorage.setItem('abp-pending-job', `${id}:${action}`);
@@ -1241,7 +1253,8 @@ function parseObservationSnapshot(raw, startedAt) {
     current.count += 1; current.time = Math.max(current.time, time);
     if (/^Filtered/i.test(String(entry?.reason || ''))) current.reason = String(entry.reason);
     else if (!current.reason) current.reason = String(entry?.reason || '');
-    if (entry?.filterId) current.filterId = String(entry.filterId);
+    const ruleId = entry?.filterId || (Array.isArray(entry?.rules) ? entry.rules.find(rule => Number.isSafeInteger(rule?.filter_list_id) && rule.filter_list_id !== 0)?.filter_list_id : '');
+    if (ruleId) current.filterId = String(ruleId);
     domains.set(domain, current);
   }
   return { domains: [...domains.values()].sort((a, b) => b.count - a.count || b.time - a.time), truncated };
@@ -1681,10 +1694,10 @@ document.addEventListener('click', async event => {
       catch (e) { state.observationError = `${e.message} 结果会在设备上短暂保留，可重试读取。`; render(); }
       break;
     }
-    case 'observe-select-all': state.selectedObservationDomains = [...new Set(state.observationDomains.map(item => item.domain).filter(validObservedDomain))]; renderObservationSelection(); break;
+    case 'observe-select-all': state.selectedObservationDomains = [...new Set([...selectedObservationDomains(), ...filteredObservationDomains().map(item => item.domain).filter(validObservedDomain)])]; renderObservationSelection(); break;
     case 'observe-select-visible': {
       const start = state.observationPage * OBSERVATION_PAGE_SIZE;
-      const visible = state.observationDomains.slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
+      const visible = filteredObservationDomains().slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
       const selected = selectedObservationDomains();
       const allSelected = visible.length > 0 && visible.every(domain => selected.includes(domain));
       state.selectedObservationDomains = allSelected ? selected.filter(domain => !visible.includes(domain)) : [...new Set([...selected, ...visible])];
@@ -1774,13 +1787,14 @@ document.addEventListener('click', async event => {
     case 'logs-export': exportLogs().catch(e => toast(e.message || '日志导出失败')); break;
     case 'logs-page': state.logPage = Number(button.dataset.page); renderLogList(); break;
     case 'list-page': { const kind = button.dataset.kind; state.listPage[kind] = Math.max(0, Number(button.dataset.page) || 0); renderListResults(kind); break; }
-    case 'observe-page': state.observationPage = Number(button.dataset.page); $('#observation-list').innerHTML = observationRows(); break;
+    case 'observe-page': state.observationPage = Number(button.dataset.page); $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); break;
   }
 });
 
 
 document.addEventListener('change', async event => {
   const input = event.target;
+  if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {
     const providers = {
       deepseek: ['https://api.deepseek.com/chat/completions', 'deepseek-flash'],
@@ -1868,6 +1882,7 @@ document.addEventListener('submit', async event => {
   }
 });
 document.addEventListener('input', event => {
+  if (event.target.matches('#observation-search')) { state.observationSearch = event.target.value; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); }
   if (event.target.matches('#app-filter-search')) { state.appFilterQuery = event.target.value; state.appFilterPage = 0; renderAppFilterResults(); }
   if (event.target.matches('[data-dns-field]') && state.dnsDraft && !state.dnsBusy && !state.busy) {
     const key = event.target.dataset.dnsField;

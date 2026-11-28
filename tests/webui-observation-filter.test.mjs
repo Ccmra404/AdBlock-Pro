@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8').replace(/^import[^\n]*\n/, '').replace(/\ninit\(\);/, '\n');
+function fixture() {
+  const handlers = {};
+  const context = vm.createContext({ TextEncoder, URL, btoa: s => Buffer.from(s).toString('base64'),
+    document: { documentElement: {}, body: {}, addEventListener(n, fn) { handlers[n] = fn; }, querySelector() { return null; }, querySelectorAll() { return []; } },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} }, window: {}, exec() {}, setTimeout, clearTimeout, setInterval() {}, requestAnimationFrame() {} });
+  vm.runInContext(source, context);
+  const api = vm.runInContext('({state, filteredObservationDomains, observationRows, selectedObservationDomains, observationSelectionTools, parseObservationSnapshot})', context);
+  api.state.observationDomains = [
+    {domain:'ads.example', reason:'FilteredBlackList', count:2},
+    {domain:'safe.example', reason:'NotFilteredNotFound', count:1},
+    {domain:'rewrite.example', reason:'FilteredSafeSearch', count:1},
+  ];
+  return {...api, handlers};
+}
+
+test('search and blocked filter narrow observation results without losing selection', () => {
+  const h=fixture(); h.state.selectedObservationDomains=['safe.example'];
+  h.state.observationFilter='blocked';
+  assert.deepEqual(Array.from(h.filteredObservationDomains(), x=>x.domain), ['ads.example']);
+  assert.deepEqual(Array.from(h.selectedObservationDomains()), ['safe.example']);
+  assert.match(h.observationRows(), /ads\.example/);
+  assert.doesNotMatch(h.observationRows(), /safe\.example|rewrite\.example/);
+  h.state.observationFilter='all'; h.state.observationSearch='SAFE';
+  assert.deepEqual(Array.from(h.filteredObservationDomains(), x=>x.domain), ['safe.example']);
+  assert.deepEqual(Array.from(h.selectedObservationDomains()), ['safe.example']);
+});
+
+test('empty filtered results render a useful message while retaining selected domains', () => {
+  const h=fixture(); h.state.selectedObservationDomains=['ads.example']; h.state.observationSearch='not-found';
+  assert.match(h.observationRows(), /没有符合条件的域名/);
+  assert.deepEqual(Array.from(h.selectedObservationDomains()), ['ads.example']);
+  assert.match(h.observationSelectionTools(), /1 个已选/);
+});
+
+test('select all adds only the filtered domains and keeps earlier selections', async () => {
+  const h=fixture(); h.state.selectedObservationDomains=['safe.example']; h.state.observationFilter='blocked';
+  const button={dataset:{action:'observe-select-all'}};
+  await h.handlers.click({target:{closest(selector){return selector === '[data-action], [data-filter]' ? button : null;}}});
+  assert.deepEqual(Array.from(h.selectedObservationDomains()).sort(), ['ads.example','safe.example']);
+  assert.match(h.observationSelectionTools(), /全选筛选结果/);
+});
+
+test('v1 query-log matched rules retain their source ID in observation results', () => {
+  const h=fixture();
+  const input=JSON.stringify({data:[{time:'2026-11-28T10:00:00Z', question:{name:'ads.example'}, reason:'FilteredBlackList', rules:[{text:'||ads.example^',filter_list_id:123}]}]});
+  const result=h.parseObservationSnapshot(input, 0);
+  assert.equal(result.domains[0].filterId, '123');
+  assert.equal(result.domains[0].reason, 'FilteredBlackList');
+});
