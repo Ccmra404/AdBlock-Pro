@@ -6,6 +6,7 @@
 
 - DeepSeek 预设：`https://api.deepseek.com/chat/completions`，模型 `deepseek-flash`。
 - 也可选择硅基流动、OpenRouter 或 OpenAI 预设填入接口地址，再填写服务商提供且支持 JSON 对象输出的模型 ID 和 API 密钥。预设只填表，不会发送请求或自动保存。
+- 本机 Ollama 可选择预设，填写已安装的模型 ID，密钥可留空。局域网服务请将地址改为服务所在设备的内网 IP；127.0.0.1 指运行模块的手机本机。局域网服务须支持 OpenAI 兼容 Chat Completions 和 JSON 对象输出。
 - 其他服务：填写支持 **OpenAI Chat Completions + JSON 对象输出** 的 HTTPS 接口和模型 ID。地址填至 `/v1` 等基础路径时，界面会补上 `/chat/completions`。
 - 可使用 OpenRouter 等兼容服务，或自己的 LiteLLM / New API 网关。不代表所有厂商原生协议均受支持，也不需要在手机运行网关。
 - 在模块界面填写自己的密钥。修改模型可留空保留同一接口的密钥；更换接口必须重新填写密钥，避免误发给其他服务。
@@ -27,7 +28,7 @@ SDK 复用 [go-openai v1.43.0](https://github.com/sashabaranov/go-openai/tree/v1
 - 新版迁移完成后，密钥保存在 `/data/adb/adblockpro/state/ai/config.json`，目录权限 `0700`、文件 `0600`。旧路径 `/data/adb/bindhosts_personal/ai/config.json` 会作为兼容路径指向该文件；若设备不支持原子迁移，配置继续留在旧路径并由模块使用旧布局。不写入操作日志、浏览器存储、导出名单、安装 ZIP 或 GitHub。
 - 只有任务编号写入浏览器存储，以便返回界面继续读取。域名与结果在本机私有目录短暂保留，超过 10 分钟在后续 AI 操作时清理。
 - AI 是独立后台进程，使用自己的任务锁；不会停用 DNS 核心或占用规则更新任务锁。它借用已运行的本地 DNS 核心解析 API 地址，核心未运行时分析可能失败。
-- 使用随包 CA 验证 HTTPS，不忽略证书错误、不跟随重定向、不自动重试付费请求。仅支持解析到公网地址的接口，不支持内网网关。额外拒绝 CGNAT、基准测试、文档和保留网段；IPv4 映射及标准 NAT64 地址也检查其内嵌 IPv4，指向公网的标准 NAT64 地址仍可使用。
+- 使用随包 CA 验证 HTTPS，不忽略证书错误、不跟随重定向、不自动重试付费请求。公网接口要求 HTTPS 和公开域名，拒绝解析到内网等非公网地址；本地接口允许 localhost 或直接填写私有 IP，也可使用 HTTP。本地 HTTP 上的域名和密钥会以明文经过网络，按实际网络环境选择。额外拒绝 CGNAT、基准测试、文档和保留网段；IPv4 映射及标准 NAT64 地址也检查其内嵌 IPv4。
 - 超时、认证失败、额度不足、JSON 不兼容、编造/漏掉域名等情况均明确失败，不改变名单。可检查配置后重试，也可继续使用原有「复制给 AI 分析」。
 
 ## 验证边界
