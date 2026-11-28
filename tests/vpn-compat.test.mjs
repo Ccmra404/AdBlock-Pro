@@ -85,6 +85,22 @@ esac
   return { run, state: name => readIfPresent(path.join(state, name)).trim(), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
 }
 
+test('watch retries DNS cleanup when takeover and VPN compatibility are both off', t => {
+  const f = fixture(t, { compat: 'off', takeover: 'off', redirect: true, paused: false });
+  const r = f.run('watch');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.firewall(), '0');
+  assert.equal(f.state('dns-takeover'), 'off');
+});
+
+test('failed retry keeps takeover off and does not claim redirect cleanup', t => {
+  const f = fixture(t, { compat: 'off', takeover: 'off', redirect: true, paused: false, failDisable: true });
+  const r = f.run('watch');
+  assert.notEqual(r.status, 0);
+  assert.equal(f.firewall(), '1');
+  assert.equal(f.state('dns-takeover'), 'off');
+});
+
 test('startup pauses only module DNS redirection when a TUN interface is present', t => {
   const f = fixture(t, { vpn: true, paused: false });
   const r = f.run('start-guard');
