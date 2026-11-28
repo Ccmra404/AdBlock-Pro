@@ -150,6 +150,43 @@ test('personal import refreshes existing lists and previews only nonoverlapping 
   assert.deepEqual(Array.from(h.state.lists.whitelist), ['login.example']);
   assert.deepEqual(Array.from(h.state.lists.blacklist), ['existing.example']);
 });
+test('three AI candidates can be imported when both personal lists are empty', async () => {
+  const h = harness(); ready(h);
+  h.state.aiResults = ['one.example', 'two.example', 'three.example'].map(domain => ({ domain, verdict: 'ad', reason: '' }));
+  h.state.aiSelected = h.state.aiResults.map(item => item.domain);
+  const importing = h.importAIResults();
+  assert.equal(h.pending.length, 2);
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  await importing;
+  assert.match(h.nodes.get('#modal').innerHTML, /合并导入 3 个/);
+});
+test('AI import waits for a newer list refresh before deciding that empty lists overlap', async () => {
+  const h = harness(); ready(h);
+  h.state.lists.blacklist = ['one.example', 'two.example', 'three.example'];
+  h.state.aiResults = h.state.lists.blacklist.map(domain => ({ domain, verdict: 'ad', reason: '' }));
+  h.state.aiSelected = h.state.aiResults.map(item => item.domain);
+  const importing = h.importAIResults();
+  const replacement = vm.runInContext("loadList('blacklist', true)", h.context);
+  assert.equal(h.pending.length, 3);
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  await Promise.all([replacement, importing]);
+  assert.match(h.nodes.get('#modal').innerHTML, /合并导入 3 个/);
+});
+test('AI import identifies the blocking-list overlap even when the allow list is empty', async () => {
+  const h = harness(); ready(h);
+  h.state.aiResults = [{ domain: 'ads.example', verdict: 'ad', reason: '' }];
+  h.state.aiSelected = ['ads.example'];
+  const importing = h.importAIResults();
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  h.pending.shift().resolve({ errno: 0, stdout: 'sub.ads.example\n' });
+  await importing;
+  assert.match(h.state.aiError, /ads\.example 与拦截名单 sub\.ads\.example 重叠/);
+  assert.equal(h.pending.length, 0);
+});
 test('keys are transported separately from logs and never persisted in browser storage or markup', async () => {
   const h = harness(); ready(h);
   h.context.FormData = class { get(k) { return { endpoint: 'https://api.deepseek.com', model: 'deepseek-flash', key: 'fixture-only-key' }[k]; } };
