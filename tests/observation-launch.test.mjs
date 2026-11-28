@@ -16,6 +16,7 @@ function fixture(t) {
  writeFileSync(script,functions+`
 api() {
  printf '%s %s %s\\n' "$1" "$2" "$3" >> "$TRACE"
+ [ "$RECOVER_TEST" != 1 ] || return 1
  case "$2" in
  /querylog/config) [ "$QUERYLOG_API_V1" = 1 ] || return 1; printf '{"interval":86400000,"enabled":false,"anonymize_client_ip":false,"ignored":["keep.example"],"ignored_enabled":true}' ;;
  /querylog/config/update) [ "$QUERYLOG_API_V1" = 1 ] && [ "$1" = PUT ] || return 1 ;;
@@ -55,7 +56,7 @@ api() {
 cmd() { [ "$NO_ACTIVITY" != 1 ] && echo com.coolapk.market/.MainActivity; }
 am() { if [ "$STRICT_BINDER_FDS" = 1 ] && [ -f /dev/fd/1 ]; then return 2; fi; printf 'am %s\\n' "$*" >> "$TRACE"; if [ "$LAUNCH_ERROR" = 1 ] && [ "$1" = start ]; then echo 'Error: unavailable'; fi; }
 sleep() { :; }
-observe_capture "$1" "$2" "$3"
+if [ "$RECOVER_TEST" = 1 ]; then observe_restore "$2"; else observe_capture "$1" "$2" "$3"; fi
 `);
  const run=(seconds='10',pkg='com.coolapk.market',extra={})=>spawnSync('bash',[shellPath(script),seconds,'123',pkg],{env:{...f.env('Magisk'),TRACE:shellPath(trace),...extra},encoding:'utf8',timeout:10000});
  return {run,trace,state};
@@ -70,6 +71,17 @@ test('v1 query-log API retains ignored domains while enabling and restoring obse
  const trace=readFileSync(f.trace,'utf8');assert.match(trace,/PUT \/querylog\/config\/update .*"enabled":true.*"ignored":\["keep\.example"\]/);
  assert.match(trace,/PUT \/querylog\/config\/update .*"enabled":false.*"ignored":\["keep\.example"\]/);
  assert.doesNotMatch(trace,/\/querylog_info|\/querylog_config/);
+});
+test('after core exit YAML recovery restores both original logging preferences',t=>{
+ for (const existing of [true, false]) {
+  const f=fixture(t), yaml=path.join(path.dirname(f.trace),'runtime/bin/AdGuardHome.yaml');
+  mkdirSync(path.join(f.state,'observations'),{recursive:true});
+  writeFileSync(path.join(f.state,'observations/123.meta'),'24\nfalse\nfalse\n123\n10\n');
+  writeFileSync(yaml,`querylog:\n  enabled: true\n${existing ? '  anonymize_client_ip: true\n' : ''}  file_enabled: false\nfiltering:\n  enabled: true\n`);
+  const r=f.run('10','com.coolapk.market',{RECOVER_TEST:'1'}); assert.equal(r.status,0,r.stderr);
+  const data=readFileSync(yaml,'utf8'); assert.match(data,/querylog:\n  enabled: false\n/);
+  assert.match(data,/  anonymize_client_ip: false\n/); assert.match(data,/filtering:\n  enabled: true\n/);
+ }
 });
 test('Android zero-exit Error launch output fails safely and restores query logging',t=>{
  const f=fixture(t),r=f.run('5','com.coolapk.market',{LAUNCH_ERROR:'1'});assert.notEqual(r.status,0);

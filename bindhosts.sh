@@ -103,16 +103,19 @@ set_querylog_config() {
 
 restore_querylog_yaml() {
   yaml_enabled=$1
+  yaml_anonymize=$2
   case "$yaml_enabled" in true|false) ;; *) return 1 ;; esac
+  case "$yaml_anonymize" in true|false) ;; *) return 1 ;; esac
   yaml="$AGH/bin/AdGuardHome.yaml"
   [ -f "$yaml" ] || return 1
   tmp="$yaml.observe.$$"
-  awk -v value="$yaml_enabled" '
+  awk -v value="$yaml_enabled" -v anonymize="$yaml_anonymize" '
     /^querylog:[[:space:]]*$/ { in_querylog=1; print; next }
-    in_querylog && /^[^[:space:]]/ { in_querylog=0 }
-    in_querylog && /^  enabled:[[:space:]]*/ { print "  enabled: " value; seen=1; next }
+    in_querylog && /^[^[:space:]]/ { if (!seen_anonymize) print "  anonymize_client_ip: " anonymize; in_querylog=0 }
+    in_querylog && /^  enabled:[[:space:]]*/ { print "  enabled: " value; seen++; next }
+    in_querylog && /^  anonymize_client_ip:[[:space:]]*/ { print "  anonymize_client_ip: " anonymize; seen_anonymize++; next }
     { print }
-    END { if (!seen) exit 2 }
+    END { if (in_querylog && !seen_anonymize) print "  anonymize_client_ip: " anonymize; if (seen != 1 || seen_anonymize > 1) exit 2 }
   ' "$yaml" > "$tmp" || { rm -f "$tmp"; return 1; }
   chmod 600 "$tmp" && mv "$tmp" "$yaml"
 }
@@ -132,7 +135,7 @@ observe_restore() {
   if set_querylog_config "$observe_interval" false "$observe_anonymize"; then return 0; fi
   pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
   is_our_process "$pid" && return 1
-  restore_querylog_yaml false
+  restore_querylog_yaml false "$observe_anonymize"
 }
 
 observe_abort() {
