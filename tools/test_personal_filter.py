@@ -217,7 +217,9 @@ const end = source.indexOf('async function loadObservationResult(');
 if (begin < 0 || end <= begin) throw new Error('Observation parser functions missing');
 const parse = vm.runInNewContext(source.slice(begin, end) + ';parseObservationSnapshot');
 const result = parse(fs.readFileSync(0, 'utf8'), Number(process.argv[3])).domains;
-if (!result.some(item => item.domain === process.argv[2])) throw new Error('Live core snapshot lost the probe domain in WebUI parsing');
+const observed = result.find(item => item.domain === process.argv[2]);
+if (!observed) throw new Error('Live core snapshot lost the probe domain in WebUI parsing');
+if (!observed.ruleText || !observed.reason.startsWith('Filtered')) throw new Error('Live core snapshot lost the matched rule or filtering reason');
 """
                     subprocess.run(['node', '-e', parser_test,
                                     str(Path(__file__).resolve().parents[1] / 'webroot/app.js'),

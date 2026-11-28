@@ -623,7 +623,7 @@ function observationRows() {
   return `${visible.map(item => {
     const classification = classifyObservedDomain(item);
     const action = `<div class="btn-row">${classification.add ? `<button class="btn" data-action="observe-add" data-domain="${esc(item.domain)}">拦截</button>` : ''}${!domainInList(item.domain, state.lists.whitelist) ? `<button class="btn" data-action="observe-allow" data-domain="${esc(item.domain)}">放行</button>` : ''}</div>`;
-    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><strong>${esc(item.domain)}</strong><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small></div>${tag(classification.label, classification.tone)}${action}</div>`;
+    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><strong>${esc(item.domain)}</strong><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small>${item.ruleText ? `<small>命中规则：${esc(item.ruleText)}</small>` : ''}</div>${tag(classification.label, classification.tone)}${action}</div>`;
   }).join('')}<nav class="observe-pagination logs-pagination" aria-label="观察结果分页"><button class="btn" data-action="observe-page" data-page="${state.observationPage - 1}" ${state.observationPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.observationPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${candidateCount} 条</span><button class="btn" data-action="observe-page" data-page="${state.observationPage + 1}" ${state.observationPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
 }
 function observationPanel() {
@@ -1253,8 +1253,12 @@ function parseObservationSnapshot(raw, startedAt) {
     current.count += 1; current.time = Math.max(current.time, time);
     if (/^Filtered/i.test(String(entry?.reason || ''))) current.reason = String(entry.reason);
     else if (!current.reason) current.reason = String(entry?.reason || '');
-    const ruleId = entry?.filterId || (Array.isArray(entry?.rules) ? entry.rules.find(rule => Number.isSafeInteger(rule?.filter_list_id) && rule.filter_list_id !== 0)?.filter_list_id : '');
+    const rules = Array.isArray(entry?.rules) ? entry.rules : [];
+    const matchedRule = rules.find(rule => Number.isSafeInteger(rule?.filter_list_id) && rule.filter_list_id !== 0) || rules.find(rule => typeof rule?.text === 'string' && rule.text.trim());
+    const ruleId = entry?.filterId || matchedRule?.filter_list_id;
     if (ruleId) current.filterId = String(ruleId);
+    const ruleText = typeof matchedRule?.text === 'string' ? matchedRule.text : '';
+    if (ruleText) current.ruleText = ruleText.slice(0, 300);
     domains.set(domain, current);
   }
   return { domains: [...domains.values()].sort((a, b) => b.count - a.count || b.time - a.time), truncated };

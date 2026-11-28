@@ -51,5 +51,13 @@ test('v1 query-log matched rules retain their source ID in observation results',
   const input=JSON.stringify({data:[{time:'2026-11-28T10:00:00Z', question:{name:'ads.example'}, reason:'FilteredBlackList', rules:[{text:'||ads.example^',filter_list_id:123}]}]});
   const result=h.parseObservationSnapshot(input, 0);
   assert.equal(result.domains[0].filterId, '123');
+  assert.equal(result.domains[0].ruleText, '||ads.example^');
   assert.equal(result.domains[0].reason, 'FilteredBlackList');
+});
+
+test('displayed matched rule text is escaped', () => {
+  const h=fixture(); h.state.observationDomains=[{domain:'ads.example',reason:'FilteredBlackList',count:1,ruleText:'<script>alert(1)</script>'}];
+  const markup=h.observationRows();
+  assert.match(markup, /命中规则：&lt;script&gt;/);
+  assert.doesNotMatch(markup, /<script>/);
 });

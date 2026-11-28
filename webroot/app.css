@@ -64,7 +64,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .observe-row:last-child{border-bottom:0}
 .observe-copy{flex:1;min-width:0}
 .observe-copy strong{display:block;font-size:11px;overflow-wrap:anywhere}
-.observe-copy small{display:block;margin-top:3px;color:var(--muted);font-size:10px}
+.observe-copy small{display:block;margin-top:3px;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
 .observe-row .btn{min-height:31px;padding:6px 8px;font-size:10px}
 .observe-error{align-items:center}
 .observe-error .btn-plain{display:inline-flex;margin-left:5px;font-size:11px}
