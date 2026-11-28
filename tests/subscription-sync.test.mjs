@@ -228,6 +228,20 @@ test('GOODBYEADS uses HTTPS fallback independently for the block and companion l
   assert.deepEqual(readFileSync(f.curlCalls, 'utf8').trim().split('\n'), [goodbye, raw(goodbye), goodbyeAllow, raw(goodbyeAllow)]);
 });
 
+for (const [source, mirror] of [
+  ['https://anti-ad.net/easylist.txt', 'https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt'],
+  ['https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt', 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt'],
+  ['https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt', 'https://gcore.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/pro.mini.txt'],
+]) test('optional large list retries mirror with a bounded download budget: ' + source, t => {
+  const row = 'source\tcustom\tOptional\t' + source + '\tenabled\tconfigured\tremovable\n';
+  const f = fixture(t, { sources: 'mode\tbalanced\n' + row, failDownloadUrl: source });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(readFileSync(f.curlCalls, 'utf8').trim().split('\n'), [source, mirror]);
+  const limits = [...readFileSync(f.curlOptions, 'utf8').matchAll(/--max-time\t(\d+)/g)].map(match => Number(match[1]));
+  assert.ok(limits.every(limit => limit >= 190 && limit <= 200));
+});
+
 test('GOODBYEADS retries CDN mirrors and allows slow large downloads', t => {
   const raw = url => url.replace('https://ghfast.top/', 'https://');
   const gcore = file => 'https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/' + file;

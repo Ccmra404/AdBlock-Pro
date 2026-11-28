@@ -185,14 +185,22 @@ test('subscription URL edits reject invalid or duplicate targets without mutatin
   assert.equal(readFileSync(path.join(f.dir, 'sources-v2.txt'), 'utf8').includes(custom), true);
 });
 
-test('fresh sources enable the existing defaults and leave GOODBYEADS unselected', t => {
+test('fresh sources preserve defaults and offer additional lists without enabling them', t => {
   const f = fixture(t);
   const sources = f.list();
   assert.equal(sources.find(x => x.url === base).enabled, 'enabled');
   assert.equal(sources.find(x => x.url === awaFull).enabled, 'enabled');
   assert.equal(sources.find(x => x.url === shared).enabled, 'enabled');
   assert.equal(sources.find(x => x.url === goodbye).enabled, 'disabled');
-  assert.equal(sources.length, 4);
+  for (const url of [antiAd, 'https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt',
+    'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt',
+    'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt']) {
+    assert.equal(sources.find(x => x.url === url)?.enabled, 'disabled');
+    assert.equal(f.run('set-source', url, 'on').status, 0);
+    assert.equal(f.list().find(x => x.url === url)?.enabled, 'enabled');
+    assert.equal(f.run('set-source', url, 'off').status, 0);
+  }
+  assert.equal(sources.length, 8);
   assert.equal(sources.filter(x => x.enabled === 'enabled').length, 3);
   assert.ok(sources.every(x => x.removable === 'removable'));
 });
