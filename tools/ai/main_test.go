@@ -76,7 +76,7 @@ func TestConfigurationAndPrivacy(t *testing.T) {
 }
 func TestRejectInvalidInputAndChangedConsent(t *testing.T) {
 	s, c := fixture(t)
-	for _, url := range []string{"http://api.example/chat/completions", "https://127.0.0.1/chat/completions", "https://x.local/chat/completions", "https://u:p@api.example/chat/completions", "https://api.example/chat/completions?key=x", "https://api.example/nope"} {
+	for _, url := range []string{"http://api.example/chat/completions", "http://8.8.8.8/chat/completions", "http://169.254.169.254/chat/completions", "https://x.local/chat/completions", "https://u:p@api.example/chat/completions", "https://api.example/chat/completions?key=x", "https://api.example/nope"} {
 		bad := c
 		bad.Endpoint = url
 		if validateConfig(bad) == nil {
@@ -99,6 +99,24 @@ func TestRejectInvalidInputAndChangedConsent(t *testing.T) {
 		if s.configure(strings.NewReader(raw)) == nil {
 			t.Fatal("invalid configuration accepted")
 		}
+	}
+}
+func TestLocalOpenAICompatibleEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, response([]item{{"ads.example", "ad", "疑似广告"}}, "stop"))
+	}))
+	defer server.Close()
+	c := config{Endpoint: server.URL + "/v1/chat/completions", Model: "local-model"}
+	if err := validateConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	items, err := (service{}).classify(c, []string{"ads.example"})
+	if err != nil || len(items) != 1 || items[0].Domain != "ads.example" {
+		t.Fatalf("items=%v err=%v", items, err)
 	}
 }
 func TestModelOutputCannotInventRules(t *testing.T) {

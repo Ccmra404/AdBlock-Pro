@@ -169,7 +169,7 @@ function sourceRows() {
     const enabled = source.enabled === 'enabled';
     const renaming = state.sourceRenameUrl === source.url;
     const editing = state.sourceEditUrl === source.url;
-    const detail = source.url === 'shared' ? '维护者审核的共享抓包规则' : source.id === 'goodbyeads' ? `${source.url} · 拦截与放行成对更新；与秋风部分重复，按需选择` : source.url;
+    const detail = source.url === 'shared' ? '维护者审核的共享抓包规则' : source.id === 'goodbyeads' ? `${source.url} · 拦截与放行成对更新；与秋风部分重复，按需选择` : ['hagezi-light', 'hagezi-pro-mini'].includes(source.id) ? `${source.url} · 两个 HaGeZi 版本择一使用，可能与其他规则重复` : source.url;
     const shared = source.url === 'shared' ? state.status?.dns_filter_json?.filters?.find(x => x.url?.endsWith('/adblock-pro-shared-app-rules.txt')) : null;
     const actions = `<div class="source-actions"><button class="btn" data-action="source-toggle" data-url="${esc(source.url)}" data-enabled="${source.enabled}">${enabled ? '移出目录' : '加入目录'}</button>${source.url === 'shared' ? '' : `<button class="btn" data-action="source-url-open" data-url="${esc(source.url)}">修改链接</button>`}<button class="btn" data-action="source-rename-open" data-url="${esc(source.url)}">编辑来源名称</button><button class="btn btn-danger" data-action="source-delete" data-url="${esc(source.url)}">移除目录项</button></div>`;
     const rename = renaming ? `<form class="source-rename-form btn-row" data-url="${esc(source.url)}"><input class="field" name="name" maxlength="64" value="${esc(source.label)}" aria-label="规则来源名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="source-rename-cancel">取消</button></form>` : '';
@@ -543,7 +543,9 @@ function classifyObservedDomain(item) {
   if (domainInList(domain, state.lists.whitelist)) return { label: '白名单', tone: 'yellow', add: false };
   if (domainInList(domain, state.lists.blacklist)) return { label: '个人规则', tone: 'green', add: false };
   const reason = String(item.reason || '');
-  if (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason))) return { label: '订阅已拦截', tone: 'green', add: false };
+  const policyLabels = { FilteredSafeBrowsing: '安全浏览拦截', FilteredParental: '家长控制拦截', FilteredInvalid: '无效域名', FilteredSafeSearch: '安全搜索已改写', FilteredBlockedService: '服务策略拦截' };
+  if (Object.prototype.hasOwnProperty.call(policyLabels, reason)) return { label: policyLabels[reason], tone: 'yellow', add: false };
+  if (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason))) return { label: '已命中过滤规则', tone: 'green', add: false };
   const adHint = /(^|[.-])(ad|ads|advert|advertising|adserver|gdt|ssp|dsp|tracker|tracking|track|analytics|telemetry|beacon|promotion|promo|click|stat|metrics)([.-]|$)/i.test(domain);
   return adHint ? { label: '疑似广告/跟踪', tone: 'yellow', add: true } : { label: '未识别，需核对', tone: '', add: true };
 }
@@ -626,8 +628,8 @@ function observationPanel() {
 function aiSettingsMarkup() {
   if (!state.aiSettingsOpen) return '';
   const c = state.aiConfig;
-  const saved = c?.configured ? `<div class="notice ai-config-status" role="status"><span><b>当前配置已保存</b><br>接口：${esc(c.endpoint)}<br>模型：${esc(c.model)}<br>API 密钥：已保存（不回显）</span></div>` : '<div class="notice ai-config-status" role="status">尚未配置 AI 接口。</div>';
-  const settings = state.aiSettingsOpen ? `<form id="ai-config-form" class="ai-form"><label>接口地址<input class="field" name="endpoint" type="url" required maxlength="2048" value="${esc(c?.endpoint || 'https://api.deepseek.com/chat/completions')}" placeholder="https://…/v1/chat/completions"></label><label>模型名称<input class="field" name="model" required maxlength="120" value="${esc(c?.model || 'deepseek-flash')}" placeholder="服务商提供的模型 ID"></label><label>API 密钥<input class="field" name="key" type="password" maxlength="4096" autocomplete="new-password" placeholder="${c?.configured ? '留空保留原密钥；换接口需重新填写' : '在本机填写，不要发到聊天或 GitHub'}"></label><p class="field-help">支持 OpenAI Chat Completions 兼容接口（需支持 JSON 输出），也可填写 OpenRouter、LiteLLM 或 New API 网关地址。密钥仅保存于本机 Root 私有目录。</p><div class="btn-row"><button class="btn btn-primary" ${state.aiBusy ? 'disabled' : ''}>保存配置</button><button class="btn" type="button" data-action="ai-deepseek" ${state.aiBusy ? 'disabled' : ''}>填入 DeepSeek 预设</button><button class="btn btn-danger" type="button" data-action="ai-clear" ${!c?.configured || state.aiBusy ? 'disabled' : ''}>删除密钥与配置</button></div></form>` : '';
+  const saved = c?.configured ? `<div class="notice ai-config-status" role="status"><span><b>当前配置已保存</b><br>接口：${esc(c.endpoint)}<br>模型：${esc(c.model)}<br>API 密钥：${c.has_key === false ? '未设置' : '已保存（不回显）'}</span></div>` : '<div class="notice ai-config-status" role="status">尚未配置 AI 接口。</div>';
+  const settings = state.aiSettingsOpen ? `<form id="ai-config-form" class="ai-form"><label>服务商预设<select class="field" id="ai-provider-preset"><option value="">选择后填入接口地址</option><option value="deepseek">DeepSeek</option><option value="siliconflow">硅基流动</option><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="ollama">Ollama（本机）</option></select></label><label>接口地址<input class="field" name="endpoint" type="url" required maxlength="2048" value="${esc(c?.endpoint || 'https://api.deepseek.com/chat/completions')}" placeholder="https://…/v1/chat/completions"></label><label>模型名称<input class="field" name="model" required maxlength="120" value="${esc(c?.model || 'deepseek-flash')}" placeholder="服务商提供的模型 ID"></label><label>API 密钥<input class="field" name="key" type="password" maxlength="4096" autocomplete="new-password" placeholder="${c?.configured ? '留空保留原密钥；换接口需重新填写' : '在本机填写，不要发到聊天或 GitHub'}"></label><p class="field-help">填写模型 ID；本机或局域网 IP 可用 HTTP，密钥可留空。公网接口需使用 HTTPS 和密钥。请求会发送所选域名到配置的服务。</p><div class="btn-row"><button class="btn btn-primary" ${state.aiBusy ? 'disabled' : ''}>保存配置</button><button class="btn" type="button" data-action="ai-deepseek" ${state.aiBusy ? 'disabled' : ''}>填入 DeepSeek 预设</button><button class="btn btn-danger" type="button" data-action="ai-clear" ${!c?.configured || state.aiBusy ? 'disabled' : ''}>删除密钥与配置</button></div></form>` : '';
   return `<section class="panel ai-settings"><div class="panel-head"><div><h2 class="section-title">AI 接口设置</h2><p class="section-sub">配置一次，在名单页分析选中的域名</p></div></div>${saved}${settings}<p class="field-help">密钥不会回显；留空保存时保留原密钥。保存后返回「名单 → 域名观察」操作。不会自动发送域名或调用付费接口。</p></section>`;
 }
 function renderAISettings() {
@@ -682,7 +684,8 @@ async function openAI(settings = false) {
 }
 function normalizeAIEndpoint(raw) {
   const u = new URL(String(raw).trim());
-  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('请填写不含账号或参数的 HTTPS 接口地址');
+  if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.search || u.hash) throw new Error('请填写不含账号或参数的 HTTP 或 HTTPS 接口地址');
+  if (u.protocol === 'http:' && u.hostname !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname) && !/^\[[0-9a-f:]+\]$/i.test(u.hostname)) throw new Error('HTTP 仅可用于 localhost 或局域网 IP');
   u.pathname = u.pathname.replace(/\/+$/, '');
   if (!u.pathname.endsWith('/chat/completions')) u.pathname += '/chat/completions';
   return u.href;
@@ -739,7 +742,19 @@ async function importAIResults() {
   if (state.listErrors.whitelist || state.listErrors.blacklist) throw new Error('请先刷新本机名单，避免覆盖已有规则');
   const preview = preparePersonalImport({ blacklist: domains, whitelist: [] });
   const count = preview.lists.blacklist.length;
-  if (!count) { toast('所选域名已存在或与放行名单重叠，未修改名单'); return; }
+  if (!count) {
+    const details = domains.map(domain => {
+      for (const [kind, label] of [['blacklist', '拦截'], ['whitelist', '放行']]) {
+        const match = (state.lists[kind] || []).find(item => domain === item || domain.endsWith('.' + item) || item.endsWith('.' + domain));
+        if (match) return `${domain} 与${label}名单 ${match} 重叠`;
+      }
+      return `${domain} 无法导入`;
+    });
+    state.aiError = `未修改名单：${details.slice(0, 3).join('；')}${details.length > 3 ? `；另有 ${details.length - 3} 项` : ''}。`;
+    renderAI();
+    return;
+  }
+  state.aiError = '';
   confirm('加入个人拦截名单？', `合并导入 ${count} 个域名；保留已有名单并跳过放行项。AI 可能误判，请核对后操作。保存后自动应用个人名单，无需更新订阅。`, '合并导入', async () => {
     try { await importPersonalLists(preview.lists); state.aiSelected = []; renderAI(); } catch (e) { toast(e.message); }
   });
@@ -975,21 +990,26 @@ async function loadSources() {
   finally { if (sourcePending?.requestId === requestId) sourcePending = null; }
 }
 
+const listPending = {};
 async function loadList(kind, force = false) {
   if (!Object.prototype.hasOwnProperty.call(listRequestIds, kind)) throw new Error('Unsupported list');
   if (!force && Date.now() - listCacheTime[kind] < LIST_CACHE_MS && !state.listErrors[kind]) return;
   const requestId = ++listRequestIds[kind];
-  try {
-    const result = await runConfig(`list-${kind}`);
-    if (requestId !== listRequestIds[kind]) return;
-    state.lists[kind] = [...new Set((result.stdout || '').split(/\r?\n/).map(x => x.trim().toLowerCase()).filter(x => x && !x.startsWith('#')))];
-    listCacheTime[kind] = Date.now();
-    delete state.listErrors[kind];
-  } catch (error) {
-    if (requestId !== listRequestIds[kind]) return;
-    state.listErrors[kind] = error.message || '无法连接设备后端';
-  }
-  syncListsView();
+  const pending = (async () => {
+    try {
+      const result = await runConfig(`list-${kind}`);
+      if (requestId !== listRequestIds[kind]) return await listPending[kind];
+      state.lists[kind] = [...new Set((result.stdout || '').split(/\r?\n/).map(x => x.trim().toLowerCase()).filter(x => x && !x.startsWith('#')))];
+      listCacheTime[kind] = Date.now();
+      delete state.listErrors[kind];
+    } catch (error) {
+      if (requestId !== listRequestIds[kind]) return await listPending[kind];
+      state.listErrors[kind] = error.message || '无法连接设备后端';
+    }
+    syncListsView();
+  })();
+  listPending[kind] = pending;
+  return await pending;
 }
 let logsGeneration = 0;
 let logsRequestGeneration = 0;
@@ -1761,6 +1781,23 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('change', async event => {
   const input = event.target;
+  if (input.matches('#ai-provider-preset')) {
+    const providers = {
+      deepseek: ['https://api.deepseek.com/chat/completions', 'deepseek-flash'],
+      siliconflow: ['https://api.siliconflow.cn/v1/chat/completions', ''],
+      openrouter: ['https://openrouter.ai/api/v1/chat/completions', ''],
+      openai: ['https://api.openai.com/v1/chat/completions', ''],
+      ollama: ['http://127.0.0.1:11434/v1/chat/completions', ''],
+    };
+    const preset = Object.prototype.hasOwnProperty.call(providers, input.value) ? providers[input.value] : null;
+    const form = $('#ai-config-form');
+    if (preset && form && !state.aiBusy) {
+      if (form.elements.endpoint.value !== preset[0]) form.elements.key.value = '';
+      form.elements.endpoint.value = preset[0];
+      form.elements.model.value = preset[1];
+    }
+    return;
+  }
   if (input.matches('[data-app-filter]')) { await setAppFilter(input.dataset.appFilter, input.checked); return; }
   if (input.matches('[data-ai-domain]')) {
     const domain = input.dataset.aiDomain;

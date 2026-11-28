@@ -506,6 +506,12 @@ source_name() {
 }
 source_mirror_urls() {
   case "$1" in
+    https://anti-ad.net/easylist.txt)
+      printf '%s\n' 'https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt' 'https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-easylist.txt' ;;
+    https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt)
+      printf '%s\n' 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt' ;;
+    https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt)
+      printf '%s\n' 'https://gcore.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/pro.mini.txt' ;;
     https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt)
       printf '%s\n' "https://${1#https://ghfast.top/}" "https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" "https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" ;;
     https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt)
@@ -711,13 +717,13 @@ download_source() {
   [ -n "${CURL:-}" ] || CURL=$(abp_find_curl) || return 1
   source_budget=20; source_started=; source_policy=normal
   case "$url" in
-    https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt)
+    https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt|https://anti-ad.net/easylist.txt|https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt)
       source_budget=200; source_policy=large
       if read -r source_started _ 2>/dev/null < /proc/uptime; then
         source_started=${source_started%%.*}
         case "$source_started" in ''|*[!0-9]*) source_started= ;; esac
       else source_started=; fi
-      echo '[提醒] GOODBYEADS 规则较大，慢速网络下下载可能需要几分钟。' ;;
+      echo '[提醒] 规则文件较大，慢速网络下下载可能需要几分钟。' ;;
   esac
   echo "[进度] 下载规则源：$name"
   source_candidates=''

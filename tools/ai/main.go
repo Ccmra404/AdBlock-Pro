@@ -67,19 +67,31 @@ func validDomain(s string) bool {
 	}
 	return true
 }
+func localAPIHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || ip.Zone() != "" {
+		return false
+	}
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate()
+}
 func validateConfig(c config) error {
 	u, e := url.Parse(c.Endpoint)
-	if e != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(u.Path, "/chat/completions") || len(c.Endpoint) > 2048 {
-		return errors.New("接口必须是 HTTPS Chat Completions 完整地址，不能带账号或查询参数")
+	if e != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(u.Path, "/chat/completions") || len(c.Endpoint) > 2048 {
+		return errors.New("接口地址无效，需填写 Chat Completions 地址且不能带账号或查询参数")
 	}
 	h := strings.ToLower(u.Hostname())
-	if !validDomain(h) || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".localhost") || strings.ContainsAny(c.Endpoint, "\r\n\t ") {
-		return errors.New("请使用公开 HTTPS 接口域名")
+	local := localAPIHost(h)
+	if strings.ContainsAny(c.Endpoint, "\r\n\t ") || (!local && (u.Scheme != "https" || !validDomain(h) || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".localhost"))) {
+		return errors.New("公网接口需使用 HTTPS 域名；本地接口请使用 localhost 或局域网 IP")
 	}
 	if len(c.Model) < 1 || len(c.Model) > 120 || !regexp.MustCompile(`^[A-Za-z0-9_./:-]+$`).MatchString(c.Model) {
 		return errors.New("模型名称无效")
 	}
-	if len(c.Key) < 1 || len(c.Key) > 4096 {
+	if (!local && len(c.Key) < 1) || len(c.Key) > 4096 {
 		return errors.New("请填写接口密钥")
 	}
 	for _, r := range c.Key {
@@ -265,17 +277,24 @@ func moduleDNSAddress() string {
 	}
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
-func apiHTTPClient() (*http.Client, error) {
-	pem, e := os.ReadFile("/data/adb/adblockpro/certs/cacert.pem")
-	if e != nil {
-		return nil, errors.New("AI 证书文件不可用，请升级模块")
+func apiHTTPClient(c config) (*http.Client, error) {
+	u, err := url.Parse(c.Endpoint)
+	if err != nil {
+		return nil, err
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
-		return nil, errors.New("AI 证书文件无效")
-	}
+	local := localAPIHost(u.Hostname())
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	if u.Scheme == "https" {
+		pem, e := os.ReadFile("/data/adb/adblockpro/certs/cacert.pem")
+		if e != nil {
+			return nil, errors.New("AI 证书文件不可用，请升级模块")
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
+			return nil, errors.New("AI 证书文件无效")
+		}
+		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	}
 	tr.Proxy = nil
 	// Static Go binaries cannot use Android's Bionic resolver. Query the
 	// module's existing DNS listener instead of assuming /etc/resolv.conf.
@@ -286,6 +305,15 @@ func apiHTTPClient() (*http.Client, error) {
 		host, port, e := net.SplitHostPort(address)
 		if e != nil {
 			return nil, e
+		}
+		if local {
+			if !strings.EqualFold(host, u.Hostname()) || !localAPIHost(host) {
+				return nil, errors.New("unexpected local API destination")
+			}
+			if strings.EqualFold(host, "localhost") {
+				host = "127.0.0.1"
+			}
+			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(host, port))
 		}
 		ips, e := resolver.LookupIPAddr(ctx, host)
 		if e != nil {
@@ -367,12 +395,16 @@ func (s service) classify(c config, domains []string) ([]item, error) {
 	h := s.client
 	if h == nil {
 		var e error
-		h, e = apiHTTPClient()
+		h, e = apiHTTPClient(c)
 		if e != nil {
 			return nil, e
 		}
 	}
-	cfg := openai.DefaultConfig(c.Key)
+	key := c.Key
+	if key == "" {
+		key = "ollama"
+	}
+	cfg := openai.DefaultConfig(key)
 	cfg.BaseURL = strings.TrimSuffix(c.Endpoint, "/chat/completions")
 	cfg.HTTPClient = h
 	client := openai.NewClientWithConfig(cfg)
@@ -490,7 +522,7 @@ func (s service) run(args []string, in io.Reader, out io.Writer) error {
 		if e != nil {
 			c = config{Endpoint: defaultEndpoint, Model: defaultModel}
 		}
-		return json.NewEncoder(out).Encode(map[string]any{"configured": e == nil, "endpoint": c.Endpoint, "model": c.Model})
+		return json.NewEncoder(out).Encode(map[string]any{"configured": e == nil, "endpoint": c.Endpoint, "model": c.Model, "has_key": c.Key != ""})
 	case "configure":
 		if e := s.configure(in); e != nil {
 			return e

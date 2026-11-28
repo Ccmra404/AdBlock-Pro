@@ -15,6 +15,8 @@ LEGACY_AWA_ADS_GCORE=https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule
 ANTIAD=https://anti-ad.net/easylist.txt
 ADRULES=https://adguardteam.github.io/HostlistsRegistry/assets/filter_29.txt
 ADGUARD=https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
+HAGEZI_LIGHT=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt
+HAGEZI_PRO_MINI=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt
 PROFILE_DIR=$DIR/profiles
 SOURCES_V2=$DIR/sources-v2.txt
 SOURCE_NAMES=$DIR/source-names.tsv
@@ -43,7 +45,7 @@ valid_custom_url() {
   case "$authority" in ''|*@*) return 1 ;; esac
 }
 is_builtin() {
-  case "$1" in "$REWARD"|"$AWAVENUE"|"$GOODBYEADS") return 0 ;; *) return 1 ;; esac
+  case "$1" in "$REWARD"|"$AWAVENUE"|"$GOODBYEADS"|"$ANTIAD"|"$ADGUARD"|"$HAGEZI_LIGHT"|"$HAGEZI_PRO_MINI") return 0 ;; *) return 1 ;; esac
 }
 valid_source_ref() {
   [ "$1" = "$SHARED_SOURCE" ] || valid_custom_url "$1"
@@ -67,9 +69,11 @@ source_label() {
     "$REWARD") printf '10007 基础广告规则' ;;
     "$AWAVENUE") printf '秋风 AdGuard 全规则' ;;
     "$GOODBYEADS") printf 'GOODBYEADS DNS（含配套放行）' ;;
-    "$ANTIAD") printf 'anti-AD EasyList（约 9.5 万条）' ;;
+    "$ANTIAD") printf 'anti-AD DNS（中文广告及隐私）' ;;
     "$ADRULES") printf 'AdRules DNS（约 20 万条 · 高内存）' ;;
     "$ADGUARD") printf 'AdGuard DNS' ;;
+    "$HAGEZI_LIGHT") printf 'HaGeZi Light（轻量）' ;;
+    "$HAGEZI_PRO_MINI") printf 'HaGeZi Pro Mini（较严格）' ;;
     "$SHARED_SOURCE") printf '共享抓包规则' ;;
     *) printf '自定义规则源' ;;
   esac
@@ -391,7 +395,7 @@ case "$1" in
   list-sources)
     init_sources || exit 1
     catalog="$DIR/.abp-catalog.$$"; selected="$DIR/.abp-selected.$$"; visible="$DIR/.abp-visible.$$"
-    printf '%s\n' "$REWARD" "$AWAVENUE" "$SHARED_SOURCE" "$GOODBYEADS" > "$catalog"
+    printf '%s\n' "$REWARD" "$AWAVENUE" "$SHARED_SOURCE" "$GOODBYEADS" "$ANTIAD" "$ADGUARD" "$HAGEZI_LIGHT" "$HAGEZI_PRO_MINI" > "$catalog"
     [ ! -f "$DIR/custom-sources.txt" ] || cat "$DIR/custom-sources.txt" >> "$catalog"
     cat "$SOURCES_V2" >> "$catalog"
     cp "$SOURCES_V2" "$selected" || { rm -f "$catalog" "$selected"; exit 1; }
@@ -408,7 +412,7 @@ case "$1" in
     printf 'mode\tbalanced\n'
     "$BB" awk \
       -v reward="$REWARD" -v awavenue="$AWAVENUE" -v goodbye="$GOODBYEADS" \
-      -v antiad="$ANTIAD" -v adrules="$ADRULES" -v adguard="$ADGUARD" -v shared="$SHARED_SOURCE" '
+      -v antiad="$ANTIAD" -v adrules="$ADRULES" -v adguard="$ADGUARD" -v hagezi_light="$HAGEZI_LIGHT" -v hagezi_pro_mini="$HAGEZI_PRO_MINI" -v shared="$SHARED_SOURCE" '
       FILENAME == ARGV[1] { if ($0 != "") selected[$0] = 1; next }
       $0 != "" {
         url = $0
@@ -426,6 +430,10 @@ case "$1" in
           id="adrules"
         } else if (url == adguard) {
           id="adguard"
+        } else if (url == hagezi_light) {
+          id="hagezi-light"
+        } else if (url == hagezi_pro_mini) {
+          id="hagezi-pro-mini"
         } else if (url == shared) {
           id="shared"
         } else {
