@@ -13,7 +13,7 @@ import (
 const initialPassword = "password"
 
 const initialConfig = `# Created on this device by AdBlock Pro. Do not upload this file.
-# Matches the bundled v0.107.80 core; avoid legacy migrations resetting querylog.
+# The bundled v1.0.0 core retains schema 34; avoid legacy migrations resetting querylog.
 schema_version: 34
 http:
   address: 127.0.0.1:3000
@@ -67,6 +67,13 @@ statistics:
 `
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "querylog-update-body" {
+		if err := writeQueryLogUpdate(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate-state" {
 		if err := migrateProductionState(); err != nil {
 			fmt.Fprintln(os.Stderr, "state migration failed:", err)

@@ -26,7 +26,7 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def exercise(engine, bootstrap):
+def exercise(engine, bootstrap, previous_engine=None):
     with tempfile.TemporaryDirectory(prefix='abp-personal-') as directory:
         root = Path(directory)
         runtime_bin = root / 'bin'
@@ -60,12 +60,12 @@ def exercise(engine, bootstrap):
         config.write_text(text)
         credential = base64.b64encode(auth.read_text().strip().encode()).decode()
 
-        def api(route, body=None, *, parse_json=True, expect_json=None):
+        def api(route, body=None, *, parse_json=True, expect_json=None, method=None):
             if expect_json is not None:
                 parse_json = expect_json
             request = urllib.request.Request(f'http://127.0.0.1:{http_port}/control' + route,
                 data=None if body is None else json.dumps(body).encode(),
-                headers={'Authorization': 'Basic ' + credential, 'Content-Type': 'application/json'})
+                headers={'Authorization': 'Basic ' + credential, 'Content-Type': 'application/json'}, method=method)
             with urllib.request.urlopen(request, timeout=5) as response:
                 data = response.read()
                 return json.loads(data) if data and parse_json else None
@@ -117,6 +117,33 @@ def exercise(engine, bootstrap):
                 time.sleep(0.1)
             raise AssertionError(message)
 
+        if previous_engine:
+            # Upgrade the same isolated configuration and data directory.
+            with (root / 'previous-engine.log').open('wb') as old_log:
+                old = subprocess.Popen([str(previous_engine), '--config', str(config), '--work-dir', str(root)], stdout=old_log, stderr=old_log)
+                try:
+                    for _ in range(100):
+                        if old.poll() is not None:
+                            raise RuntimeError('Previous AdGuard Home exited before its API became ready')
+                        try:
+                            previous_dns = api('/dns_info')
+                            previous_filters = api('/filtering/status')
+                            break
+                        except (OSError, ValueError):
+                            time.sleep(0.1)
+                    else:
+                        raise RuntimeError('Previous AdGuard Home API readiness timeout')
+                    # Explicit user settings must survive the core upgrade;
+                    # an unset bootstrap list follows the core's own defaults.
+                    keys = ('upstream_dns', 'bootstrap_dns', 'fallback_dns', 'upstream_mode')
+                    saved_dns = {key: previous_dns[key] for key in keys}
+                    saved_dns['bootstrap_dns'] = ['223.5.5.5', '119.29.29.29']
+                    saved_dns['upstream_mode'] = 'parallel'
+                    api('/dns_config', saved_dns)
+                    previous_dns = api('/dns_info')
+                finally:
+                    old.terminate()
+                    old.wait(timeout=10)
         with (root / 'engine.log').open('wb') as log:
             process = subprocess.Popen([str(engine), '--config', str(config), '--work-dir', str(root)], stdout=log, stderr=log)
             try:
@@ -131,11 +158,36 @@ def exercise(engine, bootstrap):
                 else:
                     raise RuntimeError('AdGuard Home API readiness timeout')
                 reverse_dns = api('/dns_info')
+                if previous_engine:
+                    for key in ('upstream_dns', 'bootstrap_dns', 'fallback_dns', 'upstream_mode'):
+                        assert reverse_dns[key] == previous_dns[key], f'upgrade changed DNS setting {key}: {previous_dns[key]!r} -> {reverse_dns[key]!r}'
+                    assert api('/filtering/status')['user_rules'] == previous_filters['user_rules'], 'upgrade changed native user rules'
                 assert reverse_dns['use_private_ptr_resolvers'] is False, 'private PTR resolver discovery enabled on first boot'
                 assert reverse_dns['resolve_clients'] is False, 'automatic client PTR probes enabled on first boot'
                 private_ptr = dns_query('252.253.254.10.in-addr.arpa', qtype=12)
                 assert private_ptr[3] & 0x0f == 3, 'disabled private PTR resolution must return NXDOMAIN locally'
-                assert api('/querylog_info')['enabled'] is False, 'fresh config migration re-enabled query logging'
+                try:
+                    api('/querylog/config')
+                    querylog_route, querylog_write, querylog_method = '/querylog/config', '/querylog/config/update', 'PUT'
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 404:
+                        raise
+                    querylog_route, querylog_write, querylog_method = '/querylog_info', '/querylog_config', 'POST'
+                assert api(querylog_route)['enabled'] is False, 'fresh config migration re-enabled query logging'
+                if querylog_method == 'PUT':
+                    preferences = api(querylog_route)
+                    probe = root / 'querylog-probe.sh'
+                    prefix, separator, _ = script.rpartition('\ncase "$1" in\n')
+                    assert separator, 'cannot locate module command dispatch'
+                    probe.write_text(prefix + '\nquerylog_config && set_querylog_config "$querylog_interval" true true && set_querylog_config "$querylog_interval" false "$querylog_anonymize"\n')
+                    result = subprocess.run(['bash', str(probe)], capture_output=True, text=True)
+                    assert result.returncode == 0, 'Module failed with default query-log settings: ' + result.stderr
+                    preferences.update(ignored=['ignore-regression.example'], ignored_enabled=True)
+                    api(querylog_write, preferences, method='PUT')
+                    result = subprocess.run(['bash', str(probe)], capture_output=True, text=True)
+                    assert result.returncode == 0, 'Module query-log API compatibility failed: ' + result.stderr
+                    restored = api(querylog_route)
+                    assert restored['enabled'] is False and restored['ignored'] == preferences['ignored'] and restored['ignored_enabled'] is True, 'Module changed query-log exclusions'
                 persisted_querylog = config.read_text().split('querylog:\n', 1)[1].split('statistics:\n', 1)[0]
                 assert 'file_enabled: false' in persisted_querylog, 'fresh config migration re-enabled disk query logging'
                 wait_until(lambda: blocked(domains[0]))
@@ -146,11 +198,11 @@ def exercise(engine, bootstrap):
                     assert blocked(domain), 'offline shared domain not applied: ' + domain
                 # Exercise the same memory-only API snapshot and actual WebUI
                 # parser as observation, without using an Android device.
-                previous = api('/querylog_info')
+                previous = api(querylog_route)
                 started_at = int(time.time() * 1000)
                 try:
-                    api('/querylog_config', {**previous, 'enabled': True, 'anonymize_client_ip': True})
-                    assert api('/querylog_info')['enabled'] is True, 'temporary query logging did not enable'
+                    api(querylog_write, {**previous, 'enabled': True, 'anonymize_client_ip': True}, method=querylog_method)
+                    assert api(querylog_route)['enabled'] is True, 'temporary query logging did not enable'
                     dns_query(domains[0])
                     def has_probe():
                         return any(entry.get('question', {}).get('name', '').rstrip('.') == domains[0]
@@ -172,8 +224,8 @@ if (!result.some(item => item.domain === process.argv[2])) throw new Error('Live
                                     domains[0], str(started_at)], input=json.dumps(snapshot),
                                    text=True, capture_output=True, check=True)
                 finally:
-                    api('/querylog_config', previous)
-                restored = api('/querylog_info')
+                    api(querylog_write, previous, method=querylog_method)
+                restored = api(querylog_route)
                 for key in ('enabled', 'interval', 'anonymize_client_ip'):
                     assert restored[key] == previous[key], 'temporary query-log preference not restored: ' + key
                 assert not list(root.rglob('querylog.json*')), 'memory-only observation wrote a disk query log'
@@ -204,7 +256,7 @@ if (!result.some(item => item.domain === process.argv[2])) throw new Error('Live
                 wait_until(lambda: blocked('shared-refresh-regression.example') and not blocked(shared_domains[1]))
                 assert blocked('custom-regression.example'), 'shared refresh removed a personal rule'
                 assert blocked('native-regression.example'), 'shared refresh removed a native rule'
-                assert api('/querylog_info')['enabled'] is False, 'filter refresh altered query-log preference'
+                assert api(querylog_route)['enabled'] is False, 'filter refresh altered query-log preference'
                 apply_personal([], [])
                 wait_until(lambda: not blocked('custom-regression.example'))
                 assert not any(f['url'] == str(personal) for f in api('/filtering/status')['filters'])
@@ -222,7 +274,7 @@ if (!result.some(item => item.domain === process.argv[2])) throw new Error('Live
                     api('/dns_config', candidate_dns)
                     assert api('/dns_info')['upstream_mode'] == 'parallel', 'DNS mode did not apply'
                     assert process.poll() is None, 'DNS settings stopped the core'
-                    assert api('/querylog_info')['enabled'] is False, 'DNS settings changed observation privacy'
+                    assert api(querylog_route)['enabled'] is False, 'DNS settings changed observation privacy'
                     assert [item['url'] for item in api('/filtering/status')['filters']] == filter_urls, 'DNS settings replaced filters'
                     api('/cache_clear', {}, expect_json=False)
                 finally:
@@ -255,12 +307,13 @@ if (!result.some(item => item.domain === process.argv[2])) throw new Error('Live
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-    print('Native ARM64: reverse DNS defaults, personal rules, DNS configuration API preservation, paired subscription exceptions and memory-only observation parsing passed.')
+    print('Native core: reverse DNS defaults, personal rules, DNS configuration API preservation, paired subscription exceptions and memory-only observation parsing passed.')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', type=Path, required=True)
     parser.add_argument('--bootstrap', type=Path, required=True)
+    parser.add_argument('--previous-engine', type=Path)
     args = parser.parse_args()
-    exercise(args.engine.resolve(), args.bootstrap.resolve())
+    exercise(args.engine.resolve(), args.bootstrap.resolve(), args.previous_engine.resolve() if args.previous_engine else None)

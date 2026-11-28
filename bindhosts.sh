@@ -83,7 +83,7 @@ json_top_bool() {
 }
 
 querylog_config() {
-  querylog_json=$(api GET /querylog_info 5) || return 1
+  querylog_json=$(api GET /querylog/config 5 2>/dev/null) || querylog_json=$(api GET /querylog_info 5) || return 1
   querylog_interval=$(printf '%s' "$querylog_json" | "$BB" grep -Eo '"interval"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
   querylog_enabled=$(printf '%s' "$querylog_json" | "$BB" grep -Eo '"enabled"[[:space:]]*:[[:space:]]*(true|false)' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
   querylog_anonymize=$(printf '%s' "$querylog_json" | "$BB" grep -Eo '"anonymize_client_ip"[[:space:]]*:[[:space:]]*(true|false)' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
@@ -93,7 +93,12 @@ querylog_config() {
 }
 
 set_querylog_config() {
-  api POST /querylog_config "{\"interval\":$1,\"enabled\":$2,\"anonymize_client_ip\":$3}" 8 >/dev/null
+  if current_querylog=$(api GET /querylog/config 5 2>/dev/null); then
+    querylog_body=$(printf '%s' "$current_querylog" | "$BOOTSTRAP" querylog-update-body "$1" "$2" "$3") || return 1
+    api PUT /querylog/config/update "$querylog_body" 8 >/dev/null
+  else
+    api POST /querylog_config "{\"interval\":$1,\"enabled\":$2,\"anonymize_client_ip\":$3}" 8 >/dev/null
+  fi
 }
 
 restore_querylog_yaml() {

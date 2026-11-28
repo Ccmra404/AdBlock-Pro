@@ -1,8 +1,8 @@
 {
-  "version": "v0.107.80",
+  "version": "v1.0.0",
   "channel": "stable",
   "archive": "AdGuardHome_linux_arm64.tar.gz",
-  "archive_sha256": "d5e17d0d724418ddef8b7723ed8ade7eef4e621ec5b0e43a341859cca71a3d8f",
-  "binary_sha256": "8a0bf7475fa006130eb1f4de320ae618c45587e24eaec00ef96b1c3eb6d98af2",
-  "source": "https://github.com/AdguardTeam/AdGuardHome/releases/download/v0.107.80/AdGuardHome_linux_arm64.tar.gz"
+  "archive_sha256": "f5c331d29580726179d3119c0464ddacd6fdcd487a0a9e108532f58fdf772604",
+  "binary_sha256": "7533e74beda4d4a640256e419a73c4127d1cf31208de1c28644f7896973ca154",
+  "source": "https://github.com/AdguardTeam/AdGuardHome/releases/download/v1.0.0/AdGuardHome_linux_arm64.tar.gz"
 }

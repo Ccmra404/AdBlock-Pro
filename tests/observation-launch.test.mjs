@@ -7,6 +7,7 @@ import { rootFixture, shellPath } from './shell-fixture.mjs';
 function fixture(t) {
  const f=rootFixture(t);f.addBusybox('Magisk');
  const runtime=path.join(f.dir,'runtime'),state=path.join(f.dir,'state');mkdirSync(path.join(runtime,'bin'),{recursive:true});mkdirSync(path.join(runtime,'scripts'),{recursive:true});
+ writeFileSync(path.join(runtime,'bin/adblock-bootstrap'), `#!/bin/sh\ncat >/dev/null\nprintf '{"interval":%s,"enabled":%s,"anonymize_client_ip":%s,"ignored":["keep.example"],"ignored_enabled":true}' "$2" "$3" "$4"\n`);chmodSync(path.join(runtime,'bin/adblock-bootstrap'),0o755);
  writeFileSync(path.join(runtime,'bin/AdGuardHome.yaml'),'querylog:\n  file_enabled: false\n');
  writeFileSync(path.join(runtime,'scripts/detach.sh'),'exit 0\n');chmodSync(path.join(runtime,'scripts/detach.sh'),0o755);
  const original=readFileSync(new URL('../bindhosts.sh',import.meta.url),'utf8');
@@ -16,6 +17,8 @@ function fixture(t) {
 api() {
  printf '%s %s %s\\n' "$1" "$2" "$3" >> "$TRACE"
  case "$2" in
+ /querylog/config) [ "$QUERYLOG_API_V1" = 1 ] || return 1; printf '{"interval":86400000,"enabled":false,"anonymize_client_ip":false,"ignored":["keep.example"],"ignored_enabled":true}' ;;
+ /querylog/config/update) [ "$QUERYLOG_API_V1" = 1 ] && [ "$1" = PUT ] || return 1 ;;
  /querylog_info) printf '{"interval":24,"enabled":false,"anonymize_client_ip":false}' ;;
  /querylog_config) return 0 ;;
  /querylog*)
@@ -61,6 +64,12 @@ test('ten-second observation logs before reopening the selected app and restores
  const f=fixture(t),r=f.run();assert.equal(r.status,0,r.stderr);
  const trace=readFileSync(f.trace,'utf8');assert.match(trace,/anonymize_client_ip":true[\s\S]*am force-stop[\s\S]*am start[\s\S]*enabled":false/);
  assert.equal(existsSync(path.join(f.state,'observations/active')),false);assert.equal(existsSync(path.join(f.state,'observations/lock')),false);
+});
+test('v1 query-log API retains ignored domains while enabling and restoring observation',t=>{
+ const f=fixture(t),r=f.run('10','com.coolapk.market',{QUERYLOG_API_V1:'1'});assert.equal(r.status,0,r.stderr);
+ const trace=readFileSync(f.trace,'utf8');assert.match(trace,/PUT \/querylog\/config\/update .*"enabled":true.*"ignored":\["keep\.example"\]/);
+ assert.match(trace,/PUT \/querylog\/config\/update .*"enabled":false.*"ignored":\["keep\.example"\]/);
+ assert.doesNotMatch(trace,/\/querylog_info|\/querylog_config/);
 });
 test('Android zero-exit Error launch output fails safely and restores query logging',t=>{
  const f=fixture(t),r=f.run('5','com.coolapk.market',{LAUNCH_ERROR:'1'});assert.notEqual(r.status,0);
