@@ -741,7 +741,19 @@ async function importAIResults() {
   if (state.listErrors.whitelist || state.listErrors.blacklist) throw new Error('请先刷新本机名单，避免覆盖已有规则');
   const preview = preparePersonalImport({ blacklist: domains, whitelist: [] });
   const count = preview.lists.blacklist.length;
-  if (!count) { toast('所选域名已存在或与放行名单重叠，未修改名单'); return; }
+  if (!count) {
+    const details = domains.map(domain => {
+      for (const [kind, label] of [['blacklist', '拦截'], ['whitelist', '放行']]) {
+        const match = (state.lists[kind] || []).find(item => domain === item || domain.endsWith('.' + item) || item.endsWith('.' + domain));
+        if (match) return `${domain} 与${label}名单 ${match} 重叠`;
+      }
+      return `${domain} 无法导入`;
+    });
+    state.aiError = `未修改名单：${details.slice(0, 3).join('；')}${details.length > 3 ? `；另有 ${details.length - 3} 项` : ''}。`;
+    renderAI();
+    return;
+  }
+  state.aiError = '';
   confirm('加入个人拦截名单？', `合并导入 ${count} 个域名；保留已有名单并跳过放行项。AI 可能误判，请核对后操作。保存后自动应用个人名单，无需更新订阅。`, '合并导入', async () => {
     try { await importPersonalLists(preview.lists); state.aiSelected = []; renderAI(); } catch (e) { toast(e.message); }
   });
@@ -977,21 +989,26 @@ async function loadSources() {
   finally { if (sourcePending?.requestId === requestId) sourcePending = null; }
 }
 
+const listPending = {};
 async function loadList(kind, force = false) {
   if (!Object.prototype.hasOwnProperty.call(listRequestIds, kind)) throw new Error('Unsupported list');
   if (!force && Date.now() - listCacheTime[kind] < LIST_CACHE_MS && !state.listErrors[kind]) return;
   const requestId = ++listRequestIds[kind];
-  try {
-    const result = await runConfig(`list-${kind}`);
-    if (requestId !== listRequestIds[kind]) return;
-    state.lists[kind] = [...new Set((result.stdout || '').split(/\r?\n/).map(x => x.trim().toLowerCase()).filter(x => x && !x.startsWith('#')))];
-    listCacheTime[kind] = Date.now();
-    delete state.listErrors[kind];
-  } catch (error) {
-    if (requestId !== listRequestIds[kind]) return;
-    state.listErrors[kind] = error.message || '无法连接设备后端';
-  }
-  syncListsView();
+  const pending = (async () => {
+    try {
+      const result = await runConfig(`list-${kind}`);
+      if (requestId !== listRequestIds[kind]) return await listPending[kind];
+      state.lists[kind] = [...new Set((result.stdout || '').split(/\r?\n/).map(x => x.trim().toLowerCase()).filter(x => x && !x.startsWith('#')))];
+      listCacheTime[kind] = Date.now();
+      delete state.listErrors[kind];
+    } catch (error) {
+      if (requestId !== listRequestIds[kind]) return await listPending[kind];
+      state.listErrors[kind] = error.message || '无法连接设备后端';
+    }
+    syncListsView();
+  })();
+  listPending[kind] = pending;
+  return await pending;
 }
 let logsGeneration = 0;
 let logsRequestGeneration = 0;
