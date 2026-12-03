@@ -30,7 +30,7 @@
 2. 通过 Root 管理器安装并重启。KernelSU 和 APatch 用户可从管理器打开 WebUI，Magisk 用户需使用[兼容的 WebUI 宿主](docs/guide.md#管理器与工具兼容)。
 3. 在「总览」确认 DNS 核心和接管状态，再到「规则管理」选择并更新订阅。
 
-覆盖安装会保留现有配置。首次登录 AdGuard Home、升级回退和运行维护步骤见[完整使用指南](docs/guide.md)。
+原生 AdGuard Home 后台位于本机 `http://127.0.0.1:3000/`，首次安装默认账号 `admin`、密码 `password`（覆盖安装保留现有配置和账密）。升级回退和运行维护步骤见[完整使用指南](docs/guide.md)。
 
 ## 常用指南
 
