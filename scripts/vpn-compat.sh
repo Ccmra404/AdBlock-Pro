@@ -265,7 +265,11 @@ watch() {
     [ "$previous" = none ] || describe_safely off
     exit 0
   }
-  [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ] || exit 0
+  if [ "$(read_switch "$STATE_DIR/vpn-compat")" != on ]; then
+    [ "$(current_state)" = error ] || return 0
+    apply_redirect retry
+    return
+  fi
   detect_proxy; detected=$?
   case "$detected" in
     0) set_pause "$pause_reason" ;;
@@ -380,9 +384,10 @@ case "$1" in
     case "$rc" in 0) echo active ;; 1) echo absent ;; *) echo unknown ;; esac
     ;;
   start-guard) start_guard ;;
+  start-redirect) apply_redirect start ;;
   watch) watch ;;
   set-mode) set_mode "$2" ;;
   set-takeover) set_takeover "$2" ;;
   refresh) refresh ;;
-  *) echo "Usage: $0 {detect|netproxy-status|start-guard|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {detect|netproxy-status|start-guard|start-redirect|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
 esac

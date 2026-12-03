@@ -170,7 +170,8 @@ fi
     # Leave a healthy enabled core alone, without polling firewall snapshots.
     if [ "$alive" = 1 ] && [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; then
       cleanup_warning=0
-      if [ "$(cat /data/adb/bindhosts_personal/vpn-compat 2>/dev/null)" = on ] ||
+      if [ "$(cat /data/adb/bindhosts_personal/vpn-compat-state 2>/dev/null)" = error ] ||
+         [ "$(cat /data/adb/bindhosts_personal/vpn-compat 2>/dev/null)" = on ] ||
          [ "$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null)" = off ]; then
         "$BB" sh "$AGH/scripts/vpn-compat.sh" watch >/dev/null 2>&1 || true
       fi

@@ -96,6 +96,7 @@ esac
     }
   };
   return { run, setNetProxyStatus: value => writeFileSync(netproxyStatus, value + '\n'),
+    setEnableFailure: enabled => { failEnable = enabled; },
     state: name => readIfPresent(path.join(state, name)).trim(), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
 }
 
@@ -116,6 +117,21 @@ for (const backend of ['tun', 'ebpf']) {
     }
     assert.equal(f.run('watch').status, 0);
     assert.equal(f.firewall(), '1');
+  });
+}
+
+for (const compat of ['on', 'off']) {
+  test(`failed startup DNS takeover retries after the firewall becomes available (compatibility ${compat})`, t => {
+    const f = fixture(t, { compat, redirect: false, failEnable: true });
+    assert.equal(f.run('start-redirect').status, 1);
+    assert.equal(f.state('vpn-compat-state'), 'error');
+    assert.equal(f.firewall(), '0');
+    assert.equal(f.state('dns-takeover'), 'on');
+
+    f.setEnableFailure(false);
+    for (let i = 0; i < 3; i++) assert.equal(f.run('watch').status, 0);
+    assert.equal(f.firewall(), '1');
+    assert.equal(f.state('vpn-compat-state'), '');
   });
 }
 

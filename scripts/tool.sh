@@ -208,7 +208,7 @@ start_adguardhome() {
       *) log "VPN compatibility guard failed; DNS redirection skipped" "VPN 兼容检查失败，已跳过 DNS 重定向"; return 1 ;;
     esac
   fi
-  if "$SCRIPT_DIR/iptables.sh" enable; then
+  if "$BB" sh "$SCRIPT_DIR/vpn-compat.sh" start-redirect; then
     if ! start_requested; then
       "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
       return 75

@@ -285,7 +285,11 @@ status|status-ipv4)
   ;;
 enable)
   # Resolve packages before detaching a working firewall; never guess UIDs.
-  load_app_exclusions || { echo '[!] 无法读取应用排除名单；保留当前 DNS 规则。' >&2; exit 1; }
+  if ! load_app_exclusions; then
+    log "Cannot resolve application exclusions for DNS redirection" "无法读取应用排除信息，未启用新的 DNS 重定向"
+    echo '[!] 无法读取应用排除名单；保留当前 DNS 规则。' >&2
+    exit 1
+  fi
   log "Enabling IPv4 DNS redirection" "启用 IPv4 DNS 重定向"
   enable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || { rollback_failed_enable; exit 1; }
 
