@@ -57,6 +57,8 @@ validate_runtime_settings() {
     { sub(/\r$/, "") }
     /^[[:blank:]]*($|#)/ { next }
     {
+      sub(/[[:blank:]]+#.*$/, "")
+      sub(/[[:blank:]]+$/, "")
       key = $0
       sub(/^readonly /, "", key)
       sub(/=.*/, "", key)
@@ -64,7 +66,7 @@ validate_runtime_settings() {
     }
     /^readonly (AGH_DIR="\/data\/adb\/adblockpro"|BIN_DIR="\$AGH_DIR\/bin"|SCRIPT_DIR="\$AGH_DIR\/scripts"|PID_FILE="\$AGH_DIR\/bin\/agh[.]pid"|MOD_PATH="\/data\/adb\/modules\/bindhosts_personal")$/ {
       fixed_paths++
-      print
+      paths[key] = $0
       next
     }
     /^(enable_iptables|block_ipv6_dns|enable_ipv6_dns)=(true|false)$/ ||
@@ -73,7 +75,14 @@ validate_runtime_settings() {
     /^timezone="[A-Za-z0-9_+:\/-]+"$/ ||
     /^ignore_(dest|src)_list="[0-9A-Fa-f.:\/[:blank:]]*"$/ { print; next }
     { exit 1 }
-    END { if (fixed_paths != 5) exit 1 }
+    END {
+      if (fixed_paths != 5) exit 1
+      print paths["AGH_DIR"]
+      print paths["BIN_DIR"]
+      print paths["SCRIPT_DIR"]
+      print paths["PID_FILE"]
+      print paths["MOD_PATH"]
+    }
   ' "$1"
 }
 
@@ -165,6 +174,9 @@ backup() {
   mkdir -m 700 "$stage" "$stage/module-state" "$stage/adguard-home" || return 1
   copy_config_state "$stage/module-state" && copy_config_runtime "$stage/adguard-home" ||
     { rm -rf "$stage"; echo '[!] 配置备份读取失败。' >&2; return 1; }
+  validate_runtime_settings "$stage/adguard-home/settings.conf" >/dev/null || {
+    rm -rf "$stage"; echo '[!] 当前运行设置格式无效，未生成无法恢复的备份。' >&2; return 1
+  }
   ( set -C; : > "$dest.tmp" ) 2>/dev/null || { rm -rf "$stage"; echo '[!] 备份目标文件已存在。' >&2; return 1; }
   "$TAR" -czf "$dest.tmp" -C "$stage" module-state adguard-home &&
     "$BOOTSTRAP" backup-check "$dest.tmp" &&

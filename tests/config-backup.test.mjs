@@ -101,7 +101,7 @@ test('restores only a safe archive name, validates compatibility before stopping
   f.put(path.join(source, 'module-state/blacklist.txt'), 'new.example\n');
   f.put(path.join(source, 'module-state/sources-pending-replace.tsv'), 'https://before.example/list.txt\thttps://after.example/list.txt\n');
   f.put(path.join(source, 'module-state/ai/config.json'), '{"key":"new-secret"}\n');
-  f.put(path.join(source, 'adguard-home/settings.conf'), runtimeSettings.replace('boot_network_wait=20', 'boot_network_wait=25'));
+  f.put(path.join(source, 'adguard-home/settings.conf'), runtimeSettings.replace('boot_network_wait=20', 'boot_network_wait=25 # seconds'));
   f.put(path.join(source, 'adguard-home/admin.auth'), 'admin:new-hash\n');
   f.put(path.join(source, 'adguard-home/bin/AdGuardHome.yaml'), 'compatible: true\n');
   f.put(path.join(source, 'adguard-home/bin/data/filters/cache.txt'), 'new cache\n');
@@ -168,12 +168,26 @@ test('a failed restore copy rolls back the original configuration', t => {
   assert.equal(readFileSync(path.join(f.state, 'blacklist.txt'), 'utf8'), 'current.example\n');
 });
 
-test('rejects an unsupported runtime setting before stopping DNS', t => {
+test('does not export settings that cannot be restored', t => {
   const f = fixture(t);
   f.put(path.join(f.agh, 'settings.conf'), runtimeSettings + '\nunsupported_setting=true\n');
+  const exported = f.run(['backup']);
+  assert.equal(exported.status, 1, exported.stderr + exported.stdout);
+  assert.match(exported.stderr, /运行设置.*无效/);
+  assert.deepEqual(readdirSync(f.download), []);
+});
+
+test('rejects an unsupported runtime setting in an imported backup before stopping DNS', t => {
+  const f = fixture(t);
   assert.equal(f.run(['backup']).status, 0);
-  f.put(path.join(f.agh, 'settings.conf'), runtimeSettings);
-  const result = f.run(['restore', readdirSync(f.download)[0]]);
+  const name = readdirSync(f.download)[0];
+  const source = path.join(f.root.dir, 'imported');
+  mkdirSync(source);
+  const archive = shPath(path.join(f.download, name));
+  assert.equal(spawnSync('tar', ['-xzf', archive, '-C', shPath(source)]).status, 0);
+  f.put(path.join(source, 'adguard-home/settings.conf'), runtimeSettings + '\nunsupported_setting=true\n');
+  assert.equal(spawnSync('tar', ['-czf', archive, '-C', shPath(source), 'module-state', 'adguard-home']).status, 0);
+  const result = f.run(['restore', name]);
   assert.equal(result.status, 1, result.stderr + result.stdout);
   assert.match(result.stderr, /运行设置.*无效/);
   assert.equal(existsSync(f.trace), false);
