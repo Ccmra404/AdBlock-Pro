@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+test('observation failure diagnostics report only version and endpoint status, not credentials or responses', t => {
+  const source = readFileSync(new URL('../bindhosts.sh', import.meta.url), 'utf8');
+  const fn = source.match(/observe_debug_diagnostics\(\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(fn, 'diagnostic function is missing');
+  const dir = mkdtempSync(path.join(tmpdir(), 'abp-observe-diag-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, 'bin'));
+  writeFileSync(path.join(dir, 'admin.auth'), 'private-user:private-password\n');
+  writeFileSync(path.join(dir, 'module.prop'), 'version=v0.14.7-debug\n');
+  const core=path.join(dir,'bin/AdGuardHome');
+  writeFileSync(core, '#!/bin/sh\nprintf "AdGuard Home, version v0.107.80\\n"\n'); chmodSync(core,0o755);
+  const curl=path.join(dir,'curl');
+  writeFileSync(curl, '#!/bin/sh\ncase "$*" in */querylog_info*) printf 404 ;; */querylog/config*) printf 200 ;; *) printf 000 ;; esac\n'); chmodSync(curl,0o755);
+  const script=path.join(dir,'run.sh');
+  writeFileSync(script, `AGH='${dir}'\nMODDIR='${dir}'\nAUTH_FILE='${dir}/admin.auth'\nAPI=http://127.0.0.1:3000/control\nCURL='${curl}'\nBB=/usr/bin/env\n${fn}\nobserve_debug_diagnostics\n`);
+  const result=spawnSync('bash',[script],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/v0\.14\.7-debug/);
+  assert.match(result.stdout,/v0\.107\.80/);
+  assert.match(result.stdout,/querylog_info.*404/);
+  assert.match(result.stdout,/querylog\/config.*200/);
+  assert.doesNotMatch(result.stdout+result.stderr,/private-user|private-password/);
+});

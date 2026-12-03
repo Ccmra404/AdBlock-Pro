@@ -40,6 +40,26 @@ if [ -d /data/adb/modules/AdGuardHome ] && [ ! -f /data/adb/modules/AdGuardHome/
   fail "Another AdGuardHome module is enabled. Disable it before switching engines."
 fi
 
+# Check the incoming core against a private config copy before changing runtime data.
+if [ -e "$DATA_DIR/bin/AdGuardHome.yaml" ]; then
+  [ ! -L "$DATA_DIR" ] || fail "Runtime directory is a link; existing files were preserved."
+  [ -n "$TMPDIR" ] && [ -d "$TMPDIR" ] || fail "Temporary directory is unavailable; existing files were preserved."
+  preflight_dir="$TMPDIR/adblock-pro-core-check.$$"
+  "$BB" mkdir "$preflight_dir" && chmod 700 "$preflight_dir" || fail "Cannot prepare a private DNS configuration check."
+  if ! unzip -p "$ZIPFILE" bin/AdGuardHome > "$preflight_dir/AdGuardHome" ||
+     ! chmod 700 "$preflight_dir/AdGuardHome" ||
+     ! unzip -p "$ZIPFILE" scripts/preflight-dns-config.sh > "$preflight_dir/preflight.sh"; then
+    rm -rf "$preflight_dir"
+    fail "Cannot prepare the incoming DNS core; existing files were preserved."
+  fi
+  if ! "$BB" sh "$preflight_dir/preflight.sh" "$preflight_dir/AdGuardHome" \
+    "$DATA_DIR/bin/AdGuardHome.yaml" "$preflight_dir" "$DATA_DIR/backups/AdGuardHome.before-v1.yaml"; then
+    rm -rf "$preflight_dir"
+    fail "DNS core configuration check failed; existing files were preserved."
+  fi
+  rm -rf "$preflight_dir"
+fi
+
 # Restore the compatibility entry before creating defaults. Never choose
 # between two real state directories or replace an unexpected link.
 abp_current_state="$DATA_DIR/state"
@@ -58,7 +78,12 @@ elif [ -e "$abp_current_state" ] || [ -L "$abp_current_state" ]; then
     fail "Unexpected state directory layout; existing data was preserved."
   fi
 elif [ -L "$STATE_DIR" ]; then
-  fail "Existing state directory link is unavailable; existing data was preserved."
+  if [ "$(readlink "$STATE_DIR" 2>/dev/null)" = "$abp_current_state" ] &&
+     [ ! -L "$DATA_DIR" ] && { [ ! -e "$DATA_DIR" ] || [ -d "$DATA_DIR" ]; }; then
+    abp_mkdir_p "$abp_current_state" || fail "Cannot restore the state directory; existing data was preserved."
+  else
+    fail "Existing state directory link is unavailable; existing data was preserved."
+  fi
 fi
 
 abp_mkdir_error="$TMPDIR/adblock-pro-mkdir-error.$$"
@@ -175,11 +200,10 @@ fi
 abp_mkdir_p "$DATA_DIR/.install/bin" "$DATA_DIR/bin" || fail "Cannot prepare the AdGuard Home upgrade directory."
 cp "$CURL" "$DATA_DIR/bin/curl" || fail "Cannot install the bundled curl binary."
 chmod 755 "$DATA_DIR/bin/curl" || fail "Cannot make the bundled curl binary executable."
-unzip -oq "$ZIPFILE" "bin/adblock-ai" -d "$DATA_DIR/.install" || fail "Missing optional AI analysis helper."
-chmod 700 "$DATA_DIR/.install/bin/adblock-ai" || fail "Cannot prepare the AI analysis helper."
-mv -f "$DATA_DIR/.install/bin/adblock-ai" "$DATA_DIR/bin/adblock-ai" || fail "Cannot install the AI analysis helper."
-unzip -oq "$ZIPFILE" "bin/adblock-bootstrap" -d "$DATA_DIR" || fail "Missing per-device setup helper."
-chmod 700 "$DATA_DIR/bin/adblock-bootstrap" || fail "Cannot prepare setup helper."
+unzip -oq "$ZIPFILE" "bin/adblock-bootstrap" -d "$DATA_DIR/.install" || fail "Missing per-device setup helper."
+[ -s "$DATA_DIR/.install/bin/adblock-bootstrap" ] || fail "The per-device setup helper is empty."
+chmod 700 "$DATA_DIR/.install/bin/adblock-bootstrap" || fail "Cannot prepare setup helper."
+mv -f "$DATA_DIR/.install/bin/adblock-bootstrap" "$DATA_DIR/bin/adblock-bootstrap" || fail "Cannot install setup helper."
 unzip -oq "$ZIPFILE" "bin/adblock-apps.dex" -d "$DATA_DIR/.install" || fail "Missing application label helper."
 [ -s "$DATA_DIR/.install/bin/adblock-apps.dex" ] || fail "The application label helper is empty."
 chmod 600 "$DATA_DIR/.install/bin/adblock-apps.dex" || fail "Cannot protect application label helper."

@@ -5,6 +5,7 @@ STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 MOD_PATH=${ABP_MODULE_DIR:-/data/adb/modules/bindhosts_personal}
 SYS_CLASS_NET=${ABP_SYS_CLASS_NET:-/sys/class/net}
 PROC_ROOT=${ABP_PROC_ROOT:-/proc}
+NETPROXY_DIR=${ABP_NETPROXY_DIR:-/data/adb/modules/netproxy}
 umask 077
 
 if [ -z "${BB:-}" ]; then
@@ -13,7 +14,7 @@ fi
 
 # Serialize takeover transitions with tool.sh start/stop and explicit user
 # changes. The five-second service monitor must never wait behind boot startup.
-if [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ]; then
+if [ "$1" != netproxy-status ] && [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ]; then
   export ABP_DNS_TRANSITION_LOCKED=1
   if [ "$1" = watch ]; then
     "$BB" flock -n "$STATE_DIR/dns-transition.lock" "$BB" sh "$0" "$@" >/dev/null 2>&1 || exit 0
@@ -42,7 +43,7 @@ write_atomic() {
 current_state() {
   local state
   state=$(cat "$STATE_FILE" 2>/dev/null)
-  case "$state" in vpn|unknown|resume_wait|error) printf '%s' "$state" ;; *) printf 'none' ;; esac
+  case "$state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) printf '%s' "$state" ;; *) printf 'none' ;; esac
 }
 
 log_transition() {
@@ -62,8 +63,9 @@ describe_state() (
   fi
   case "$1" in
     vpn) update_description '🟡 DNS running (VPN bypass)' '🟡 DNS 运行中（VPN 旁路）' ;;
-    unknown) update_description '🟡 DNS running (VPN state unknown)' '🟡 DNS 运行中（VPN 状态未知）' ;;
-    resume_wait) update_description '🟡 DNS running (waiting for VPN)' '🟡 DNS 运行中（等待 VPN 稳定断开）' ;;
+    netproxy_tun|netproxy_ebpf) update_description '🟡 DNS running (NetProxy bypass)' '🟡 DNS 运行中（NetProxy 旁路）' ;;
+    unknown) update_description '🟡 DNS running (proxy state unknown)' '🟡 DNS 运行中（代理状态未知）' ;;
+    resume_wait) update_description '🟡 DNS running (waiting for proxy)' '🟡 DNS 运行中（等待代理稳定停止）' ;;
     off) update_description '🟡 DNS running (takeover OFF)' '🟡 DNS 运行中（接管关闭）' ;;
     active)
       pid=$(cat "$AGH_DIR/bin/agh.pid")
@@ -98,6 +100,26 @@ detect_tunnel() {
   return 1
 }
 
+netproxy_status() {
+  local status
+  [ -x "$NETPROXY_DIR/netproxyctl" ] || { echo not_installed; return 0; }
+  status=$("$AGH_DIR/bin/adblock-bootstrap" netproxy-status "$NETPROXY_DIR/netproxyctl" 2>/dev/null) ||
+    { echo unknown; return 0; }
+  case "$status" in tun|ebpf|stopped) printf '%s\n' "$status" ;; *) echo unknown ;; esac
+}
+
+detect_proxy() {
+  local tunnel
+  detect_tunnel; tunnel=$?
+  [ "$tunnel" != 0 ] || { pause_reason=vpn; return 0; }
+  case "$(netproxy_status)" in
+    tun) pause_reason=netproxy_tun; return 0 ;;
+    ebpf) pause_reason=netproxy_ebpf; return 0 ;;
+    unknown) return 2 ;;
+    *) return "$tunnel" ;;
+  esac
+}
+
 set_pause() {
   local reason previous firewall_state count
   reason=$1
@@ -130,7 +152,8 @@ set_pause() {
     describe_safely "$reason"
     case "$reason" in
       vpn) log_transition '检测到 TUN/VPN 接口，已暂停本模块 DNS 重定向；过滤核心继续运行。' ;;
-      unknown) log_transition '无法确认 VPN 接口状态，已暂时旁路 DNS 重定向以保持联网。' ;;
+      netproxy_tun|netproxy_ebpf) log_transition "检测到 NetProxy (${reason#netproxy_})，已暂停本模块 DNS 重定向；过滤核心继续运行。" ;;
+      unknown) log_transition '无法确认代理状态，已暂时旁路 DNS 重定向以保持联网。' ;;
     esac
   fi
 }
@@ -141,9 +164,9 @@ clear_pause() {
   previous=$(current_state)
   rm -f "$STATE_FILE" "$COUNT_FILE"
   case "$reason:$previous" in
-    auto:vpn|auto:unknown|auto:resume_wait|auto:error) log_transition 'VPN 接口状态已连续稳定，已按用户偏好恢复 DNS 重定向。' ;;
-    manual:vpn|manual:unknown|manual:resume_wait|manual:error) log_transition '已按用户设置关闭 VPN 自动旁路，并按 DNS 接管偏好应用规则。' ;;
-    takeover-off:vpn|takeover-off:unknown|takeover-off:resume_wait|takeover-off:error) log_transition '已按用户设置关闭 DNS 接管；VPN 自动恢复状态已清除。' ;;
+    auto:vpn|auto:netproxy_*|auto:unknown|auto:resume_wait|auto:error) log_transition '代理状态已连续稳定，已按用户偏好恢复 DNS 重定向。' ;;
+    manual:vpn|manual:netproxy_*|manual:unknown|manual:resume_wait|manual:error) log_transition '已按用户设置关闭 VPN 自动旁路，并按 DNS 接管偏好应用规则。' ;;
+    takeover-off:vpn|takeover-off:netproxy_*|takeover-off:unknown|takeover-off:resume_wait|takeover-off:error) log_transition '已按用户设置关闭 DNS 接管；自动恢复状态已清除。' ;;
   esac
 }
 
@@ -206,16 +229,19 @@ apply_redirect() {
 }
 
 start_guard() {
-  local detected previous
+  local detected previous pause_reason
   [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ] || { echo ready; return 0; }
   [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ] || { echo ready; return 0; }
-  detect_tunnel; detected=$?
+  detect_proxy; detected=$?
   case "$detected" in
-    0) set_pause vpn || return 1; echo paused-vpn ;;
+    0)
+      set_pause "$pause_reason" || return 1
+      case "$pause_reason" in netproxy_*) echo paused-netproxy ;; *) echo paused-vpn ;; esac
+      ;;
     1)
       previous=$(current_state)
       case "$previous" in
-        vpn|unknown|resume_wait|error)
+        vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error)
           write_atomic "$STATE_FILE" resume_wait || return 1
           write_atomic "$COUNT_FILE" 0 || return 1
           describe_safely resume_wait
@@ -229,7 +255,7 @@ start_guard() {
 }
 
 watch() {
-  local detected previous count
+  local detected previous count pause_reason
   [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ] || {
     previous=$(current_state)
     if [ "$("$BB" sh "$FIREWALL" status 2>/dev/null)" != absent ]; then
@@ -240,13 +266,13 @@ watch() {
     exit 0
   }
   [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ] || exit 0
-  detect_tunnel; detected=$?
+  detect_proxy; detected=$?
   case "$detected" in
-    0) set_pause vpn ;;
+    0) set_pause "$pause_reason" ;;
     2) set_pause unknown ;;
     1)
       previous=$(current_state)
-      case "$previous" in vpn|unknown|resume_wait|error)
+      case "$previous" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error)
         count=$(cat "$COUNT_FILE" 2>/dev/null)
         case "$count" in ''|*[!0-9]*) count=0 ;; esac
         count=$((count + 1))
@@ -284,7 +310,7 @@ set_mode() {
 }
 
 set_takeover() {
-  local desired previous detected
+  local desired previous detected pause_reason
   desired=$1
   case "$desired" in on|off) ;; *) echo '[!] Expected on or off.' >&2; return 1 ;; esac
   if [ "$desired" = off ]; then
@@ -301,10 +327,10 @@ set_takeover() {
   case "$previous" in on|off) ;; *) echo '[!] DNS takeover preference is unreadable.' >&2; return 1 ;; esac
   core_ready || { echo '[!] AdGuard Home and both DNS listeners must be ready.' >&2; return 1; }
   if [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ]; then
-    detect_tunnel; detected=$?
+    detect_proxy; detected=$?
     case "$detected" in
-      0) set_pause vpn || return 1; write_atomic "$STATE_DIR/dns-takeover" on || return 1; describe_safely vpn; echo '[+] DNS takeover preference saved; redirection is paused while VPN is active.'; return 0 ;;
-      2) set_pause unknown || return 1; write_atomic "$STATE_DIR/dns-takeover" on || return 1; describe_safely unknown; echo '[+] DNS takeover preference saved; redirection is paused until VPN state is readable.'; return 0 ;;
+      0) set_pause "$pause_reason" || return 1; write_atomic "$STATE_DIR/dns-takeover" on || return 1; describe_safely "$pause_reason"; echo '[+] DNS takeover preference saved; redirection is paused while the proxy is active.'; return 0 ;;
+      2) set_pause unknown || return 1; write_atomic "$STATE_DIR/dns-takeover" on || return 1; describe_safely unknown; echo '[+] DNS takeover preference saved; redirection is paused until proxy state is readable.'; return 0 ;;
     esac
   fi
   "$BB" sh "$FIREWALL" enable || { "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true; describe_safely error; return 1; }
@@ -334,7 +360,7 @@ refresh() {
     guard=$(start_guard) || return 1
     case "$guard" in
       ready) ;;
-      paused-vpn|paused-unknown|resume-wait)
+      paused-vpn|paused-netproxy|paused-unknown|resume-wait)
         if [ "$guard" = resume-wait ]; then
           "$BB" sh "$FIREWALL" disable || { describe_safely error; return 1; }
         fi
@@ -348,8 +374,9 @@ refresh() {
 }
 
 case "$1" in
+  netproxy-status) netproxy_status ;;
   detect)
-    detect_tunnel; rc=$?
+    detect_proxy; rc=$?
     case "$rc" in 0) echo active ;; 1) echo absent ;; *) echo unknown ;; esac
     ;;
   start-guard) start_guard ;;
@@ -357,5 +384,5 @@ case "$1" in
   set-mode) set_mode "$2" ;;
   set-takeover) set_takeover "$2" ;;
   refresh) refresh ;;
-  *) echo "Usage: $0 {detect|start-guard|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {detect|netproxy-status|start-guard|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
 esac

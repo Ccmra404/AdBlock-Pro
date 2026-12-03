@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, chmodSync, rmSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, chmodSync, rmSync, lstatSync, realpathSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
@@ -30,10 +30,9 @@ function installFixture(t, family, preference, failWrite = false, failPermission
     writeFileSync(target, remap(readFileSync(file === 'scripts/compat.sh' ? root.compatFile : new URL('../' + file, import.meta.url), 'utf8')));
   }
   mkdirSync(path.join(stage, 'bin/data/filters'), { recursive: true });
-  writeFileSync(path.join(stage, 'bin/AdGuardHome'), 'fixture-only-engine');
+  writeFileSync(path.join(stage, 'bin/AdGuardHome'), '#!/bin/sh\nexit 0\n');
   writeFileSync(path.join(stage, 'bin/curl'), '#!/bin/sh\necho "curl fixture"\n');
   for (const file of ['10007.txt', '1791638912.txt']) writeFileSync(path.join(stage, 'bin/data/filters', file), '||ads.cache.example^\n');
-  writeFileSync(path.join(stage, 'bin/adblock-ai'), '#!/bin/sh\necho AI-fixture\n');
   writeFileSync(path.join(stage, 'bin/adblock-apps.dex'), 'application-label-fixture');
   const config = readFileSync(new URL('../tools/bootstrap/main.go', import.meta.url), 'utf8').match(/const initialConfig = `([\s\S]*?)`/)[1];
   // Fixture only: Linux ARM64 CI separately runs the real Go generator/core.
@@ -70,6 +69,30 @@ exec /bin/mkdir "$@"
   return { state, runtime, module, install, mockPath };
 }
 
+test('reinstall repairs the known dangling state link without deleting it', t => {
+  if (process.platform === 'win32') return t.skip('Unix shell fixture');
+  const f = installFixture(t, 'KernelSU');
+  rmSync(f.state, { recursive: true });
+  symlinkSync(path.join(f.runtime, 'state'), f.state);
+  const result = f.install();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(lstatSync(f.state).isSymbolicLink(), true);
+  assert.equal(realpathSync(f.state), path.join(f.runtime, 'state'));
+});
+
+test('reinstall rejects an unknown dangling state link without changing it', t => {
+  if (process.platform === 'win32') return t.skip('Unix shell fixture');
+  const f = installFixture(t, 'KernelSU');
+  rmSync(f.state, { recursive: true });
+  const target = path.join(f.runtime, 'unexpected');
+  symlinkSync(target, f.state);
+  const result = f.install();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /Existing state directory link is unavailable/);
+  assert.equal(lstatSync(f.state).isSymbolicLink(), true);
+  assert.equal(existsSync(target), false);
+});
+
 test('fresh installation works when BusyBox mkdir -p rejects absolute paths', t => {
   if (process.platform === 'win32') return t.skip('Unix shell fixture');
   const f = installFixture(t, 'KernelSU', undefined, false, false, 'root');
@@ -102,12 +125,12 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     assert.match(readFileSync(path.join(f.runtime, 'defaults/settings.conf'), 'utf8'), /enable_ipv6_dns=false/);
     assert.equal(existsSync(path.join(f.runtime, 'defaults/filters/10007.txt')), true);
     assert.equal(existsSync(path.join(f.runtime, 'bin/adblock-bootstrap')), true);
+    assert.equal(existsSync(path.join(f.runtime, 'bin/adblock-ai')), false);
     assert.equal(readFileSync(path.join(f.runtime, 'bin/adblock-apps.dex'), 'utf8'), 'application-label-fixture');
     assert.equal(readFileSync(path.join(f.state, 'dns-takeover'), 'utf8'), 'on\n');
     assert.equal(readFileSync(path.join(f.state, 'vpn-compat'), 'utf8'), 'on\n');
     assert.equal(readFileSync(path.join(f.state, 'vpn-compat-default-v2'), 'utf8'), 'v1\n');
     assert.match(installed.stdout, /DNS takeover: on \(initialized\)/);
-    assert.match(readFileSync(path.join(f.runtime, 'bin/adblock-ai'), 'utf8'), /AI-fixture/);
     assert.equal(existsSync(path.join(f.runtime, 'scripts/source-registry.sh')), true);
     assert.equal(existsSync(path.join(f.module, 'rules/source-registry.tsv')), true);
     mkdirSync(path.join(f.state, 'ai'), { recursive: true });

@@ -9,10 +9,10 @@ const workflow = readFileSync(new URL('../.github/workflows/release.yml', import
 const step = workflow.split('      - name: Scan module-owned Go helpers for known vulnerabilities\n')[1]?.split('      - name:')[0];
 const script = step?.split('        run: |\n')[1]?.split('\n').map(line => line.replace(/^          /, '')).join('\n');
 
-for (const failAt of ['', 'tools/ai', '/tmp/adblock-ai-native']) test(`Go security gate executes source and artifact scans, and fails closed: ${failAt || 'clean'}`, t => {
+for (const failAt of ['', 'tools/bootstrap', '/tmp/adblock-bootstrap-native']) test(`Go security gate executes source and artifact scans, and fails closed: ${failAt || 'clean'}`, t => {
   assert.ok(script, 'packaging must retain its Go security gate');
   const f = rootFixture(t), bin = path.join(f.dir, 'bin'), calls = path.join(f.dir, 'calls');
-  mkdirSync(bin); mkdirSync(path.join(f.dir, 'tools/bootstrap'), { recursive: true }); mkdirSync(path.join(f.dir, 'tools/ai'));
+  mkdirSync(bin); mkdirSync(path.join(f.dir, 'tools/bootstrap'), { recursive: true });
   const go = path.join(bin, 'go');
   writeFileSync(go, '#!/bin/sh\ncase "$1" in install) exit 0;; env) printf "%s\\n" "$TEST_GOPATH";; *) exit 1;; esac\n'); chmodSync(go, 0o755);
   const checker = path.join(bin, 'govulncheck');
@@ -25,5 +25,5 @@ printf '%s\\n' "$target" >> "$SCAN_CALLS"
     env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, TEST_GOPATH: shellPath(f.dir), SCAN_CALLS: shellPath(calls), FAIL_AT: failAt } });
   assert.equal(result.status, failAt ? 3 : 0, JSON.stringify(result));
   const scanned = readFileSync(calls, 'utf8').trim().split('\n');
-  assert.deepEqual(scanned, failAt === 'tools/ai' ? ['tools/bootstrap', 'tools/ai'] : ['tools/bootstrap', 'tools/ai', '/tmp/adblock-bootstrap-native', '/tmp/adblock-ai-native']);
+  assert.deepEqual(scanned, failAt === 'tools/bootstrap' ? ['tools/bootstrap'] : ['tools/bootstrap', '/tmp/adblock-bootstrap-native']);
 });

@@ -1,6 +1,6 @@
 //go:build linux || android
 
-package main
+package ai
 
 import (
 	"errors"
@@ -42,7 +42,7 @@ func startWorker(id string) error {
 	if e != nil {
 		return e
 	}
-	cmd := exec.Command(self, "worker", id)
+	cmd := exec.Command(self, "ai", "worker", id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if e = cmd.Start(); e != nil {
 		return e

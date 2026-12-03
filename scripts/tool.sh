@@ -9,6 +9,7 @@ DNS_TRANSITION_LOCK=/data/adb/bindhosts_personal/dns-transition.lock
 startup_timeout="${startup_timeout:-120}"
 RUNTIME_STATE=/data/adb/bindhosts_personal
 RUNTIME_REQUEST=$RUNTIME_STATE/runtime-request
+RUNTIME_REQUEST_LOCK=$RUNTIME_STATE/runtime-request.lock
 
 # Autostart is a boot preference, not the user's current run/pause intent.
 # Publish requests before waiting for the lifecycle lock so a queued pause
@@ -16,9 +17,17 @@ RUNTIME_REQUEST=$RUNTIME_STATE/runtime-request
 record_runtime_request() {
   umask 077
   abp_mkdir_p "$RUNTIME_STATE" || return 1
-  runtime_request="$1:$(date +%s):$$"
-  printf '%s\n' "$runtime_request" > "$RUNTIME_REQUEST.$$.tmp" &&
-    mv -f "$RUNTIME_REQUEST.$$.tmp" "$RUNTIME_REQUEST"
+  "$BB" flock "$RUNTIME_REQUEST_LOCK" "$BB" sh -c '
+    mode=$1 file=$2 expected=$3 requested=$4
+    [ -z "$expected" ] || [ "$(cat "$file" 2>/dev/null)" = "$expected" ] || exit 75
+    if [ -n "$requested" ]; then
+      case "$requested" in "$mode":*) request=$requested ;; *) exit 1 ;; esac
+    else
+      request="$mode:$(date +%s):$$"
+    fi
+    printf "%s\\n" "$request" > "$file.$$.tmp" && mv -f "$file.$$.tmp" "$file" || exit 1
+    printf "%s\\n" "$request"
+  ' abp-request "$1" "$RUNTIME_REQUEST" "${ABP_DNS_EXPECT_RUNTIME_REQUEST:-}" "${ABP_DNS_REQUEST_TOKEN:-}"
 }
 
 start_requested() {
@@ -35,6 +44,29 @@ move_to_system_cgroup() {
 }
 
 move_to_system_cgroup
+
+START_GATE=$RUNTIME_STATE/config-restore.lock
+start_gate_owned() {
+  local token=${ABP_CONFIG_RESTORE_TOKEN:-${ABP_DNS_START_GATE_TOKEN:-}}
+  [ -n "$token" ] && [ "$(cat "$START_GATE" 2>/dev/null)" = "$token" ] || return 1
+  if "$BB" flock -n "$START_GATE" "$BB" true >/dev/null 2>&1; then return 1; fi
+  return 0
+}
+case "${1:-}" in
+  __start_gate_locked)
+    shift
+    printf '%s\n' "$ABP_DNS_START_GATE_TOKEN" > "$START_GATE" || exit 1
+    chmod 600 "$START_GATE" || exit 1
+    exec "$BB" sh "$0" "$@"
+    ;;
+  start)
+    if ! start_gate_owned; then
+      ABP_DNS_START_GATE_TOKEN="start-$$-$(date +%s)"
+      export ABP_DNS_START_GATE_TOKEN
+      exec "$BB" flock -n "$START_GATE" "$BB" sh "$0" __start_gate_locked "$@"
+    fi
+    ;;
+esac
 
 # Serialize firewall transitions, but let lifecycle requests publish their
 # intent before waiting for this lock. A queued stop must be able to cancel a
@@ -108,6 +140,12 @@ wait_for_adguardhome() {
   return 1
 }
 
+ensure_service_watchdog() {
+  [ -r "$MOD_PATH/service.sh" ] || return 0
+  "$BB" grep -Fq -- '--watchdog' "$MOD_PATH/service.sh" 2>/dev/null || return 0
+  "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" sh "$MOD_PATH/service.sh" --watchdog >/dev/null 2>&1 &
+}
+
 start_adguardhome() {
   start_requested || return 75
   # A live PID is not sufficient: the firewall may have been removed by
@@ -123,6 +161,9 @@ start_adguardhome() {
     adg_pid=$!
     if ! wait_for_adguardhome "$adg_pid"; then
       log "AdGuardHome failed to start" "AdGuardHome 启动失败"
+      if "$BB" grep -qiE 'unknown current schema version|unknown schema_version|unknown schema version' "$AGH_DIR/bin.log" 2>/dev/null; then
+        echo '[!] 当前 DNS 配置版本高于内置核心支持的版本。请勿卸载或重置；配置已保留，请使用匹配的新版本。' >&2
+      fi
       "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
       update_description "🔴 DNS startup failed" "🔴 DNS 启动失败"
       "$SCRIPT_DIR/debug.sh"
@@ -131,6 +172,7 @@ start_adguardhome() {
     printf '%s\n' "$adg_pid" > "$PID_FILE" || return 1
   fi
 
+  ensure_service_watchdog
   start_requested || return 75
   takeover=$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null)
   if [ "$enable_iptables" != true ] || [ "$takeover" = off ]; then
@@ -159,8 +201,9 @@ start_adguardhome() {
     }
     case "$vpn_guard" in
       paused-vpn) log "DNS redirection paused while VPN is active" "VPN 运行中，已暂停 DNS 重定向"; update_description "🟡 DNS running (VPN bypass)" "🟡 DNS 运行中（VPN 旁路）"; return 0 ;;
-      paused-unknown) log "DNS redirection paused because VPN state is unknown" "VPN 状态未知，已暂停 DNS 重定向"; update_description "🟡 DNS running (VPN state unknown)" "🟡 DNS 运行中（VPN 状态未知）"; return 0 ;;
-      resume-wait) log "Waiting for VPN interface to remain absent before restoring DNS redirection" "VPN 接口刚断开，等待稳定后恢复 DNS 重定向"; update_description "🟡 DNS running (waiting for VPN)" "🟡 DNS 运行中（等待 VPN 稳定断开）"; return 0 ;;
+      paused-netproxy) log "DNS redirection paused while NetProxy is active" "NetProxy 运行中，已暂停 DNS 重定向"; update_description "🟡 DNS running (NetProxy bypass)" "🟡 DNS 运行中（NetProxy 旁路）"; return 0 ;;
+      paused-unknown) log "DNS redirection paused because proxy state is unknown" "代理状态未知，已暂停 DNS 重定向"; update_description "🟡 DNS running (proxy state unknown)" "🟡 DNS 运行中（代理状态未知）"; return 0 ;;
+      resume-wait) log "Waiting for proxy state to settle before restoring DNS redirection" "等待代理状态稳定后恢复 DNS 重定向"; update_description "🟡 DNS running (waiting for proxy)" "🟡 DNS 运行中（等待代理停止）"; return 0 ;;
       ready) ;;
       *) log "VPN compatibility guard failed; DNS redirection skipped" "VPN 兼容检查失败，已跳过 DNS 重定向"; return 1 ;;
     esac
@@ -232,7 +275,7 @@ start|stop|toggle)
   [ "$runtime_action" != toggle ] || runtime_action=$(toggle_adguardhome)
   request_mode=stop
   [ "$runtime_action" != start ] || request_mode=run
-  record_runtime_request "$request_mode" || exit 1
+  runtime_request=$(record_runtime_request "$request_mode") || exit $?
   if [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ]; then
     export ABP_DNS_TRANSITION_LOCKED=1
     exec "$BB" flock "$DNS_TRANSITION_LOCK" "$BB" sh "$0" __transition_locked "$runtime_action" "$runtime_request"

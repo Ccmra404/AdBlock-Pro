@@ -44,7 +44,18 @@ class ModuleZipTests(unittest.TestCase):
         return target
 
     def test_complete_arm64_candidate(self):
-        validator.validate(self.fixture(), VERSION, 45)
+        validator.validate(self.fixture(), VERSION, 45, require_combined_helper=True)
+
+    def test_new_package_rejects_duplicate_ai_binary(self):
+        with self.assertRaisesRegex(ValueError, "legacy AI helper"):
+            validator.validate(self.fixture(extra='bin/adblock-ai'), VERSION, 45, require_combined_helper=True)
+
+    def test_nonstandard_zip_compression_is_rejected(self):
+        target = self.fixture()
+        with zipfile.ZipFile(target, 'a') as archive:
+            archive.writestr('extra.txt', b'payload', compress_type=zipfile.ZIP_BZIP2)
+        with self.assertRaisesRegex(ValueError, 'unsupported ZIP compression'):
+            validator.validate(target, VERSION, 45)
 
     def test_missing_or_invalid_application_label_helper_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'missing installer'):
@@ -57,8 +68,8 @@ class ModuleZipTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 validator.validate(self.fixture(extra=name), VERSION, 45)
 
-    def test_missing_ai_component_or_license_is_rejected(self):
-        for name in ['bin/adblock-ai', 'licenses/go-openai-Apache-2.0.txt']:
+    def test_missing_combined_helper_or_ai_license_is_rejected(self):
+        for name in ['bin/adblock-bootstrap', 'licenses/go-openai-Apache-2.0.txt']:
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'missing installer'):
                 validator.validate(self.fixture(missing=name), VERSION, 45)
 

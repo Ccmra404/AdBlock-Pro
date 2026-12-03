@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
@@ -73,13 +73,12 @@ function fixture(t, options = {}) {
   return { root, agh, state, module, jobs, exports, env, trace, run };
 }
 
-test('factory reset keeps full recovery private and exports only lists/preferences to Downloads', t => {
+test('factory reset applies defaults without creating exports or persistent backups', t => {
   const f = fixture(t);
   const lockInode = statSync(path.join(f.state, 'runtime.lock')).ino;
   const layoutLockInode = statSync(path.join(f.state, '.state-layout.lock')).ino;
   const result = f.run(['2000']);
   assert.equal(result.status, 0, result.stderr + result.stdout);
-  assert.match(result.stdout, /Root 私有完整备份和下载目录规则备份/);
   assert.match(result.stdout, /IPv6 DNS 接管仍关闭/);
   assert.match(readFileSync(path.join(f.agh, 'settings.conf'), 'utf8'), /enable_ipv6_dns=false/);
   assert.equal(readFileSync(path.join(f.agh, 'admin.auth'), 'utf8'), 'admin:password\n');
@@ -96,6 +95,7 @@ test('factory reset keeps full recovery private and exports only lists/preferenc
   assert.match(readFileSync(path.join(f.state, 'sources-v2.txt'), 'utf8'), /10007_auto/);
   assert.doesNotMatch(readFileSync(path.join(f.state, 'sources-v2.txt'), 'utf8'), /private\.example/);
   assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), 'https://rules.example/ads.txt\n');
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), '');
   assert.equal(existsSync(path.join(f.state, 'ai/config.json')), false);
   assert.equal(existsSync(path.join(f.state, 'ai/worker.lock')), true);
   assert.equal(statSync(path.join(f.state, 'runtime.lock')).ino, lockInode);
@@ -108,66 +108,17 @@ test('factory reset keeps full recovery private and exports only lists/preferenc
   assert.equal(existsSync(path.join(f.module, 'bindhosts.sh')), true);
   assert.equal(existsSync(path.join(f.jobs, '2000.log')), true);
   assert.equal(existsSync(path.join(f.jobs, '1000.log')), false);
-  const privateDir = path.join(f.agh, 'backups');
-  const backup = readdirSync(privateDir).find(name => name.endsWith('.tar.gz'));
-  assert.ok(backup);
-  assert.match(backup, /^AdBlock-Pro-default-settings-/);
-  if (process.platform !== 'win32') {
-    assert.equal(statSync(privateDir).mode & 0o777, 0o700);
-    assert.equal(statSync(path.join(privateDir, backup)).mode & 0o777, 0o600);
-  }
-  const backupContents = spawnSync('bash', ['-c', 'tar -tzf "$1"', 'audit-tar', shellPath(path.join(privateDir, backup))], { encoding: 'utf8' });
-  assert.equal(backupContents.status, 0, backupContents.stderr);
-  assert.match(backupContents.stdout, /module-state\/ai\/config\.json/);
-  assert.match(backupContents.stdout, /adguard-home\/admin\.auth/);
-  assert.doesNotMatch(backupContents.stdout, /\.tmp|backups\//, 'the backup must not contain itself or prior backup archives');
-  assert.doesNotMatch(backupContents.stdout, /\.state-layout\.lock/);
-  assert.doesNotMatch(result.stderr, /file is the archive; skipping/);
-  const exported = readdirSync(f.exports).filter(name => name.endsWith('.tar.gz'));
-  assert.equal(exported.length, 1);
-  const exportedText = spawnSync('bash', ['-c', 'tar -xOzf "$1"', 'audit-tar', shellPath(path.join(f.exports, exported[0]))], { encoding: 'utf8' });
-  assert.equal(exportedText.status, 0, exportedText.stderr);
-  assert.match(exportedText.stdout, /private-block\.example/);
-  assert.doesNotMatch(exportedText.stdout, /private-secret|old-password-hash|private\.example|old-user-config|old log/);
-  const exportedList = spawnSync('bash', ['-c', 'tar -tzf "$1"', 'audit-tar', shellPath(path.join(f.exports, exported[0]))], { encoding: 'utf8' });
-  assert.doesNotMatch(exportedList.stdout, /ai\/|admin\.auth|AdGuardHome\.yaml|sources|webui-jobs|dns-history/);
-  assert.match(exportedList.stdout, /vpn-compat/);
+  assert.equal(existsSync(f.exports), false);
+  assert.equal(existsSync(path.join(f.agh, 'backups')), false);
   assert.deepEqual(readFileSync(f.trace, 'utf8').trim().split('\n'), ['stop', 'start']);
 });
 
-test('backup failure aborts before DNS stop or any state mutation', t => {
+test('archive creation failures do not block reset because exports are disabled', t => {
   const f = fixture(t, { tarFailure: true }); const result = f.run(['2000']);
-  assert.notEqual(result.status, 0);
-  assert.equal(readFileSync(path.join(f.state, 'blacklist.txt'), 'utf8'), 'private-block.example\n');
-  assert.equal(readFileSync(path.join(f.agh, 'admin.auth'), 'utf8'), 'private:old-password-hash\n');
-  assert.equal(existsSync(f.trace), false);
-});
-
-test('a failed Download export preserves the complete private backup and aborts before DNS stop', t => {
-  const f = fixture(t);
-  const tar = path.join(f.root.dir, 'export-fail.sh');
-  writeFileSync(tar, '#!/bin/sh\ncase "$2" in *AdBlock-Pro-rules-settings*) exit 1 ;; esac\nexec tar "$@"\n');
-  chmodSync(tar, 0o755); f.env.ABP_TAR = shellPath(tar);
-  const result = f.run(['2000']);
-  assert.notEqual(result.status, 0);
-  assert.equal(existsSync(f.trace), false);
-  assert.equal(readFileSync(path.join(f.state, 'ai/config.json'), 'utf8'), '{"key":"private-secret"}\n');
-  assert.equal(readdirSync(path.join(f.agh, 'backups')).filter(name => name.endsWith('.tar.gz')).length, 1);
-  assert.equal(readdirSync(f.exports).length, 0);
-});
-
-test('backup staging excludes its destination when the download folder is nested under module state', t => {
-  const f = fixture(t);
-  const exportDir = path.join(f.state, 'backups');
-  f.env.ABP_EXPORT_DIR = shellPath(exportDir);
-  const result = f.run(['2000']);
   assert.equal(result.status, 0, result.stderr + result.stdout);
-  const backup = readdirSync(exportDir).find(name => name.endsWith('.tar.gz'));
-  assert.ok(backup);
-  const listing = spawnSync('bash', ['-c', 'tar -tzf "$1"', 'audit-tar', shellPath(path.join(exportDir, backup))], { encoding: 'utf8' });
-  assert.equal(listing.status, 0, listing.stderr);
-  assert.doesNotMatch(listing.stdout, /backups\/|\.tmp/);
-  assert.doesNotMatch(result.stderr, /file is the archive; skipping/);
+  assert.deepEqual(readFileSync(f.trace, 'utf8').trim().split('\n'), ['stop', 'start']);
+  assert.equal(existsSync(f.exports), false);
+  assert.equal(existsSync(path.join(f.agh, 'backups')), false);
 });
 
 test('DNS stop failure preserves settings and never starts a reset', t => {

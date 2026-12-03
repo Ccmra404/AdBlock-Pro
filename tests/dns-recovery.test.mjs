@@ -11,6 +11,10 @@ const source = readFileSync(new URL('../scripts/tool.sh', import.meta.url), 'utf
 function fixture(t, { realStart = false } = {}) {
   const f = rootFixture(t);
   f.addBusybox('Magisk');
+  const busybox = readFileSync(f.paths.Magisk, 'utf8').replace(
+    'flock) shift; [ "$1" != -n ] || shift; shift; exec "$@" ;;',
+    'flock) shift; exec /usr/bin/flock "$@" ;;');
+  writeFileSync(f.paths.Magisk, busybox);
   const state = path.join(f.dir, 'state'), agh = path.join(f.dir, 'agh'), mod = path.join(f.dir, 'module');
   for (const p of [state, path.join(state, 'webui-jobs'), path.join(agh, 'bin'), path.join(agh, 'scripts'), mod]) mkdirSync(p, { recursive: true });
   const tool = path.join(agh, 'scripts/tool.sh'), calls = path.join(f.dir, 'calls');

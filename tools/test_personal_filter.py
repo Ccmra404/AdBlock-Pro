@@ -8,6 +8,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import shlex
 import shutil
 from pathlib import Path
@@ -157,6 +158,14 @@ def exercise(engine, bootstrap, previous_engine=None):
                         time.sleep(0.1)
                 else:
                     raise RuntimeError('AdGuard Home API readiness timeout')
+                migrated_config = config.read_text()
+                if previous_engine:
+                    assert re.search(r'(?m)^schema_version: 35\s*$', migrated_config), 'v1 core did not migrate configuration to schema 35'
+                    # An older core cannot consume a config touched by v1.
+                    candidate = root / 'schema35-downgrade-check.yaml'
+                    candidate.write_text(migrated_config)
+                    check = subprocess.run([str(previous_engine), '--check-config', '--config', str(candidate), '--work-dir', str(root)], capture_output=True, text=True)
+                    assert check.returncode != 0 and 'unknown current schema version 35' in (check.stdout + check.stderr), 'older core unexpectedly accepted v1 configuration'
                 reverse_dns = api('/dns_info')
                 if previous_engine:
                     for key in ('upstream_dns', 'bootstrap_dns', 'fallback_dns', 'upstream_mode'):

@@ -1,5 +1,5 @@
 // The optional classifier owns no DNS, firewall, or personal-rule mutations.
-package main
+package ai
 
 import (
 	"bytes"
@@ -567,9 +567,11 @@ func (s service) run(args []string, in io.Reader, out io.Writer) error {
 		return errors.New("不支持的 AI 操作")
 	}
 }
-func main() {
+
+// Run executes an AI analysis command dispatched by the module helper.
+func Run(args []string) {
 	s := service{dir: "/data/adb/bindhosts_personal/ai"}
-	if e := s.run(os.Args[1:], os.Stdin, os.Stdout); e != nil {
+	if e := s.run(args, os.Stdin, os.Stdout); e != nil {
 		fmt.Fprintln(os.Stderr, e.Error())
 		os.Exit(1)
 	}

@@ -6,24 +6,39 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8').replace(/^import[^\n]*\n/, '').replace(/\ninit\(\);/, '\n');
 const initial = () => ({ config: { upstream_dns: ['223.5.5.5','119.29.29.29'], bootstrap_dns: [], fallback_dns: ['114.114.114.114'], upstream_mode: 'parallel' }, revision: 'a'.repeat(64), editable: true, backup_available: true });
 function harness() {
-  const pending = [], handlers = {}, panel = { innerHTML: '' };
+  const pending = [], handlers = {}, panel = { innerHTML: '', scrollIntoView() { this.scrolled = true; } };
   const context = vm.createContext({ TextEncoder, btoa: s => Buffer.from(s, 'binary').toString('base64'),
     document: { documentElement: {}, body: {}, addEventListener(n, fn) { handlers[n] = fn; }, querySelector(s) { return s === '#dns-settings-panel' ? panel : null; }, querySelectorAll() { return []; } },
     localStorage: {getItem(){return null;},setItem(){},removeItem(){}}, window: {},
     exec: command => new Promise(resolve => pending.push({ command, resolve })), setTimeout, clearTimeout, setInterval(){return 1;}, requestAnimationFrame(){}, cancelAnimationFrame(){} });
   vm.runInContext(source, context);
   const api = vm.runInContext('({state,loadDNS,fillDNSPreset,testDNS,saveDNS,dnsSettingsMarkup,dnsEditPayload,managePage})', context);
-  return {context,pending,handlers,panel,...api};
+  const click = action => handlers.click({ target: { closest(selector) {
+    return selector === '[data-action], [data-filter]' ? { dataset: { action } } : null;
+  } } });
+  return {context,pending,handlers,panel,click,...api};
 }
 async function load(h, info = initial()) {
   h.state.dnsOpen = true;
   const read = h.loadDNS(); h.pending.shift().resolve({errno:0,stdout:JSON.stringify(info)}); await read;
 }
-test('settings render without native calls and loaded settings preserve every managed value', async () => {
-  const h = harness(); assert.match(h.managePage(), /data-action="dns-settings"/); assert.equal(h.pending.length, 0);
-  await load(h); assert.deepEqual(JSON.parse(JSON.stringify(h.state.dnsDraft)), initial().config);
+test('the settings entry reads current DNS only when opened and can be collapsed', async () => {
+  const h = harness(), settings = h.managePage();
+  assert.match(settings, /data-action="dns-settings"[^>]*>[\s\S]*?DNS 上游设置/);
+  assert.match(settings, /href="http:\/\/127\.0\.0\.1:3000\/"[^>]*>[\s\S]*?AdGuard Home 原生后台/);
+  assert.equal(h.pending.length, 0);
+  const open = h.click('dns-settings');
+  const read = h.pending.shift();
+  assert.match(read.command, / dns-info$/);
+  read.resolve({errno:0,stdout:JSON.stringify(initial())});
+  await open;
+  assert.deepEqual(JSON.parse(JSON.stringify(h.state.dnsDraft)), initial().config);
   assert.match(h.panel.innerHTML, /DNS 上游设置/); assert.match(h.panel.innerHTML, /当前查询模式及备用 DNS/);
+  assert.equal(h.panel.scrolled, true);
   h.state.dnsDraft.upstream_dns = ['private.example']; assert.deepEqual(Array.from(h.state.dnsInfo.config.upstream_dns), initial().config.upstream_dns);
+  await h.click('dns-close');
+  assert.equal(h.panel.innerHTML, '');
+  assert.equal(h.pending.length, 0);
 });
 test('presets only edit the draft and keep current fallback and mode', async () => {
   const h = harness(); await load(h); h.fillDNSPreset('doh');

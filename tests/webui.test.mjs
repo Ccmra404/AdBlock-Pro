@@ -53,6 +53,45 @@ const status = (state, mode = 'balanced') =>
   ({ errno: 0, stdout: 'state=' + state + ' blocked=25 mode=' + mode + '\nfiltering_enabled=true' });
 const sources = url => ({ errno: 0, stdout: 'source\t10007\tSource\t' + url + '\tenabled\tconfigured\tbase' });
 
+test('restoring a backup reloads settings and rejects an earlier DNS response', async () => {
+  const h = harness();
+  h.context.setTimeout = callback => setImmediate(callback);
+  vm.runInContext(`
+    state.lists.blacklist = ['old.example'];
+    state.dnsOpen = true;
+    state.dnsDraft = { upstream_dns: ['1.1.1.1'] };
+    refreshStatus = async () => {};
+    loadLogs = async () => {};
+    loadSources = async () => { state.sources = [{url:'https://new.example/rules'}]; };
+    loadList = async kind => { state.lists[kind] = ['restored.example']; };
+    render = () => {};
+    syncStatusView = () => {};
+  `, h.context);
+  const dnsInfo = address => ({
+    errno: 0,
+    stdout: JSON.stringify({
+      config: {upstream_dns: [address], bootstrap_dns: [], fallback_dns: [], upstream_mode: 'load_balance'},
+      revision: 'a'.repeat(64), editable: true, backup_available: false,
+    }),
+  });
+  const previousRead = vm.runInContext('loadDNS()', h.context);
+  const previousRequest = h.pending.shift();
+  assert.match(previousRequest.command, / dns-info$/);
+  const completed = h.monitorJob('123', '--backup-restore');
+  await new Promise(setImmediate);
+  h.pending.shift().resolve({ errno:0, stdout:'finished\nJOB_DONE=0' });
+  await new Promise(setImmediate);
+  const currentRequest = h.pending.shift();
+  assert.match(currentRequest.command, / dns-info$/);
+  currentRequest.resolve(dnsInfo('9.9.9.9'));
+  assert.equal(await completed, 0);
+  previousRequest.resolve(dnsInfo('1.1.1.1'));
+  await previousRead;
+  assert.deepEqual(Array.from(h.state.lists.blacklist), ['restored.example']);
+  assert.equal(h.state.sources[0].url, 'https://new.example/rules');
+  assert.deepEqual(Array.from(h.state.dnsDraft.upstream_dns), ['9.9.9.9']);
+});
+
 for (const [name, response, failed] of [
   ['missing snapshot', {errno:1, stdout:'result is unavailable'}, true],
   ['malformed snapshot', {errno:0, stdout:'not JSON'}, true],
@@ -152,6 +191,9 @@ test('home service status rows refresh after the initial unknown render', () => 
   h.syncStatusView();
   assert.equal(h.serviceRows[1].tag.textContent, 'VPN 下暂停');
   assert.equal(h.serviceRows[1].tag.classes.has('green'), false);
+  h.state.status.vpn_compat_state = 'netproxy_ebpf';
+  h.syncStatusView();
+  assert.equal(h.serviceRows[1].tag.textContent, 'NetProxy 下暂停');
 });
 
 test('VPN compatibility is enabled by default and explains whole-device bypass and restore behavior', () => {
@@ -160,10 +202,33 @@ test('VPN compatibility is enabled by default and explains whole-device bypass a
   const markup = h.managePage();
   assert.match(markup, /VPN\/TUN 自动兼容/);
   assert.match(markup, /VPN\/TUN 自动兼容默认开启/);
-  assert.match(markup, /旁路整机的模块 DNS 接管/);
+  assert.match(markup, /运行中的 NetProxy 会旁路本模块的整机 DNS 接管/);
   assert.match(markup, /IPv6 DNS 接管\/阻断/);
-  assert.match(markup, /即使 VPN 仍连接/);
+  assert.match(markup, /即使代理仍在运行/);
   assert.match(markup, /data-toggle="vpn-compat" checked/);
+});
+
+test('settings expose complete backup actions and clearly warn before reset', () => {
+  const h = harness();
+  const markup = h.managePage();
+  assert.match(markup, /data-action="backup-export"/);
+  assert.match(markup, /id="backup-filename"/);
+  assert.match(markup, /data-action="backup-restore"/);
+  assert.match(markup, /账号和 AI 密钥/);
+  assert.match(markup, /只恢复你信任来源的备份文件/);
+  assert.match(markup, /AdBlock-Pro-config-20261129-123456\.tar\.gz/);
+  assert.match(markup, /AdBlock-Pro-config-YYYYMMDD-HHMMSS\[-PID\]\.tar\.gz/);
+  assert.match(markup, /可选的 1–10 位数字/);
+  assert.match(markup, /恢复默认设置不会自动备份/);
+  assert.match(source, /--backup-export/);
+  assert.match(source, /--backup-restore/);
+  assert.match(source, /AdBlock-Pro-config-\\d\{8\}-\\d\{6\}\(\?:-\\d\{1,10\}\)\?/);
+  assert.match(source, /shellArg\(argument\)/);
+  const filenamePattern = /^AdBlock-Pro-config-\d{8}-\d{6}(?:-\d{1,10})?\.tar\.gz$/;
+  assert.equal(filenamePattern.test('AdBlock-Pro-config-20261129-123456.tar.gz'), true);
+  assert.equal(filenamePattern.test('AdBlock-Pro-config-20261129-123456-1234567890.tar.gz'), true);
+  assert.equal(filenamePattern.test('AdBlock-Pro-config-20261129-123456-12345678901.tar.gz'), false);
+  assert.equal(filenamePattern.test('AdBlock-Pro-config-20261129-123456-x.tar.gz'), false);
 });
 
 for (const takeover of ['on', 'off']) test(`unknown firewall state is not displayed as absent or bypassed: ${takeover}`, () => {

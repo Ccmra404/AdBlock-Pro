@@ -17,6 +17,7 @@ function fixture(t) {
 api() {
  printf '%s %s %s\\n' "$1" "$2" "$3" >> "$TRACE"
  [ "$RECOVER_TEST" != 1 ] || return 1
+ if [ "$QUERYLOG_FAIL" = 1 ]; then case "$2" in /querylog/config|/querylog_info) return 1 ;; esac; fi
  case "$2" in
  /querylog/config) [ "$QUERYLOG_API_V1" = 1 ] || return 1; printf '{"interval":86400000,"enabled":false,"anonymize_client_ip":false,"ignored":["keep.example"],"ignored_enabled":true}' ;;
  /querylog/config/update) [ "$QUERYLOG_API_V1" = 1 ] && [ "$1" = PUT ] || return 1 ;;
@@ -66,6 +67,13 @@ test('ten-second observation logs before reopening the selected app and restores
  const trace=readFileSync(f.trace,'utf8');assert.match(trace,/anonymize_client_ip":true[\s\S]*am force-stop[\s\S]*am start[\s\S]*enabled":false/);
  assert.equal(existsSync(path.join(f.state,'observations/active')),false);assert.equal(existsSync(path.join(f.state,'observations/lock')),false);
 });
+test('an orphaned lock from an interrupted older observation does not block a new one', t => {
+ const f = fixture(t), lock = path.join(f.state, 'observations/lock');
+ mkdirSync(lock, { recursive: true });
+ const result = f.run();
+ assert.equal(result.status, 0, result.stderr);
+ assert.equal(existsSync(lock), false);
+});
 test('v1 query-log API retains ignored domains while enabling and restoring observation',t=>{
  const f=fixture(t),r=f.run('10','com.coolapk.market',{QUERYLOG_API_V1:'1'});assert.equal(r.status,0,r.stderr);
  const trace=readFileSync(f.trace,'utf8');assert.match(trace,/PUT \/querylog\/config\/update .*"enabled":true.*"ignored":\["keep\.example"\]/);
@@ -87,6 +95,24 @@ test('Android zero-exit Error launch output fails safely and restores query logg
  const f=fixture(t),r=f.run('5','com.coolapk.market',{LAUNCH_ERROR:'1'});assert.notEqual(r.status,0);
  assert.match(readFileSync(f.trace,'utf8'),/am start[\s\S]*enabled":false/);
  assert.equal(existsSync(path.join(f.state,'observations/active')),false);
+});
+test('only debug builds show endpoint diagnostics when both query-log APIs fail', t => {
+ const f=fixture(t);
+ const normal=f.run('10','com.coolapk.market',{QUERYLOG_FAIL:'1'});
+ assert.notEqual(normal.status,0); assert.doesNotMatch(normal.stdout,/\[诊断\]/);
+ writeFileSync(path.join(path.dirname(f.trace),'debug-build'),'debug\n');
+ const debug=f.run('10','com.coolapk.market',{QUERYLOG_FAIL:'1'});
+ assert.notEqual(debug.status,0); assert.match(debug.stdout,/\[诊断\] module_version=/);
+ assert.match(debug.stdout,/api=\/querylog_info http=unavailable/);
+ assert.doesNotMatch(readFileSync(f.trace,'utf8'),/am force-stop|am start/);
+});
+test('debug builds also show endpoint diagnostics when observation succeeds', t => {
+ const f=fixture(t);
+ writeFileSync(path.join(path.dirname(f.trace),'debug-build'),'debug\n');
+ const result=f.run('10','com.coolapk.market',{QUERYLOG_API_V1:'1'});
+ assert.equal(result.status,0,result.stderr);
+ assert.match(result.stdout,/\[诊断\] module_version=/);
+ assert.match(result.stdout,/api=\/querylog\/config http=unavailable/);
 });
 test('invalid package, missing launcher and unsupported duration cannot alter query-log settings',t=>{
  for(const args of [['10','com.coolapk;bad'],['10','com.coolapk.market',{NO_ACTIVITY:'1'}],['2','com.coolapk.market']]) {

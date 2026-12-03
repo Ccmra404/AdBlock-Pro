@@ -104,9 +104,12 @@ function summaryText() {
   if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '核心进程存在，但无法读取 AdGuard Home API。请查看环境检测。'];
   if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return ['系统 DNS 接管状态未知', '无法可靠读取防火墙规则；尚不能确认接管已应用或已清理。请查看环境检测。'];
   if (s.dns_health === 'takeover_cleanup_pending') return ['系统接管尚未清理', '已保存关闭偏好，但仍检测到本模块重定向。请检查后再停止核心。'];
-  if (s.dns_health === 'vpn_paused') return ['检测到 VPN 接口，DNS 暂时旁路', '过滤核心继续运行；接口连续约 15 秒不可见后自动恢复 DNS 接管。'];
-  if (s.dns_health === 'vpn_state_unknown') return ['VPN 状态暂不可读', '为避免影响联网，DNS 重定向已暂时旁路；状态可确认并稳定后会自动恢复。'];
-  if (s.dns_health === 'vpn_resume_wait') return ['正在等待 VPN 状态稳定', 'VPN 接口刚消失，连续确认约 15 秒后才恢复 DNS 接管。'];
+  if (s.dns_health === 'vpn_paused') {
+    const proxy = { netproxy_tun: 'NetProxy（TUN）', netproxy_ebpf: 'NetProxy（eBPF）' }[s.vpn_compat_state] || 'VPN 接口';
+    return [`检测到 ${proxy}，DNS 接管暂时旁路`, '过滤核心继续运行。代理停止并稳定约 15 秒后，将按设置恢复 DNS 接管。'];
+  }
+  if (s.dns_health === 'vpn_state_unknown') return ['代理状态暂不可读', '为避免影响联网，DNS 重定向已暂时旁路；状态可确认并稳定后会自动恢复。'];
+  if (s.dns_health === 'vpn_resume_wait') return ['正在等待代理状态稳定', '连续确认代理停止约 15 秒后才恢复 DNS 接管。'];
   if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容状态异常', '未能确认 DNS 重定向切换结果，请查看运行日志与环境诊断。'];
   if (s.dns_takeover === 'off') return ['已关闭系统接管，DNS 核心仍运行', '这是已保存的关闭偏好；系统 DNS 不会经过本模块过滤。可在设置中重新开启。'];
   if (s.dns_health === 'takeover_unknown') return ['系统接管偏好无法读取', '未确认已保存的接管设置，请查看环境检测。'];
@@ -124,7 +127,7 @@ function redirectText(s) {
 }
 function takeoverText(s) {
   if (s?.dns_redirect === '1') return '重定向已应用';
-  if (s?.dns_health === 'vpn_paused') return 'VPN 下暂停';
+  if (s?.dns_health === 'vpn_paused') return s.vpn_compat_state?.startsWith('netproxy_') ? 'NetProxy 下暂停' : 'VPN 下暂停';
   if (s?.dns_health === 'vpn_state_unknown') return '状态未知，已旁路';
   if (s?.dns_health === 'vpn_resume_wait') return '等待恢复';
   if (s?.dns_health === 'vpn_compat_error') return '自动旁路状态异常';
@@ -360,18 +363,24 @@ function renderDNSSettings() {
   const node = $('#dns-settings-panel'); if (node) node.innerHTML = dnsSettingsMarkup();
   if (state.busy) setBusy(true);
 }
+let dnsRequestId = 0;
 async function loadDNS(preserveDraft = false) {
   if (state.dnsBusy) return;
+  const requestId = ++dnsRequestId;
   state.dnsBusy = true; state.dnsError = ''; state.dnsResults = []; renderDNSSettings();
   try {
     const result = await exec(`${JOB} dns-info`);
+    if (requestId !== dnsRequestId) return;
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法读取 DNS 设置');
     const info = JSON.parse(result.stdout), c = info?.config;
     if (!c || !['upstream_dns','bootstrap_dns','fallback_dns'].every(key => Array.isArray(c[key]) && c[key].every(value => typeof value === 'string')) || typeof c.upstream_mode !== 'string' || !/^[a-f0-9]{64}$/.test(info.revision) || typeof info.editable !== 'boolean' || typeof info.backup_available !== 'boolean') throw new Error('DNS 组件返回格式无效，请升级模块后重试');
     state.dnsInfo = info;
     if (!preserveDraft || !state.dnsDraft) state.dnsDraft = JSON.parse(JSON.stringify(c));
-  } catch (error) { state.dnsInfo = null; state.dnsError = `${error.message || '读取失败'}；草稿未写入，请重新读取后再操作。`; }
-  finally { state.dnsBusy = false; renderDNSSettings(); }
+  } catch (error) {
+    if (requestId === dnsRequestId) { state.dnsInfo = null; state.dnsError = `${error.message || '读取失败'}；草稿未写入，请重新读取后再操作。`; }
+  } finally {
+    if (requestId === dnsRequestId) { state.dnsBusy = false; renderDNSSettings(); }
+  }
 }
 function fillDNSPreset(preset) {
   if (state.busy || state.dnsBusy || !state.dnsInfo?.editable || !state.dnsDraft) return;
@@ -391,16 +400,21 @@ async function testDNS() {
   if (state.busy || state.dnsBusy) return;
   let payload;
   try { payload = dnsEditPayload(); } catch (error) { state.dnsError = error.message; renderDNSSettings(); return; }
+  const requestId = ++dnsRequestId;
   state.dnsBusy = true; state.dnsError = ''; state.dnsResults = []; state.dnsMessage = ''; renderDNSSettings();
   try {
     const result = await exec(`${JOB} dns-test ${shellArg(payload)}`);
+    if (requestId !== dnsRequestId) return;
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || 'DNS 测试未完成');
     const rows = JSON.parse(result.stdout);
     if (!Array.isArray(rows) || !rows.length || rows.some(row => typeof row?.server !== 'string' || typeof row.ok !== 'boolean')) throw new Error('DNS 测试结果格式无效');
     state.dnsResults = rows;
     state.dnsMessage = rows.every(row => row.ok) ? '测试查询全部通过；当前 DNS 配置尚未更改。' : '存在测试失败的地址；当前 DNS 配置尚未更改，请调整后重试。';
-  } catch (error) { state.dnsError = error.message || 'DNS 测试失败'; }
-  finally { state.dnsBusy = false; renderDNSSettings(); }
+  } catch (error) {
+    if (requestId === dnsRequestId) state.dnsError = error.message || 'DNS 测试失败';
+  } finally {
+    if (requestId === dnsRequestId) { state.dnsBusy = false; renderDNSSettings(); }
+  }
 }
 async function saveDNS(restore = false) {
   if (state.busy || state.dnsBusy) return;
@@ -488,14 +502,17 @@ async function setAppFilter(key, enabled) {
 function managePage() {
   const s = state.status;
   return `${heading('系统设置', '管理 DNS 接管、自动运行与维护')}
-    <div class="stack"><section class="panel"><div class="panel-head"><div><h2 class="section-title">运行设置</h2><p class="section-sub">过滤暂停不会关闭 DNS 核心；DNS 接管可单独撤销</p></div></div><div class="rows">${row('globe','DNS 接管','控制本模块的 DNS 重定向规则',toggle('takeover',s?.dns_takeover === 'on','DNS 接管'))}${row('shield','VPN/TUN 自动兼容','检测到 TUN 或 WireGuard 接口时自动暂停 DNS 接管',toggle('vpn-compat',s?.vpn_compat === 'on','VPN/TUN 自动兼容'))}${row('power','开机自动运行','关闭后下次开机不自动启动核心',toggle('autostart',s?.autostart !== 'off','开机自动运行'))}${row('refresh','每日自动更新','由模块每日下载已启用的规则；失败后间隔重试',toggle('auto-update',s?.auto_update !== 'off','每日自动更新'))}</div><div class="notice warn" style="margin-top:14px">${icon('info')}<span>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口会旁路整机的模块 DNS 接管，AdGuard Home 核心继续运行；VPN 断开并稳定约 15 秒后按原设置恢复。分应用 VPN 期间也会旁路整机 DNS。若启用了模块的 IPv6 DNS 接管/阻断，对应规则也会临时移除并在恢复时重建。关闭此选项会立即按 DNS 接管开关恢复重定向，即使 VPN 仍连接。私人 DNS、应用内 DoH/DoT 仍可能绕过本模块。</span></div></section>
+    <div class="stack"><section class="panel"><div class="panel-head"><div><h2 class="section-title">运行设置</h2><p class="section-sub">过滤暂停不会关闭 DNS 核心；DNS 接管可单独撤销</p></div></div><div class="rows">${row('globe','DNS 接管','控制本模块的 DNS 重定向规则',toggle('takeover',s?.dns_takeover === 'on','DNS 接管'))}${row('shield','VPN/TUN 自动兼容','检测到 VPN 接口或运行中的 NetProxy 时暂停 DNS 接管',toggle('vpn-compat',s?.vpn_compat === 'on','VPN/TUN 自动兼容'))}${row('power','开机自动运行','关闭后下次开机不自动启动核心',toggle('autostart',s?.autostart !== 'off','开机自动运行'))}${row('refresh','每日自动更新','由模块每日下载已启用的规则；失败后间隔重试',toggle('auto-update',s?.auto_update !== 'off','每日自动更新'))}</div><div class="notice warn" style="margin-top:14px">${icon('info')}<span>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口或运行中的 NetProxy 会旁路本模块的整机 DNS 接管，AdGuard Home 核心继续运行。代理停止并稳定约 15 秒后按原设置恢复。分应用 VPN 期间也会旁路整机 DNS。若启用了模块的 IPv6 DNS 接管/阻断，对应规则也会临时移除并在恢复时重建。关闭此选项会立即按 DNS 接管开关恢复重定向，即使代理仍在运行。私人 DNS、应用内 DoH/DoT 仍可能绕过本模块。</span></div></section>
     <div id="app-filter-panel">${appFilterMarkup()}</div>
     <section class="panel"><div class="panel-head"><div><h2 class="section-title">运行维护</h2><p class="section-sub">诊断结果统一保存在运行日志中</p></div></div><div class="btn-row"><button class="btn" data-action="diagnose">${icon('activity')} 运行诊断</button><button class="btn" data-action="dns-settings">${icon('globe')} DNS 上游设置</button><button class="btn" data-action="restart">${icon('refresh')} 重启 DNS 核心</button><button class="btn btn-danger" data-action="disable-takeover">${icon('power')} 紧急解除接管</button><button class="btn" data-nav="logs">查看运行日志</button></div></section><div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">恢复默认设置</h2><p class="section-sub">按当前安装包的默认状态重新初始化模块</p></div></div><p class="field-help">会重置订阅源及名称、个人黑白名单、应用排除名单、AI 接口密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享快照、日志和历史。DNS 接管恢复为 IPv4 默认开启，IPv6 接管仍关闭。操作前将个人名单及基础偏好备份到 Download/AdBlock Pro；含凭据的完整备份仅保存在 Root 私有目录。</p><button class="btn btn-danger" data-action="restore-defaults">${icon('refresh')} 恢复默认设置</button></section>
+    <section class="panel"><div class="panel-head"><div><h2 class="section-title">配置备份</h2><p class="section-sub">将完整模块配置导出到 Download/AdBlock Pro</p></div></div><p class="field-help">完整备份包含 AdGuard Home 账号和 AI 密钥等凭据。只恢复你信任来源的备份文件，并妥善保管，不要分享。</p><div class="btn-row"><button class="btn" data-action="backup-export">导出完整备份</button><label>备份文件名<input class="field" id="backup-filename" type="text" autocomplete="off" placeholder="AdBlock-Pro-config-20261129-123456.tar.gz"></label><button class="btn" data-action="backup-restore">恢复所选备份</button></div><p class="field-help">请输入 Download/AdBlock Pro 中格式为 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz 的文件名（PID 为可选的 1–10 位数字）。</p></section>
+    <section class="panel"><div class="panel-head"><div><h2 class="section-title">恢复默认设置</h2><p class="section-sub">按当前安装包的默认状态重新初始化模块</p></div></div><p class="field-help">会重置订阅源及名称、个人黑白名单、应用排除名单、AI 接口密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享快照、日志和历史。DNS 接管恢复为 IPv4 默认开启，IPv6 接管仍关闭。执行前请先手动导出备份；恢复默认设置不会自动备份。</p><button class="btn btn-danger" data-action="restore-defaults">${icon('refresh')} 恢复默认设置</button></section>
     <section class="panel"><div class="panel-head"><div><h2 class="section-title">管理入口</h2><p class="section-sub">规则高级配置由 AdGuard Home 原生后台提供</p></div></div><div class="action-grid"><a class="action-card" href="http://127.0.0.1:3000/" target="_blank" rel="noopener">${icon('external')}<span class="action-text"><strong>AdGuard Home 原生后台</strong><small>筛选查询日志、管理订阅和上游 DNS</small></span></a><button type="button" class="action-card" data-action="copy-gkd-link">${icon('activity')}<span class="action-text"><strong>GKD 项目</strong><small>复制项目链接，在浏览器中查看</small></span></button><button type="button" class="action-card" data-action="ai-settings">${icon('settings')}<span class="action-text"><strong>AI 域名分析</strong><small>DeepSeek 或自定义兼容接口</small></span></button></div><p class="field-help">WebUI 不保存或展示 AdGuard Home 管理密码；首次登录凭据由安装包单独提供。</p></section><div id="ai-settings-panel">${aiSettingsMarkup()}</div></div>`;
 }
 const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
 actionNames['app-filter-set'] = '应用过滤设置';
+actionNames['--backup-export'] = '导出完整备份';
+actionNames['--backup-restore'] = '恢复完整备份';
 function logRow(line) {
   const [id, status, action, argument, summary] = line.split('\t');
   if (!/^\d{1,20}$/.test(id || '')) return '';
@@ -1144,22 +1161,33 @@ async function monitorJob(id, action) {
       state.logsLoadedAt = 0;
       await Promise.allSettled([refreshStatus(true, true), loadLogs(true)]);
       const code = Number(done[1]);
+      const configurationReplaced = code === 0 && (action === '--factory-reset' || action === '--backup-restore');
       if (action === '--update' || action === '--sync-shared') {
         state.sharedLoaded = false;
         if (state.page === 'lists' && state.rulesView === 'shared') await loadSharedRules(true);
       }
-      if (action === '--factory-reset' && code === 0) {
+      if (configurationReplaced) {
+        invalidateDomainCheck();
         resetAppFilter();
         if (state.appFilterOpen) await loadAppFilter();
         invalidateSources();
+        state.sources = []; state.sourceError = ''; sourcesDisplayed = false;
+        state.lists = { whitelist: [], blacklist: [] };
+        state.listErrors = {}; listCacheTime.whitelist = 0; listCacheTime.blacklist = 0;
         resetListView('blacklist'); resetListView('whitelist');
-        await Promise.allSettled([loadSources(), loadList('blacklist', true), loadList('whitelist', true)]);
         state.sharedLoaded = false;
         state.sharedRules = []; state.sharedError = ''; state.aiConfig = null;
+        state.aiSettingsOpen = false;
         state.aiResults = []; state.aiSelected = []; state.aiError = ''; state.aiOpen = false;
         state.observation = null; state.observationDomains = []; state.selectedObservationDomains = [];
         state.observationError = ''; state.observationResultsOpen = false;
         localStorage.removeItem(AI_PENDING_KEY); localStorage.removeItem(OBSERVE_SESSION_KEY);
+        ++dnsRequestId;
+        Object.assign(state, { dnsBusy: false, dnsInfo: null, dnsDraft: null, dnsResults: [], dnsError: '', dnsMessage: '' });
+        const reloads = [loadSources(), loadList('blacklist', true), loadList('whitelist', true)];
+        if (state.dnsOpen) reloads.push(loadDNS());
+        if (state.page === 'lists' && state.rulesView === 'shared') reloads.push(loadSharedRules(true));
+        await Promise.allSettled(reloads);
       }
       if (action === '--observe') {
         if (code === 0) {
@@ -1185,8 +1213,8 @@ async function monitorJob(id, action) {
         await loadDNS(code !== 0);
       }
       syncStatusView();
-      if (action === '--observe' || action === '--factory-reset' || (action === '--apply-personal' && state.page === 'lists') || (state.page === 'lists' && state.rulesView === 'shared')) render();
-      toast(action === '--apply-personal' ? state.personalApplyMessage : action === '--observe' ? (code !== 0 ? '域名观察失败' : state.observationError ? '观察已结束，但结果读取失败；请重试读取' : `观察完成，记录 ${fmt(state.observationDomains.length)} 个域名`) : action === '--factory-reset' ? (code === 0 ? '已恢复默认设置；备份位置见运行日志' : '恢复默认设置失败；请查看运行日志') : (code === 0 ? '操作已完成' : '操作失败，请查看运行日志'));
+      if (action === '--observe' || configurationReplaced || (action === '--apply-personal' && state.page === 'lists') || (state.page === 'lists' && state.rulesView === 'shared')) render();
+      toast(action === '--apply-personal' ? state.personalApplyMessage : action === '--observe' ? (code !== 0 ? '域名观察失败' : state.observationError ? '观察已结束，但结果读取失败；请重试读取' : `观察完成，记录 ${fmt(state.observationDomains.length)} 个域名`) : action === '--factory-reset' ? (code === 0 ? '已恢复默认设置' : '恢复默认设置失败；请查看运行日志') : (code === 0 ? '操作已完成' : '操作失败，请查看运行日志'));
       return code;
     }
     if (action === '--update') {
@@ -1749,7 +1777,13 @@ document.addEventListener('click', async event => {
     case 'dns-restore': await saveDNS(true); break;
     case 'update': perform('--update'); break;
     case 'restart': confirm('重启 DNS 核心', '会重启本模块的 AdGuard Home 服务，可能短暂中断 DNS 解析。', '重启', () => perform('--restart')); break;
-    case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。执行前在 Download/AdBlock Pro 导出个人名单及基础偏好；含账号和密钥的完整备份仅保存在 /data/adb/adblockpro/backups，请勿分享。完成后会重启 DNS 核心。', '备份并恢复', () => perform('--factory-reset')); break;
+    case 'backup-export': perform('--backup-export'); break;
+    case 'backup-restore': {
+      const filename = $('#backup-filename')?.value.trim() || '';
+      if (!/^AdBlock-Pro-config-\d{8}-\d{6}(?:-\d{1,10})?\.tar\.gz$/.test(filename)) { toast('请输入 Download/AdBlock Pro 中格式为 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz 的文件名；PID 为可选的 1–10 位数字'); break; }
+      confirm('恢复完整备份？', `将用 Download/AdBlock Pro/${filename} 替换当前完整配置，包括账号和密钥。`, '恢复备份', () => perform('--backup-restore', filename)); break;
+    }
+    case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。请先手动导出备份；此操作不会自动备份。恢复完成后会重启 DNS 核心。', '恢复默认设置', () => perform('--factory-reset')); break;
     case 'disable-takeover': confirm('紧急解除 DNS 接管', '只会移除本模块创建的 DNS 重定向规则，AdGuard Home 服务会继续运行。', '解除接管', () => perform('--takeover', 'off')); break;
     case 'rollback': { const key = $('#history-select')?.value; if (!key) { toast('请先选择一个历史版本'); break; } confirm('恢复历史规则', '将替换当前规则来源和缓存。恢复后会重启 DNS 核心。', '恢复', () => perform('--rollback-history', key)); break; }
     case 'source-toggle': {
@@ -1920,7 +1954,7 @@ async function init() {
   const pending = localStorage.getItem('abp-pending-job');
   if (pending) {
     const [id, action] = pending.split(':');
-    if (/^\d{1,20}$/.test(id) && ['--update','--sync-shared','--apply-personal','--pause','--resume','--rollback','--rollback-history','--filtering','--takeover','--restart','--factory-reset','--diagnose','--observe','--dns-save','--dns-restore'].includes(action)) {
+    if (/^\d{1,20}$/.test(id) && ['--update','--sync-shared','--apply-personal','--pause','--resume','--rollback','--rollback-history','--filtering','--takeover','--restart','--factory-reset','--diagnose','--observe','--dns-save','--dns-restore','--backup-export','--backup-restore'].includes(action)) {
       if (action === '--observe') {
         try { state.observation = JSON.parse(localStorage.getItem(OBSERVE_SESSION_KEY) || 'null'); } catch { state.observation = null; }
         if (!state.observation || state.observation.id !== id) state.observation = { id, startedAt: Date.now(), duration: 60, appLabel: '', active: true };

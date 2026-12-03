@@ -11,7 +11,7 @@ const helper = new URL('../scripts/vpn-compat.sh', import.meta.url);
 const compatSource = readFileSync(new URL('../scripts/compat.sh', import.meta.url), 'utf8');
 const historyLogger = fileURLToPath(new URL('../scripts/history-log.sh', import.meta.url));
 
-function fixture(t, { vpn = false, paused = vpn, compat = 'on', takeover = 'on', redirect = true, core = true, netReadable = true, failDisable = false, failEnable = false, failDescription = false, interfaces = null, firewallEnabled = 'true', disabled = false } = {}) {
+function fixture(t, { vpn = false, paused = vpn, compat = 'on', takeover = 'on', redirect = true, core = true, netReadable = true, failDisable = false, failEnable = false, failDescription = false, interfaces = null, firewallEnabled = 'true', disabled = false, netproxy = null } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'abp-vpn-compat-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const agh = path.join(root, 'agh');
@@ -19,6 +19,8 @@ function fixture(t, { vpn = false, paused = vpn, compat = 'on', takeover = 'on',
   const mod = path.join(root, 'module');
   const sys = path.join(root, 'net');
   const proc = path.join(root, 'proc');
+  const netproxyDir = path.join(root, 'netproxy');
+  const netproxyStatus = path.join(root, 'netproxy-status');
   for (const dir of [path.join(agh, 'scripts'), path.join(agh, 'bin'), state, mod, sys, proc, path.join(proc, '777'), path.join(proc, 'net')]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(agh, 'scripts/compat.sh'), compatSource);
   if (compat !== null) writeFileSync(path.join(state, 'vpn-compat'), compat + '\n');
@@ -66,12 +68,23 @@ esac
   const bb = path.join(root, 'busybox');
   writeFileSync(bb, '#!/bin/sh\ncase "$1" in\n  --list) printf "sh\\nawk\\nflock\\nnohup\\nsetuidgid\\ninotifyd\\n" ;;\n  sh) shift; exec bash "$@" ;;\n  flock) shift; [ "$1" != -n ] || shift; shift; exec "$@" ;;\n  *) exec "$@" ;;\nesac\n');
   chmodSync(bb, 0o755);
+  const bootstrap = path.join(agh, 'bin/adblock-bootstrap');
+  writeFileSync(bootstrap, '#!/bin/sh\n[ "$1" = netproxy-status ] && exec "$2" service status\n');
+  chmodSync(bootstrap, 0o755);
+  if (netproxy !== null) {
+    mkdirSync(netproxyDir);
+    const ctl = path.join(netproxyDir, 'netproxyctl');
+    writeFileSync(ctl, '#!/bin/sh\n[ "$*" = "service status" ] || exit 1\ncat "$NETPROXY_STATUS"\n');
+    chmodSync(ctl, 0o755);
+    writeFileSync(netproxyStatus, netproxy + '\n');
+  }
   function run(...args) {
     return spawnSync('bash', [shellPath(fileURLToPath(helper)), ...args], {
       encoding: 'utf8', timeout: 10000,
         env: { ...process.env, BB: shellPath(bb), ABP_HISTORY_LOG_SCRIPT: shellPath(historyLogger), ABP_DNS_TRANSITION_LOCKED: '1',
         ABP_AGH_DIR: shellPath(agh), ABP_STATE_DIR: shellPath(state), ABP_MODULE_DIR: shellPath(mod),
         ABP_SYS_CLASS_NET: shellPath(sys), ABP_PROC_ROOT: shellPath(proc),
+        ABP_NETPROXY_DIR: shellPath(netproxyDir), NETPROXY_STATUS: shellPath(netproxyStatus),
         FIREWALL_STATE: shellPath(fwState), FIREWALL_CALLS: shellPath(calls), FAIL_DISABLE: failDisable ? '1' : '0', FAIL_ENABLE: failEnable ? '1' : '0',
         DESCRIPTION_FILE: shellPath(description), DESCRIPTION_CALLS: shellPath(descriptionCalls), FAIL_DESCRIPTION: failDescription ? '1' : '0' },
     });
@@ -82,8 +95,36 @@ esac
       throw error;
     }
   };
-  return { run, state: name => readIfPresent(path.join(state, name)).trim(), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
+  return { run, setNetProxyStatus: value => writeFileSync(netproxyStatus, value + '\n'),
+    state: name => readIfPresent(path.join(state, name)).trim(), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
 }
+
+for (const backend of ['tun', 'ebpf']) {
+  test(`running NetProxy ${backend} automatically bypasses DNS takeover and resumes after stop`, t => {
+    const f = fixture(t, { netproxy: backend, interfaces: backend === 'tun' ? [['netproxy', '0x1001']] : [] });
+    assert.equal(f.run('start-guard').stdout.trim(), 'paused-netproxy');
+    assert.equal(f.state('vpn-compat-state'), `netproxy_${backend}`);
+    assert.equal(f.firewall(), '0');
+    assert.equal(f.state('dns-takeover'), 'on');
+    f.setNetProxyStatus('unknown');
+    assert.equal(f.run('watch').status, 0);
+    assert.equal(f.firewall(), '0');
+    f.setNetProxyStatus('stopped');
+    for (let i = 0; i < 2; i++) {
+      assert.equal(f.run('watch').status, 0);
+      assert.equal(f.firewall(), '0');
+    }
+    assert.equal(f.run('watch').status, 0);
+    assert.equal(f.firewall(), '1');
+  });
+}
+
+test('installed but stopped NetProxy does not pause filtering', t => {
+  const f = fixture(t, { netproxy: 'stopped' });
+  assert.equal(f.run('start-guard').stdout.trim(), 'ready');
+  assert.equal(f.run('netproxy-status').stdout.trim(), 'stopped');
+  assert.equal(f.firewall(), '1');
+});
 
 test('watch retries DNS cleanup when takeover and VPN compatibility are both off', t => {
   const f = fixture(t, { compat: 'off', takeover: 'off', redirect: true, paused: false });
@@ -134,7 +175,7 @@ test('an unreadable interface directory pauses rather than assuming VPN is absen
   assert.match(r.stdout, /paused-unknown/);
   assert.equal(f.state('vpn-compat-state'), 'unknown');
   assert.equal(f.firewall(), '0');
-  assert.match(f.description(), /VPN 状态未知/);
+  assert.match(f.description(), /代理状态未知/);
 });
 
 test('redirect resumes only after three consecutive confirmed VPN-absent checks', t => {
@@ -144,7 +185,7 @@ test('redirect resumes only after three consecutive confirmed VPN-absent checks'
     assert.equal(r.status, 0, r.stderr);
     assert.equal(f.firewall(), '0');
     assert.equal(f.state('vpn-compat-state'), 'resume_wait');
-    assert.match(f.description(), /等待 VPN 稳定断开/);
+    assert.match(f.description(), /等待代理稳定停止/);
   }
   const last = f.run('watch');
   assert.equal(last.status, 0, last.stderr);
