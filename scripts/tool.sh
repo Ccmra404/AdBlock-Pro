@@ -143,7 +143,10 @@ wait_for_adguardhome() {
 ensure_service_watchdog() {
   [ -r "$MOD_PATH/service.sh" ] || return 0
   "$BB" grep -Fq -- '--watchdog' "$MOD_PATH/service.sh" 2>/dev/null || return 0
-  "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" sh "$MOD_PATH/service.sh" --watchdog >/dev/null 2>&1 &
+  # A detached process has none of the parent's locks or request ownership.
+  ABP_DNS_TRANSITION_LOCKED=0 ABP_CONFIG_RESTORE_TOKEN= ABP_DNS_START_GATE_TOKEN= \
+    ABP_DNS_REQUEST_TOKEN= ABP_DNS_EXPECT_RUNTIME_REQUEST= \
+    "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" sh "$MOD_PATH/service.sh" --watchdog >/dev/null 2>&1 &
 }
 
 start_adguardhome() {
@@ -270,9 +273,11 @@ toggle_adguardhome() {
 }
 
 case "$1" in
-start|stop|toggle)
+toggle)
+  exec "$BB" sh "$0" "$(toggle_adguardhome)"
+  ;;
+start|stop)
   runtime_action=$1
-  [ "$runtime_action" != toggle ] || runtime_action=$(toggle_adguardhome)
   request_mode=stop
   [ "$runtime_action" != start ] || request_mode=run
   runtime_request=$(record_runtime_request "$request_mode") || exit $?

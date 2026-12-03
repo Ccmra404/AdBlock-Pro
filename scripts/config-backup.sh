@@ -50,6 +50,33 @@ valid_name() {
   printf '%s\n' "$1" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$'
 }
 
+validate_runtime_settings() {
+  # Restored settings are later sourced by root scripts. Admit only literal
+  # values for documented keys and the installer-defined runtime paths.
+  "$BB" awk '
+    { sub(/\r$/, "") }
+    /^[[:blank:]]*($|#)/ { next }
+    {
+      key = $0
+      sub(/^readonly /, "", key)
+      sub(/=.*/, "", key)
+      if (seen[key]++) exit 1
+    }
+    /^readonly (AGH_DIR="\/data\/adb\/adblockpro"|BIN_DIR="\$AGH_DIR\/bin"|SCRIPT_DIR="\$AGH_DIR\/scripts"|PID_FILE="\$AGH_DIR\/bin\/agh[.]pid"|MOD_PATH="\/data\/adb\/modules\/bindhosts_personal")$/ {
+      fixed_paths++
+      print
+      next
+    }
+    /^(enable_iptables|block_ipv6_dns|enable_ipv6_dns)=(true|false)$/ ||
+    /^(redir_port|startup_timeout|boot_start_delay|boot_network_wait)=[0-9]+$/ ||
+    /^(adg_user|adg_group)=[A-Za-z0-9_][A-Za-z0-9_-]*$/ ||
+    /^timezone="[A-Za-z0-9_+:\/-]+"$/ ||
+    /^ignore_(dest|src)_list="[0-9A-Fa-f.:\/[:blank:]]*"$/ { print; next }
+    { exit 1 }
+    END { if (fixed_paths != 5) exit 1 }
+  ' "$1"
+}
+
 copy_state_tree() {
   local source=$1 destination=$2 child name
   name=${source##*/}
@@ -149,7 +176,8 @@ backup() {
 }
 
 restore() {
-  local name=$1 input stage private old imported was_running=0 stop_request start_suppressed=0
+  local name=$1 input stage private old imported was_running=0 stop_request run_request
+  local start_attempted=0 start_suppressed=0
   valid_name "$name" || { echo '[!] 备份文件名无效。' >&2; return 1; }
   input="$DOWNLOAD/$name"
   [ -f "$input" ] && [ ! -L "$input" ] || { echo '[!] 指定备份文件不存在或不是普通文件。' >&2; return 1; }
@@ -170,6 +198,10 @@ restore() {
     [ -d "$imported/bin/userfilters" ] || {
       rm -rf "$stage"; echo '[!] 备份缺少必需的 AdGuard Home 文件，未更改配置。' >&2; return 1;
     }
+  validate_runtime_settings "$imported/settings.conf" > "$stage/settings.conf" &&
+    mv -f "$stage/settings.conf" "$imported/settings.conf" || {
+      rm -rf "$stage"; echo '[!] 备份中的运行设置无效，未更改配置。' >&2; return 1
+    }
   # Older archives may include local query captures and diagnostics.
   rm -rf "$stage/import/module-state/observations" "$stage/import/module-state/debug" &&
     mkdir -p "$imported/bin/data/filters" "$stage/check/work/data" &&
@@ -183,8 +215,8 @@ restore() {
     copy_config_runtime "$old/adguard-home" && copy_config_state "$old/module-state" ||
     { rm -rf "$stage"; echo '[!] 当前配置无法安全暂存。' >&2; return 1; }
   stop_request="stop:restore-$$-$(date +%s)"
+  run_request="run:restore-$$-$(date +%s)"
   ABP_DNS_REQUEST_TOKEN="$stop_request" "$BB" sh "$TOOL" stop || { rm -rf "$stage"; echo '[!] DNS 服务无法安全停止，未更改配置。' >&2; return 1; }
-  stopped=1
   restore_old() {
     local path
     for path in $CONFIG_RUNTIME; do
@@ -206,18 +238,32 @@ restore() {
     cp -R "$stage/import/module-state/". "$STATE/" || return 1
   }
   start_for_restore() {
-    local status
-    ABP_DNS_EXPECT_RUNTIME_REQUEST="$stop_request" "$BB" sh "$TOOL" start
+    local status current
+    start_attempted=1
+    ABP_DNS_EXPECT_RUNTIME_REQUEST="$stop_request" ABP_DNS_REQUEST_TOKEN="$run_request" "$BB" sh "$TOOL" start
     status=$?
-    if [ "$status" = 75 ] && [ "$(cat "$STATE/runtime-request" 2>/dev/null)" != "$stop_request" ]; then
-      start_suppressed=1
-      return 0
+    if [ "$status" = 75 ]; then
+      current=$(cat "$STATE/runtime-request" 2>/dev/null)
+      case "$current" in
+        stop:*) if [ "$current" != "$stop_request" ]; then start_suppressed=1; return 0; fi ;;
+      esac
     fi
     return "$status"
   }
+  stop_failed_start() {
+    local current rollback_stop
+    [ "$start_attempted" = 1 ] || return 0
+    current=$(cat "$STATE/runtime-request" 2>/dev/null)
+    case "$current" in
+      "$run_request") rollback_stop=$stop_request ;;
+      stop:*) rollback_stop=$current ;;
+      *) return 1 ;;
+    esac
+    ABP_DNS_EXPECT_RUNTIME_REQUEST="$current" ABP_DNS_REQUEST_TOKEN="$rollback_stop" "$BB" sh "$TOOL" stop
+  }
   if ! install_import || { [ "$was_running" = 1 ] && ! start_for_restore; }; then
     echo '[!] 恢复未能启动 DNS，正在回滚原配置。' >&2
-    if restore_old && { [ "$was_running" != 1 ] || start_for_restore; }; then
+    if stop_failed_start && restore_old && { [ "$was_running" != 1 ] || start_for_restore; }; then
       rm -rf "$stage"; echo '[恢复] 已回滚到原配置。' >&2
     else
       echo "[!] 自动回滚未完成；原配置暂存于 $old" >&2

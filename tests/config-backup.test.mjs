@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
 const shPath = value => shellPath(value).replace(/^\/([a-z])\//, '/mnt/$1/');
+const runtimeSettings = readFileSync(new URL('../settings.conf', import.meta.url), 'utf8');
 
 function fixture(t, options = {}) {
   const root = rootFixture(t); root.addBusybox('Magisk');
@@ -24,7 +25,7 @@ function fixture(t, options = {}) {
   put(path.join(state, 'ai/config.json'), '{"key":"old-secret"}\n');
   put(path.join(state, 'ai/jobs/running/result.json'), '{"status":"running"}\n');
   put(path.join(state, 'ai/worker.lock'), '');
-  put(path.join(agh, 'settings.conf'), 'setting=old\n');
+  put(path.join(agh, 'settings.conf'), runtimeSettings);
   put(path.join(agh, 'admin.auth'), 'admin:old-hash\n');
   put(path.join(agh, 'bin/AdGuardHome.yaml'), 'compatible: true\n');
   put(path.join(agh, 'bin/data/filters/cache.txt'), 'cache\n');
@@ -35,7 +36,8 @@ function fixture(t, options = {}) {
   const trace = path.join(root.dir, 'trace');
   const compat = path.join(root.dir, 'scripts/compat.sh');
   const script = path.join(root.dir, 'config-backup.sh');
-  put(script, readFileSync(new URL('../scripts/config-backup.sh', import.meta.url), 'utf8'));
+  const contents = readFileSync(new URL('../scripts/config-backup.sh', import.meta.url), 'utf8');
+  put(script, options.running ? contents.replace('  service_running && was_running=1', '  was_running=1') : contents);
   const env = { ...root.env('Magisk'), ABP_AGH_DIR: shPath(agh), ABP_STATE_DIR: shPath(state), ABP_TOOL: shPath(path.join(root.dir, 'tool.sh')),
     ABP_BOOTSTRAP: shPath(path.join(agh, 'bin/adblock-bootstrap')), ABP_COMPAT: shPath(compat), ABP_DOWNLOAD_DIR: shPath(download), ABP_TRACE: shPath(trace) };
   chmodSync(path.join(root.dir, 'tool.sh'), 0o755); chmodSync(path.join(agh, 'bin/AdGuardHome'), 0o755); chmodSync(path.join(agh, 'bin/adblock-bootstrap'), 0o755);
@@ -99,7 +101,7 @@ test('restores only a safe archive name, validates compatibility before stopping
   f.put(path.join(source, 'module-state/blacklist.txt'), 'new.example\n');
   f.put(path.join(source, 'module-state/sources-pending-replace.tsv'), 'https://before.example/list.txt\thttps://after.example/list.txt\n');
   f.put(path.join(source, 'module-state/ai/config.json'), '{"key":"new-secret"}\n');
-  f.put(path.join(source, 'adguard-home/settings.conf'), 'setting=new\n');
+  f.put(path.join(source, 'adguard-home/settings.conf'), runtimeSettings.replace('boot_network_wait=20', 'boot_network_wait=25'));
   f.put(path.join(source, 'adguard-home/admin.auth'), 'admin:new-hash\n');
   f.put(path.join(source, 'adguard-home/bin/AdGuardHome.yaml'), 'compatible: true\n');
   f.put(path.join(source, 'adguard-home/bin/data/filters/cache.txt'), 'new cache\n');
@@ -119,6 +121,7 @@ test('restores only a safe archive name, validates compatibility before stopping
   const restored = f.run(['restore', name]);
   assert.equal(restored.status, 0, restored.stderr + restored.stdout);
   assert.equal(readFileSync(path.join(f.agh, 'admin.auth'), 'utf8'), 'admin:new-hash\n');
+  assert.match(readFileSync(path.join(f.agh, 'settings.conf'), 'utf8'), /^boot_network_wait=25$/m);
   assert.equal(readFileSync(path.join(f.state, 'blacklist.txt'), 'utf8'), 'new.example\n');
   assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), 'https://before.example/list.txt\thttps://after.example/list.txt\n');
   assert.equal(readFileSync(path.join(f.state, 'ai/config.json'), 'utf8'), '{"key":"new-secret"}\n');
@@ -137,7 +140,7 @@ test('rejects a core-incompatible archive without stopping DNS or changing insta
   const name = 'AdBlock-Pro-config-20261129-123456.tar.gz';
   const source = path.join(f.root.dir, 'source');
   for (const dir of ['module-state', 'adguard-home/bin/data', 'adguard-home/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
-  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'adguard-home/settings.conf': 'setting=new\n', 'adguard-home/admin.auth': 'admin:new\n', 'adguard-home/bin/AdGuardHome.yaml': 'compatible: false\n' })) f.put(path.join(source, file), value);
+  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'adguard-home/settings.conf': runtimeSettings, 'adguard-home/admin.auth': 'admin:new\n', 'adguard-home/bin/AdGuardHome.yaml': 'compatible: false\n' })) f.put(path.join(source, file), value);
   assert.equal(spawnSync('tar', ['-czf', shPath(path.join(f.root.dir, 'archive')), '-C', shPath(source), 'module-state', 'adguard-home']).status, 0);
   mkdirSync(f.download, { recursive: true }); writeFileSync(path.join(f.download, name), readFileSync(path.join(f.root.dir, 'archive')));
   const result = f.run(['restore', name]);
@@ -165,13 +168,46 @@ test('a failed restore copy rolls back the original configuration', t => {
   assert.equal(readFileSync(path.join(f.state, 'blacklist.txt'), 'utf8'), 'current.example\n');
 });
 
+test('rejects an unsupported runtime setting before stopping DNS', t => {
+  const f = fixture(t);
+  f.put(path.join(f.agh, 'settings.conf'), runtimeSettings + '\nunsupported_setting=true\n');
+  assert.equal(f.run(['backup']).status, 0);
+  f.put(path.join(f.agh, 'settings.conf'), runtimeSettings);
+  const result = f.run(['restore', readdirSync(f.download)[0]]);
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  assert.match(result.stderr, /运行设置.*无效/);
+  assert.equal(existsSync(f.trace), false);
+  assert.equal(readFileSync(path.join(f.agh, 'settings.conf'), 'utf8'), runtimeSettings);
+});
+
+test('a failed start stops the imported resolver and starts the original configuration', t => {
+  const f = fixture(t, { running: true });
+  f.put(path.join(f.agh, 'admin.auth'), 'admin:imported\n');
+  assert.equal(f.run(['backup']).status, 0);
+  f.put(path.join(f.agh, 'admin.auth'), 'admin:original\n');
+  f.put(path.join(f.root.dir, 'tool.sh'), [
+    '#!/bin/sh',
+    'file="$ABP_STATE_DIR/runtime-request"',
+    'current=$(cat "$file" 2>/dev/null)',
+    '[ -z "$ABP_DNS_EXPECT_RUNTIME_REQUEST" ] || [ "$current" = "$ABP_DNS_EXPECT_RUNTIME_REQUEST" ] || exit 75',
+    'printf "%s\\n" "$ABP_DNS_REQUEST_TOKEN" > "$file"',
+    'echo "$1" >> "$ABP_TRACE"',
+    '[ "$1" != start ] || ! grep -Fxq "admin:imported" "$ABP_AGH_DIR/admin.auth"',
+  ].join('\n') + '\n');
+  const restored = f.run(['restore', readdirSync(f.download)[0]]);
+  assert.equal(restored.status, 1);
+  assert.match(restored.stderr, /已回滚到原配置/);
+  assert.equal(readFileSync(path.join(f.agh, 'admin.auth'), 'utf8'), 'admin:original\n');
+  assert.deepEqual(readFileSync(f.trace, 'utf8').trim().split('\n'), ['stop', 'start', 'stop', 'start']);
+});
+
 test('restore gate rejects concurrent starts, permits its internal start, and unlocks after restore', async t => {
   const f = fixture(t, { holdStop: true });
   const real = installToolStart(f);
   const name = 'AdBlock-Pro-config-20261129-123456.tar.gz';
   const source = path.join(f.root.dir, 'source');
   for (const dir of ['module-state', 'adguard-home/bin/data', 'adguard-home/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
-  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'adguard-home/settings.conf': 'setting=new\n',
+  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'adguard-home/settings.conf': runtimeSettings,
     'adguard-home/admin.auth': 'admin:new\n', 'adguard-home/bin/AdGuardHome.yaml': 'compatible: true\n' })) f.put(path.join(source, file), value);
   assert.equal(spawnSync('tar', ['-czf', path.join(f.root.dir, 'archive'), '-C', source, 'module-state', 'adguard-home']).status, 0);
   mkdirSync(f.download, { recursive: true }); writeFileSync(path.join(f.download, name), readFileSync(path.join(f.root.dir, 'archive')));
@@ -183,9 +219,11 @@ test('restore gate rejects concurrent starts, permits its internal start, and un
   for (let i = 0; i < 200 && !existsSync(path.join(f.root.dir, 'stop-ready')); i++) await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(existsSync(path.join(f.root.dir, 'stop-ready')), true, `restore did not reach stop: ${restoreError}`);
 
-  const blocked = spawnSync('bash', [shPath(real.tool), 'start'], { encoding: 'utf8', env: real.env });
-  assert.notEqual(blocked.status, 0);
-  assert.equal(existsSync(path.join(f.state, 'runtime-request')), false, 'blocked start published a DNS start request');
+  for (const action of ['start', 'toggle']) {
+    const blocked = spawnSync('bash', [shPath(real.tool), action], { encoding: 'utf8', env: real.env });
+    assert.notEqual(blocked.status, 0);
+    assert.equal(existsSync(path.join(f.state, 'runtime-request')), false, 'blocked ' + action + ' published a DNS start request');
+  }
 
   const gate = path.join(f.state, 'config-restore.lock');
   const token = readFileSync(gate, 'utf8').trim();

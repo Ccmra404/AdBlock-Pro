@@ -21,7 +21,7 @@ restore_state() {
       [ -e "$item" ] || [ -L "$item" ] || continue
       name=${item##*/}
       case "$name" in
-      webui-jobs|update.lock|runtime.lock|root-family|backups|.state-layout.lock) continue ;;
+        webui-jobs|*.lock|runtime-request|root-family|backups) continue ;;
         ai)
           for ai_item in "$STATE/ai"/* "$STATE/ai"/.[!.]* "$STATE/ai"/..?*; do
             [ -e "$ai_item" ] || [ -L "$ai_item" ] || continue
@@ -182,7 +182,7 @@ reset_defaults() {
       done
       continue
     fi
-      case "$name" in webui-jobs|update.lock|runtime.lock|root-family|backups|.state-layout.lock) continue ;; esac
+    case "$name" in webui-jobs|*.lock|runtime-request|root-family|backups) continue ;; esac
     mv "$item" "$old_state/" || fail_after_stop "Cannot stage existing module state."
   done
   state_moved=1
@@ -225,7 +225,11 @@ reset_defaults() {
 }
 
 case "${1:-}" in
-  __locked) shift; reset_defaults "$@" ;;
+  __locked)
+    shift
+    printf '%s\n' "$ABP_CONFIG_RESTORE_TOKEN" > "$STATE/config-restore.lock" || exit 1
+    reset_defaults "$@"
+    ;;
   '') echo '[!] 缺少默认设置恢复任务编号。' >&2; exit 1 ;;
   *)
     case "$1" in *[!0-9]*) echo '[!] 默认设置恢复任务编号无效。' >&2; exit 1 ;; esac
@@ -246,7 +250,10 @@ case "${1:-}" in
     fi
     ( set -C; printf '%s\n' "$$" > "$reset_guard" ) 2>/dev/null || { echo '[!] 默认设置恢复正在执行，请等待完成后重试。' >&2; exit 1; }
     chmod 600 "$reset_guard" || { rm -f "$reset_guard"; exit 1; }
-    "$BB" flock -n "$STATE/update.lock" "$BB" flock -n "$STATE/ai/worker.lock" "$BB" sh "$0" __locked "$1"
+    ABP_CONFIG_RESTORE_TOKEN="reset-$$-$(date +%s)"
+    export ABP_CONFIG_RESTORE_TOKEN
+    "$BB" flock -n "$STATE/update.lock" "$BB" flock -n "$STATE/ai/worker.lock" \
+      "$BB" flock -n "$STATE/config-restore.lock" "$BB" sh "$0" __locked "$1"
     result=$?
     rm -f "$reset_guard"
     if [ "$result" -ne 0 ]; then echo '[!] Another DNS update or AI analysis may be running; no reset was applied unless the log says rollback started.' >&2; fi

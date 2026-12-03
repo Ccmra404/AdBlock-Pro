@@ -38,6 +38,8 @@ function fixture(t, options = {}) {
   put(path.join(state, 'webui-jobs/worker.lock'), '');
   put(path.join(state, 'runtime.lock'), 'lifecycle-lock-inode\n');
   put(path.join(state, '.state-layout.lock'), 'migration-lock-inode\n');
+  put(path.join(state, 'watchdog.lock'), 'watchdog-lock-inode\n');
+  put(path.join(state, 'config-restore.lock'), 'restore-lock-inode\n');
   put(path.join(state, 'webui-jobs/2000.log'), 'current reset task\n');
   put(path.join(state, 'webui-jobs/2000.action'), '--factory-reset\n');
   put(path.join(state, 'webui-jobs/1000.log'), 'old log\n');
@@ -77,6 +79,8 @@ test('factory reset applies defaults without creating exports or persistent back
   const f = fixture(t);
   const lockInode = statSync(path.join(f.state, 'runtime.lock')).ino;
   const layoutLockInode = statSync(path.join(f.state, '.state-layout.lock')).ino;
+  const watchdogLockInode = statSync(path.join(f.state, 'watchdog.lock')).ino;
+  const gateLockInode = statSync(path.join(f.state, 'config-restore.lock')).ino;
   const result = f.run(['2000']);
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /IPv6 DNS 接管仍关闭/);
@@ -101,6 +105,8 @@ test('factory reset applies defaults without creating exports or persistent back
   assert.equal(statSync(path.join(f.state, 'runtime.lock')).ino, lockInode);
   assert.equal(readFileSync(path.join(f.state, 'runtime.lock'), 'utf8'), 'lifecycle-lock-inode\n');
   assert.equal(statSync(path.join(f.state, '.state-layout.lock')).ino, layoutLockInode);
+  assert.equal(statSync(path.join(f.state, 'watchdog.lock')).ino, watchdogLockInode);
+  assert.equal(statSync(path.join(f.state, 'config-restore.lock')).ino, gateLockInode);
   assert.equal(existsSync(path.join(f.agh, 'bin/userfilters/custom.txt')), false);
   assert.equal(existsSync(path.join(f.agh, 'bin/userfilters/adblock-pro-shared-app-rules.txt')), true);
   assert.equal(existsSync(path.join(f.agh, 'bin/userfilters/adblock-pro-user-rules.txt')), true);

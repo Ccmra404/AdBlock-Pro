@@ -87,6 +87,24 @@ test('tool.sh start_adguardhome ensures service watchdog is launched for tempora
   assert(callIndex > fnIndex && callIndex < takeoverIndex, 'ensure_service_watchdog must run before DNS takeover');
 });
 
+test('the detached watchdog starts without inherited DNS transaction credentials', t => {
+  const f = setupEnv(t);
+  const shim = path.join(f.dir, 'shell.sh');
+  const fn = toolSrc.slice(toolSrc.indexOf('ensure_service_watchdog()'), toolSrc.indexOf('start_adguardhome()'));
+  const detach = path.join(f.agh, 'scripts', 'detach.sh');
+  writeFileSync(detach, '#!/bin/sh\nprintf "%s\\n" "$ABP_DNS_TRANSITION_LOCKED|$ABP_CONFIG_RESTORE_TOKEN|$ABP_DNS_START_GATE_TOKEN|$ABP_DNS_REQUEST_TOKEN|$ABP_DNS_EXPECT_RUNTIME_REQUEST" > "$TRACE"\n');
+  writeFileSync(shim, fn + '\nensure_service_watchdog\nwait\n');
+  const result = spawnSync('bash', [shellPath(shim)], { encoding: 'utf8', timeout: 5000, env: {
+    ...process.env, BB: shellPath(path.join(f.dir, 'bb')), MOD_PATH: shellPath(f.mod),
+    SCRIPT_DIR: shellPath(path.dirname(detach)), TRACE: shellPath(f.calls),
+    ABP_DNS_TRANSITION_LOCKED: '1', ABP_CONFIG_RESTORE_TOKEN: 'restore',
+    ABP_DNS_START_GATE_TOKEN: 'start', ABP_DNS_REQUEST_TOKEN: 'run:fixture',
+    ABP_DNS_EXPECT_RUNTIME_REQUEST: 'stop:fixture',
+  } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(f.calls, 'utf8').trim(), '0||||');
+});
+
 
 test('debug startup records migration failure without leaking migration output', t => {
   const f = setupEnv(t);
