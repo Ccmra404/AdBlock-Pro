@@ -26,7 +26,7 @@ prune_jobs() {
     id=${file##*/}; id=${id%.done}
     case "$id" in ''|*[!0-9]*) continue ;; esac
     printf '%s\n' "$id"
-  done | "$BB" sort -r | "$BB" tail -n +201 | while IFS= read -r id; do
+  done | "$BB" sort -nr | "$BB" tail -n +201 | while IFS= read -r id; do
     case "$id" in ''|*[!0-9]*) continue ;; esac
     rm -f "$DIR/$id.log" "$DIR/$id.done" "$DIR/$id.action"
   done
@@ -53,12 +53,12 @@ case "$1" in
    fi
    rm -f "$AGH/factory-reset.active"
   fi
-  ai=/data/adb/adblockpro/bin/adblock-ai
-  [ -x "$ai" ] || { echo 'AI 分析组件不可用，请安装包含此功能的测试包。' >&2; exit 1; }
+  ai="$AGH/bin/adblock-bootstrap"
+  [ -x "$ai" ] || { echo 'AI 分析组件不可用，请重新安装模块。' >&2; exit 1; }
   case "$1" in
-   ai-status) exec "$ai" status ;;
-   ai-clear) exec "$ai" clear ;;
-   ai-poll) case "$2" in ''|*[!0-9]*) exit 1;; esac; [ ${#2} -le 20 ] || exit 1; exec "$ai" poll "$2" ;;
+   ai-status) exec "$ai" ai status ;;
+   ai-clear) exec "$ai" ai clear ;;
+   ai-poll) case "$2" in ''|*[!0-9]*) exit 1;; esac; [ ${#2} -le 20 ] || exit 1; exec "$ai" ai poll "$2" ;;
    ai-config) payload=$2; operation=configure ;;
    ai-start) case "$2" in ''|*[!0-9]*) exit 1;; esac; [ ${#2} -le 20 ] || exit 1; payload=$3; operation=start ;;
   esac
@@ -66,9 +66,9 @@ case "$1" in
   [ ${#payload} -le 24000 ] || exit 1
   # AI credentials and domain payloads must never enter operation logs.
   if [ "$operation" = start ]; then
-   printf '%s' "$payload" | "$BB" base64 -d | "$ai" start "$2"
+   printf '%s' "$payload" | "$BB" base64 -d | "$ai" ai start "$2"
   else
-   printf '%s' "$payload" | "$BB" base64 -d | "$ai" configure
+   printf '%s' "$payload" | "$BB" base64 -d | "$ai" ai configure
   fi
   exit "$?"
   ;;
@@ -164,13 +164,13 @@ case "$1" in
   ;;
  list)
   abp_mkdir_p "$DIR"
-  for file in "$DIR"/*.done; do [ -f "$file" ] || continue; key=${file##*/}; key=${key%.done}; printf '%s\n' "$key"; done | "$BB" sort -r | "$BB" head -n 8
+  for file in "$DIR"/*.done; do [ -f "$file" ] || continue; key=${file##*/}; key=${key%.done}; printf '%s\n' "$key"; done | "$BB" sort -nr | "$BB" head -n 8
   ;;
  recent)
   abp_mkdir_p "$DIR" || exit 1
   keys="$DIR/.recent-keys.$$"
   for file in "$DIR"/*.log; do [ -f "$file" ] || continue; key=${file##*/}; key=${key%.log}; printf '%s\n' "$key"; done |
-   "$BB" sort -r | "$BB" head -n 120 > "$keys" || { rm -f "$keys"; exit 1; }
+   "$BB" sort -nr | "$BB" head -n 120 > "$keys" || { rm -f "$keys"; exit 1; }
   while IFS= read -r key; do
    case "$key" in ''|*[!0-9]*) continue ;; esac
    if [ -f "$DIR/$key.done" ]; then code=$(cat "$DIR/$key.done"); [ "$code" = 0 ] && status=success || status=failure; else status=running; fi
@@ -185,7 +185,7 @@ case "$1" in
   abp_mkdir_p "$DIR" || exit 1
   keys="$DIR/.recent-full-keys.$$"
   for file in "$DIR"/*.log; do [ -f "$file" ] || continue; key=${file##*/}; key=${key%.log}; printf '%s\n' "$key"; done |
-   "$BB" sort -r | "$BB" head -n 20 > "$keys" || { rm -f "$keys"; exit 1; }
+   "$BB" sort -nr | "$BB" head -n 20 > "$keys" || { rm -f "$keys"; exit 1; }
   printf '最近操作日志（最多 20 条；每条命令输出最多保留末尾 4 KiB）\n'
   while IFS= read -r key; do
    case "$key" in ''|*[!0-9]*) continue ;; esac
@@ -221,8 +221,9 @@ case "$1" in
  start)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
+  if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
   case "$3" in --filtering|--takeover) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
   if [ "$3" = --observe ]; then case "$4" in 5|10|15|30|60|90) ;; *) exit 1;; esac; fi
   if [ "$3" = --rollback-history ]; then echo "$4" | "$BB" grep -Eq '^[0-9]{14}-[0-9]+$' || exit 1; fi
@@ -239,8 +240,9 @@ case "$1" in
  worker)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
+  if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
   case "$3" in --filtering|--takeover) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
   if [ "$3" = --observe ]; then case "$4" in 5|10|15|30|60|90) ;; *) exit 1;; esac; fi
   # Serialize privileged mutations from multiple WebUI sessions.
@@ -264,12 +266,17 @@ case "$1" in
  execute)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore) ;; *) exit 1 ;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore) ;; *) exit 1 ;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
+  if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
   if [ "$3" = --observe ]; then
     exec /system/bin/sh "$MODDIR/bindhosts.sh" "$3" "$4" "$2" "${5:-}"
   elif [ "$3" = --factory-reset ]; then
     exec /system/bin/sh "$MODDIR/bindhosts.sh" "$3" "$2"
+  elif [ "$3" = --backup-export ]; then
+    exec /system/bin/sh "$MODDIR/bindhosts.sh" "$3"
+  elif [ "$3" = --backup-restore ]; then
+    exec /system/bin/sh "$MODDIR/bindhosts.sh" "$3" "$4"
   else
     exec /system/bin/sh "$MODDIR/bindhosts.sh" "$3" "$4"
   fi

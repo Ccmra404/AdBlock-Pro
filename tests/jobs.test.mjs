@@ -54,7 +54,7 @@ test('clearing operation logs preserves running jobs for poll', t => {
   assert.equal(existsSync(path.join(dir, running + '.action')), true);
 });
 
-test('recent-full returns newest detailed operation logs with a bounded tail', t => {
+test('log readers put timestamp IDs ahead of shorter legacy IDs and bound detailed output', t => {
   const fixture = rootFixture(t);
   fixture.addBusybox('Magisk');
   const dir = mkdtempSync(path.join(tmpdir(), 'adblockpro-jobs-full-'));
@@ -64,13 +64,18 @@ test('recent-full returns newest detailed operation logs with a bounded tail', t
   writeFileSync(path.join(dir, '1791000000001.action'), '--update\n\n');
   writeFileSync(path.join(dir, '1791000000001.done'), '1\n');
   writeFileSync(path.join(dir, '1791000000001.log'), 'x'.repeat(5000) + 'latest error');
-  writeFileSync(path.join(dir, '1791000000000.action'), 'diagnose\n\n');
-  writeFileSync(path.join(dir, '1791000000000.done'), '0\n');
-  writeFileSync(path.join(dir, '1791000000000.log'), 'older detail');
+  writeFileSync(path.join(dir, '9104.action'), 'diagnose\n\n');
+  writeFileSync(path.join(dir, '9104.done'), '0\n');
+  writeFileSync(path.join(dir, '9104.log'), 'older detail');
 
+  for (const action of ['recent', 'list']) {
+    const read = spawnSync('bash', [shellPath(script), action], { encoding: 'utf8', env: fixture.env('Magisk') });
+    assert.equal(read.status, 0, read.stderr);
+    assert.deepEqual(read.stdout.trim().split('\n').map(line => line.split('\t')[0]), ['1791000000001', '9104']);
+  }
   const result = spawnSync('bash', [shellPath(script), 'recent-full'], { encoding: 'utf8', env: fixture.env('Magisk') });
   assert.equal(result.status, 0, result.stderr);
-  assert.ok(result.stdout.indexOf('1791000000001') < result.stdout.indexOf('1791000000000'));
+  assert.ok(result.stdout.indexOf('1791000000001') < result.stdout.indexOf('9104'));
   assert.match(result.stdout, /仅复制末尾 4 KiB/);
   assert.match(result.stdout, /latest error/);
   assert.match(result.stdout, /older detail/);

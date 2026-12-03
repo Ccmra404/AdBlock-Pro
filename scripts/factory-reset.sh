@@ -11,7 +11,6 @@ CONFIG=${ABP_CONFIG_SCRIPT:-$MODULE/webui-config.sh}
 RENDER=${ABP_RENDER_SCRIPT:-$MODULE/bindhosts.sh}
 RULE_STORE=${ABP_RULE_STORE:-$AGH/scripts/rule-store.sh}
 COMPAT=${ABP_COMPAT:-$AGH/scripts/compat.sh}
-TARBIN=${ABP_TAR:-tar}
 
 . "$COMPAT" || exit 1
 
@@ -22,7 +21,7 @@ restore_state() {
       [ -e "$item" ] || [ -L "$item" ] || continue
       name=${item##*/}
       case "$name" in
-      webui-jobs|update.lock|runtime.lock|root-family|backups|.state-layout.lock) continue ;;
+        webui-jobs|*.lock|runtime-request|root-family|backups) continue ;;
         ai)
           for ai_item in "$STATE/ai"/* "$STATE/ai"/.[!.]* "$STATE/ai"/..?*; do
             [ -e "$ai_item" ] || [ -L "$ai_item" ] || continue
@@ -83,7 +82,7 @@ rollback() {
 fail_after_stop() {
   message=$1
   echo "[!] $message" >&2
-  if [ "$stopped" = 1 ]; then rollback || echo "[!] 可恢复备份：$backup" >&2; else rm -rf "$stage"; fi
+  if [ "$stopped" = 1 ]; then rollback || echo "[!] 安全回滚暂存目录：$stage" >&2; else rm -rf "$stage"; fi
   exit 1
 }
 
@@ -114,30 +113,15 @@ reset_defaults() {
     echo '[!] A required reset helper is missing; nothing was changed.' >&2; return 1;
   }
 
-  backup_dir=${ABP_EXPORT_DIR:-/sdcard/Download/AdBlock Pro}
-  abp_mkdir_p "$backup_dir" || { echo '[!] Cannot create the AdBlock Pro download directory.' >&2; return 1; }
-  chmod 755 "$backup_dir" || { echo '[!] Cannot make the AdBlock Pro download directory accessible.' >&2; return 1; }
-  stamp=$(date '+%Y%m%d-%H%M%S')
-  private_dir="$AGH/backups"
-  [ ! -L "$private_dir" ] && abp_mkdir_p "$private_dir" && chmod 700 "$private_dir" || {
-    echo '[!] Cannot protect the private recovery directory; nothing was changed.' >&2; return 1;
-  }
-  backup="$private_dir/AdBlock-Pro-default-settings-$stamp.tar.gz"
-  [ ! -e "$backup" ] || backup="$private_dir/AdBlock-Pro-default-settings-$stamp-$$.tar.gz"
-  export_backup="$backup_dir/AdBlock-Pro-rules-settings-$stamp-$$.tar.gz"
-  [ ! -e "$export_backup" ] && [ ! -e "$export_backup.tmp" ] || return 1
-  backup_tmp="$backup.tmp"
   stage="$AGH/.factory-reset-stage.$$"
   old_state="$stage/old-state"
   old_runtime="$stage/old-runtime"
   new_state="$stage/new-state"
   new_runtime="$stage/new-runtime"
-  backup_state="$stage/backup-snapshot/module-state"
-  backup_runtime="$stage/backup-snapshot/adguard-home"
   stopped=0
   state_moved=0
   runtime_moved=0
-  abp_mkdir_p "$old_state" "$old_runtime/bin" "$new_state" "$new_runtime/bin/data/filters" "$new_runtime/bin/userfilters" "$backup_state" "$backup_runtime/bin" || {
+  abp_mkdir_p "$old_state" "$old_runtime/bin" "$new_state" "$new_runtime/bin/data/filters" "$new_runtime/bin/userfilters" || {
     rm -rf "$stage"; echo '[!] Cannot prepare a safe reset workspace.' >&2; return 1;
   }
 
@@ -166,6 +150,7 @@ reset_defaults() {
   : > "$new_state/custom-sources.txt"
   : > "$new_state/disabled-sources.txt"
   : > "$new_state/sources-pending-add.txt"
+  : > "$new_state/sources-pending-replace.tsv"
   "$BB" awk '
     /^filters:[[:space:]]*$/ { in_filters=1; next }
     in_filters && /^[^[:space:]]/ { in_filters=0 }
@@ -181,54 +166,8 @@ reset_defaults() {
   : > "$new_state/v3-installed"
   chmod 600 "$new_state"/* || { rm -rf "$stage"; echo '[!] Cannot protect fresh-install preferences.' >&2; return 1; }
 
-  echo '[进度] 创建 Root 私有完整备份和下载目录规则备份…'
-  for item in "$STATE"/* "$STATE"/.[!.]* "$STATE"/..?*; do
-    [ -e "$item" ] || [ -L "$item" ] || continue
-    name=${item##*/}
-    case "$name" in backups|.factory-reset-stage.*|.state-layout.lock) continue ;; esac
-    cp -R "$item" "$backup_state/" || {
-      rm -rf "$stage"; echo '[!] Cannot stage private module data for backup; original settings were not changed.' >&2; return 1;
-    }
-  done
-  for item in settings.conf admin.auth bin/AdGuardHome.yaml bin/data bin/userfilters; do
-    abp_mkdir_p "$backup_runtime/$(dirname "$item")" || {
-      rm -rf "$stage"; echo '[!] Cannot prepare AdGuard Home backup files; original settings were not changed.' >&2; return 1;
-    }
-    cp -R "$AGH/$item" "$backup_runtime/$item" || {
-      rm -rf "$stage"; echo '[!] Cannot copy AdGuard Home backup files; original settings were not changed.' >&2; return 1;
-    }
-  done
-  if ! "$TARBIN" -czf "$backup_tmp" -C "$stage/backup-snapshot" module-state adguard-home ||
-     [ ! -s "$backup_tmp" ] || ! "$TARBIN" -tzf "$backup_tmp" > "$stage/backup-list" 2>/dev/null ||
-     ! "$BB" grep -Fxq 'adguard-home/admin.auth' "$stage/backup-list" ||
-     ! "$BB" grep -Fxq 'adguard-home/bin/AdGuardHome.yaml' "$stage/backup-list"; then
-    rm -f "$backup_tmp"; rm -rf "$stage"
-    echo '[!] 备份创建或校验失败；原配置未更改。' >&2
-    return 1
-  fi
-  chmod 600 "$backup_tmp" && mv "$backup_tmp" "$backup" || {
-    rm -f "$backup_tmp"; rm -rf "$stage"; echo '[!] Cannot safely save the reset backup; original settings were not changed.' >&2; return 1;
-  }
-
-  # Shared storage cannot enforce Root-only permissions. Export only known
-  # rule lists/preferences; credentials, subscription URLs and logs stay private.
-  export_stage="$stage/rules-export"
-  abp_mkdir_p "$export_stage" || { rm -rf "$stage"; return 1; }
-  for name in blacklist.txt whitelist.txt auto-update autostart dns-takeover vpn-compat; do
-    [ ! -f "$STATE/$name" ] || cp "$STATE/$name" "$export_stage/$name" || { rm -rf "$stage"; return 1; }
-  done
-  printf '%s\n' 'This archive contains personal lists and basic preferences only.' \
-    'The complete recovery backup, including credentials, stays in the module Root-private backups directory.' > "$export_stage/README.txt"
-  if ! "$TARBIN" -czf "$export_backup.tmp" -C "$export_stage" . ||
-     ! "$TARBIN" -tzf "$export_backup.tmp" >/dev/null 2>&1 ||
-     ! mv "$export_backup.tmp" "$export_backup"; then
-    rm -f "$export_backup.tmp"; rm -rf "$stage"
-    echo '[!] 规则备份创建失败；原设置未更改，完整私有备份仍保留。' >&2
-    return 1
-  fi
-
   echo '[进度] 安全停止 DNS 服务并清理 IPv4 接管…'
-  "$BB" sh "$TOOL" stop || { rm -rf "$stage"; echo '[!] DNS 服务或接管未能安全停止；未清除任何设置。' >&2; echo "[备份] $backup"; return 1; }
+  "$BB" sh "$TOOL" stop || { rm -rf "$stage"; echo '[!] DNS 服务或接管未能安全停止；未清除任何设置。' >&2; return 1; }
   stopped=1
 
   for item in "$STATE"/* "$STATE"/.[!.]* "$STATE"/..?*; do
@@ -243,7 +182,7 @@ reset_defaults() {
       done
       continue
     fi
-      case "$name" in webui-jobs|update.lock|runtime.lock|root-family|backups|.state-layout.lock) continue ;; esac
+    case "$name" in webui-jobs|*.lock|runtime-request|root-family|backups) continue ;; esac
     mv "$item" "$old_state/" || fail_after_stop "Cannot stage existing module state."
   done
   state_moved=1
@@ -283,12 +222,14 @@ reset_defaults() {
     [ "$name" = "$request_id" ] || rm -f "$item"
   done
   echo '[完成] 已恢复本版本的全新安装默认状态。IPv6 DNS 接管仍关闭。'
-  echo "[规则备份] $export_backup"
-  echo "[私有完整备份] $backup（含凭据，仅 Root 可访问，请勿分享）"
 }
 
 case "${1:-}" in
-  __locked) shift; reset_defaults "$@" ;;
+  __locked)
+    shift
+    printf '%s\n' "$ABP_CONFIG_RESTORE_TOKEN" > "$STATE/config-restore.lock" || exit 1
+    reset_defaults "$@"
+    ;;
   '') echo '[!] 缺少默认设置恢复任务编号。' >&2; exit 1 ;;
   *)
     case "$1" in *[!0-9]*) echo '[!] 默认设置恢复任务编号无效。' >&2; exit 1 ;; esac
@@ -309,7 +250,10 @@ case "${1:-}" in
     fi
     ( set -C; printf '%s\n' "$$" > "$reset_guard" ) 2>/dev/null || { echo '[!] 默认设置恢复正在执行，请等待完成后重试。' >&2; exit 1; }
     chmod 600 "$reset_guard" || { rm -f "$reset_guard"; exit 1; }
-    "$BB" flock -n "$STATE/update.lock" "$BB" flock -n "$STATE/ai/worker.lock" "$BB" sh "$0" __locked "$1"
+    ABP_CONFIG_RESTORE_TOKEN="reset-$$-$(date +%s)"
+    export ABP_CONFIG_RESTORE_TOKEN
+    "$BB" flock -n "$STATE/update.lock" "$BB" flock -n "$STATE/ai/worker.lock" \
+      "$BB" flock -n "$STATE/config-restore.lock" "$BB" sh "$0" __locked "$1"
     result=$?
     rm -f "$reset_guard"
     if [ "$result" -ne 0 ]; then echo '[!] Another DNS update or AI analysis may be running; no reset was applied unless the log says rollback started.' >&2; fi

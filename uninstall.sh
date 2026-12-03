@@ -74,15 +74,26 @@ if [ -L "$AGH_DIR" ]; then
   echo '[AdBlock Pro] Runtime directory is a symlink; keeping files.' >&2
   exit 1
 fi
+if [ -L "$LEGACY_STATE" ]; then
+  resolved=$(readlink -f "$LEGACY_STATE" 2>/dev/null)
+  if [ "$resolved" != "$NEW_STATE" ] && [ "$(readlink "$LEGACY_STATE" 2>/dev/null)" != "$NEW_STATE" ]; then
+    echo '[AdBlock Pro] Unexpected state link; keeping files.' >&2
+    exit 1
+  fi
+  rm -f "$LEGACY_STATE" || exit 1
+elif [ -e "$LEGACY_STATE" ]; then
+  [ -d "$LEGACY_STATE" ] || exit 1
+  rm -rf "$LEGACY_STATE" || exit 1
+fi
 for entry in "$AGH_DIR"/* "$AGH_DIR"/.[!.]* "$AGH_DIR"/..?*; do
   [ -e "$entry" ] || [ -L "$entry" ] || continue
-  case "${entry##*/}" in state|.state-layout.lock) continue ;; esac
+  case "${entry##*/}" in .state-layout.lock) continue ;; esac
   rm -rf "$entry" || {
     echo '[AdBlock Pro] Runtime cleanup failed; preserving remaining files.' >&2
     exit 1
   }
 done
-if [ "$FALLBACK_LOCK" = 1 ]; then
+if [ -e "$AGH_DIR/.state-layout.lock" ]; then
   rm -f "$LAYOUT_LOCK" || {
     echo '[AdBlock Pro] Cannot remove temporary state-layout lock; preserving runtime directory.' >&2
     exit 1

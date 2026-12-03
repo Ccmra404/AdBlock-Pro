@@ -65,8 +65,9 @@ function fixture(t, { sources, oldApplied = '', marker = true, pendingAdd, failD
     '    "GET /filtering/status")',
     '      status_url=$STATUS_URL; status_allow_url=$STATUS_ALLOW_URL',
     '      if [ "$FAIL_REMOVE" != 1 ]; then remove_key=$(printf "POST\\t/filtering/remove_url\\t{\\"url\\":\\"%s\\"" "$status_url"); grep -Fq "$remove_key" "$API_CALLS" && status_url=; allow_remove_key=$(printf "POST\\t/filtering/remove_url\\t{\\"url\\":\\"%s\\"" "$status_allow_url"); grep -Fq "$allow_remove_key" "$API_CALLS" && status_allow_url=; fi',
-    '      printf "{\\"filters\\":["',
-    '      if [ -n "$status_url" ]; then printf "{\\"url\\":\\"%s\\",\\"name\\":\\"Fixture filter\\",\\"enabled\\":%s}" "$status_url" "$STATUS_ENABLED"; fi',
+    '      printf "{\\"filters\\":["; sep=',
+    '      if [ -n "$status_url" ]; then printf "{\\"url\\":\\"%s\\",\\"name\\":\\"Fixture filter\\",\\"enabled\\":%s}" "$status_url" "$STATUS_ENABLED"; sep=,; fi',
+    '      if [ -n "$STATUS_NEW_URL" ]; then printf "%s{\\"url\\":\\"%s\\",\\"name\\":\\"Fixture new filter\\",\\"enabled\\":%s}" "$sep" "$STATUS_NEW_URL" "$STATUS_NEW_ENABLED"; fi',
     '      printf "],\\"whitelist_filters\\":["',
     '      if [ -n "$status_allow_url" ]; then printf "{\\"url\\":\\"%s\\",\\"name\\":\\"Fixture allow\\",\\"enabled\\":true}" "$status_allow_url"; fi',
     '      printf "]}\\n" ;;',
@@ -114,7 +115,7 @@ function fixture(t, { sources, oldApplied = '', marker = true, pendingAdd, failD
     'die("unknown command");',
   ].join('\n')); chmodSync(bootstrapJs, 0o755);
   writeFileSync(bootstrapShim, '#!/bin/sh\nexec "' + shellPath(process.execPath) + '" "' + shellPath(bootstrapJs) + '" "$@"\n'); chmodSync(bootstrapShim, 0o755);
-  const env = { ...root.env('Magisk'), ABP_BOOTSTRAP: shellPath(bootstrapShim), CURL: shellPath(curl), CURL_CALLS: shellPath(curlCalls), CURL_OPTIONS: shellPath(curlOptions), SOURCE_LIST: shellPath(sourceList), API_CALLS: shellPath(calls), FAIL_URL: failDownloadUrl || (failDownload ? feed : ''), FAIL_CURL_CODE: '28', FAIL_REMOVE: failRemove ? '1' : '0', STATUS_URL: existingShared ? shellPath(sharedFilter) : statusUrl, STATUS_ENABLED: statusEnabled ? 'true' : 'false', STATUS_ALLOW_URL: statusAllowUrl, EXISTING_URL: existingShared ? shellPath(sharedFilter) : '' };
+  const env = { ...root.env('Magisk'), ABP_BOOTSTRAP: shellPath(bootstrapShim), CURL: shellPath(curl), CURL_CALLS: shellPath(curlCalls), CURL_OPTIONS: shellPath(curlOptions), SOURCE_LIST: shellPath(sourceList), API_CALLS: shellPath(calls), FAIL_URL: failDownloadUrl || (failDownload ? feed : ''), FAIL_CURL_CODE: '28', FAIL_REMOVE: failRemove ? '1' : '0', STATUS_URL: existingShared ? shellPath(sharedFilter) : statusUrl, STATUS_ENABLED: statusEnabled ? 'true' : 'false', STATUS_NEW_URL: '', STATUS_NEW_ENABLED: 'true', STATUS_ALLOW_URL: statusAllowUrl, EXISTING_URL: existingShared ? shellPath(sharedFilter) : '' };
   const run = () => spawnSync(process.env.ABP_SUBSCRIPTION_TEST_SHELL || 'bash', [shellPath(script)], { encoding: 'utf8', timeout: 15000, env });
   return { run, state, agh, calls, curlCalls, curlOptions, oldCache, sharedFilter, env, script };
 }
@@ -479,6 +480,106 @@ test('removing a source from the module directory preserves its AdGuard Home sub
   const calls = readFileSync(f.calls, 'utf8');
   assert.doesNotMatch(calls, /POST\t\/filtering\/remove_url/);
   assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), feed + '\n');
+});
+
+for (const local of [false, true]) test(`edited source ${local ? 'replaces module local' : 'preserves AdGuard Home direct'} old subscriptions`, t => {
+  const old = 'https://old.example/list.txt';
+  const replacement = feed;
+  const hash = createHash('sha256').update(old).digest('hex');
+  const f = fixture(t, {
+    sources: 'mode\tbalanced\nsource\tcustom\tExample Feed\t' + replacement + '\tenabled\tconfigured\tremovable\n',
+    oldApplied: old + '\n', pendingAdd: replacement + '\n', statusUrl: local ? shellPath(path.join('old-local-filter.txt')) : old,
+  });
+  f.env.STATUS_NEW_URL = shellPath(path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(replacement).digest('hex')}.txt`));
+  // The local source URL is the canonical hash path, matching source_file().
+  if (local) {
+    const exactLocalPath = path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${hash}.txt`);
+    writeFileSync(exactLocalPath, '||old.example^\n');
+    f.env.STATUS_URL = shellPath(exactLocalPath);
+  }
+  writeFileSync(path.join(f.state, 'sources-pending-replace.tsv'), `${old}\t${replacement}\n`);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const calls = readFileSync(f.calls, 'utf8');
+  const setLine = calls.split('\n').find(line => line.startsWith('POST\t/filtering/set_url\t'));
+  assert.ok(setLine, 'replacement is refreshed before old-source handling');
+  const removeLines = calls.split('\n').filter(line => line.startsWith('POST\t/filtering/remove_url\t'));
+  if (local) {
+    assert.equal(removeLines.length, 1, calls + '\nstatus=' + f.env.STATUS_URL);
+    assert.equal(JSON.parse(removeLines[0].split('\t').slice(2).join('\t')).url, f.env.STATUS_URL);
+    assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), replacement + '\n');
+  } else {
+    assert.equal(removeLines.length, 0);
+    assert.match(result.stdout, /由 AdGuard Home 直接管理，保留原订阅/);
+    assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), [old, replacement].sort().join('\n') + '\n');
+  }
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), '');
+});
+
+test('failed old-subscription removal preserves replacement state and retries successfully', t => {
+  const old = 'https://old.example/list.txt';
+  const replacement = feed;
+  const f = fixture(t, { oldApplied: old + '\n', pendingAdd: replacement + '\n', failRemove: true });
+  f.env.STATUS_NEW_URL = shellPath(path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(replacement).digest('hex')}.txt`));
+  const oldFilter = path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(old).digest('hex')}.txt`);
+  writeFileSync(oldFilter, '||old.example^\n');
+  f.env.STATUS_URL = shellPath(oldFilter);
+  writeFileSync(path.join(f.state, 'sources-pending-replace.tsv'), `${old}\t${replacement}\n`);
+  const failed = f.run();
+  assert.notEqual(failed.status, 0);
+  assert.match(readFileSync(f.calls, 'utf8'), /POST\t\/filtering\/set_url/);
+  assert.match(readFileSync(f.calls, 'utf8'), /POST\t\/filtering\/remove_url/);
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), `${old}\t${replacement}\n`);
+  assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), old + '\n');
+  f.env.FAIL_REMOVE = '0';
+  const retried = f.run();
+  assert.equal(retried.status, 0, retried.stderr + retried.stdout);
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), '');
+  assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), replacement + '\n');
+});
+
+test('edited source does not remove an old subscription absent from module state', t => {
+  const old = 'https://user-owned.example/list.txt';
+  const f = fixture(t, { pendingAdd: feed + '\n', statusUrl: old });
+  f.env.STATUS_NEW_URL = shellPath(path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(feed).digest('hex')}.txt`));
+  writeFileSync(path.join(f.state, 'sources-pending-replace.tsv'), `${old}\t${feed}\n`);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.doesNotMatch(readFileSync(f.calls, 'utf8'), /POST\t\/filtering\/remove_url/);
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), '');
+});
+
+test('a same-URL replacement record is cleared without deleting the existing subscription', t => {
+  const f = fixture(t, { oldApplied: feed + '\n', pendingAdd: feed + '\n' });
+  const localFilter = path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(feed).digest('hex')}.txt`);
+  writeFileSync(localFilter, '||existing.example^\n');
+  f.env.STATUS_URL = shellPath(localFilter);
+  writeFileSync(path.join(f.state, 'sources-pending-replace.tsv'), `${feed}\t${feed}\n`);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.doesNotMatch(readFileSync(f.calls, 'utf8'), /POST\t\/filtering\/remove_url/);
+  assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), feed + '\n');
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), '');
+});
+
+test('an inactive replacement keeps the old local subscription and retries later', t => {
+  const old = 'https://old.example/list.txt';
+  const f = fixture(t, { oldApplied: old + '\n', pendingAdd: feed + '\n' });
+  f.env.STATUS_NEW_URL = shellPath(path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(feed).digest('hex')}.txt`));
+  const oldFilter = path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(old).digest('hex')}.txt`);
+  writeFileSync(oldFilter, '||old.example^\n');
+  f.env.STATUS_URL = shellPath(oldFilter);
+  f.env.STATUS_NEW_ENABLED = 'false';
+  f.env.STATUS_NEW_ENABLED = 'false';
+  writeFileSync(path.join(f.state, 'sources-pending-replace.tsv'), `${old}\t${feed}\n`);
+  const inactive = f.run();
+  assert.equal(inactive.status, 0, inactive.stderr + inactive.stdout);
+  assert.doesNotMatch(readFileSync(f.calls, 'utf8'), /POST\t\/filtering\/remove_url/);
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), `${old}\t${feed}\n`);
+  f.env.STATUS_NEW_ENABLED = 'true';
+  const active = f.run();
+  assert.equal(active.status, 0, active.stderr + active.stdout);
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), '');
 });
 
 test('explicit removal verifies the exact URL and leaves a similarly prefixed subscription intact', t => {

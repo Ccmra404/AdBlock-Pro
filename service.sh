@@ -2,12 +2,47 @@
 MODDIR=${0%/*}
 . "$MODDIR/scripts/compat.sh" || exit 1
 
+watchdog_only=0
+[ "${1:-}" != --watchdog ] || watchdog_only=1
+
+# Keep the old helper through staging so the previous WebUI still works.
+if [ "$watchdog_only" = 0 ] && [ "$MODDIR" -ef /data/adb/modules/bindhosts_personal ]; then
+  rm -f /data/adb/adblockpro/bin/adblock-ai
+fi
+
 history_log() {
   abp_append_history /data/adb/adblockpro/history.log line "$1" >/dev/null 2>&1 || true
 }
 
 STATE_DIR=/data/adb/bindhosts_personal
 AUTOSTART=$STATE_DIR/autostart
+# Keep debug lifecycle evidence bounded and free of configuration or domains.
+lifecycle_debug() {
+  [ -f "$MODDIR/debug-build" ] || return 0
+  [ "$watchdog_only" = 0 ] || return 0
+  mkdir -p "$STATE_DIR/debug" 2>/dev/null || return 0
+  boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+  case "$boot_id" in ''|*[!a-fA-F0-9-]*) boot_id=unknown ;; esac
+  debug_version=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)
+  case "$debug_version" in ''|*[!A-Za-z0-9._+-]*) debug_version=unknown ;; esac
+  printf 'boot_id=%s\nversion=%s\nmigration=%s\n' "$boot_id" "$debug_version" "$1" > "$STATE_DIR/debug/lifecycle-service.tmp" &&
+    chmod 600 "$STATE_DIR/debug/lifecycle-service.tmp" &&
+    mv -f "$STATE_DIR/debug/lifecycle-service.tmp" "$STATE_DIR/debug/lifecycle-service"
+}
+# Temporary root may skip post-fs-data.sh; run idempotent state migration here.
+if [ "$watchdog_only" = 0 ]; then
+  lifecycle_debug started
+  migration_result=missing
+  if [ -x /data/adb/adblockpro/bin/adblock-bootstrap ]; then
+    if /data/adb/adblockpro/bin/adblock-bootstrap migrate-state >/dev/null 2>&1; then
+      migration_result=ok
+    else
+      migration_result=failed
+      history_log "$(date '+%Y-%m-%d %H:%M:%S') [警告] 状态迁移失败，请查看环境诊断。"
+    fi
+  fi
+  lifecycle_debug "$migration_result"
+fi
 # If a reboot interrupted a temporary query-log observation, restore its
 # original setting before honoring the autostart preference.
 "$BB" sh "$MODDIR/bindhosts.sh" --recover-observation >/dev/null 2>&1 || true
@@ -57,10 +92,21 @@ wait_for_boot_network() {
 # Start the module enable/disable watcher even when boot autostart is off.
 # A manually resumed DNS service still needs lifecycle hooks and crash safety.
 # Last boot's runtime request must not override autostart=off.
-rm -f "$STATE_DIR/runtime-request"
-"$BB" inotifyd /data/adb/adblockpro/scripts/inotify.sh "$MODDIR:d,n" &
+if [ "$watchdog_only" = 0 ]; then
+  rm -f "$STATE_DIR/runtime-request"
+fi
 
-if [ "$(cat "$AUTOSTART" 2>/dev/null)" = on ]; then
+abp_mkdir_p "$STATE_DIR" >/dev/null 2>&1 || true
+watchdog_acquired=0
+exec 9>"$STATE_DIR/watchdog.lock" 2>/dev/null || true
+if "$BB" flock -n 9 2>/dev/null; then
+  watchdog_acquired=1
+  "$BB" inotifyd /data/adb/adblockpro/scripts/inotify.sh "$MODDIR:d,n" 9>&- &
+elif [ "$watchdog_only" = 1 ]; then
+  exit 0
+fi
+
+if [ "$watchdog_only" = 0 ] && [ "$(cat "$AUTOSTART" 2>/dev/null)" = on ]; then
   # Some ROMs do not expose init.svc.bootanim, so never wait forever.
   # Prefer Android's boot-completed flag, with a bounded fallback.
   boot_waited=0
@@ -82,6 +128,14 @@ if [ "$(cat "$AUTOSTART" 2>/dev/null)" = on ]; then
      [ ! -f "$MODDIR/disable" ]; then
     /data/adb/adblockpro/scripts/tool.sh start
   fi
+fi
+
+if [ "$watchdog_acquired" != 1 ]; then
+  if [ "$watchdog_only" = 0 ] && [ -r /data/adb/adblockpro/bin/agh.pid ]; then
+    "$BB" sh "$MODDIR/bindhosts.sh" --ensure-shared >/dev/null 2>&1 ||
+      history_log "$(printf '%s [提醒] 共享抓包规则待应用；现有 DNS 核心继续运行。' "$(date '+%Y-%m-%d %H:%M:%S')")"
+  fi
+  exit 0
 fi
 
 # Fail open if the resolver crashes after DNS redirection was installed.
@@ -116,7 +170,8 @@ fi
     # Leave a healthy enabled core alone, without polling firewall snapshots.
     if [ "$alive" = 1 ] && [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; then
       cleanup_warning=0
-      if [ "$(cat /data/adb/bindhosts_personal/vpn-compat 2>/dev/null)" = on ] ||
+      if [ "$(cat /data/adb/bindhosts_personal/vpn-compat-state 2>/dev/null)" = error ] ||
+         [ "$(cat /data/adb/bindhosts_personal/vpn-compat 2>/dev/null)" = on ] ||
          [ "$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null)" = off ]; then
         "$BB" sh "$AGH/scripts/vpn-compat.sh" watch >/dev/null 2>&1 || true
       fi
@@ -193,7 +248,8 @@ fi
 
 # Register the bundled shared filter on upgrades too, after crash protection
 # is running. No GitHub request or private-list migration occurs at boot.
-if [ -r /data/adb/adblockpro/bin/agh.pid ]; then
+if [ "$watchdog_only" = 0 ] && [ -r /data/adb/adblockpro/bin/agh.pid ]; then
   "$BB" sh "$MODDIR/bindhosts.sh" --ensure-shared >/dev/null 2>&1 ||
     history_log "$(printf '%s [提醒] 共享抓包规则待应用；现有 DNS 核心继续运行。' "$(date '+%Y-%m-%d %H:%M:%S')")"
 fi
+exec 9>&- 2>/dev/null || true

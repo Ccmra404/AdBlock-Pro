@@ -22,6 +22,7 @@ SOURCES_V2=$DIR/sources-v2.txt
 SOURCE_NAMES=$DIR/source-names.tsv
 REMOVED_SOURCES=$DIR/removed-sources.txt
 PENDING_SOURCE_ADDS=$DIR/sources-pending-add.txt
+PENDING_SOURCE_REPLACES=$DIR/sources-pending-replace.tsv
 SOURCE_MIGRATION=$DIR/source-url-migration-v1
 SHARED_SOURCE=shared
 umask 077
@@ -182,6 +183,7 @@ migrate_source_state() {
 init_sources() {
   migrate_source_state || return 1
   [ -f "$PENDING_SOURCE_ADDS" ] || : > "$PENDING_SOURCE_ADDS"
+  [ -f "$PENDING_SOURCE_REPLACES" ] || : > "$PENDING_SOURCE_REPLACES"
   if [ -f "$SOURCES_V2" ]; then
     [ -f "$SOURCE_MIGRATION" ] || : > "$SOURCE_MIGRATION"
     return $?
@@ -320,7 +322,10 @@ case "$1" in
     case "$name" in light|balanced|strict|'') name=$(source_label "$2") ;; esac
     valid_source_name "$name" || { echo '[!] Source name must be 1–64 characters without control characters.' >&2; exit 1; }
     if ! is_builtin "$2" && ! "$BB" grep -Fxq "$2" "$DIR/custom-sources.txt" 2>/dev/null; then
-      count=$(wc -l < "$DIR/custom-sources.txt" 2>/dev/null); [ -n "$count" ] || count=0
+      count=0
+      if [ -f "$DIR/custom-sources.txt" ]; then
+        count=$(wc -l < "$DIR/custom-sources.txt") || exit 1
+      fi
       [ "$count" -lt 10 ] || { echo '[!] At most 10 custom sources are supported.' >&2; exit 1; }
       append_line "$DIR/custom-sources.txt" "$2" || exit 1
     fi
@@ -340,6 +345,9 @@ case "$1" in
       if [ -f "$SOURCE_NAMES" ]; then "$BB" awk -F '\t' -v url="$2" '$1 != url { print }' "$SOURCE_NAMES" > "$SOURCE_NAMES.tmp.$$" && chmod 600 "$SOURCE_NAMES.tmp.$$" && mv "$SOURCE_NAMES.tmp.$$" "$SOURCE_NAMES" || exit 1; fi
     fi
     append_line "$REMOVED_SOURCES" "$2" || exit 1
+    if [ -f "$PENDING_SOURCE_REPLACES" ]; then
+      "$BB" awk -F '\t' -v url="$2" '$1 != url && $2 != url' "$PENDING_SOURCE_REPLACES" > "$PENDING_SOURCE_REPLACES.tmp.$$" && chmod 600 "$PENDING_SOURCE_REPLACES.tmp.$$" && mv "$PENDING_SOURCE_REPLACES.tmp.$$" "$PENDING_SOURCE_REPLACES" || exit 1
+    fi
     echo '[+] Source removed; current DNS rules will change after the next update.'
     ;;
   rename-source)
@@ -354,13 +362,16 @@ case "$1" in
     if ! is_builtin "$2" && ! source_is_selected "$2" && ! "$BB" grep -Fxq "$2" "$DIR/custom-sources.txt" 2>/dev/null; then
       echo '[!] The current source does not exist.' >&2; exit 1
     fi
-    source_is_selected "$3" && { echo '[!] The new URL is already enabled.' >&2; exit 1; }
+    if source_is_selected "$3" || { is_builtin "$3" && ! "$BB" grep -Fxq "$3" "$REMOVED_SOURCES" 2>/dev/null; } || "$BB" grep -Fxq "$3" "$DIR/custom-sources.txt" 2>/dev/null; then
+      echo '[!] The new URL already exists in the source catalog.' >&2; exit 1
+    fi
     was_selected=0; source_is_selected "$2" && was_selected=1
     custom_tmp="$DIR/custom-sources.txt.tmp.$$"
     sources_tmp="$SOURCES_V2.tmp.$$"
     names_tmp="$SOURCE_NAMES.tmp.$$"
     old_name=''
     [ ! -f "$SOURCE_NAMES" ] || old_name=$("$BB" awk -F '\t' -v url="$2" '$1==url { print substr($0,index($0,"\t")+1); exit }' "$SOURCE_NAMES")
+    if [ -z "$old_name" ] && is_builtin "$2"; then old_name=$(source_label "$2"); fi
     if [ -f "$DIR/custom-sources.txt" ]; then
       "$BB" grep -Fvx "$2" "$DIR/custom-sources.txt" > "$custom_tmp"; grep_rc=$?
       [ "$grep_rc" -le 1 ] || { rm -f "$custom_tmp"; exit 1; }
@@ -377,11 +388,17 @@ case "$1" in
     if [ -f "$SOURCE_NAMES" ]; then
       "$BB" awk -F '\t' -v url="$2" '$1 != url { print }' "$SOURCE_NAMES" > "$names_tmp" || { rm -f "$custom_tmp" "$sources_tmp" "$names_tmp"; exit 1; }
     else : > "$names_tmp"; fi
+    replace_tmp="$PENDING_SOURCE_REPLACES.tmp.$$"
+    if [ -f "$PENDING_SOURCE_REPLACES" ]; then
+      "$BB" awk -F '\t' -v old="$2" -v new="$3" 'BEGIN { OFS="\t" } $2 == old { if ($1 != new) print $1, new; chained=1; next } $1 == old { next } { print } END { if (!chained) print old, new }' "$PENDING_SOURCE_REPLACES" > "$replace_tmp" || { rm -f "$custom_tmp" "$sources_tmp" "$names_tmp" "$replace_tmp"; exit 1; }
+    else printf '%s\t%s\n' "$2" "$3" > "$replace_tmp" || exit 1; fi
     if [ -n "$old_name" ]; then
       "$BB" awk -F '\t' -v url="$3" '$1 != url { print }' "$names_tmp" > "$names_tmp.next" && mv "$names_tmp.next" "$names_tmp" || { rm -f "$custom_tmp" "$sources_tmp" "$names_tmp" "$names_tmp.next"; exit 1; }
       printf '%s\t%s\n' "$3" "$old_name" >> "$names_tmp" || { rm -f "$custom_tmp" "$sources_tmp" "$names_tmp"; exit 1; }
     fi
-    chmod 600 "$custom_tmp" "$sources_tmp" "$names_tmp" && mv "$custom_tmp" "$DIR/custom-sources.txt" && mv "$sources_tmp" "$SOURCES_V2" && mv "$names_tmp" "$SOURCE_NAMES" || { rm -f "$custom_tmp" "$sources_tmp" "$names_tmp"; echo '[!] Could not save the updated source.' >&2; exit 1; }
+    chmod 600 "$custom_tmp" "$sources_tmp" "$names_tmp" "$replace_tmp" && mv "$custom_tmp" "$DIR/custom-sources.txt" && mv "$sources_tmp" "$SOURCES_V2" && mv "$names_tmp" "$SOURCE_NAMES" && mv "$replace_tmp" "$PENDING_SOURCE_REPLACES" || { rm -f "$custom_tmp" "$sources_tmp" "$names_tmp" "$replace_tmp"; echo '[!] Could not save the updated source.' >&2; exit 1; }
+    if is_builtin "$2"; then append_line "$REMOVED_SOURCES" "$2" || exit 1; fi
+    remove_line "$REMOVED_SOURCES" "$3" || exit 1
     if [ "$was_selected" = 1 ]; then
       remove_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
       append_line "$PENDING_SOURCE_ADDS" "$3" || exit 1

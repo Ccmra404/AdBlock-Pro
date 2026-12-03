@@ -13,7 +13,7 @@ function fixture(t, overrides = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'abp-uninstall-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const runtime = path.join(dir, 'runtime'), legacyState = path.join(dir, 'bindhosts_personal');
-  const state = overrides.NEW_STATE === '1' ? path.join(runtime, 'state') : legacyState;
+  const state = overrides.UNKNOWN_LINK === '1' ? path.join(dir, 'other-data') : overrides.NEW_STATE === '1' ? path.join(runtime, 'state') : legacyState;
   mkdirSync(path.join(runtime, 'scripts'), { recursive: true });
   mkdirSync(path.join(state, 'ai'), { recursive: true });
   writeFileSync(path.join(runtime, 'admin.auth'), 'fixture-only');
@@ -24,6 +24,7 @@ function fixture(t, overrides = {}) {
     writeFileSync(path.join(state, 'whitelist.txt'), 'new-layout.example\n');
     symlinkSync(path.relative(path.dirname(legacyState), state), legacyState, 'dir');
   }
+  if (overrides.UNKNOWN_LINK === '1') symlinkSync(state, legacyState, 'dir');
   const tool = path.join(runtime, 'scripts/tool.sh');
   if (overrides.REAL_STOP === '1') {
     const firewall = path.join(runtime, 'scripts/iptables.sh');
@@ -111,11 +112,12 @@ exit 2
     encoding: 'utf8', timeout: 10000,
     env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, ...overrides },
   });
-  assert.equal(readFileSync(path.join(state, 'whitelist.txt'), 'utf8'),
-    overrides.NEW_STATE === '1' ? 'new-layout.example\n' : 'keep.example\n');
-  assert.equal(readFileSync(path.join(state, 'ai', 'settings.json'), 'utf8'), '{"enabled":true}\n');
-  assert.equal(existsSync(path.join(state, '.state-layout.lock')), true);
-  return { result, runtime, state };
+  if (result.status !== 0) {
+    assert.equal(readFileSync(path.join(state, 'whitelist.txt'), 'utf8'),
+      overrides.NEW_STATE === '1' ? 'new-layout.example\n' : 'keep.example\n');
+    assert.equal(readFileSync(path.join(state, 'ai', 'settings.json'), 'utf8'), '{"enabled":true}\n');
+  }
+  return { result, runtime, state, legacyState };
 }
 
 for (const options of [
@@ -143,22 +145,20 @@ for (const options of [{ IP4_QUERY_RESULT: '1' }, { IP4_JUMP: '1' }, { IP6_QUERY
   });
 }
 for (const options of [{}, { IP6_UNAVAILABLE: '1' }, { REAL_STOP: '1' }, { REAL_STOP: '1', IP6_UNAVAILABLE: '1' }]) {
-  test('verified cleanup can remove runtime without touching personal state: ' + JSON.stringify(options), t => {
-    const { result, runtime } = fixture(t, options);
+  test('verified cleanup removes runtime and personal state: ' + JSON.stringify(options), t => {
+    const { result, runtime, state } = fixture(t, options);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(existsSync(runtime), false);
+    assert.equal(existsSync(state), false);
   });
 }
 
-test('verified cleanup follows the migrated compatibility symlink and preserves state and its lock', t => {
-  const { result, runtime, state } = fixture(t, { NEW_STATE: '1' });
+test('verified cleanup removes migrated state and compatibility symlink', t => {
+  const { result, runtime, state, legacyState } = fixture(t, { NEW_STATE: '1' });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(path.join(state, 'whitelist.txt'), 'utf8'), 'new-layout.example\n');
-  assert.equal(readFileSync(path.join(state, 'ai', 'settings.json'), 'utf8'), '{"enabled":true}\n');
-  assert.equal(existsSync(path.join(state, '.state-layout.lock')), true);
-  assert.equal(existsSync(path.join(runtime, 'admin.auth')), false);
-  assert.equal(existsSync(path.join(runtime, '.private-cache')), false);
-  assert.equal(existsSync(runtime), true);
+  assert.equal(existsSync(state), false);
+  assert.equal(existsSync(legacyState), false);
+  assert.equal(existsSync(runtime), false);
 });
 
 test('lock acquisition failure keeps runtime files and skips DNS shutdown', t => {
@@ -167,6 +167,14 @@ test('lock acquisition failure keeps runtime files and skips DNS shutdown', t =>
   assert.equal(existsSync(path.join(runtime, 'admin.auth')), true);
   assert.equal(existsSync(path.join(runtime, 'live')), true);
   assert.equal(existsSync(path.join(runtime, 'killed')), false);
+});
+
+test('an unknown state symlink is not followed or removed', t => {
+  const { result, runtime, state } = fixture(t, { UNKNOWN_LINK: '1' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unexpected state link/);
+  assert.equal(existsSync(path.join(runtime, 'admin.auth')), true);
+  assert.equal(existsSync(path.join(state, 'whitelist.txt')), true);
 });
 
 test('uninstall waits while migration holds the same state lock through the new path', t => {

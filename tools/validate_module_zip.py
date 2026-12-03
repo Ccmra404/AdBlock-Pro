@@ -14,12 +14,13 @@ REQUIRED = {
     'config-blacklist.txt', 'config-whitelist.txt', 'webroot/index.html',
     'webroot/app.js', 'webroot/kernelsu.js', 'scripts/compat.sh',
     'scripts/tool.sh', 'scripts/base.sh', 'scripts/iptables.sh', 'scripts/adb-debug.sh',
-    'scripts/rule-store.sh', 'scripts/source-registry.sh', 'scripts/factory-reset.sh',
+    'scripts/rule-store.sh', 'scripts/source-registry.sh', 'scripts/factory-reset.sh', 'scripts/config-backup.sh',
+    'scripts/preflight-dns-config.sh',
     'rules/shared-app-domains.txt', 'rules/source-registry.tsv',
     'scripts/footprint.sh', 'scripts/memory.sh', 'scripts/detach.sh', 'scripts/network-diagnostics.sh',
     'META-INF/com/google/android/update-binary',
     'bin/AdGuardHome', 'bin/adblock-bootstrap',
-    'bin/curl', 'bin/adblock-ai', 'bin/adblock-apps.dex', 'certs/cacert.pem',
+    'bin/curl', 'bin/adblock-apps.dex', 'certs/cacert.pem',
     'bin/data/filters/10007.txt', 'bin/data/filters/1791638912.txt',
     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/AWAvenue-GPL-3.0.txt',
     'licenses/curl-COPYING.txt', 'licenses/openssl-LICENSE.txt', 'licenses/cacert-MPL-2.0.txt',
@@ -29,9 +30,11 @@ REQUIRED = {
 CA_SHA256 = 'a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505'
 
 
-def validate(path, version, version_code):
+def validate(path, version, version_code, require_combined_helper=False):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
+        if any(item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for item in archive.infolist()):
+            raise ValueError("unsupported ZIP compression")
         if len(names) != len(set(names)):
             raise ValueError('duplicate ZIP entries')
         for name in names:
@@ -66,7 +69,13 @@ def validate(path, version, version_code):
             raise ValueError('incorrect candidate version metadata')
         if props.get('updateJson') != 'https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json':
             raise ValueError('incorrect Root-manager update URL')
-        for name in ['bin/AdGuardHome', 'bin/adblock-bootstrap', 'bin/curl', 'bin/adblock-ai']:
+        binaries = ['bin/AdGuardHome', 'bin/adblock-bootstrap', 'bin/curl']
+        # The debug workflow can repackage a previous release.
+        if 'bin/adblock-ai' in names:
+            if require_combined_helper:
+                raise ValueError('new installer includes the legacy AI helper')
+            binaries.append('bin/adblock-ai')
+        for name in binaries:
             with archive.open(name) as binary:
                 header = binary.read(64)
             if len(header) < 64 or header[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', header, 18)[0] != 183:
@@ -80,8 +89,9 @@ def main():
     parser.add_argument('path', type=Path)
     parser.add_argument('--version', required=True)
     parser.add_argument('--version-code', required=True)
+    parser.add_argument('--require-combined-helper', action='store_true')
     args = parser.parse_args()
-    validate(args.path, args.version, args.version_code)
+    validate(args.path, args.version, args.version_code, args.require_combined_helper)
     print('Installer ZIP integrity, ARM64, metadata and credential checks passed.')
 
 

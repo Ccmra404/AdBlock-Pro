@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Explicit diagnosis only: no network requests, settings writes or raw system dumps.
+# Explicit diagnosis only: no external network requests, settings writes or raw system dumps.
 . "${0%/*}/compat.sh" || exit 1
 AGH_DIR=${ABP_AGH_DIR:-/data/adb/adblockpro}
 
@@ -63,6 +63,16 @@ if snapshot=$("$BB" timeout 3 dumpsys connectivity --short 2>/dev/null); then
 fi
 unset snapshot value
 printf 'diag_vpn=%s\n' "$vpn"
+
+netproxy=$("$BB" sh "$AGH_DIR/scripts/vpn-compat.sh" netproxy-status 2>/dev/null) || netproxy=unknown
+case "$netproxy" in
+  tun) text='TUN 运行中' ;;
+  ebpf) text='eBPF 运行中' ;;
+  stopped) text='已停止' ;;
+  not_installed) text='未安装' ;;
+  *) netproxy=unknown; text='暂时无法确认' ;;
+esac
+printf 'diag_netproxy=%s\n[网络] NetProxy：%s。\n' "$netproxy" "$text"
 
 ipv6=$("$BB" timeout 6 "$BB" sh "$AGH_DIR/scripts/iptables.sh" diagnose-ipv6 2>/dev/null) || ipv6=''
 printf '%s\n' "$ipv6" | "$BB" awk -F= '

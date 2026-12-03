@@ -9,6 +9,7 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const state = { page: 'home', theme: localStorage.getItem('abp-theme') === 'dark' ? 'dark' : 'light', status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
+Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
@@ -103,9 +104,12 @@ function summaryText() {
   if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '核心进程存在，但无法读取 AdGuard Home API。请查看环境检测。'];
   if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return ['系统 DNS 接管状态未知', '无法可靠读取防火墙规则；尚不能确认接管已应用或已清理。请查看环境检测。'];
   if (s.dns_health === 'takeover_cleanup_pending') return ['系统接管尚未清理', '已保存关闭偏好，但仍检测到本模块重定向。请检查后再停止核心。'];
-  if (s.dns_health === 'vpn_paused') return ['检测到 VPN 接口，DNS 暂时旁路', '过滤核心继续运行；接口连续约 15 秒不可见后自动恢复 DNS 接管。'];
-  if (s.dns_health === 'vpn_state_unknown') return ['VPN 状态暂不可读', '为避免影响联网，DNS 重定向已暂时旁路；状态可确认并稳定后会自动恢复。'];
-  if (s.dns_health === 'vpn_resume_wait') return ['正在等待 VPN 状态稳定', 'VPN 接口刚消失，连续确认约 15 秒后才恢复 DNS 接管。'];
+  if (s.dns_health === 'vpn_paused') {
+    const proxy = { netproxy_tun: 'NetProxy（TUN）', netproxy_ebpf: 'NetProxy（eBPF）' }[s.vpn_compat_state] || 'VPN 接口';
+    return [`检测到 ${proxy}，DNS 接管暂时旁路`, '过滤核心继续运行。代理停止并稳定约 15 秒后，将按设置恢复 DNS 接管。'];
+  }
+  if (s.dns_health === 'vpn_state_unknown') return ['代理状态暂不可读', '为避免影响联网，DNS 重定向已暂时旁路；状态可确认并稳定后会自动恢复。'];
+  if (s.dns_health === 'vpn_resume_wait') return ['正在等待代理状态稳定', '连续确认代理停止约 15 秒后才恢复 DNS 接管。'];
   if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容状态异常', '未能确认 DNS 重定向切换结果，请查看运行日志与环境诊断。'];
   if (s.dns_takeover === 'off') return ['已关闭系统接管，DNS 核心仍运行', '这是已保存的关闭偏好；系统 DNS 不会经过本模块过滤。可在设置中重新开启。'];
   if (s.dns_health === 'takeover_unknown') return ['系统接管偏好无法读取', '未确认已保存的接管设置，请查看环境检测。'];
@@ -123,7 +127,7 @@ function redirectText(s) {
 }
 function takeoverText(s) {
   if (s?.dns_redirect === '1') return '重定向已应用';
-  if (s?.dns_health === 'vpn_paused') return 'VPN 下暂停';
+  if (s?.dns_health === 'vpn_paused') return s.vpn_compat_state?.startsWith('netproxy_') ? 'NetProxy 下暂停' : 'VPN 下暂停';
   if (s?.dns_health === 'vpn_state_unknown') return '状态未知，已旁路';
   if (s?.dns_health === 'vpn_resume_wait') return '等待恢复';
   if (s?.dns_health === 'vpn_compat_error') return '自动旁路状态异常';
@@ -359,18 +363,24 @@ function renderDNSSettings() {
   const node = $('#dns-settings-panel'); if (node) node.innerHTML = dnsSettingsMarkup();
   if (state.busy) setBusy(true);
 }
+let dnsRequestId = 0;
 async function loadDNS(preserveDraft = false) {
   if (state.dnsBusy) return;
+  const requestId = ++dnsRequestId;
   state.dnsBusy = true; state.dnsError = ''; state.dnsResults = []; renderDNSSettings();
   try {
     const result = await exec(`${JOB} dns-info`);
+    if (requestId !== dnsRequestId) return;
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法读取 DNS 设置');
     const info = JSON.parse(result.stdout), c = info?.config;
     if (!c || !['upstream_dns','bootstrap_dns','fallback_dns'].every(key => Array.isArray(c[key]) && c[key].every(value => typeof value === 'string')) || typeof c.upstream_mode !== 'string' || !/^[a-f0-9]{64}$/.test(info.revision) || typeof info.editable !== 'boolean' || typeof info.backup_available !== 'boolean') throw new Error('DNS 组件返回格式无效，请升级模块后重试');
     state.dnsInfo = info;
     if (!preserveDraft || !state.dnsDraft) state.dnsDraft = JSON.parse(JSON.stringify(c));
-  } catch (error) { state.dnsInfo = null; state.dnsError = `${error.message || '读取失败'}；草稿未写入，请重新读取后再操作。`; }
-  finally { state.dnsBusy = false; renderDNSSettings(); }
+  } catch (error) {
+    if (requestId === dnsRequestId) { state.dnsInfo = null; state.dnsError = `${error.message || '读取失败'}；草稿未写入，请重新读取后再操作。`; }
+  } finally {
+    if (requestId === dnsRequestId) { state.dnsBusy = false; renderDNSSettings(); }
+  }
 }
 function fillDNSPreset(preset) {
   if (state.busy || state.dnsBusy || !state.dnsInfo?.editable || !state.dnsDraft) return;
@@ -390,16 +400,21 @@ async function testDNS() {
   if (state.busy || state.dnsBusy) return;
   let payload;
   try { payload = dnsEditPayload(); } catch (error) { state.dnsError = error.message; renderDNSSettings(); return; }
+  const requestId = ++dnsRequestId;
   state.dnsBusy = true; state.dnsError = ''; state.dnsResults = []; state.dnsMessage = ''; renderDNSSettings();
   try {
     const result = await exec(`${JOB} dns-test ${shellArg(payload)}`);
+    if (requestId !== dnsRequestId) return;
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || 'DNS 测试未完成');
     const rows = JSON.parse(result.stdout);
     if (!Array.isArray(rows) || !rows.length || rows.some(row => typeof row?.server !== 'string' || typeof row.ok !== 'boolean')) throw new Error('DNS 测试结果格式无效');
     state.dnsResults = rows;
     state.dnsMessage = rows.every(row => row.ok) ? '测试查询全部通过；当前 DNS 配置尚未更改。' : '存在测试失败的地址；当前 DNS 配置尚未更改，请调整后重试。';
-  } catch (error) { state.dnsError = error.message || 'DNS 测试失败'; }
-  finally { state.dnsBusy = false; renderDNSSettings(); }
+  } catch (error) {
+    if (requestId === dnsRequestId) state.dnsError = error.message || 'DNS 测试失败';
+  } finally {
+    if (requestId === dnsRequestId) { state.dnsBusy = false; renderDNSSettings(); }
+  }
 }
 async function saveDNS(restore = false) {
   if (state.busy || state.dnsBusy) return;
@@ -487,14 +502,17 @@ async function setAppFilter(key, enabled) {
 function managePage() {
   const s = state.status;
   return `${heading('系统设置', '管理 DNS 接管、自动运行与维护')}
-    <div class="stack"><section class="panel"><div class="panel-head"><div><h2 class="section-title">运行设置</h2><p class="section-sub">过滤暂停不会关闭 DNS 核心；DNS 接管可单独撤销</p></div></div><div class="rows">${row('globe','DNS 接管','控制本模块的 DNS 重定向规则',toggle('takeover',s?.dns_takeover === 'on','DNS 接管'))}${row('shield','VPN/TUN 自动兼容','检测到 TUN 或 WireGuard 接口时自动暂停 DNS 接管',toggle('vpn-compat',s?.vpn_compat === 'on','VPN/TUN 自动兼容'))}${row('power','开机自动运行','关闭后下次开机不自动启动核心',toggle('autostart',s?.autostart !== 'off','开机自动运行'))}${row('refresh','每日自动更新','由模块每日下载已启用的规则；失败后间隔重试',toggle('auto-update',s?.auto_update !== 'off','每日自动更新'))}</div><div class="notice warn" style="margin-top:14px">${icon('info')}<span>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口会旁路整机的模块 DNS 接管，AdGuard Home 核心继续运行；VPN 断开并稳定约 15 秒后按原设置恢复。分应用 VPN 期间也会旁路整机 DNS。若启用了模块的 IPv6 DNS 接管/阻断，对应规则也会临时移除并在恢复时重建。关闭此选项会立即按 DNS 接管开关恢复重定向，即使 VPN 仍连接。私人 DNS、应用内 DoH/DoT 仍可能绕过本模块。</span></div></section>
+    <div class="stack"><section class="panel"><div class="panel-head"><div><h2 class="section-title">运行设置</h2><p class="section-sub">过滤暂停不会关闭 DNS 核心；DNS 接管可单独撤销</p></div></div><div class="rows">${row('globe','DNS 接管','控制本模块的 DNS 重定向规则',toggle('takeover',s?.dns_takeover === 'on','DNS 接管'))}${row('shield','VPN/TUN 自动兼容','检测到 VPN 接口或运行中的 NetProxy 时暂停 DNS 接管',toggle('vpn-compat',s?.vpn_compat === 'on','VPN/TUN 自动兼容'))}${row('power','开机自动运行','关闭后下次开机不自动启动核心',toggle('autostart',s?.autostart !== 'off','开机自动运行'))}${row('refresh','每日自动更新','由模块每日下载已启用的规则；失败后间隔重试',toggle('auto-update',s?.auto_update !== 'off','每日自动更新'))}</div><div class="notice warn" style="margin-top:14px">${icon('info')}<span>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口或运行中的 NetProxy 会旁路本模块的整机 DNS 接管，AdGuard Home 核心继续运行。代理停止并稳定约 15 秒后按原设置恢复。分应用 VPN 期间也会旁路整机 DNS。若启用了模块的 IPv6 DNS 接管/阻断，对应规则也会临时移除并在恢复时重建。关闭此选项会立即按 DNS 接管开关恢复重定向，即使代理仍在运行。私人 DNS、应用内 DoH/DoT 仍可能绕过本模块。</span></div></section>
     <div id="app-filter-panel">${appFilterMarkup()}</div>
     <section class="panel"><div class="panel-head"><div><h2 class="section-title">运行维护</h2><p class="section-sub">诊断结果统一保存在运行日志中</p></div></div><div class="btn-row"><button class="btn" data-action="diagnose">${icon('activity')} 运行诊断</button><button class="btn" data-action="dns-settings">${icon('globe')} DNS 上游设置</button><button class="btn" data-action="restart">${icon('refresh')} 重启 DNS 核心</button><button class="btn btn-danger" data-action="disable-takeover">${icon('power')} 紧急解除接管</button><button class="btn" data-nav="logs">查看运行日志</button></div></section><div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">恢复默认设置</h2><p class="section-sub">按当前安装包的默认状态重新初始化模块</p></div></div><p class="field-help">会重置订阅源及名称、个人黑白名单、应用排除名单、AI 接口密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享快照、日志和历史。DNS 接管恢复为 IPv4 默认开启，IPv6 接管仍关闭。操作前将个人名单及基础偏好备份到 Download/AdBlock Pro；含凭据的完整备份仅保存在 Root 私有目录。</p><button class="btn btn-danger" data-action="restore-defaults">${icon('refresh')} 恢复默认设置</button></section>
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">管理入口</h2><p class="section-sub">规则高级配置由 AdGuard Home 原生后台提供</p></div></div><div class="action-grid"><a class="action-card" href="http://127.0.0.1:3000/" target="_blank" rel="noopener">${icon('external')}<span class="action-text"><strong>AdGuard Home 后台</strong><small>订阅、上游 DNS 与查询日志</small></span></a><button type="button" class="action-card" data-action="copy-gkd-link">${icon('activity')}<span class="action-text"><strong>GKD 项目</strong><small>复制项目链接，在浏览器中查看</small></span></button><button type="button" class="action-card" data-action="ai-settings">${icon('settings')}<span class="action-text"><strong>AI 域名分析</strong><small>DeepSeek 或自定义兼容接口</small></span></button></div><p class="field-help">WebUI 不保存或展示 AdGuard Home 管理密码；首次登录凭据由安装包单独提供。</p></section><div id="ai-settings-panel">${aiSettingsMarkup()}</div></div>`;
+    <section class="panel"><div class="panel-head"><div><h2 class="section-title">配置备份</h2><p class="section-sub">将完整模块配置导出到 Download/AdBlock Pro</p></div></div><p class="field-help">完整备份包含 AdGuard Home 账号和 AI 密钥等凭据。只恢复你信任来源的备份文件，并妥善保管，不要分享。</p><div class="btn-row"><button class="btn" data-action="backup-export">导出完整备份</button><label>备份文件名<input class="field" id="backup-filename" type="text" autocomplete="off" placeholder="AdBlock-Pro-config-20261129-123456.tar.gz"></label><button class="btn" data-action="backup-restore">恢复所选备份</button></div><p class="field-help">请输入 Download/AdBlock Pro 中格式为 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz 的文件名（PID 为可选的 1–10 位数字）。</p></section>
+    <section class="panel"><div class="panel-head"><div><h2 class="section-title">恢复默认设置</h2><p class="section-sub">按当前安装包的默认状态重新初始化模块</p></div></div><p class="field-help">会重置订阅源及名称、个人黑白名单、应用排除名单、AI 接口密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享快照、日志和历史。DNS 接管恢复为 IPv4 默认开启，IPv6 接管仍关闭。执行前请先手动导出备份；恢复默认设置不会自动备份。</p><button class="btn btn-danger" data-action="restore-defaults">${icon('refresh')} 恢复默认设置</button></section>
+    <section class="panel"><div class="panel-head"><div><h2 class="section-title">管理入口</h2><p class="section-sub">规则高级配置由 AdGuard Home 原生后台提供</p></div></div><div class="action-grid"><a class="action-card" href="http://127.0.0.1:3000/" target="_blank" rel="noopener">${icon('external')}<span class="action-text"><strong>AdGuard Home 原生后台</strong><small>筛选查询日志、管理订阅和上游 DNS</small></span></a><button type="button" class="action-card" data-action="copy-gkd-link">${icon('activity')}<span class="action-text"><strong>GKD 项目</strong><small>复制项目链接，在浏览器中查看</small></span></button><button type="button" class="action-card" data-action="ai-settings">${icon('settings')}<span class="action-text"><strong>AI 域名分析</strong><small>DeepSeek 或自定义兼容接口</small></span></button></div><p class="field-help">WebUI 不保存或展示 AdGuard Home 管理密码；首次登录凭据由安装包单独提供。</p></section><div id="ai-settings-panel">${aiSettingsMarkup()}</div></div>`;
 }
 const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
 actionNames['app-filter-set'] = '应用过滤设置';
+actionNames['--backup-export'] = '导出完整备份';
+actionNames['--backup-restore'] = '恢复完整备份';
 function logRow(line) {
   const [id, status, action, argument, summary] = line.split('\t');
   if (!/^\d{1,20}$/.test(id || '')) return '';
@@ -559,6 +577,14 @@ function selectedObservationDomains() {
   return [...new Set(state.selectedObservationDomains || [])].filter(domain => validObservedDomain(domain) && observed.has(domain));
 }
 const observationDomainIndexes = new WeakMap();
+function filteredObservationDomains() {
+  const query = state.observationSearch.trim().toLowerCase();
+  return state.observationDomains.filter(item => {
+    const reason = String(item.reason || '');
+    const blocked = reason !== 'FilteredSafeSearch' && (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason)));
+    return (!query || item.domain.toLowerCase().includes(query)) && (state.observationFilter !== 'blocked' || blocked);
+  });
+}
 function observationExportText() {
   const selected = selectedObservationDomains();
   return selected.length ? `${selected.join('\n')}\n` : '';
@@ -566,12 +592,13 @@ function observationExportText() {
 function observationSelectionTools(selected = selectedObservationDomains()) {
   const selectedSet = new Set(selected);
   const start = state.observationPage * OBSERVATION_PAGE_SIZE;
-  const visible = state.observationDomains.slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
+  const filtered = filteredObservationDomains();
+  const visible = filtered.slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
   const allVisibleSelected = visible.length > 0 && visible.every(domain => selectedSet.has(domain));
   const disabled = selected.length ? '' : 'disabled';
   const aiDisabled = state.aiBusy || !selected.length || selected.length > 50;
   const aiLabel = state.aiBusy ? 'AI 分析中…' : selected.length > 50 ? 'AI 一次最多 50 个' : `AI 分析所选（${selected.length}）`;
-  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${state.observationDomains.length ? '' : 'disabled'}>全选全部</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button><button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">先勾选候选域名；复制、导出和导入只处理勾选的域名，不含应用名、设备标识或原始 DNS 日志。提交共享候选请前往共享规则库。</p></div>`;
+  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button><button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入处理全部已选域名，不含应用名、设备标识或原始 DNS 日志。提交共享候选请前往共享规则库。</p></div>`;
 }
 function observationAIPrompt() {
   return `请分析下面这些在短时 DNS 观察中出现的候选域名。观察期间可能混入后台应用请求，请将每项谨慎分为“疑似广告/跟踪”“疑似正常服务”“无法判断”，说明判断依据，不要声称仅凭域名可以确定。只返回输入中已有的域名，不要编造域名。最后只输出可导入的纯文本，不要代码围栏、解释文字或列表标记：\n[拦截名单]\n<仅放入有较强广告/跟踪证据的域名>\n\n[放行名单]\n<确认属于必要服务且用户希望放行的域名>\n\n候选域名：\n${selectedObservationDomains().join('\n')}`;
@@ -602,16 +629,18 @@ function renderObservationSelection() {
 }
 function observationRows() {
   if (!state.observationDomains.length) return `<div class="empty-state">本次没有记录到经过 AdGuard Home 的 DNS 域名。旧域名只要在本次观察中再次查询也会显示；缓存、应用自带 DoH/HTTPDNS 或绕过模块的 VPN 请求可能不可见。</div>`;
-  const candidateCount = state.observationDomains.length;
+  const filtered = filteredObservationDomains();
+  if (!filtered.length) return '<div class="empty-state">没有符合条件的域名，请调整搜索或筛选条件。</div>';
+  const candidateCount = filtered.length;
   const pageCount = Math.ceil(candidateCount / OBSERVATION_PAGE_SIZE);
   state.observationPage = Math.min(state.observationPage, pageCount - 1);
   const start = state.observationPage * OBSERVATION_PAGE_SIZE;
-  const visible = state.observationDomains.slice(start, start + OBSERVATION_PAGE_SIZE);
+  const visible = filtered.slice(start, start + OBSERVATION_PAGE_SIZE);
   const selected = new Set(selectedObservationDomains());
   return `${visible.map(item => {
     const classification = classifyObservedDomain(item);
     const action = `<div class="btn-row">${classification.add ? `<button class="btn" data-action="observe-add" data-domain="${esc(item.domain)}">拦截</button>` : ''}${!domainInList(item.domain, state.lists.whitelist) ? `<button class="btn" data-action="observe-allow" data-domain="${esc(item.domain)}">放行</button>` : ''}</div>`;
-    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><strong>${esc(item.domain)}</strong><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small></div>${tag(classification.label, classification.tone)}${action}</div>`;
+    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><strong>${esc(item.domain)}</strong><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small>${item.ruleText ? `<small>命中规则：${esc(item.ruleText)}</small>` : ''}</div>${tag(classification.label, classification.tone)}${action}</div>`;
   }).join('')}<nav class="observe-pagination logs-pagination" aria-label="观察结果分页"><button class="btn" data-action="observe-page" data-page="${state.observationPage - 1}" ${state.observationPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.observationPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${candidateCount} 条</span><button class="btn" data-action="observe-page" data-page="${state.observationPage + 1}" ${state.observationPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
 }
 function observationPanel() {
@@ -622,7 +651,7 @@ function observationPanel() {
   const error = state.observationError ? `<div class="notice warn observe-error">${icon('info')}<span>${esc(state.observationError)}${observation?.id ? ` <button class="btn btn-plain" data-action="observe-retry">重试读取</button>` : ''}</span></div>` : '';
   const truncation = state.observationTruncated ? '<div class="notice warn" role="status">请求量较高或后续分页读取失败，本次最多读取 2,000 条 DNS 记录，结果可能不完整。</div>' : '';
   const debugNotice = DEBUG_BUILD && observation && !active ? `<p class="field-help">${state.debugSaveError ? esc(state.debugSaveError) : '调试版会在本机保留脱敏后的域名摘要 24 小时，供电脑通过 ADB 读取；不保存原始 DNS 日志。'}</p>` : '';
-  const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 显示观察窗口内查到的域名，重复请求合并计数；以前出现过的域名再次查询也会显示。观察记录来自整台设备的 DNS，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或绕过模块的 VPN 请求可能不可见。</p>${truncation}${debugNotice}<div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
+  const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 显示观察窗口内查到的域名，重复请求合并计数；以前出现过的域名再次查询也会显示。观察记录来自整台设备的 DNS，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或绕过模块的 VPN 请求可能不可见。</p>${truncation}${debugNotice}<div class="btn-row"><label>搜索域名<input id="observation-search" class="field" type="search" placeholder="输入域名" value="${esc(state.observationSearch)}"></label><label>结果筛选<select id="observation-filter" class="field"><option value="all" ${state.observationFilter === 'all' ? 'selected' : ''}>全部域名</option><option value="blocked" ${state.observationFilter === 'blocked' ? 'selected' : ''}>已拦截</option></select></label></div><div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
   return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">域名观察</h2><p class="section-sub">选择本机应用，自动重新打开并观察开屏请求</p></div><div class="btn-row">${tag('仅本机处理')}<button class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button></div></div><p class="field-help observe-help">输入应用名称或包名并选择匹配项。开始后会重新打开这个应用，结束后返回本页查看。这里只能记录经过 AdGuard Home 的 DNS 请求；结果不会自动上传，AI 分析需另行确认。</p><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div id="observe-app-results" class="app-results">${applicationResults()}</div>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
 }
 function aiSettingsMarkup() {
@@ -1132,22 +1161,33 @@ async function monitorJob(id, action) {
       state.logsLoadedAt = 0;
       await Promise.allSettled([refreshStatus(true, true), loadLogs(true)]);
       const code = Number(done[1]);
+      const configurationReplaced = code === 0 && (action === '--factory-reset' || action === '--backup-restore');
       if (action === '--update' || action === '--sync-shared') {
         state.sharedLoaded = false;
         if (state.page === 'lists' && state.rulesView === 'shared') await loadSharedRules(true);
       }
-      if (action === '--factory-reset' && code === 0) {
+      if (configurationReplaced) {
+        invalidateDomainCheck();
         resetAppFilter();
         if (state.appFilterOpen) await loadAppFilter();
         invalidateSources();
+        state.sources = []; state.sourceError = ''; sourcesDisplayed = false;
+        state.lists = { whitelist: [], blacklist: [] };
+        state.listErrors = {}; listCacheTime.whitelist = 0; listCacheTime.blacklist = 0;
         resetListView('blacklist'); resetListView('whitelist');
-        await Promise.allSettled([loadSources(), loadList('blacklist', true), loadList('whitelist', true)]);
         state.sharedLoaded = false;
         state.sharedRules = []; state.sharedError = ''; state.aiConfig = null;
+        state.aiSettingsOpen = false;
         state.aiResults = []; state.aiSelected = []; state.aiError = ''; state.aiOpen = false;
         state.observation = null; state.observationDomains = []; state.selectedObservationDomains = [];
         state.observationError = ''; state.observationResultsOpen = false;
         localStorage.removeItem(AI_PENDING_KEY); localStorage.removeItem(OBSERVE_SESSION_KEY);
+        ++dnsRequestId;
+        Object.assign(state, { dnsBusy: false, dnsInfo: null, dnsDraft: null, dnsResults: [], dnsError: '', dnsMessage: '' });
+        const reloads = [loadSources(), loadList('blacklist', true), loadList('whitelist', true)];
+        if (state.dnsOpen) reloads.push(loadDNS());
+        if (state.page === 'lists' && state.rulesView === 'shared') reloads.push(loadSharedRules(true));
+        await Promise.allSettled(reloads);
       }
       if (action === '--observe') {
         if (code === 0) {
@@ -1173,8 +1213,8 @@ async function monitorJob(id, action) {
         await loadDNS(code !== 0);
       }
       syncStatusView();
-      if (action === '--observe' || action === '--factory-reset' || (action === '--apply-personal' && state.page === 'lists') || (state.page === 'lists' && state.rulesView === 'shared')) render();
-      toast(action === '--apply-personal' ? state.personalApplyMessage : action === '--observe' ? (code !== 0 ? '域名观察失败' : state.observationError ? '观察已结束，但结果读取失败；请重试读取' : `观察完成，记录 ${fmt(state.observationDomains.length)} 个域名`) : action === '--factory-reset' ? (code === 0 ? '已恢复默认设置；备份位置见运行日志' : '恢复默认设置失败；请查看运行日志') : (code === 0 ? '操作已完成' : '操作失败，请查看运行日志'));
+      if (action === '--observe' || configurationReplaced || (action === '--apply-personal' && state.page === 'lists') || (state.page === 'lists' && state.rulesView === 'shared')) render();
+      toast(action === '--apply-personal' ? state.personalApplyMessage : action === '--observe' ? (code !== 0 ? '域名观察失败' : state.observationError ? '观察已结束，但结果读取失败；请重试读取' : `观察完成，记录 ${fmt(state.observationDomains.length)} 个域名`) : action === '--factory-reset' ? (code === 0 ? '已恢复默认设置' : '恢复默认设置失败；请查看运行日志') : (code === 0 ? '操作已完成' : '操作失败，请查看运行日志'));
       return code;
     }
     if (action === '--update') {
@@ -1203,7 +1243,7 @@ async function startJob(action, argument = '', metadata = {}) {
   if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法启动后台任务');
   if (action === '--observe') {
     state.observation = { id, startedAt: Date.now(), duration: Number(argument), appLabel: String(metadata.appLabel || ''), appPackage: String(metadata.appPackage || ''), active: true };
-    state.observationDomains = []; state.selectedObservationDomains = []; state.observationPage = 0; state.observationError = ''; state.observationTruncated = false; state.observationResultsOpen = false;
+    state.observationDomains = []; state.selectedObservationDomains = []; state.observationPage = 0; state.observationSearch = ''; state.observationFilter = 'all'; state.observationError = ''; state.observationTruncated = false; state.observationResultsOpen = false;
     localStorage.setItem(OBSERVE_SESSION_KEY, JSON.stringify(state.observation));
   }
   state.job = { id, action }; localStorage.setItem('abp-pending-job', `${id}:${action}`);
@@ -1241,7 +1281,12 @@ function parseObservationSnapshot(raw, startedAt) {
     current.count += 1; current.time = Math.max(current.time, time);
     if (/^Filtered/i.test(String(entry?.reason || ''))) current.reason = String(entry.reason);
     else if (!current.reason) current.reason = String(entry?.reason || '');
-    if (entry?.filterId) current.filterId = String(entry.filterId);
+    const rules = Array.isArray(entry?.rules) ? entry.rules : [];
+    const matchedRule = rules.find(rule => Number.isSafeInteger(rule?.filter_list_id) && rule.filter_list_id !== 0) || rules.find(rule => typeof rule?.text === 'string' && rule.text.trim());
+    const ruleId = entry?.filterId || matchedRule?.filter_list_id;
+    if (ruleId) current.filterId = String(ruleId);
+    const ruleText = typeof matchedRule?.text === 'string' ? matchedRule.text : '';
+    if (ruleText) current.ruleText = ruleText.slice(0, 300);
     domains.set(domain, current);
   }
   return { domains: [...domains.values()].sort((a, b) => b.count - a.count || b.time - a.time), truncated };
@@ -1681,10 +1726,10 @@ document.addEventListener('click', async event => {
       catch (e) { state.observationError = `${e.message} 结果会在设备上短暂保留，可重试读取。`; render(); }
       break;
     }
-    case 'observe-select-all': state.selectedObservationDomains = [...new Set(state.observationDomains.map(item => item.domain).filter(validObservedDomain))]; renderObservationSelection(); break;
+    case 'observe-select-all': state.selectedObservationDomains = [...new Set([...selectedObservationDomains(), ...filteredObservationDomains().map(item => item.domain).filter(validObservedDomain)])]; renderObservationSelection(); break;
     case 'observe-select-visible': {
       const start = state.observationPage * OBSERVATION_PAGE_SIZE;
-      const visible = state.observationDomains.slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
+      const visible = filteredObservationDomains().slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
       const selected = selectedObservationDomains();
       const allSelected = visible.length > 0 && visible.every(domain => selected.includes(domain));
       state.selectedObservationDomains = allSelected ? selected.filter(domain => !visible.includes(domain)) : [...new Set([...selected, ...visible])];
@@ -1732,7 +1777,13 @@ document.addEventListener('click', async event => {
     case 'dns-restore': await saveDNS(true); break;
     case 'update': perform('--update'); break;
     case 'restart': confirm('重启 DNS 核心', '会重启本模块的 AdGuard Home 服务，可能短暂中断 DNS 解析。', '重启', () => perform('--restart')); break;
-    case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。执行前在 Download/AdBlock Pro 导出个人名单及基础偏好；含账号和密钥的完整备份仅保存在 /data/adb/adblockpro/backups，请勿分享。完成后会重启 DNS 核心。', '备份并恢复', () => perform('--factory-reset')); break;
+    case 'backup-export': perform('--backup-export'); break;
+    case 'backup-restore': {
+      const filename = $('#backup-filename')?.value.trim() || '';
+      if (!/^AdBlock-Pro-config-\d{8}-\d{6}(?:-\d{1,10})?\.tar\.gz$/.test(filename)) { toast('请输入 Download/AdBlock Pro 中格式为 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz 的文件名；PID 为可选的 1–10 位数字'); break; }
+      confirm('恢复完整备份？', `将用 Download/AdBlock Pro/${filename} 替换当前完整配置，包括账号和密钥。`, '恢复备份', () => perform('--backup-restore', filename)); break;
+    }
+    case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。请先手动导出备份；此操作不会自动备份。恢复完成后会重启 DNS 核心。', '恢复默认设置', () => perform('--factory-reset')); break;
     case 'disable-takeover': confirm('紧急解除 DNS 接管', '只会移除本模块创建的 DNS 重定向规则，AdGuard Home 服务会继续运行。', '解除接管', () => perform('--takeover', 'off')); break;
     case 'rollback': { const key = $('#history-select')?.value; if (!key) { toast('请先选择一个历史版本'); break; } confirm('恢复历史规则', '将替换当前规则来源和缓存。恢复后会重启 DNS 核心。', '恢复', () => perform('--rollback-history', key)); break; }
     case 'source-toggle': {
@@ -1774,13 +1825,14 @@ document.addEventListener('click', async event => {
     case 'logs-export': exportLogs().catch(e => toast(e.message || '日志导出失败')); break;
     case 'logs-page': state.logPage = Number(button.dataset.page); renderLogList(); break;
     case 'list-page': { const kind = button.dataset.kind; state.listPage[kind] = Math.max(0, Number(button.dataset.page) || 0); renderListResults(kind); break; }
-    case 'observe-page': state.observationPage = Number(button.dataset.page); $('#observation-list').innerHTML = observationRows(); break;
+    case 'observe-page': state.observationPage = Number(button.dataset.page); $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); break;
   }
 });
 
 
 document.addEventListener('change', async event => {
   const input = event.target;
+  if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {
     const providers = {
       deepseek: ['https://api.deepseek.com/chat/completions', 'deepseek-flash'],
@@ -1868,6 +1920,7 @@ document.addEventListener('submit', async event => {
   }
 });
 document.addEventListener('input', event => {
+  if (event.target.matches('#observation-search')) { state.observationSearch = event.target.value; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); }
   if (event.target.matches('#app-filter-search')) { state.appFilterQuery = event.target.value; state.appFilterPage = 0; renderAppFilterResults(); }
   if (event.target.matches('[data-dns-field]') && state.dnsDraft && !state.dnsBusy && !state.busy) {
     const key = event.target.dataset.dnsField;
@@ -1901,7 +1954,7 @@ async function init() {
   const pending = localStorage.getItem('abp-pending-job');
   if (pending) {
     const [id, action] = pending.split(':');
-    if (/^\d{1,20}$/.test(id) && ['--update','--sync-shared','--apply-personal','--pause','--resume','--rollback','--rollback-history','--filtering','--takeover','--restart','--factory-reset','--diagnose','--observe','--dns-save','--dns-restore'].includes(action)) {
+    if (/^\d{1,20}$/.test(id) && ['--update','--sync-shared','--apply-personal','--pause','--resume','--rollback','--rollback-history','--filtering','--takeover','--restart','--factory-reset','--diagnose','--observe','--dns-save','--dns-restore','--backup-export','--backup-restore'].includes(action)) {
       if (action === '--observe') {
         try { state.observation = JSON.parse(localStorage.getItem(OBSERVE_SESSION_KEY) || 'null'); } catch { state.observation = null; }
         if (!state.observation || state.observation.id !== id) state.observation = { id, startedAt: Date.now(), duration: 60, appLabel: '', active: true };

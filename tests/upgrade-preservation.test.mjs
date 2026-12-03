@@ -35,6 +35,8 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     ]);
     for (const [file, content] of privateFiles) writeFileSync(file, content);
     for (const marker of ['v3-installed', 'profiles-initialized']) writeFileSync(path.join(state, marker), '');
+    const oldAI = path.join(runtime, 'bin/adblock-ai');
+    writeFileSync(oldAI, 'previous helper');
     function remap(text) {
       return text.replaceAll('/data/adb/adblockpro', shellPath(runtime))
         .replaceAll('/data/adb/bindhosts_personal', shellPath(state))
@@ -53,9 +55,8 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
       writeFileSync(target, remap(content));
     }
     mkdirSync(path.join(stage, 'bin/data/filters'), { recursive: true });
-    writeFileSync(path.join(stage, 'bin/AdGuardHome'), 'fixture-only-replacement-binary');
+    writeFileSync(path.join(stage, 'bin/AdGuardHome'), '#!/bin/sh\nexit 0\n');
     writeFileSync(path.join(stage, 'bin/curl'), '#!/bin/sh\necho "curl fixture"\n');
-    writeFileSync(path.join(stage, 'bin/adblock-ai'), '#!/bin/sh\necho "AI fixture"\n');
     writeFileSync(path.join(stage, 'bin/adblock-apps.dex'), 'application-label-fixture');
     writeFileSync(path.join(stage, 'bin/adblock-bootstrap'), '#!/bin/sh\nexit 0\n');
     for (const file of ['10007.txt', '1791638912.txt']) writeFileSync(path.join(stage, 'bin/data/filters', file), 'new-default-cache');
@@ -72,10 +73,11 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
       env: { ...root.env(family), MODPATH: shellPath(module), TMPDIR: shellPath(root.dir), ZIPFILE: shellPath(zip) },
     });
     assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.equal(readFileSync(oldAI, 'utf8'), 'previous helper', 'the currently active WebUI can still use the old helper before activation');
     assert.equal(readFileSync(path.join(runtime, 'certs/cacert.pem'), 'utf8'), readFileSync(new URL('../certs/cacert.pem', import.meta.url), 'utf8'));
     for (const [file, content] of privateFiles) assert.equal(readFileSync(file, 'utf8'), content, file + ' changed during upgrade');
     assert.equal(readFileSync(path.join(state, 'root-family'), 'utf8').trim(), family);
-    assert.equal(readFileSync(path.join(runtime, 'bin/AdGuardHome'), 'utf8'), 'fixture-only-replacement-binary');
+    assert.equal(readFileSync(path.join(runtime, 'bin/AdGuardHome'), 'utf8'), '#!/bin/sh\nexit 0\n');
     assert.equal(readFileSync(path.join(runtime, 'bin/adblock-apps.dex'), 'utf8'), 'application-label-fixture');
     assert.equal(readFileSync(path.join(runtime, 'scripts/compat.sh'), 'utf8'), readFileSync(path.join(module, 'scripts/compat.sh'), 'utf8'));
   });

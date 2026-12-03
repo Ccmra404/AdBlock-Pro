@@ -5,5 +5,4 @@
 
 __pycache__/
 *.pyc
-/bin/adblock-ai
 /bin/adblock-apps.dex

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/Ccmra404/AdBlock-Pro-next/tools/bootstrap/internal/ai"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +14,7 @@ import (
 const initialPassword = "password"
 
 const initialConfig = `# Created on this device by AdBlock Pro. Do not upload this file.
-# Matches the bundled v0.107.80 core; avoid legacy migrations resetting querylog.
+# Start at schema 34; AdGuard Home v1.0.0 migrates it to schema 35.
 schema_version: 34
 http:
   address: 127.0.0.1:3000
@@ -67,6 +68,38 @@ statistics:
 `
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "netproxy-status" {
+		status, err := probeNetProxyStatus(os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(status)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "ai" {
+		ai.Run(os.Args[2:])
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "backup-check" {
+		f, err := os.Open(os.Args[2])
+		if err == nil {
+			err = checkBackupArchive(f, true)
+			f.Close()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "invalid backup:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "querylog-update-body" {
+		if err := writeQueryLogUpdate(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate-state" {
 		if err := migrateProductionState(); err != nil {
 			fmt.Fprintln(os.Stderr, "state migration failed:", err)

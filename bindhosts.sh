@@ -54,6 +54,31 @@ api() {
   fi
 }
 
+# Debug-only report: never print API responses, credentials or DNS names.
+observe_debug_diagnostics() {
+  local version core pid exe route status
+  version=$("$BB" sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | "$BB" head -n 1)
+  case "$version" in ''|*[!A-Za-z0-9._+-]*) version=unknown ;; esac
+  core=$("$AGH/bin/AdGuardHome" --version 2>/dev/null | "$BB" sed -n 's/^AdGuard Home, version \(v[0-9][A-Za-z0-9._+-]*\).*$/\1/p' | "$BB" head -n 1)
+  [ -n "$core" ] || core=unknown
+  printf '[诊断] module_version=%s\n[诊断] core_file_version=%s\n' "$version" "$core"
+  pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null)
+  case "$pid" in ''|*[!0-9]*) exe=unavailable ;; *)
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+    case "$exe" in "$AGH/bin/AdGuardHome") exe=current ;; *' (deleted)') exe=replaced ;; *) exe=unavailable ;; esac ;;
+  esac
+  printf '[诊断] running_core_file=%s\n' "$exe"
+  if [ -z "${CURL:-}" ]; then CURL=$(abp_find_curl 2>/dev/null) || CURL=''; fi
+  for route in /status /querylog_info /querylog/config; do
+    status=unavailable
+    if [ -n "$CURL" ] && [ -r "$AUTH_FILE" ]; then
+      status=$("$CURL" --basic --silent --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' --user "$(cat "$AUTH_FILE")" "$API$route" 2>/dev/null) || status=unavailable
+      case "$status" in [0-9][0-9][0-9]) ;; *) status=unavailable ;; esac
+    fi
+    printf '[诊断] api=%s http=%s\n' "$route" "$status"
+  done
+}
+
 json_top_bool() {
   # Subscription objects also contain enabled; only read the API's root field.
   "$BB" awk -v key="$1" '
@@ -83,7 +108,7 @@ json_top_bool() {
 }
 
 querylog_config() {
-  querylog_json=$(api GET /querylog_info 5) || return 1
+  querylog_json=$(api GET /querylog/config 5 2>/dev/null) || querylog_json=$(api GET /querylog_info 5) || return 1
   querylog_interval=$(printf '%s' "$querylog_json" | "$BB" grep -Eo '"interval"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
   querylog_enabled=$(printf '%s' "$querylog_json" | "$BB" grep -Eo '"enabled"[[:space:]]*:[[:space:]]*(true|false)' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
   querylog_anonymize=$(printf '%s' "$querylog_json" | "$BB" grep -Eo '"anonymize_client_ip"[[:space:]]*:[[:space:]]*(true|false)' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
@@ -93,27 +118,35 @@ querylog_config() {
 }
 
 set_querylog_config() {
-  api POST /querylog_config "{\"interval\":$1,\"enabled\":$2,\"anonymize_client_ip\":$3}" 8 >/dev/null
+  if current_querylog=$(api GET /querylog/config 5 2>/dev/null); then
+    querylog_body=$(printf '%s' "$current_querylog" | "$BOOTSTRAP" querylog-update-body "$1" "$2" "$3") || return 1
+    api PUT /querylog/config/update "$querylog_body" 8 >/dev/null
+  else
+    api POST /querylog_config "{\"interval\":$1,\"enabled\":$2,\"anonymize_client_ip\":$3}" 8 >/dev/null
+  fi
 }
 
 restore_querylog_yaml() {
   yaml_enabled=$1
+  yaml_anonymize=$2
   case "$yaml_enabled" in true|false) ;; *) return 1 ;; esac
+  case "$yaml_anonymize" in true|false) ;; *) return 1 ;; esac
   yaml="$AGH/bin/AdGuardHome.yaml"
   [ -f "$yaml" ] || return 1
   tmp="$yaml.observe.$$"
-  awk -v value="$yaml_enabled" '
+  awk -v value="$yaml_enabled" -v anonymize="$yaml_anonymize" '
     /^querylog:[[:space:]]*$/ { in_querylog=1; print; next }
-    in_querylog && /^[^[:space:]]/ { in_querylog=0 }
-    in_querylog && /^  enabled:[[:space:]]*/ { print "  enabled: " value; seen=1; next }
+    in_querylog && /^[^[:space:]]/ { if (!seen_anonymize) print "  anonymize_client_ip: " anonymize; in_querylog=0 }
+    in_querylog && /^  enabled:[[:space:]]*/ { print "  enabled: " value; seen++; next }
+    in_querylog && /^  anonymize_client_ip:[[:space:]]*/ { print "  anonymize_client_ip: " anonymize; seen_anonymize++; next }
     { print }
-    END { if (!seen) exit 2 }
+    END { if (in_querylog && !seen_anonymize) print "  anonymize_client_ip: " anonymize; if (seen != 1 || seen_anonymize > 1) exit 2 }
   ' "$yaml" > "$tmp" || { rm -f "$tmp"; return 1; }
   chmod 600 "$tmp" && mv "$tmp" "$yaml"
 }
 
 observe_restore() {
-  observe_id=$1
+  local observe_id=$1 observe_meta observe_interval observe_enabled observe_anonymize pid
   case "$observe_id" in ''|*[!0-9]*) return 1 ;; esac
   observe_meta="$OBS_DIR/$observe_id.meta"
   [ -r "$observe_meta" ] || return 0
@@ -127,16 +160,15 @@ observe_restore() {
   if set_querylog_config "$observe_interval" false "$observe_anonymize"; then return 0; fi
   pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
   is_our_process "$pid" && return 1
-  restore_querylog_yaml false
+  restore_querylog_yaml false "$observe_anonymize"
 }
 
 observe_abort() {
   [ "${observe_restored:-0}" = 1 ] || observe_restore "${observe_id:-}" || return 1
   rm -f "$OBS_DIR/active" "$OBS_DIR/${observe_id:-}.result" "$OBS_DIR/${observe_id:-}.result.tmp" "$OBS_DIR/${observe_id:-}.page.tmp" "$OBS_DIR/${observe_id:-}.meta"
-  rmdir "$OBS_DIR/lock" 2>/dev/null
 }
 
-observe_capture() {
+observe_capture() (
   observe_seconds=$1
   observe_id=$2
   observe_package=${3:-}
@@ -152,7 +184,14 @@ observe_capture() {
   fi
   abp_mkdir_p "$OBS_DIR" || return 1
   chmod 700 "$OBS_DIR" 2>/dev/null
-  if ! mkdir "$OBS_DIR/lock" 2>/dev/null; then echo '[!] A DNS observation is already active.' >&2; return 1; fi
+  # Android mksh closes descriptors opened by exec before starting BusyBox.
+  observe_capture_locked 9>"$OBS_DIR/observe.lock"
+)
+
+observe_capture_locked() (
+  if ! "$BB" flock -n 9; then echo '[!] A DNS observation is already active.' >&2; return 1; fi
+  recover_observation_locked || return 1
+  [ ! -f "$MODDIR/debug-build" ] || observe_debug_diagnostics
   # The module normally keeps query logs in memory only. Refuse to start if
   # file logging was enabled separately in AdGuard Home's native settings.
   file_logging=$(awk '
@@ -161,29 +200,26 @@ observe_capture() {
     in_querylog && /^  file_enabled:/ { print $2; exit }
   ' "$AGH/bin/AdGuardHome.yaml" 2>/dev/null)
   if [ "$file_logging" != false ]; then
-    rmdir "$OBS_DIR/lock" 2>/dev/null
     echo '[!] 查询日志正在写入磁盘。请在 AdGuard Home 后台关闭磁盘存储后，再使用临时观察。' >&2
     return 1
   fi
-  querylog_config || { rmdir "$OBS_DIR/lock" 2>/dev/null; echo '[!] Cannot read the current DNS query-log settings.' >&2; return 1; }
+  querylog_config || { echo '[!] Cannot read the current DNS query-log settings.' >&2; return 1; }
   observe_meta="$OBS_DIR/$observe_id.meta"
-  printf '%s\n%s\n%s\n%s\n%s\n' "$querylog_interval" "$querylog_enabled" "$querylog_anonymize" "$(date +%s)" "$observe_seconds" > "$observe_meta.tmp" || { rmdir "$OBS_DIR/lock" 2>/dev/null; return 1; }
-  chmod 600 "$observe_meta.tmp" && mv "$observe_meta.tmp" "$observe_meta" || { rm -f "$observe_meta.tmp"; rmdir "$OBS_DIR/lock" 2>/dev/null; return 1; }
-  printf '%s\n' "$observe_id" > "$OBS_DIR/active.tmp" && chmod 600 "$OBS_DIR/active.tmp" && mv "$OBS_DIR/active.tmp" "$OBS_DIR/active" || { rm -f "$observe_meta"; rmdir "$OBS_DIR/lock" 2>/dev/null; return 1; }
+  printf '%s\n%s\n%s\n%s\n%s\n' "$querylog_interval" "$querylog_enabled" "$querylog_anonymize" "$(date +%s)" "$observe_seconds" > "$observe_meta.tmp" || return 1
+  chmod 600 "$observe_meta.tmp" && mv "$observe_meta.tmp" "$observe_meta" || { rm -f "$observe_meta.tmp"; return 1; }
+  printf '%s\n' "$observe_id" > "$OBS_DIR/active.tmp" && chmod 600 "$OBS_DIR/active.tmp" && mv "$OBS_DIR/active.tmp" "$OBS_DIR/active" || { rm -f "$observe_meta" "$OBS_DIR/active.tmp"; return 1; }
+  observe_restored=0
+  trap 'observe_abort >/dev/null 2>&1' EXIT
+  trap 'exit 1' HUP INT TERM
   if [ "$querylog_enabled" = false ]; then
     # Keep the temporary query-log client field anonymized even if the
     # user's normal query-log preference is not; restore it on every exit.
     set_querylog_config "$querylog_interval" true true || {
-      rm -f "$OBS_DIR/active" "$observe_meta"
-      rmdir "$OBS_DIR/lock" 2>/dev/null
       echo '[!] Could not temporarily enable DNS query logging.' >&2
       return 1
     }
   fi
   observe_started_at=$(date +%s)
-  observe_restored=0
-  trap 'observe_abort >/dev/null 2>&1' EXIT
-  trap 'exit 1' HUP INT TERM
   # Only keep a short, private API snapshot for the WebUI to parse locally.
   # The normal operation log never receives DNS queries or client addresses.
   echo "[进度] OBSERVE_START_EPOCH=$observe_started_at"
@@ -199,7 +235,7 @@ observe_capture() {
   else
     echo "[进度] 正在观察设备 DNS 域名，共 $observe_seconds 秒；请现在打开目标应用。"
   fi
-  sleep "$observe_seconds"
+  sleep "$observe_seconds" 9>&-
   observe_result="$OBS_DIR/$observe_id.result"
   observe_page="$OBS_DIR/$observe_id.page.tmp"
   # Bound WebView memory use while reading a busy device's query log.
@@ -228,7 +264,6 @@ observe_capture() {
         observe_restore "$observe_id" || { echo '[!] Query-log restoration failed; it will be retried after service startup.' >&2; return 1; }
         observe_restored=1
         rm -f "$OBS_DIR/active"
-        rmdir "$OBS_DIR/lock" 2>/dev/null
         echo '[!] Could not read the DNS query log.' >&2
         return 1
       fi
@@ -241,7 +276,6 @@ observe_capture() {
         observe_restore "$observe_id" || { echo '[!] Query-log restoration failed; it will be retried after service startup.' >&2; return 1; }
         observe_restored=1
         rm -f "$OBS_DIR/active"
-        rmdir "$OBS_DIR/lock" 2>/dev/null
         echo '[!] AdGuard Home returned an unexpected query-log response.' >&2
         return 1
       fi
@@ -276,28 +310,37 @@ observe_capture() {
   observe_restore "$observe_id" || { echo '[!] Query-log restoration failed; it will be retried after service startup.' >&2; return 1; }
   observe_restored=1
   rm -f "$OBS_DIR/active"
-  rmdir "$OBS_DIR/lock" 2>/dev/null
   trap - EXIT HUP INT TERM
   echo '[结果] DNS 域名观察完成；原查询日志设置已恢复。'
   [ "$observe_truncated" = 0 ] || echo '[提醒] 查询记录已达读取上限或后续分页失败；本次结果可能不完整。'
   # A result that is never opened is removed after ten minutes.
   "$BB" sh "$AGH/scripts/detach.sh" "$BB" "$BB" sh -c 'sleep 600; rm -f "$1" "$2" "$3"' \
-    observe-cleanup "$observe_result" "$observe_meta" "$observe_page" >/dev/null 2>&1 &
-}
+    observe-cleanup "$observe_result" "$observe_meta" "$observe_page" 9>&- >/dev/null 2>&1 &
+)
 
-recover_observation() {
+recover_observation_locked() {
+  local observe_id job_log
+  # Remove the directory lock left by older releases after a crash.
+  rmdir "$OBS_DIR/lock" 2>/dev/null || :
   [ -r "$OBS_DIR/active" ] || return 0
   observe_id=$(cat "$OBS_DIR/active" 2>/dev/null)
-  case "$observe_id" in ''|*[!0-9]*) rm -f "$OBS_DIR/active"; rmdir "$OBS_DIR/lock" 2>/dev/null; return 1 ;; esac
+  case "$observe_id" in ''|*[!0-9]*) rm -f "$OBS_DIR/active"; return 1 ;; esac
   observe_restore "$observe_id" || { echo '[!] Could not restore DNS query-log settings after an interrupted observation.' >&2; return 1; }
-  rm -f "$OBS_DIR/active" "$OBS_DIR/$observe_id.result" "$OBS_DIR/$observe_id.result.tmp"
-  rmdir "$OBS_DIR/lock" 2>/dev/null
+  rm -f "$OBS_DIR/active" "$OBS_DIR/$observe_id.meta" "$OBS_DIR/$observe_id.result" "$OBS_DIR/$observe_id.result.tmp" "$OBS_DIR/$observe_id.page.tmp" || return 1
   job_log="$STATE/webui-jobs/$observe_id.log"
   if [ -f "$job_log" ] && [ ! -f "$STATE/webui-jobs/$observe_id.done" ]; then
-    echo '[!] Observation was interrupted by a device restart; original query-log settings were restored.' >> "$job_log"
+    echo '[!] Observation was interrupted; original query-log settings were restored.' >> "$job_log"
     printf '1\n' > "$STATE/webui-jobs/$observe_id.done.tmp" && mv "$STATE/webui-jobs/$observe_id.done.tmp" "$STATE/webui-jobs/$observe_id.done"
   fi
 }
+
+recover_observation() (
+  [ -d "$OBS_DIR" ] || return 0
+  {
+    "$BB" flock -n 9 || return 0
+    recover_observation_locked
+  } 9>"$OBS_DIR/observe.lock"
+)
 
 valid_domain() {
   [ ${#1} -le 253 ] && printf '%s\n' "$1" | "$BB" grep -Eiq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
@@ -333,6 +376,8 @@ read_redirect_state() {
 }
 
 classify_dns_health() {
+  local proxy_active=0
+  case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf) proxy_active=1 ;; esac
   state=degraded
   if [ "$running" != 1 ]; then health=stopped; state=paused
   elif [ "$listening" != 1 ]; then health=listener_failed
@@ -341,8 +386,8 @@ classify_dns_health() {
   elif [ "$takeover" = off ] && [ "$redirected" = 0 ]; then health=takeover_off; state=bypassed
   elif [ "$takeover" = off ]; then health=takeover_cleanup_pending
   elif [ "$takeover" != on ]; then health=takeover_unknown
-  elif [ "$vpn_compat_state" = vpn ] && [ "$redirected" = 0 ]; then health=vpn_paused; state=bypassed
-  elif [ "$vpn_compat_state" = vpn ] && [ "$redirected" != 0 ]; then health=vpn_compat_error
+  elif [ "$proxy_active" = 1 ] && [ "$redirected" = 0 ]; then health=vpn_paused; state=bypassed
+  elif [ "$proxy_active" = 1 ]; then health=vpn_compat_error
   elif [ "$vpn_compat_state" = unknown ] && [ "$redirected" = 0 ]; then health=vpn_state_unknown; state=bypassed
   elif [ "$vpn_compat_state" = unknown ] && [ "$redirected" != 0 ]; then health=vpn_compat_error
   elif [ "$vpn_compat_state" = resume_wait ] && [ "$redirected" = 0 ]; then health=vpn_resume_wait; state=bypassed
@@ -368,22 +413,30 @@ status() {
   read_redirect_state
   takeover=$(cat "$STATE/dns-takeover" 2>/dev/null); case "$takeover" in on|off) ;; *) takeover=unknown ;; esac
   vpn_compat=$(cat "$STATE/vpn-compat" 2>/dev/null); case "$vpn_compat" in on|off) ;; *) vpn_compat=off ;; esac
-  vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null); case "$vpn_compat_state" in vpn|unknown|resume_wait|error) ;; *) vpn_compat_state=none ;; esac
+  vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null); case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) ;; *) vpn_compat_state=none ;; esac
   classify_dns_health
   mode=$(cat "$STATE/blocking-mode" 2>/dev/null); case "$mode" in light|balanced|strict) ;; *) mode=balanced ;; esac
   auto=$(cat "$STATE/auto-update" 2>/dev/null); case "$auto" in on|off) ;; *) auto=on ;; esac
   last_update=$(cat "$STATE/last-update" 2>/dev/null); case "$last_update" in ''|*[!0-9]*) last_update=0 ;; esac
-  # The binary version rarely changes, but launching a second AGH process
-  # on every WebUI status poll adds avoidable CPU and I/O overhead.
+  # Native updates replace the executable without notifying the module.
+  core_binary="$AGH/bin/AdGuardHome"
+  core_id=$("$BB" stat -c '%d:%i:%s:%Y:%Z' "$core_binary" 2>/dev/null)
   version_cache="$STATE/engine-version"
-  if [ -s "$version_cache" ]; then
-    version=$("$BB" head -n 1 "$version_cache")
-  else
-    version=$("$AGH/bin/AdGuardHome" --version 2>/dev/null | "$BB" head -n 1 | "$BB" tr '\r\n' '  ')
-    [ -n "$version" ] || version=unknown
-    printf '%s\n' "$version" > "$version_cache.tmp.$" &&
-      mv -f "$version_cache.tmp.$" "$version_cache"
+  version=''
+  if [ -n "$core_id" ] && [ -r "$version_cache" ]; then
+    {
+      IFS= read -r cached_id
+      if [ "$cached_id" = "$core_id" ]; then IFS= read -r version; fi
+    } < "$version_cache"
   fi
+  if [ -z "$version" ]; then
+    version=$("$core_binary" --version 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
+    if [ -n "$core_id" ] && [ -n "$version" ]; then
+      printf '%s\n%s\n' "$core_id" "$version" > "$version_cache.tmp.$$" &&
+        mv -f "$version_cache.tmp.$$" "$version_cache"
+    fi
+  fi
+  [ -n "$version" ] || version=unknown
   module_version=$($BB grep '^version=' "$MODDIR/module.prop" | $BB cut -d= -f2-)
   [ -n "$module_version" ] || module_version=unknown
   module_source_urls=''
@@ -428,7 +481,7 @@ save_snapshot() {
   cp "$AGH/bin/AdGuardHome.yaml" "$stage/bin/AdGuardHome.yaml" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/data/filters" ] || cp -R "$AGH/bin/data/filters" "$stage/bin/data/filters" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/userfilters" ] || cp -R "$AGH/bin/userfilters" "$stage/bin/userfilters" || { rm -rf "$stage"; return 1; }
-  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
+  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     [ ! -f "$STATE/$file" ] || cp "$STATE/$file" "$stage/state/$file" || { rm -rf "$stage"; return 1; }
   done
   [ ! -f "$STATE/profiles-initialized" ] || cp "$STATE/profiles-initialized" "$stage/state/profiles-initialized" || { rm -rf "$stage"; return 1; }
@@ -454,7 +507,7 @@ restore_snapshot() {
   rm -rf "$AGH/bin/data/filters" "$AGH/bin/userfilters"
   [ ! -d "$restore/bin/data/filters" ] || cp -R "$restore/bin/data/filters" "$AGH/bin/data/filters" || { rm -rf "$restore"; return 1; }
   [ ! -d "$restore/bin/userfilters" ] || cp -R "$restore/bin/userfilters" "$AGH/bin/userfilters" || { rm -rf "$restore"; return 1; }
-  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
+  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     rm -f "$STATE/$file"
     [ ! -f "$restore/state/$file" ] || cp "$restore/state/$file" "$STATE/$file" || { rm -rf "$restore"; return 1; }
   done
@@ -789,6 +842,9 @@ sync_sources() {
   applied_next="$STATE/sources-applied.next.$$"
   pending="$STATE/sources-pending-add.txt"
   pending_next="$STATE/sources-pending-add.next.$$"
+  replace_pending="$STATE/sources-pending-replace.tsv"
+  replace_pending_next="$work/sources-pending-replace.next"
+  replace_rows="$work/sources-pending-replace.rows"
   status_file="$work/filter-status.json"
   fresh_status="$work/filter-status-current.json"
   marker="$STATE/sources-local-v2"
@@ -806,6 +862,8 @@ sync_sources() {
   else : > "$applied_next"; fi
   if [ -f "$pending" ]; then cp "$pending" "$pending_next" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next"; return 1; }
   else : > "$pending_next"; fi
+  if [ -f "$replace_pending" ]; then cp "$replace_pending" "$replace_pending_next" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
+  else : > "$replace_pending_next"; fi
   while IFS="$(printf '\t')" read -r url name; do
     [ -n "$url" ] || continue
     filter=$(source_file "$url")
@@ -925,8 +983,57 @@ sync_sources() {
     printf '%s\n' "$url" >> "$applied_next" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
     remove_line "$pending_next" "$url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
   done < "$entries"
+  cp "$replace_pending_next" "$replace_rows" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+  while IFS="$(printf '\t')" read -r old_url new_url; do
+    [ -n "$old_url" ] && [ -n "$new_url" ] || continue
+    replacement_row=$(printf '%s\t%s' "$old_url" "$new_url")
+    if [ "$old_url" = "$new_url" ]; then
+      remove_line "$replace_pending_next" "$replacement_row" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+      continue
+    fi
+    "$BB" grep -Fxq "$new_url" "$applied_next" 2>/dev/null || continue
+    new_filter=$(source_file "$new_url")
+    api GET /filtering/status 8 > "$fresh_status" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+    "$BOOTSTRAP" filtering-check-status < "$fresh_status" >/dev/null || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+    new_enabled=$(filtering_is_enabled "$fresh_status" "$new_filter" block 2>/dev/null)
+    new_enabled_rc=$?
+    if [ "$new_enabled_rc" -eq 3 ]; then
+      new_enabled=$(filtering_is_enabled "$fresh_status" "$new_url" block 2>/dev/null)
+      new_enabled_rc=$?
+    fi
+    [ "$new_enabled_rc" -eq 3 ] && continue
+    [ "$new_enabled_rc" -eq 0 ] || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+    [ "$new_enabled" = true ] || { echo "[提醒] 新订阅尚未启用，暂时保留旧订阅：$old_url"; continue; }
+    if ! "$BB" grep -Fxq "$old_url" "$applied" 2>/dev/null; then
+      remove_line "$replace_pending_next" "$replacement_row" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+      continue
+    fi
+    old_filter=$(source_file "$old_url")
+    filtering_is_enabled "$fresh_status" "$old_filter" block >/dev/null 2>&1
+    old_filter_rc=$?
+    if [ "$old_filter_rc" -eq 0 ]; then
+      post_remove_source "$old_filter" block || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+      remove_line "$applied_next" "$old_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+      echo "[进度] 已替换模块本地订阅：$old_url"
+    elif [ "$old_filter_rc" -eq 3 ]; then
+      filtering_is_enabled "$fresh_status" "$old_url" block >/dev/null 2>&1
+      old_direct_rc=$?
+      if [ "$old_direct_rc" -eq 0 ]; then
+        echo "[提醒] 旧订阅由 AdGuard Home 直接管理，保留原订阅：$old_url"
+      elif [ "$old_direct_rc" -eq 3 ]; then
+        remove_line "$applied_next" "$old_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+      else
+        rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1
+      fi
+    else
+      rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1
+    fi
+    remove_line "$replace_pending_next" "$replacement_row" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+  done < "$replace_rows"
+  rm -f "$replace_rows"
   "$BB" sort -u "$applied_next" -o "$applied_next" && chmod 600 "$applied_next" && mv "$applied_next" "$applied" || { rm -rf "$work"; rm -f "$desired" "$entries" "$pending_next"; return 1; }
-  chmod 600 "$pending_next" && mv "$pending_next" "$pending" || { rm -rf "$work"; rm -f "$desired" "$entries"; return 1; }
+  chmod 600 "$pending_next" && mv "$pending_next" "$pending" || { rm -rf "$work"; rm -f "$desired" "$entries" "$replace_pending_next"; return 1; }
+  chmod 600 "$replace_pending_next" && mv "$replace_pending_next" "$replace_pending" || { rm -rf "$work"; rm -f "$desired" "$entries"; return 1; }
   printf 'local-v2\n' > "$marker.tmp" && chmod 600 "$marker.tmp" && mv "$marker.tmp" "$marker" || { rm -rf "$work"; rm -f "$desired" "$entries"; return 1; }
   rm -rf "$work"; rm -f "$desired" "$entries"
 }
@@ -1175,6 +1282,26 @@ auto_update_rules() {
 }
 
 diagnose() {
+  if [ -f "$MODDIR/debug-build" ]; then
+    debug_stage="$STATE/debug/lifecycle-service"
+    debug_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+    debug_recorded=$(sed -n 's/^boot_id=//p' "$debug_stage" 2>/dev/null)
+    debug_migration=$(sed -n 's/^migration=//p' "$debug_stage" 2>/dev/null)
+    debug_version=$(sed -n 's/^version=//p' "$debug_stage" 2>/dev/null)
+    active_version=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)
+    case "$debug_migration" in started|ok|failed|missing) ;; *) debug_migration=unknown ;; esac
+    debug_stage_state=not_recorded
+    if [ -n "$debug_recorded" ]; then
+      debug_stage_state=previous_boot
+      if [ "$debug_boot" = "$debug_recorded" ]; then
+        debug_stage_state=previous_version
+        [ -z "$active_version" ] || [ "$debug_version" != "$active_version" ] || debug_stage_state=current_boot
+      fi
+    fi
+    pending=no
+    [ ! -d /data/adb/modules_update/bindhosts_personal ] || pending=yes
+    printf 'diag_debug_service_stage=%s\ndiag_debug_migration=%s\ndiag_debug_update_pending=%s\n' "$debug_stage_state" "$debug_migration" "$pending"
+  fi
   root_uid=$(id -u 2>/dev/null); case "$root_uid" in ''|*[!0-9]*) root_uid=unknown ;; esac
   pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
   running=0
@@ -1188,7 +1315,7 @@ diagnose() {
   count=0; [ "$filter_ok" -ne 0 ] || count=$(rules_count "$filter_json")
   takeover=$(cat "$STATE/dns-takeover" 2>/dev/null); case "$takeover" in on|off) ;; *) takeover=unknown ;; esac
   vpn_compat=$(cat "$STATE/vpn-compat" 2>/dev/null); case "$vpn_compat" in on|off) ;; *) vpn_compat=off ;; esac
-  vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null); case "$vpn_compat_state" in vpn|unknown|resume_wait|error) ;; *) vpn_compat_state=none ;; esac
+  vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null); case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) ;; *) vpn_compat_state=none ;; esac
   classify_dns_health
   case "$state" in active) state=ready ;; paused) state=stopped ;; esac
   printf 'diag_root_uid=%s\ndiag_service_state=%s\ndiag_agh_binary_readable=%s\ndiag_loaded_rule_count=%s\n' \
@@ -1304,6 +1431,13 @@ case "$1" in
     ;;
   --factory-reset)
     exec "$BB" sh "$AGH/scripts/factory-reset.sh" "${2:-}"
+    ;;
+  --backup-export)
+    exec "$BB" sh "$AGH/scripts/config-backup.sh" backup
+    ;;
+  --backup-restore)
+    printf '%s\n' "$2" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || { echo '[!] Invalid backup filename.' >&2; exit 1; }
+    exec "$BB" sh "$AGH/scripts/config-backup.sh" restore "$2"
     ;;
   --check-domain)
     domain=$(printf '%s' "$2" | $BB tr '[:upper:]' '[:lower:]')

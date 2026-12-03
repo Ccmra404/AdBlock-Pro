@@ -1,6 +1,6 @@
 //go:build linux || android
 
-package main
+package ai
 
 import (
 	"path/filepath"

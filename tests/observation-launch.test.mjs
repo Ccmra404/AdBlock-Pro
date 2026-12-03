@@ -7,6 +7,7 @@ import { rootFixture, shellPath } from './shell-fixture.mjs';
 function fixture(t) {
  const f=rootFixture(t);f.addBusybox('Magisk');
  const runtime=path.join(f.dir,'runtime'),state=path.join(f.dir,'state');mkdirSync(path.join(runtime,'bin'),{recursive:true});mkdirSync(path.join(runtime,'scripts'),{recursive:true});
+ writeFileSync(path.join(runtime,'bin/adblock-bootstrap'), `#!/bin/sh\ncat >/dev/null\nprintf '{"interval":%s,"enabled":%s,"anonymize_client_ip":%s,"ignored":["keep.example"],"ignored_enabled":true}' "$2" "$3" "$4"\n`);chmodSync(path.join(runtime,'bin/adblock-bootstrap'),0o755);
  writeFileSync(path.join(runtime,'bin/AdGuardHome.yaml'),'querylog:\n  file_enabled: false\n');
  writeFileSync(path.join(runtime,'scripts/detach.sh'),'exit 0\n');chmodSync(path.join(runtime,'scripts/detach.sh'),0o755);
  const original=readFileSync(new URL('../bindhosts.sh',import.meta.url),'utf8');
@@ -15,7 +16,11 @@ function fixture(t) {
  writeFileSync(script,functions+`
 api() {
  printf '%s %s %s\\n' "$1" "$2" "$3" >> "$TRACE"
+ [ "$RECOVER_TEST" != 1 ] || return 1
+ if [ "$QUERYLOG_FAIL" = 1 ]; then case "$2" in /querylog/config|/querylog_info) return 1 ;; esac; fi
  case "$2" in
+ /querylog/config) [ "$QUERYLOG_API_V1" = 1 ] || return 1; printf '{"interval":86400000,"enabled":false,"anonymize_client_ip":false,"ignored":["keep.example"],"ignored_enabled":true}' ;;
+ /querylog/config/update) [ "$QUERYLOG_API_V1" = 1 ] && [ "$1" = PUT ] || return 1 ;;
  /querylog_info) printf '{"interval":24,"enabled":false,"anonymize_client_ip":false}' ;;
  /querylog_config) return 0 ;;
  /querylog*)
@@ -52,7 +57,7 @@ api() {
 cmd() { [ "$NO_ACTIVITY" != 1 ] && echo com.coolapk.market/.MainActivity; }
 am() { if [ "$STRICT_BINDER_FDS" = 1 ] && [ -f /dev/fd/1 ]; then return 2; fi; printf 'am %s\\n' "$*" >> "$TRACE"; if [ "$LAUNCH_ERROR" = 1 ] && [ "$1" = start ]; then echo 'Error: unavailable'; fi; }
 sleep() { :; }
-observe_capture "$1" "$2" "$3"
+if [ "$RECOVER_TEST" = 1 ]; then observe_restore "$2"; else observe_capture "$1" "$2" "$3"; fi
 `);
  const run=(seconds='10',pkg='com.coolapk.market',extra={})=>spawnSync('bash',[shellPath(script),seconds,'123',pkg],{env:{...f.env('Magisk'),TRACE:shellPath(trace),...extra},encoding:'utf8',timeout:10000});
  return {run,trace,state};
@@ -62,10 +67,52 @@ test('ten-second observation logs before reopening the selected app and restores
  const trace=readFileSync(f.trace,'utf8');assert.match(trace,/anonymize_client_ip":true[\s\S]*am force-stop[\s\S]*am start[\s\S]*enabled":false/);
  assert.equal(existsSync(path.join(f.state,'observations/active')),false);assert.equal(existsSync(path.join(f.state,'observations/lock')),false);
 });
+test('an orphaned lock from an interrupted older observation does not block a new one', t => {
+ const f = fixture(t), lock = path.join(f.state, 'observations/lock');
+ mkdirSync(lock, { recursive: true });
+ const result = f.run();
+ assert.equal(result.status, 0, result.stderr);
+ assert.equal(existsSync(lock), false);
+});
+test('v1 query-log API retains ignored domains while enabling and restoring observation',t=>{
+ const f=fixture(t),r=f.run('10','com.coolapk.market',{QUERYLOG_API_V1:'1'});assert.equal(r.status,0,r.stderr);
+ const trace=readFileSync(f.trace,'utf8');assert.match(trace,/PUT \/querylog\/config\/update .*"enabled":true.*"ignored":\["keep\.example"\]/);
+ assert.match(trace,/PUT \/querylog\/config\/update .*"enabled":false.*"ignored":\["keep\.example"\]/);
+ assert.doesNotMatch(trace,/\/querylog_info|\/querylog_config/);
+});
+test('after core exit YAML recovery restores both original logging preferences',t=>{
+ for (const existing of [true, false]) {
+  const f=fixture(t), yaml=path.join(path.dirname(f.trace),'runtime/bin/AdGuardHome.yaml');
+  mkdirSync(path.join(f.state,'observations'),{recursive:true});
+  writeFileSync(path.join(f.state,'observations/123.meta'),'24\nfalse\nfalse\n123\n10\n');
+  writeFileSync(yaml,`querylog:\n  enabled: true\n${existing ? '  anonymize_client_ip: true\n' : ''}  file_enabled: false\nfiltering:\n  enabled: true\n`);
+  const r=f.run('10','com.coolapk.market',{RECOVER_TEST:'1'}); assert.equal(r.status,0,r.stderr);
+  const data=readFileSync(yaml,'utf8'); assert.match(data,/querylog:\n  enabled: false\n/);
+  assert.match(data,/  anonymize_client_ip: false\n/); assert.match(data,/filtering:\n  enabled: true\n/);
+ }
+});
 test('Android zero-exit Error launch output fails safely and restores query logging',t=>{
  const f=fixture(t),r=f.run('5','com.coolapk.market',{LAUNCH_ERROR:'1'});assert.notEqual(r.status,0);
  assert.match(readFileSync(f.trace,'utf8'),/am start[\s\S]*enabled":false/);
  assert.equal(existsSync(path.join(f.state,'observations/active')),false);
+});
+test('only debug builds show endpoint diagnostics when both query-log APIs fail', t => {
+ const f=fixture(t);
+ const normal=f.run('10','com.coolapk.market',{QUERYLOG_FAIL:'1'});
+ assert.notEqual(normal.status,0); assert.doesNotMatch(normal.stdout,/\[诊断\]/);
+ writeFileSync(path.join(path.dirname(f.trace),'debug-build'),'debug\n');
+ const debug=f.run('10','com.coolapk.market',{QUERYLOG_FAIL:'1'});
+ assert.notEqual(debug.status,0); assert.match(debug.stdout,/\[诊断\] module_version=/);
+ assert.match(debug.stdout,/api=\/querylog_info http=unavailable/);
+ assert.doesNotMatch(readFileSync(f.trace,'utf8'),/am force-stop|am start/);
+});
+test('debug builds also show endpoint diagnostics when observation succeeds', t => {
+ const f=fixture(t);
+ writeFileSync(path.join(path.dirname(f.trace),'debug-build'),'debug\n');
+ const result=f.run('10','com.coolapk.market',{QUERYLOG_API_V1:'1'});
+ assert.equal(result.status,0,result.stderr);
+ assert.match(result.stdout,/\[诊断\] module_version=/);
+ assert.match(result.stdout,/api=\/querylog\/config http=unavailable/);
 });
 test('invalid package, missing launcher and unsupported duration cannot alter query-log settings',t=>{
  for(const args of [['10','com.coolapk;bad'],['10','com.coolapk.market',{NO_ACTIVITY:'1'}],['2','com.coolapk.market']]) {

@@ -13,7 +13,7 @@ case "$version" in ''|*[!A-Za-z0-9._+-]*) version=unknown ;; esac
 printf 'AdBlock Pro Debug report\nmodule_version=%s\n' "$version"
 
 echo '[Runtime]'
-if ! $BB sh "$MODDIR/bindhosts.sh" --diagnose 2>/dev/null | $BB grep -E '^diag_(service_state|loaded_rule_count|dns_listener|dns_listener_udp|dns_listener_tcp|dns_api|dns_takeover|dns_redirect|ipv6_mode|dns_core_running|dns_health|root_family)='; then
+if ! $BB sh "$MODDIR/bindhosts.sh" --diagnose 2>/dev/null | $BB grep -E '^diag_(debug_service_stage|debug_migration|debug_update_pending|service_state|loaded_rule_count|dns_listener|dns_listener_udp|dns_listener_tcp|dns_api|dns_takeover|dns_redirect|ipv6_mode|dns_core_running|dns_health|root_family)='; then
   echo 'diagnostics=unavailable'
 fi
 

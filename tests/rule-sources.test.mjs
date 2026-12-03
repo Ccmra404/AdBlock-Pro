@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
@@ -139,8 +139,10 @@ test('removing bundled sources hides them from the source list and they can be i
 
 test('custom subscriptions can be added, renamed, removed, and re-added with a name', t => {
   const f = fixture(t);
+  unlinkSync(path.join(f.dir, 'custom-sources.txt'));
   const add = f.run('add-source', custom, '我的过滤表');
   assert.equal(add.status, 0, add.stderr + add.stdout);
+  assert.equal(add.stderr, '');
   assert.equal(f.list().find(x => x.url === custom).label, '我的过滤表');
   assert.equal(f.run('rename-source', custom, '新名称').status, 0);
   assert.equal(f.list().find(x => x.url === custom).label, '新名称');
@@ -173,6 +175,38 @@ test('subscription URLs can be changed without changing enabled state or losing 
   assert.match(readFileSync(path.join(f.dir, 'sources-v2.txt'), 'utf8'), /mirror\.example/);
   assert.doesNotMatch(readFileSync(path.join(f.dir, 'custom-sources.txt'), 'utf8'), /example\.org/);
   assert.match(readFileSync(path.join(f.dir, 'custom-sources.txt'), 'utf8'), /mirror\.example/);
+  assert.equal(readFileSync(path.join(f.dir, 'sources-pending-replace.tsv'), 'utf8'), `${custom}\t${replacement}\n`);
+});
+
+test('editing a built-in URL replaces its catalog entry and retains its name and enabled state', t => {
+  const f = fixture(t); const original = f.list().find(x => x.url === base);
+  const replacement = 'https://mirror.example/replacement.txt';
+  const result = f.run('edit-source', base, replacement);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  for (let i = 0; i < 2; i++) {
+    const rows = f.list();
+    assert.equal(rows.some(x => x.url === base), false);
+    assert.equal(rows.find(x => x.url === replacement).label, original.label);
+    assert.equal(rows.find(x => x.url === replacement).enabled, original.enabled);
+  }
+});
+
+test('editing a disabled built-in preserves its disabled state and rejects catalog duplicates', t => {
+  const f = fixture(t); const replacement = 'https://mirror.example/optional.txt';
+  assert.equal(f.run('edit-source', goodbye, antiAd).status === 0, false);
+  assert.equal(f.run('edit-source', goodbye, replacement).status, 0);
+  const rows = f.list();
+  assert.equal(rows.some(x => x.url === goodbye), false);
+  assert.equal(rows.find(x => x.url === replacement).enabled, 'disabled');
+});
+
+test('an edited source can be restored to its hidden built-in URL', t => {
+  const f = fixture(t); const replacement = 'https://mirror.example/restorable.txt';
+  assert.equal(f.run('edit-source', base, replacement).status, 0);
+  assert.equal(f.run('edit-source', replacement, base).status, 0);
+  assert.equal(f.list().find(x => x.url === base)?.enabled, 'enabled');
+  assert.equal(f.list().some(x => x.url === replacement), false);
+  assert.equal(readFileSync(path.join(f.dir, 'sources-pending-replace.tsv'), 'utf8').trim(), '');
 });
 
 test('subscription URL edits reject invalid or duplicate targets without mutating existing sources', t => {

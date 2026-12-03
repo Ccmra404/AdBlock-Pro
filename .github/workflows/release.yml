@@ -5,7 +5,6 @@ on:
     paths:
       # Any file entering the installer ZIP must trigger an ARM64 package test.
       - "tools/bootstrap/**"
-      - "tools/ai/**"
       - "tools/app-catalogue/**"
       - "customize.sh"
       - "module.prop"
@@ -95,7 +94,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
-      - name: Test per-device credential generator
+      - name: Test and build the module helper
         working-directory: tools/bootstrap
         run: |
           go mod download
@@ -110,6 +109,10 @@ jobs:
           chmod 755 ./bin/AdGuardHome
           mkdir -p /tmp/adblock-config-test
           /tmp/adblock-bootstrap-native /tmp/adblock-config-test/AdGuardHome.yaml /tmp/adblock-config-test/admin.auth
+          if ai_error=$(/tmp/adblock-bootstrap-native ai 2>&1); then
+            exit 1
+          fi
+          test "$ai_error" = '缺少 AI 操作'
           test -s /tmp/adblock-config-test/admin.auth
           test -s /tmp/adblock-config-test/AdGuardHome.yaml
           file ./bin/AdGuardHome
@@ -123,27 +126,15 @@ jobs:
             exit 1
           fi
           rm -rf /tmp/adblock-config-test
-      - name: Test and build optional AI analysis helper
-        working-directory: tools/ai
-        run: |
-          go mod download
-          git diff --exit-code -- go.mod go.sum
-          go test ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../../bin/adblock-ai .
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /tmp/adblock-ai-native .
       - name: Scan module-owned Go helpers for known vulnerabilities
         run: |
           set -euo pipefail
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           checker="$(go env GOPATH)/bin/govulncheck"
-          for module_dir in tools/bootstrap tools/ai; do
-            (cd "$module_dir" && "$checker" ./...)
-          done
+          (cd tools/bootstrap && "$checker" ./...)
           # Stripped binaries can fall back to module-only false positives.
-          # These ARM64 siblings use the same source/toolchain without -s -w.
-          for helper in /tmp/adblock-bootstrap-native /tmp/adblock-ai-native; do
-            "$checker" -mode=binary "$helper"
-          done
+          # This ARM64 sibling uses the same source/toolchain without -s -w.
+          "$checker" -mode=binary /tmp/adblock-bootstrap-native
       - name: Verify personal filters on first boot and refresh with native ARM64 core
         run: python3 tools/test_personal_filter.py --engine ./bin/AdGuardHome --bootstrap /tmp/adblock-bootstrap-native
       - name: Run project checks
@@ -155,6 +146,10 @@ jobs:
           node --input-type=module --check < webroot/kernelsu.js
           node --test tests/*.test.mjs
           python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Install ZIP compressor
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq 7zip
       - name: Assemble installable root module ZIP
         id: assemble
         shell: bash
@@ -180,19 +175,21 @@ jobs:
             sed -i "s@AdBlock-Pro-next/main/rules/@AdBlock-Pro-next/$ARTIFACT_SHA/rules/@" "$stage/scripts/source-registry.sh"
           fi
           cp licenses/AWAvenue-GPL-3.0.txt licenses/curl-COPYING.txt licenses/openssl-LICENSE.txt licenses/cacert-MPL-2.0.txt licenses/go-openai-Apache-2.0.txt licenses/go-BSD-3-Clause.txt licenses/go-crypto-BSD-3-Clause.txt "$stage/licenses/"
-          cp bin/AdGuardHome bin/adblock-bootstrap bin/curl bin/adblock-ai bin/adblock-apps.dex "$stage/bin/"
+          cp bin/AdGuardHome bin/adblock-bootstrap bin/curl bin/adblock-apps.dex "$stage/bin/"
           cp bin/data/filters/10007.txt bin/data/filters/1791638912.txt "$stage/bin/data/filters/"
-          chmod 755 "$stage/bin/AdGuardHome" "$stage/bin/adblock-bootstrap" "$stage/bin/curl" "$stage/bin/adblock-ai"
-          (cd "$stage" && zip -q -r -9 "$GITHUB_WORKSPACE/dist/AdBlock-Pro-$TAG-arm64.zip" .)
+          chmod 755 "$stage/bin/AdGuardHome" "$stage/bin/adblock-bootstrap" "$stage/bin/curl"
+          # Use standard Deflate so Android root managers can read the ZIP.
+          (cd "$stage" && 7z a -tzip -mm=Deflate -mx=9 -bd -bso0 "$GITHUB_WORKSPACE/dist/AdBlock-Pro-$TAG-arm64.zip" .)
           rm -rf "$stage"
           unzip -t "dist/AdBlock-Pro-$TAG-arm64.zip" | tail -n 1
-          unzip -Z1 "dist/AdBlock-Pro-$TAG-arm64.zip" | grep -qx "bin/adblock-bootstrap"
-          unzip -Z1 "dist/AdBlock-Pro-$TAG-arm64.zip" | grep -qx "META-INF/com/google/android/update-binary"
-          if unzip -Z1 "dist/AdBlock-Pro-$TAG-arm64.zip" | grep -Eq '(^|/)(admin[.]auth|AdGuardHome[.]yaml)$'; then
+          zip_entries=$(unzip -Z1 "dist/AdBlock-Pro-$TAG-arm64.zip")
+          grep -Fxq "bin/adblock-bootstrap" <<< "$zip_entries"
+          grep -Fxq "META-INF/com/google/android/update-binary" <<< "$zip_entries"
+          if grep -Eq '(^|/)(admin[.]auth|AdGuardHome[.]yaml)$' <<< "$zip_entries"; then
             echo "SECURITY ERROR: archived credentials/configuration" >&2
             exit 1
           fi
-          python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
+          python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --require-combined-helper --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
           (cd dist && sha256sum "AdBlock-Pro-$TAG-arm64.zip" > "AdBlock-Pro-$TAG-arm64.zip.sha256")
       - uses: actions/upload-artifact@v4
         with:
@@ -221,7 +218,7 @@ jobs:
           set -euo pipefail
           python3 tools/release_guard.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --sha "$GITHUB_SHA"
           (cd dist && sha256sum -c "AdBlock-Pro-$TAG-arm64.zip.sha256")
-          python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
+          python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --require-combined-helper --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
       - name: Create a new immutable release
         run: |
           set -euo pipefail
@@ -237,7 +234,11 @@ jobs:
           test -s "$notes" || { echo "Missing release notes: $notes" >&2; exit 1; }
           cp "$notes" /tmp/release-notes.md
           if [ "$CHANNEL" = stable ]; then
-            cp "$notes" dist/changelog.md
+            manager_notes="docs/module-update-$TAG.md"
+            if [ ! -s "$manager_notes" ]; then
+              manager_notes="$notes"
+            fi
+            cp "$manager_notes" dist/changelog.md
             python3 tools/module_update.py --module-prop module.prop --tag "$TAG" --output dist/update.json
           fi
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "AdBlock Pro $TAG ($build_type)" --notes-file /tmp/release-notes.md --prerelease="$prerelease" --latest="$latest"
