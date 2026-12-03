@@ -40,7 +40,11 @@ if [ -d /data/adb/modules/AdGuardHome ] && [ ! -f /data/adb/modules/AdGuardHome/
   fail "Another AdGuardHome module is enabled. Disable it before switching engines."
 fi
 
-# Check the incoming core against a private config copy before changing runtime data.
+installed_core="$DATA_DIR/bin/AdGuardHome"
+keep_installed_core=false
+checked_core_id=''
+
+# Check the selected core against a private config copy before changing runtime data.
 if [ -e "$DATA_DIR/bin/AdGuardHome.yaml" ]; then
   [ ! -L "$DATA_DIR" ] || fail "Runtime directory is a link; existing files were preserved."
   [ -n "$TMPDIR" ] && [ -d "$TMPDIR" ] || fail "Temporary directory is unavailable; existing files were preserved."
@@ -52,7 +56,39 @@ if [ -e "$DATA_DIR/bin/AdGuardHome.yaml" ]; then
     rm -rf "$preflight_dir"
     fail "Cannot prepare the incoming DNS core; existing files were preserved."
   fi
-  if ! "$BB" sh "$preflight_dir/preflight.sh" "$preflight_dir/AdGuardHome" \
+  core_to_check="$preflight_dir/AdGuardHome"
+  checked_core_id=$("$BB" stat -c '%d:%i:%s:%Y:%Z' "$installed_core" 2>/dev/null)
+  if [ -x "$installed_core" ] && [ ! -L "$installed_core" ]; then
+    installed_version=$("$installed_core" --version 2>/dev/null)
+    bundled_version=$("$core_to_check" --version 2>/dev/null)
+    core_choice=$("$BB" awk -v have="$installed_version" -v bundle="$bundled_version" '
+      BEGIN {
+        stable = "^AdGuard Home, version v[0-9]+[.][0-9]+[.][0-9]+$"
+        if (have !~ stable || bundle !~ stable) exit
+        sub(/^AdGuard Home, version v/, "", have)
+        sub(/^AdGuard Home, version v/, "", bundle)
+        split(have, a, ".")
+        split(bundle, b, ".")
+        for (i = 1; i <= 3; i++) {
+          if (a[i] + 0 < b[i] + 0) exit
+          if (a[i] + 0 > b[i] + 0) {
+            print (i == 3 ? "keep" : "newer-series")
+            exit
+          }
+        }
+      }')
+    case "$core_choice" in
+      keep)
+        core_to_check="$installed_core"
+        keep_installed_core=true
+        ;;
+      newer-series)
+        rm -rf "$preflight_dir"
+        fail "The installed DNS core is from a newer release series. Use a matching AdBlock Pro package. Existing data was preserved."
+        ;;
+    esac
+  fi
+  if ! "$BB" sh "$preflight_dir/preflight.sh" "$core_to_check" \
     "$DATA_DIR/bin/AdGuardHome.yaml" "$preflight_dir" "$DATA_DIR/backups/AdGuardHome.before-v1.yaml"; then
     rm -rf "$preflight_dir"
     fail "DNS core configuration check failed; existing files were preserved."
@@ -208,9 +244,20 @@ unzip -oq "$ZIPFILE" "bin/adblock-apps.dex" -d "$DATA_DIR/.install" || fail "Mis
 [ -s "$DATA_DIR/.install/bin/adblock-apps.dex" ] || fail "The application label helper is empty."
 chmod 600 "$DATA_DIR/.install/bin/adblock-apps.dex" || fail "Cannot protect application label helper."
 mv -f "$DATA_DIR/.install/bin/adblock-apps.dex" "$DATA_DIR/bin/adblock-apps.dex" || fail "Cannot install application label helper."
-unzip -oq "$ZIPFILE" "bin/AdGuardHome" -d "$DATA_DIR/.install" || fail "Cannot extract AdGuard Home files."
-[ -s "$DATA_DIR/.install/bin/AdGuardHome" ] || fail "The extracted AdGuard Home binary is missing."
-mv -f "$DATA_DIR/.install/bin/AdGuardHome" "$DATA_DIR/bin/AdGuardHome" || fail "Cannot replace the AdGuard Home binary."
+if [ "$keep_installed_core" = false ]; then
+  unzip -oq "$ZIPFILE" "bin/AdGuardHome" -d "$DATA_DIR/.install" || fail "Cannot extract AdGuard Home files."
+  [ -s "$DATA_DIR/.install/bin/AdGuardHome" ] || fail "The extracted AdGuard Home binary is missing."
+fi
+# A native update may replace the core while the module is being installed.
+if [ -n "$checked_core_id" ] &&
+   [ "$checked_core_id" != "$("$BB" stat -c '%d:%i:%s:%Y:%Z' "$installed_core" 2>/dev/null)" ]; then
+  fail "The DNS core changed during installation. Wait for its update to finish and retry."
+fi
+if [ "$keep_installed_core" = true ]; then
+  ui_print "[AdBlock Pro] Keeping the newer installed DNS core: $installed_version."
+else
+  mv -f "$DATA_DIR/.install/bin/AdGuardHome" "$installed_core" || fail "Cannot replace the AdGuard Home binary."
+fi
 # The executable may have changed; force a fresh one-time version lookup.
 rm -f "$STATE_DIR/engine-version"
 rm -rf "$DATA_DIR/.install"

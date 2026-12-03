@@ -30,7 +30,7 @@ function installFixture(t, family, preference, failWrite = false, failPermission
     writeFileSync(target, remap(readFileSync(file === 'scripts/compat.sh' ? root.compatFile : new URL('../' + file, import.meta.url), 'utf8')));
   }
   mkdirSync(path.join(stage, 'bin/data/filters'), { recursive: true });
-  writeFileSync(path.join(stage, 'bin/AdGuardHome'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(path.join(stage, 'bin/AdGuardHome'), '#!/bin/sh\n[ "$1" != --version ] || echo "AdGuard Home, version v1.0.0"\n');
   writeFileSync(path.join(stage, 'bin/curl'), '#!/bin/sh\necho "curl fixture"\n');
   for (const file of ['10007.txt', '1791638912.txt']) writeFileSync(path.join(stage, 'bin/data/filters', file), '||ads.cache.example^\n');
   writeFileSync(path.join(stage, 'bin/adblock-apps.dex'), 'application-label-fixture');
@@ -173,6 +173,28 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     assert.match(again.stdout, /DNS takeover: off \(preserved\)/);
     assert.equal(readFileSync(personal, 'utf8').split('||custom.personal.example^').length, 2);
     assert.match(readFileSync(personal, 'utf8'), /@@\|\|login.personal.example\^/);
+  });
+}
+
+for (const [version, configAccepted, installs] of [
+  ['1.0.1', true, true],
+  ['1.0.1', false, false],
+  ['1.1.0', true, false],
+]) {
+  test(`reinstall preserves self-updated core v${version} (checks config: ${configAccepted})`, t => {
+    const f = installFixture(t, 'KernelSU');
+    const installed = f.install();
+    assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+    const core = path.join(f.runtime, 'bin/AdGuardHome');
+    const config = path.join(f.runtime, 'bin/AdGuardHome.yaml');
+    const original = readFileSync(config, 'utf8');
+    const newerCore = `#!/bin/sh\ncase "$1" in\n  --version) echo "AdGuard Home, version v${version}";;\n  --check-config) exit ${configAccepted ? 0 : 1};;\nesac\n`;
+    writeFileSync(core, newerCore);
+
+    const upgraded = f.install();
+    assert.equal(upgraded.status, installs ? 0 : 1, upgraded.stderr + upgraded.stdout);
+    assert.equal(readFileSync(core, 'utf8'), newerCore);
+    assert.equal(readFileSync(config, 'utf8'), original);
   });
 }
 

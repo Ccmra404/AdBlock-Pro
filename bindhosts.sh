@@ -418,17 +418,25 @@ status() {
   mode=$(cat "$STATE/blocking-mode" 2>/dev/null); case "$mode" in light|balanced|strict) ;; *) mode=balanced ;; esac
   auto=$(cat "$STATE/auto-update" 2>/dev/null); case "$auto" in on|off) ;; *) auto=on ;; esac
   last_update=$(cat "$STATE/last-update" 2>/dev/null); case "$last_update" in ''|*[!0-9]*) last_update=0 ;; esac
-  # The binary version rarely changes, but launching a second AGH process
-  # on every WebUI status poll adds avoidable CPU and I/O overhead.
+  # Native updates replace the executable without notifying the module.
+  core_binary="$AGH/bin/AdGuardHome"
+  core_id=$("$BB" stat -c '%d:%i:%s:%Y:%Z' "$core_binary" 2>/dev/null)
   version_cache="$STATE/engine-version"
-  if [ -s "$version_cache" ]; then
-    version=$("$BB" head -n 1 "$version_cache")
-  else
-    version=$("$AGH/bin/AdGuardHome" --version 2>/dev/null | "$BB" head -n 1 | "$BB" tr '\r\n' '  ')
-    [ -n "$version" ] || version=unknown
-    printf '%s\n' "$version" > "$version_cache.tmp.$" &&
-      mv -f "$version_cache.tmp.$" "$version_cache"
+  version=''
+  if [ -n "$core_id" ] && [ -r "$version_cache" ]; then
+    {
+      IFS= read -r cached_id
+      if [ "$cached_id" = "$core_id" ]; then IFS= read -r version; fi
+    } < "$version_cache"
   fi
+  if [ -z "$version" ]; then
+    version=$("$core_binary" --version 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
+    if [ -n "$core_id" ] && [ -n "$version" ]; then
+      printf '%s\n%s\n' "$core_id" "$version" > "$version_cache.tmp.$$" &&
+        mv -f "$version_cache.tmp.$$" "$version_cache"
+    fi
+  fi
+  [ -n "$version" ] || version=unknown
   module_version=$($BB grep '^version=' "$MODDIR/module.prop" | $BB cut -d= -f2-)
   [ -n "$module_version" ] || module_version=unknown
   module_source_urls=''

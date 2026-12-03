@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
@@ -56,8 +56,22 @@ function statusFixture(t, { takeover = 'on', vpnCompat = 'off', vpnState = '', l
   }
   run.requests = () => readFileSync(requests, 'utf8');
   run.networkQueries = () => readFileSync(networkTrace, 'utf8');
+  run.replaceCore = version => {
+    const replacement = path.join(runtime, 'bin/AdGuardHome.new');
+    writeFileSync(replacement, `#!/bin/sh\necho 'AdGuard Home, version ${version}'\n`);
+    chmodSync(replacement, 0o755);
+    renameSync(replacement, path.join(runtime, 'bin/AdGuardHome'));
+  };
   return run;
 }
+
+test('status updates its core version after the native updater replaces the binary', t => {
+  const run = statusFixture(t);
+  run.replaceCore('v1.0.0');
+  assert.match(run().module, /AdGuard Home, version v1\.0\.0$/);
+  run.replaceCore('v1.0.1');
+  assert.match(run().module, /AdGuard Home, version v1\.0\.1$/);
+});
 
 test('network probes run only on explicit diagnosis and failed probes remain unknown', t => {
   const run = statusFixture(t, { networkDiagnostics: true });
