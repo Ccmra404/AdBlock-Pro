@@ -1,7 +1,7 @@
 id=bindhosts_personal
 name=AdBlock Pro
-version=v0.14.7
-versionCode=62
+version=v0.14.8
+versionCode=63
 author=Ccmra
 description=AdGuard Home DNS filtering for KernelSU, Magisk and APatch
 updateJson=https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json
