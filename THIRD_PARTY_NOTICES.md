@@ -2,7 +2,7 @@
 
 This project includes or redistributes the following upstream components and rule data. Their licenses remain in force; this notice does not relicense upstream materials.
 
-- **AdGuard Home v1.0.0**: unmodified ARM64 binary at `bin/AdGuardHome`. License: GPL-3.0. Source release: https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0. The expected binary SHA-256 is recorded in `upstream/adguard-home.json`.
+- **AdGuard Home v1.0.1**: unmodified ARM64 binary at `bin/AdGuardHome`. License: GPL-3.0. Source release: https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.1. The expected binary SHA-256 is recorded in `upstream/adguard-home.json`.
 - **10007 filter snapshot**: `bin/data/filters/10007.txt`, from https://github.com/lingeringsound/10007_auto. Repository license metadata reports GPL-3.0.
 - **AWAvenue Ads Rule snapshot**: `bin/data/filters/1791638912.txt`, from https://github.com/TG-Twilight/AWAvenue-Ads-Rule. Repository license metadata reports GPL-3.0.
 - **GOODBYEADS optional subscription**: DNS blocklist and companion exceptions from https://github.com/8680/GOODBYEADS. Downloaded only after the user enables this source; no snapshot is bundled. The repository declares MIT and aggregates other projects; their notices and licenses remain applicable. Browser-only exception syntax is preserved and ignored where unsupported by AdGuard Home.
