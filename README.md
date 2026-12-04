@@ -2,7 +2,7 @@
 
 # AdBlock Pro · Android Root 去广告模块
 
-在本机用 AdGuard Home 拦截广告和跟踪域名，集中管理订阅、个人名单与域名观察。
+基于 AdGuard Home 的本地 DNS 过滤。管理规则订阅和个人名单，查看域名为什么被拦截。
 
 **Android ARM64 · KernelSU / Magisk / APatch**
 
@@ -10,12 +10,22 @@
 
 </div>
 
+## 安装与开始使用
+
+1. 在 [GitHub Releases](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest) 或 [OpenList 镜像](https://pan.112589.xyz/本地文件/AdBlock-Pro) 下载 `AdBlock-Pro-<版本>-arm64.zip` 正式安装包。
+2. 在 Root 管理器中安装并重启。KernelSU 和 APatch 可从管理器打开 WebUI，Magisk 需使用[兼容的 WebUI 宿主](docs/guide.md#管理器与工具兼容)。
+3. 在「总览」确认 DNS 核心和接管状态，再到「规则管理」按需选择并更新订阅。
+
+原生 AdGuard Home 后台位于本机 `http://127.0.0.1:3000/`。首次安装默认账号为 `admin`，密码为 `password`。覆盖安装会保留现有配置和账密。[完整使用指南](docs/guide.md)
+
+## 界面预览
+
 <p align="center">
-  <a href="docs/assets/screenshots/overview.jpg"><img src="docs/assets/screenshots/overview.jpg" width="360" alt="总览可查看 DNS 核心、接管状态和查询统计"></a>
-  <a href="docs/assets/screenshots/domain-observation.jpg"><img src="docs/assets/screenshots/domain-observation.jpg" width="360" alt="域名观察可查看拦截结果和规则来源"></a>
+  <a href="docs/assets/screenshots/home-overview.png"><img src="docs/assets/screenshots/home-overview.png" width="340" align="top" alt="总览显示本地 DNS 核心与接管状态"></a>
+  <a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" width="340" align="top" alt="域名观察显示搜索、拦截筛选与命中规则"></a>
 </p>
 
-<p align="center"><sub>左为总览，右为域名观察。截图使用演示数据。</sub></p>
+<p align="center"><sub>总览与域名观察。界面使用演示数据，点击可查看原图。</sub></p>
 
 ## 主要功能
 
@@ -23,14 +33,6 @@
 - **域名观察与误拦截排查**。搜索和筛选观察结果，查看命中的规则及来源。确认后可将域名加入个人名单，或提交给共享规则库。AI 分析按需启用。
 - **网络兼容与诊断**。查看 DNS 接管状态、配置上游 DNS。VPN/TUN 自动兼容可识别活动的 TUN、WireGuard 及 NetProxy 代理，并暂时旁路模块接管。
 - **配置备份与恢复**。可手动将完整配置导出到 `Download/AdBlock Pro`，换机或重装时恢复。备份包含账号和密钥，请私下保管。
-
-## 安装与开始使用
-
-1. 在 [GitHub Releases](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest) 或 [OpenList 镜像](https://pan.112589.xyz/本地文件/AdBlock-Pro) 下载对应版本的 ARM64 模块 ZIP。
-2. 通过 Root 管理器安装并重启。KernelSU 和 APatch 用户可从管理器打开 WebUI，Magisk 用户需使用[兼容的 WebUI 宿主](docs/guide.md#管理器与工具兼容)。
-3. 在「总览」确认 DNS 核心和接管状态，再到「规则管理」选择并更新订阅。
-
-原生 AdGuard Home 后台位于本机 `http://127.0.0.1:3000/`，首次安装默认账号 `admin`、密码 `password`（覆盖安装保留现有配置和账密）。升级回退和运行维护步骤见[完整使用指南](docs/guide.md)。
 
 ## 常用指南
 
