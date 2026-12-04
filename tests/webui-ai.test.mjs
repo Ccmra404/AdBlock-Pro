@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8').replace(/^import[^\n]*\n/, '').replace(/\ninit\(\);/, '\n');
 function harness() {
   const pending = [], handlers = {}, storage = new Map(), nodes = new Map();
-  nodes.set('#modal', {}); nodes.set('#toast', {});
+  nodes.set('#modal', { showModal() {} }); nodes.set('#toast', {});
   const context = vm.createContext({ TextEncoder, URL, btoa: s => Buffer.from(s).toString('base64'),
     document: { documentElement: {}, body: {}, addEventListener(n, fn) { handlers[n] = fn; }, querySelector(s) { return nodes.get(s) || null; }, querySelectorAll() { return []; } },
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) }, window: {},
@@ -236,7 +236,7 @@ test('failed personal apply startup keeps saved rules and offers retry without a
   await assert.rejects(applying, /名单已保存.*尚未应用/);
   assert.equal(h.state.personalApplyError, true); assert.equal(h.state.busy, false);
   assert.deepEqual(Array.from(h.state.lists.blacklist), ['saved.example']);
-  assert.match(h.personalRulesPage(), /应用个人名单.*重试/);
+  assert.match(h.personalRulesPage(), /应用名单.*重试/);
   assert.equal(h.pending.length, 0);
 });
 

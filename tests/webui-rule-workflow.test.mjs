@@ -273,7 +273,7 @@ test('native subscription panel distinguishes unavailable status from an empty l
 });
 
 test('removing a module directory entry leaves current AdGuard Home subscriptions untouched',async()=>{
- const h=harness(),modal={},toast={textContent:'',hidden:true};
+ const h=harness(),modal={showModal(){}},toast={textContent:'',hidden:true};
  h.state.sources=[{id:'shared',label:'共享抓包规则',url:'shared',enabled:'enabled',removable:'removable'}];
  h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;h.context.setTimeout=()=>1;
  const button={dataset:{action:'source-delete',url:'shared'}};
@@ -445,7 +445,7 @@ test('community candidate template requires privacy review and maintainer valida
 });
 
 test('selected observed domains are imported only after explicit confirmation and do not override whitelist entries',async()=>{
- const h=harness(),modal={},toast={};
+ const h=harness(),modal={showModal(){}},toast={};
  h.state.observationDomains=[{domain:'ads.example',count:2},{domain:'allowed.example',count:1}];
  h.state.selectedObservationDomains=['ads.example','allowed.example'];
  h.state.lists.whitelist=['allowed.example'];
@@ -469,7 +469,7 @@ test('selected observed domains are imported only after explicit confirmation an
 });
 
 test('observed-domain import skips existing parent and child rules without changing the selected batch', async () => {
- const h=harness(),modal={};
+ const h=harness(),modal={showModal(){}};
  const selected=['ads.allowed.example','blocked.example','tracker.example','new.example','child.new.example'];
  h.state.observationDomains=selected.map(domain=>({domain,count:1}));
  h.state.selectedObservationDomains=selected;
@@ -484,7 +484,7 @@ test('observed-domain import skips existing parent and child rules without chang
 });
 
 test('AI or manual TXT import previews additions and skips existing or overlapping entries until confirmed',async()=>{
- const h=harness(),modal={},toast={};h.state.lists.blacklist=['ads.example'];h.state.lists.whitelist=['login.example'];
+ const h=harness(),modal={showModal(){}},toast={};h.state.lists.blacklist=['ads.example'];h.state.lists.whitelist=['login.example'];
  h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;h.context.setTimeout=()=>1;vm.runInContext('render=()=>{}',h.context);
  await h.importPersonalFile({size:100,text:async()=> '[拦截名单]\nads.example\nnew.example\n[放行名单]\nlogin.example\napi.login.example\nallow.example'});
  assert.equal(h.pending.length,0);assert.match(modal.innerHTML,/新增拦截 1 个、放行 1 个；跳过现有名单重复或冲突项 3 个/);
@@ -498,7 +498,7 @@ test('AI or manual TXT import previews additions and skips existing or overlappi
 });
 
 test('allowing an observed domain confirms first, then saves the whitelist and refreshes its count',async()=>{
- const h=harness(),modal={},toast={};
+ const h=harness(),modal={showModal(){}},toast={};
  h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;
  h.context.setTimeout=()=>1;
  vm.runInContext('render=()=>{}',h.context);

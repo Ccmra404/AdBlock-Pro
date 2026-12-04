@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f6f8f8">
+  <meta name="theme-color" content="#f7f5fc">
   <meta name="description" content="AdBlock Pro Root WebUI">
   <title>AdBlock Pro</title>
   <link rel="stylesheet" href="./style.css">
@@ -12,7 +12,7 @@
 <body>
   <div id="app"></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <div id="modal" class="dialog-backdrop" hidden></div>
+  <dialog id="modal" class="dialog-backdrop" aria-labelledby="dialog-title" aria-describedby="dialog-description"></dialog>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

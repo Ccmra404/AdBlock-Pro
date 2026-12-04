@@ -29,7 +29,7 @@ function setup() {
   const pending = [], frames = [], timers = [];
   const host = new Fragment();
   const document = {
-    documentElement: {}, body: {},
+    documentElement: { dataset: {} }, body: {},
     querySelector(selector) { return selector === '#page-content' ? host : null; },
     querySelectorAll() { return []; },
     createDocumentFragment() { return new Fragment(); },
@@ -134,4 +134,40 @@ test('full state changes invalidate detached pages but navigation retains them',
   assert.equal(vm.runInContext('pageFragments.size', h.context), 1);
   vm.runInContext('render();', h.context);
   assert.equal(vm.runInContext('pageFragments.size', h.context), 0);
+});
+
+test('theme accent presets fall back safely and apply to the document root', () => {
+  const h = setup();
+  vm.runInContext('state.accent = normalizeAccent("legacy-purple"); applyTheme();', h.context);
+  assert.equal(h.state.accent, 'purple');
+  assert.equal(h.context.document.documentElement.dataset.accent, 'purple');
+  vm.runInContext('setAccent("bogus");', h.context);
+  assert.equal(h.state.accent, 'purple');
+  vm.runInContext('setAccent("green");', h.context);
+  assert.equal(h.state.accent, 'green');
+  assert.equal(h.context.document.documentElement.dataset.accent, 'green');
+  const html = vm.runInContext('managePage()', h.context);
+  assert.match(html, /<legend[^>]*>主题色<\/legend>/);
+  assert.equal((html.match(/<input type="radio" name="theme-accent"/g) || []).length, 3);
+  assert.match(html, /<input type="radio" name="theme-accent" value="green"[^>]* checked>/);
+});
+
+test('the overview observation shortcut opens local lists even after viewing shared rules', () => {
+  const h = setup();
+  h.state.rulesView = 'shared';
+  const shared = new Fragment();
+  shared.appendChild({ name: 'shared' });
+  h.setCached('lists', shared);
+  vm.runInContext('let shownView; let focused = false; let scrolled = false; render = () => { shownView = state.rulesView; };', h.context);
+  const find = h.context.document.querySelector;
+  h.context.document.querySelector = selector => selector === '#domain-observation'
+    ? { focus() { vm.runInContext('focused = true', h.context); }, scrollIntoView() { vm.runInContext('scrolled = true', h.context); } }
+    : find(selector);
+
+  vm.runInContext('openObservationFromHome()', h.context);
+
+  assert.equal(h.state.page, 'lists');
+  assert.equal(vm.runInContext('shownView', h.context), 'local');
+  assert.equal(vm.runInContext('focused && scrolled', h.context), true);
+  assert.equal(h.pending.length, 0, 'the shortcut does not start an observation');
 });
