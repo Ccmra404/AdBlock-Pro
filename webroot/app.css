@@ -34,7 +34,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .log-event-head b{font-size:var(--label-size);font-weight:600;line-height:1.4}
 .log-event-head time,.log-tag{font-size:10px;color:var(--muted)}
 .log-event-summary{margin-top:4px;color:var(--sub);font-size:var(--support-size);line-height:var(--support-line);overflow-wrap:anywhere}
-.log-command-details{margin-top:7px;color:var(--green);font-size:11px}
+.log-command-details{margin-top:7px;color:var(--primary);font-size:11px}
 .log-command-details summary{cursor:pointer;user-select:none}
 .log-command-details .btn[hidden]{display:none}
 .log-command-output{-webkit-user-select:text;user-select:text;max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--subtle);color:var(--sub);padding:12px;border-radius:10px;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;margin-top:8px}
@@ -66,7 +66,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .observe-results-head::before{content:'';width:6px;height:6px;flex:none;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
 .observe-results[open]>.observe-results-head::before{transform:rotate(45deg)}
 .observe-results-head::-webkit-details-marker{display:none}.observe-results-head .tag{margin-left:auto}
-.observe-results-head:focus-visible{outline:2px solid var(--green);outline-offset:4px;border-radius:6px}
+.observe-results-head:focus-visible{outline:2px solid var(--primary);outline-offset:4px;border-radius:6px}
 .observe-results .field-help{margin:7px 0 9px}
 .observe-selection-tools{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--subtle)}
 .observe-selection-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
@@ -84,12 +84,12 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .observe-error{align-items:center}
 .observe-error .btn-plain{display:inline-flex;margin-left:5px;font-size:11px}
 .progress-track{height:5px;background:var(--subtle);border-radius:5px;overflow:hidden;margin:12px 0 4px}
-.progress-bar{display:block;width:36%;height:100%;background:var(--green);border-radius:5px;animation:progress 1.4s ease-in-out infinite alternate}
-.progress-card.done .progress-bar{width:100%;animation:none}
+.progress-bar{display:block;width:36%;height:100%;background:var(--primary);border-radius:5px;animation:progress 1.4s ease-in-out infinite alternate}
+.progress-card.done .progress-bar{width:100%;background:var(--green);animation:none}
 .progress-card.failed .progress-bar{width:100%;background:var(--red);animation:none}
 @keyframes progress{from{transform:translateX(-55%)}to{transform:translateX(220%)}}
-.status-good{color:var(--green)!important}.status-warn{color:var(--amber)!important}.status-bad{color:var(--red)!important}
-.diagnostic-details{margin-top:12px}.diagnostic-details summary{cursor:pointer;color:var(--green);font-size:11px}
+.status-active{color:var(--primary)}.status-good{color:var(--green)!important}.status-warn{color:var(--amber)!important}.status-bad{color:var(--red)!important}
+.diagnostic-details{margin-top:12px}.diagnostic-details summary{cursor:pointer;color:var(--primary);font-size:11px}
 .diagnostic-details pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--subtle);color:var(--sub);border-radius:10px;padding:12px;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
 .domain-check-result{margin-top:16px;overflow-wrap:anywhere}.domain-check-name{font-size:12px}.domain-check-title{font-size:14px;margin:9px 0 0}.domain-check-rules{margin-top:14px;font-size:11px;display:grid;gap:8px}.domain-check-rules code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}.domain-check-rules small{display:block;color:var(--muted);margin-top:3px}.domain-check-actions{margin-top:14px}#domain-form .field{flex:1 1 160px;min-width:0}
 .empty-state{padding:20px 0;color:var(--muted);font-size:12px;text-align:center}

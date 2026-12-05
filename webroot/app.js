@@ -193,7 +193,7 @@ function homePage() {
         ${actionRow('activity', '环境诊断', '检查 DNS 与接管', 'data-action="diagnose"')}
       </div></section>
       <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label">已加载规则条目</div><div class="metric-value">${s ? fmt(s.blocked) : '—'}</div><div class="metric-foot">不是广告命中次数</div></div><div class="metric"><div class="metric-label">DNS 查询统计</div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label">DNS 核心内存</div><div class="metric-value">${memory.value} <span style="font-size:14px">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
-      <section class="panel" data-service-status><div class="panel-head"><div><h2 class="section-title">服务状态</h2><p class="section-sub">模块与独立应用状态</p></div></div><div class="rows">${row('server', 'AdGuard Home', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'green' : 'yellow'))}${row('globe', '系统 DNS 接管', '仅接管模块管理的 IPv4 DNS 规则', tag(takeoverText(s), s?.dns_redirect === '1' ? 'green' : 'yellow'))}${row('activity', 'GKD 开屏跳过', '由 GKD 独立管理', tag('独立应用'))}</div></section>
+      <section class="panel" data-service-status><div class="panel-head"><div><h2 class="section-title">服务状态</h2><p class="section-sub">模块与独立应用状态</p></div></div><div class="rows">${row('server', 'AdGuard Home', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', '仅接管模块管理的 IPv4 DNS 规则', tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}${row('activity', 'GKD 开屏跳过', '由 GKD 独立管理', tag('独立应用'))}</div></section>
       <section class="panel"><div class="panel-head"><div><h2 class="section-title">最近规则更新</h2><p class="section-sub">${esc(s ? when(s.last_update) : '读取中')}</p></div></div></section>
     </div>`;
 }
@@ -241,7 +241,7 @@ function externalSubscriptionsMarkup() {
     const address = sourceUrl ? `来源：${sourceUrl}` : url;
     const actions = `<div class="source-actions"><button class="btn" data-action="subscription-toggle" data-url="${esc(url)}" data-list="${filter.list}" data-enabled="${enabled}">${enabled ? '停用' : '启用'}</button><button class="btn" data-action="subscription-rename-open" data-url="${esc(url)}" data-list="${filter.list}">改名</button><button class="btn btn-danger" data-action="subscription-remove" data-url="${esc(url)}" data-list="${filter.list}">移除</button></div>`;
     const rename = state.subscriptionRenameKey === key ? `<form class="subscription-rename-form btn-row" data-url="${esc(url)}" data-list="${filter.list}"><input class="field" name="name" maxlength="64" value="${esc(filter.name || '')}" aria-label="订阅名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="subscription-rename-cancel">取消</button></form>` : '';
-    return `<div class="source-row" data-subscription-key="${esc(key)}"><div class="source-copy"><strong>${esc(filter.name || url)}</strong><small>${esc(type)}${sourceUrl ? ' · 模块镜像来源' : ' · AdGuard Home 管理'}${esc(count)}<br>${esc(address)}</small></div><span class="tag ${enabled ? 'green' : ''}">${enabled ? '已启用' : '已停用'}</span>${actions}${rename}</div>`;
+    return `<div class="source-row" data-subscription-key="${esc(key)}"><div class="source-copy"><strong>${esc(filter.name || url)}</strong><small>${esc(type)}${sourceUrl ? ' · 模块镜像来源' : ' · AdGuard Home 管理'}${esc(count)}<br>${esc(address)}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已启用' : '已停用'}</span>${actions}${rename}</div>`;
   }).join('');
   const content = rows || '<div class="empty-state">AdGuard Home 当前没有普通订阅。个人名单和共享抓包规则仍由模块单独管理。</div>';
   return `<section class="panel" id="external-subscriptions">${heading}<details class="more-help"><summary>订阅操作说明</summary><p>停用、改名或移除立即生效；模块更新不会恢复已移除的订阅。</p></details><div class="source-list">${content}</div></section>`;
@@ -481,7 +481,7 @@ function appFilterResultsMarkup() {
   const rows = entries.slice(state.appFilterPage * LIST_PAGE_SIZE, (state.appFilterPage + 1) * LIST_PAGE_SIZE).map(app => {
     const excluded = appFilterCache.excludedKeys.has(app.key);
     const detail = `${app.packageName}${app.key.startsWith('0:') ? '' : ` · 用户 ${app.key.split(':')[0]}`}${app.listed ? '' : ' · 当前应用列表不可见，可恢复参与过滤'}`;
-    return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-good'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
+    return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-active'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
   }).join('');
   return `${state.appFilterLoading || state.appsLoading ? '<p class="field-help" role="status">正在读取应用与过滤范围…</p>' : ''}${state.appFilterError ? `<p class="notice warn" role="alert">${esc(state.appFilterError)}</p>` : ''}${state.appsError ? `<p class="notice warn" role="alert">应用列表读取失败：${esc(state.appsError)}。已保存的排除项仍可管理，请点刷新重试。</p>` : ''}${state.appFilterMessage ? `<p class="field-help" role="status">${esc(state.appFilterMessage)}</p>` : ''}<div class="app-filter-list" aria-busy="${state.appFilterBusy || state.appFilterLoading}">${rows || `<p class="empty-state">${state.appFilterLoading || state.appsLoading ? '正在加载…' : state.appFilterQuery.trim() ? '没有匹配的应用' : '当前列表没有应用或排除项，可刷新重试'}</p>`}</div>${entries.length > LIST_PAGE_SIZE ? `<nav class="logs-pagination" aria-label="应用过滤分页"><button type="button" class="btn" data-action="app-filter-page" data-page="${state.appFilterPage - 1}" ${state.appFilterPage === 0 || disabled ? 'disabled' : ''}>上一页</button><span>${state.appFilterPage + 1} / ${count} 页 · ${entries.length} 项</span><button type="button" class="btn" data-action="app-filter-page" data-page="${state.appFilterPage + 1}" ${state.appFilterPage >= count - 1 || disabled ? 'disabled' : ''}>下一页</button></nav>` : ''}`;
 }
@@ -868,7 +868,7 @@ function updateChromeStatus() {
 function updateTag(el, value, good) {
   if (!el) return;
   if (el.textContent !== value) el.textContent = value;
-  el.classList.toggle('green', good);
+  el.classList.toggle('accent', good);
   el.classList.toggle('yellow', !good);
 }
 function syncStatusView() {
