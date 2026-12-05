@@ -25,7 +25,7 @@
   <a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" width="340" align="top" alt="域名观察显示搜索、拦截筛选与命中规则"></a>
 </p>
 
-<p align="center"><sub>总览与域名观察。界面使用演示数据，点击可查看原图。</sub></p>
+<p align="center"><sub>下一版 Android 风格 WebUI 预览，使用演示数据。点击查看原图。</sub></p>
 
 ## 主要功能
 
