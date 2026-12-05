@@ -201,7 +201,7 @@ function sourceRows() {
     const rename = renaming ? `<form class="source-rename-form btn-row" data-url="${esc(source.url)}"><input class="field" name="name" maxlength="64" value="${esc(source.label)}" aria-label="规则来源名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="source-rename-cancel">取消</button></form>` : '';
     const edit = editing ? `<form class="source-edit-form btn-row" data-url="${esc(source.url)}"><input class="field" name="url" type="url" value="${esc(source.url)}" aria-label="规则订阅链接" autocapitalize="none" required><button class="btn btn-primary" type="submit">保存链接</button><button class="btn" type="button" data-action="source-url-cancel">取消</button></form>` : '';
     const subtitle = source.url === 'shared' ? `${detail} · ${shared ? fmt(shared.rules_count) + ' 条已加载' : '随模块预置'}` : detail;
-    return `<div class="source-row" data-source-url="${esc(source.url)}"><div class="source-copy"><strong>${esc(source.label)}</strong><small>${esc(subtitle)}</small></div><span class="tag ${enabled ? 'green' : ''}">${enabled ? '已加入模块目录' : '目录外'}</span>${actions}${rename}${edit}</div>`;
+    return `<div class="source-row" data-source-url="${esc(source.url)}"><div class="source-copy"><strong>${esc(source.label)}</strong><small>${esc(subtitle)}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已加入模块目录' : '目录外'}</span>${actions}${rename}${edit}</div>`;
   }).join('');
   return rows;
 }

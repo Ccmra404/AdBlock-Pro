@@ -15,13 +15,19 @@ function harness() {
 
 test('the optional paired source explains its scope and uses the module directory controls', () => {
   const h = harness();
-  h.state.sources = [{id:'goodbyeads', label:'GOODBYEADS DNS（含配套放行）', url:'https://filters.example/dns.txt', enabled:'disabled'}];
+  h.state.sources = [
+    {id:'goodbyeads', label:'GOODBYEADS DNS（含配套放行）', url:'https://filters.example/dns.txt', enabled:'disabled'},
+    {id:'custom', label:'已启用来源', url:'https://enabled.example/dns.txt', enabled:'enabled'},
+  ];
   const markup = h.sourceRows();
   assert.match(markup, /拦截与放行成对更新/);
   assert.match(markup, /与秋风部分重复，按需选择/);
   assert.match(markup, /data-action="source-toggle"[^>]*>加入目录/);
   assert.match(markup, /data-action="source-delete"/);
   assert.match(markup, /目录外/);
+  assert.match(markup, /class="tag accent">已加入模块目录/);
+  const css = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.tag\.accent\{color:var\(--primary\);background:var\(--selection\)\}/);
 });
 
 test('a manual allow action refreshes both lists before applying the moved rule', async () => {
