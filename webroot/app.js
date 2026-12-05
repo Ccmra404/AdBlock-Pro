@@ -115,26 +115,26 @@ function layout(content) {
 }
 function summaryText() {
   const s = state.status;
-  if (state.error) return ['设备状态暂不可用', '后端状态读取失败，当前数据可能已经过期。请检查管理器的 Root WebUI 连接。'];
-  if (!s) return ['正在读取设备状态', '正在读取本机 AdGuard Home 状态。'];
-  if (s.dns_core_running === '0' || s.state === 'paused') return ['DNS 核心已停止', '系统 DNS 未接入本地过滤服务。'];
-  if (s.dns_health === 'listener_failed' || s.dns_listener === '0') return ['DNS 监听异常', '核心进程存在，但 TCP/UDP DNS 监听未全部就绪。请查看环境检测。'];
-  if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '核心进程存在，但无法读取 AdGuard Home API。请查看环境检测。'];
-  if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return ['系统 DNS 接管状态未知', '无法可靠读取防火墙规则；尚不能确认接管已应用或已清理。请查看环境检测。'];
-  if (s.dns_health === 'takeover_cleanup_pending') return ['系统接管尚未清理', '已保存关闭偏好，但仍检测到本模块重定向。请检查后再停止核心。'];
+  if (state.error) return ['设备状态暂不可用', '请检查管理器的 Root WebUI 连接。'];
+  if (!s) return ['正在读取设备状态', ''];
+  if (s.dns_core_running === '0' || s.state === 'paused') return ['DNS 核心已停止', ''];
+  if (s.dns_health === 'listener_failed' || s.dns_listener === '0') return ['DNS 监听异常', '请在环境诊断中检查监听端口。'];
+  if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '请查看环境诊断。'];
+  if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return ['接管状态未知', '请在环境诊断中检查防火墙规则。'];
+  if (s.dns_health === 'takeover_cleanup_pending') return ['接管尚未清理', '重定向仍在，请检查后再停止核心。'];
   if (s.dns_health === 'vpn_paused') {
     const proxy = { netproxy_tun: 'NetProxy（TUN）', netproxy_ebpf: 'NetProxy（eBPF）' }[s.vpn_compat_state] || 'VPN 接口';
-    return [`检测到 ${proxy}，DNS 接管暂时旁路`, '过滤核心继续运行。代理停止并稳定约 15 秒后，将按设置恢复 DNS 接管。'];
+    return ['DNS 接管已旁路', `${proxy} 已连接，停止并稳定约 15 秒后按设置恢复。`];
   }
-  if (s.dns_health === 'vpn_state_unknown') return ['代理状态暂不可读', '为避免影响联网，DNS 重定向已暂时旁路；状态可确认并稳定后会自动恢复。'];
-  if (s.dns_health === 'vpn_resume_wait') return ['正在等待代理状态稳定', '连续确认代理停止约 15 秒后才恢复 DNS 接管。'];
-  if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容状态异常', '未能确认 DNS 重定向切换结果，请查看运行日志与环境诊断。'];
-  if (s.dns_takeover === 'off') return ['已关闭系统接管，DNS 核心仍运行', '这是已保存的关闭偏好；系统 DNS 不会经过本模块过滤。可在设置中重新开启。'];
-  if (s.dns_health === 'takeover_unknown') return ['系统接管偏好无法读取', '未确认已保存的接管设置，请查看环境检测。'];
-  if (s.dns_redirect === '0') return ['系统 DNS 接管未成功', 'DNS 核心正在运行，但本模块重定向尚未应用。请查看环境检测。'];
-  if (s.state === 'degraded') return ['DNS 服务未完全就绪', '检查监听端口和 DNS 接管状态。'];
-  if (s.filtering_enabled === 'false') return ['过滤已暂停', '解析仍由 AdGuard Home 处理，广告规则暂不拦截。'];
-  return ['广告防护已开启', 'AdGuard Home DNS 引擎与系统 DNS 接管均已就绪。'];
+  if (s.dns_health === 'vpn_state_unknown') return ['代理状态未知', '已临时旁路 DNS 接管。'];
+  if (s.dns_health === 'vpn_resume_wait') return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。'];
+  if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容异常', '请查看运行日志与环境诊断。'];
+  if (s.dns_takeover === 'off') return ['已关闭系统接管', 'DNS 核心仍在运行。'];
+  if (s.dns_health === 'takeover_unknown') return ['接管设置无法读取', '请查看环境诊断。'];
+  if (s.dns_redirect === '0') return ['DNS 接管未成功', '请在环境诊断中检查重定向。'];
+  if (s.state === 'degraded') return ['DNS 服务未就绪', '请检查监听端口和接管状态。'];
+  if (s.filtering_enabled === 'false') return ['过滤已暂停', 'DNS 解析仍在运行。'];
+  return ['广告防护已开启', ''];
 }
 function coreRunning(s = state.status) {
   return s?.dns_core_running !== undefined ? s.dns_core_running === '1'
@@ -178,7 +178,11 @@ function homePage() {
   const memory = memoryView(s);
   return `${heading('总览')}
     <div class="stack">
-      <section class="panel hero"><div class="hero-content"><span class="hero-symbol ${s?.state === 'active' ? '' : 'off'}">${icon(s?.state === 'active' ? 'shield' : 'power')}</span><div><div class="hero-title">${esc(title)}</div><div class="hero-sub">${esc(subtitle)}</div><div class="status-pills"><span class="mini-status"><i class="dot ${coreRunning(s) ? 'on' : 'warn'}"></i> DNS ${coreRunning(s) ? '运行中' : s ? '已停止' : '待检查'}</span><span class="mini-status"><i class="dot ${s?.dns_redirect === '1' ? 'on' : 'warn'}"></i> DNS 重定向 ${redirectText(s)}</span></div></div></div>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</section>
+      <section class="panel hero" aria-labelledby="overview-status">
+        <span class="hero-symbol">${icon(s?.state === 'active' ? 'shield' : 'power')}</span>
+        <div class="hero-content"><h2 id="overview-status" class="hero-title">${esc(title)}</h2><p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p></div>
+        ${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}
+      </section>
       <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title">快捷操作</h2><div class="action-list">
         ${actionRow('rules', '规则订阅', '管理来源与更新', 'data-nav="rules"')}
         ${actionRow('globe', '域名观察', '选择应用并记录请求', 'data-action="observe-shortcut"')}
@@ -869,23 +873,15 @@ function syncStatusView() {
   if (state.page === 'home') {
     const [title, subtitle] = summaryText();
     setText('.hero-title', title);
-    setText('.hero-sub', subtitle);
+    const description = $('.hero-sub');
+    if (description) {
+      if (description.textContent !== subtitle) description.textContent = subtitle;
+      description.hidden = !subtitle;
+    }
     const symbol = $('.hero-symbol');
     if (symbol) {
       const kind = s?.state === 'active' ? 'shield' : 'power';
-      symbol.classList.toggle('off', kind !== 'shield');
       if (symbol.dataset.kind !== kind) { symbol.innerHTML = icon(kind); symbol.dataset.kind = kind; }
-    }
-    const pills = $$('.status-pills .mini-status');
-    if (pills[0]) {
-      const dot = $('.dot', pills[0]);
-      if (dot) dot.className = 'dot ' + (coreRunning(s) ? 'on' : 'warn');
-      if (pills[0].lastChild?.nodeType === 3) pills[0].lastChild.textContent = ' DNS ' + (coreRunning(s) ? '运行中' : s ? '已停止' : '待检查');
-    }
-    if (pills[1]) {
-      const dot = $('.dot', pills[1]);
-      if (dot) dot.className = 'dot ' + (s?.dns_redirect === '1' ? 'on' : 'warn');
-      if (pills[1].lastChild?.nodeType === 3) pills[1].lastChild.textContent = ' DNS 重定向 ' + redirectText(s);
     }
     const filtering = $('[data-toggle="filtering"]');
     if (filtering && !state.busy && !filtering.disabled) filtering.checked = s?.filtering_enabled === 'true';

@@ -12,6 +12,7 @@ function harness() {
   const timers = [];
   const controls = [];
   const toastNode = {};
+  const heroDescription = { textContent: '', hidden: true };
   const serviceRows = ['未知', '未重定向'].map(text => {
     const tag = { textContent: text, classes: new Set(), classList: { toggle(name, enabled) {
       if (enabled) tag.classes.add(name); else tag.classes.delete(name);
@@ -24,7 +25,11 @@ function harness() {
     body: {},
     hidden: false,
     addEventListener() {},
-    querySelector(selector) { return selector === '#toast' ? toastNode : null; },
+    querySelector(selector) {
+      if (selector === '#toast') return toastNode;
+      if (selector === '.hero-sub') return heroDescription;
+      return null;
+    },
     querySelectorAll(selector) {
       return selector === '#page-content [data-service-status] .rowitem' ? serviceRows : controls;
     },
@@ -47,7 +52,7 @@ function harness() {
   vm.runInContext(source, context);
   const methods = vm.runInContext(
     '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation })', context);
-  return { ...methods, pending, controls, timers, serviceRows, context };
+  return { ...methods, pending, controls, timers, serviceRows, heroDescription, context };
 }
 const status = (state, mode = 'balanced') =>
   ({ errno: 0, stdout: 'state=' + state + ' blocked=25 mode=' + mode + '\nfiltering_enabled=true' });
@@ -163,12 +168,23 @@ test('memory labels distinguish approximate RSS from a dated exact diagnostic sa
   assert.match(h.memoryView().label, /PSS/);
 });
 
-test('healthy core with user-disabled takeover remains running, not faulty', () => {
+test('overview keeps the main status brief and preserves diagnostics below it', () => {
   const h = harness();
   h.state.status = { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'takeover_off', dns_takeover: 'off', dns_redirect: '0' };
-  assert.match(h.summaryText()[0], /已关闭系统接管/);
-  assert.match(h.homePage(), /DNS 运行中/);
+  assert.equal(h.summaryText()[0], '已关闭系统接管');
+  assert.equal(h.summaryText()[1], 'DNS 核心仍在运行。');
+  assert.doesNotMatch(h.homePage(), /class="status-pills"/);
+  assert.match(h.homePage(), /data-service-status/);
   assert.doesNotMatch(h.summaryText().join(' '), /故障|未完全就绪/);
+  h.syncStatusView();
+  assert.equal(h.heroDescription.hidden, false);
+  assert.equal(h.heroDescription.textContent, 'DNS 核心仍在运行。');
+
+  h.state.status = { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' };
+  assert.match(h.homePage(), /class="hero-sub" hidden/);
+  assert.match(h.homePage(), /data-toggle="filtering" checked/);
+  h.syncStatusView();
+  assert.equal(h.heroDescription.hidden, true);
 });
 
 test('listener and firewall failures are not presented as intentional bypass', () => {
@@ -235,7 +251,7 @@ for (const takeover of ['on', 'off']) test(`unknown firewall state is not displa
   const h = harness();
   h.state.status = { state: 'degraded', dns_core_running: '1', dns_listener: '1', dns_health: 'takeover_state_unknown', dns_takeover: takeover, dns_redirect: 'unknown' };
   assert.match(h.summaryText()[0], /接管状态未知/);
-  assert.match(h.homePage(), /DNS 重定向 状态未知/);
+  assert.match(h.homePage(), /重定向状态未知/);
   assert.doesNotMatch(h.summaryText().join(' '), /已关闭系统接管|接管未成功/);
   h.syncStatusView();
   assert.equal(h.serviceRows[1].tag.textContent, '重定向状态未知');
