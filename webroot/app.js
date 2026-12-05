@@ -115,26 +115,29 @@ function layout(content) {
 }
 function summaryText() {
   const s = state.status;
-  if (state.error) return ['设备状态暂不可用', '请检查管理器的 Root WebUI 连接。'];
-  if (!s) return ['正在读取设备状态', ''];
-  if (s.dns_core_running === '0' || s.state === 'paused') return ['DNS 核心已停止', ''];
-  if (s.dns_health === 'listener_failed' || s.dns_listener === '0') return ['DNS 监听异常', '请在环境诊断中检查监听端口。'];
-  if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '请查看环境诊断。'];
-  if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return ['接管状态未知', '请在环境诊断中检查防火墙规则。'];
-  if (s.dns_health === 'takeover_cleanup_pending') return ['接管尚未清理', '重定向仍在，请检查后再停止核心。'];
+  if (state.error) return ['设备状态暂不可用', '请检查管理器的 Root WebUI 连接。', 'error'];
+  if (!s) return ['正在读取设备状态', '', 'pending'];
+  if (s.dns_core_running === '0' || s.state === 'paused') return ['DNS 核心已停止', '', 'off'];
+  if (s.dns_health === 'listener_failed' || s.dns_listener === '0') return ['DNS 监听异常', '请在环境诊断中检查监听端口。', 'error'];
+  if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '请查看环境诊断。', 'error'];
+  if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return ['接管状态未知', '请在环境诊断中检查防火墙规则。', 'error'];
+  if (s.dns_health === 'takeover_cleanup_pending') return ['接管尚未清理', '重定向仍在，请检查后再停止核心。', 'error'];
   if (s.dns_health === 'vpn_paused') {
     const proxy = { netproxy_tun: 'NetProxy（TUN）', netproxy_ebpf: 'NetProxy（eBPF）' }[s.vpn_compat_state] || 'VPN 接口';
-    return ['DNS 接管已旁路', `${proxy} 已连接，停止并稳定约 15 秒后按设置恢复。`];
+    return ['DNS 接管已旁路', `${proxy} 已连接，停止并稳定约 15 秒后按设置恢复。`, 'bypass'];
   }
-  if (s.dns_health === 'vpn_state_unknown') return ['代理状态未知', '已临时旁路 DNS 接管。'];
-  if (s.dns_health === 'vpn_resume_wait') return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。'];
-  if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容异常', '请查看运行日志与环境诊断。'];
-  if (s.dns_takeover === 'off') return ['已关闭系统接管', 'DNS 核心仍在运行。'];
-  if (s.dns_health === 'takeover_unknown') return ['接管设置无法读取', '请查看环境诊断。'];
-  if (s.dns_redirect === '0') return ['DNS 接管未成功', '请在环境诊断中检查重定向。'];
-  if (s.state === 'degraded') return ['DNS 服务未就绪', '请检查监听端口和接管状态。'];
-  if (s.filtering_enabled === 'false') return ['过滤已暂停', 'DNS 解析仍在运行。'];
-  return ['广告防护已开启', ''];
+  if (s.dns_health === 'vpn_state_unknown') return ['代理状态未知', '已临时旁路 DNS 接管。', 'bypass'];
+  if (s.dns_health === 'vpn_resume_wait') return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。', 'bypass'];
+  if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容异常', '请查看运行日志与环境诊断。', 'error'];
+  if (s.dns_takeover === 'off') return ['已关闭系统接管', 'DNS 核心仍在运行。', 'off'];
+  if (s.dns_health === 'takeover_unknown') return ['接管设置无法读取', '请查看环境诊断。', 'error'];
+  if (s.dns_redirect === '0') return ['DNS 接管未成功', '请在环境诊断中检查重定向。', 'error'];
+  if (s.state === 'degraded') return ['DNS 服务未就绪', '请检查监听端口和接管状态。', 'error'];
+  if (s.filtering_enabled === 'false') return ['过滤已暂停', 'DNS 解析仍在运行。', 'off'];
+  return ['广告防护已开启', '', 'active'];
+}
+function statusIcon(tone) {
+  return ({ active: 'shield', off: 'power', error: 'activity', bypass: 'globe', pending: 'info' })[tone] || 'info';
 }
 function coreRunning(s = state.status) {
   return s?.dns_core_running !== undefined ? s.dns_core_running === '1'
@@ -172,14 +175,15 @@ function memoryView(s = state.status) {
 }
 function homePage() {
   const s = state.status;
-  const [title, subtitle] = summaryText();
+  const [title, subtitle, tone] = summaryText();
+  const kind = statusIcon(tone);
   const stats = s?.dns_stats_json || null;
   const queryCount = queryTotal(stats);
   const memory = memoryView(s);
   return `${heading('总览')}
     <div class="stack">
-      <section class="panel hero" aria-labelledby="overview-status">
-        <span class="hero-symbol">${icon(s?.state === 'active' ? 'shield' : 'power')}</span>
+      <section class="panel hero" data-tone="${tone}" aria-labelledby="overview-status">
+        <span class="hero-symbol" data-kind="${kind}">${icon(kind)}</span>
         <div class="hero-content"><h2 id="overview-status" class="hero-title">${esc(title)}</h2><p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p></div>
         ${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}
       </section>
@@ -871,16 +875,18 @@ function syncStatusView() {
   updateChromeStatus();
   const s = state.status;
   if (state.page === 'home') {
-    const [title, subtitle] = summaryText();
+    const [title, subtitle, tone] = summaryText();
     setText('.hero-title', title);
     const description = $('.hero-sub');
     if (description) {
       if (description.textContent !== subtitle) description.textContent = subtitle;
       description.hidden = !subtitle;
     }
+    const hero = $('.hero');
+    if (hero && hero.dataset.tone !== tone) hero.dataset.tone = tone;
     const symbol = $('.hero-symbol');
     if (symbol) {
-      const kind = s?.state === 'active' ? 'shield' : 'power';
+      const kind = statusIcon(tone);
       if (symbol.dataset.kind !== kind) { symbol.innerHTML = icon(kind); symbol.dataset.kind = kind; }
     }
     const filtering = $('[data-toggle="filtering"]');

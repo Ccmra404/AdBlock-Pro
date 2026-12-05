@@ -13,6 +13,8 @@ function harness() {
   const controls = [];
   const toastNode = {};
   const heroDescription = { textContent: '', hidden: true };
+  const heroSymbol = { innerHTML: '', dataset: {} };
+  const hero = { dataset: {} };
   const serviceRows = ['未知', '未重定向'].map(text => {
     const tag = { textContent: text, classes: new Set(), classList: { toggle(name, enabled) {
       if (enabled) tag.classes.add(name); else tag.classes.delete(name);
@@ -28,6 +30,8 @@ function harness() {
     querySelector(selector) {
       if (selector === '#toast') return toastNode;
       if (selector === '.hero-sub') return heroDescription;
+      if (selector === '.hero') return hero;
+      if (selector === '.hero-symbol') return heroSymbol;
       return null;
     },
     querySelectorAll(selector) {
@@ -52,7 +56,7 @@ function harness() {
   vm.runInContext(source, context);
   const methods = vm.runInContext(
     '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation })', context);
-  return { ...methods, pending, controls, timers, serviceRows, heroDescription, context };
+  return { ...methods, pending, controls, timers, serviceRows, heroDescription, hero, heroSymbol, context };
 }
 const status = (state, mode = 'balanced') =>
   ({ errno: 0, stdout: 'state=' + state + ' blocked=25 mode=' + mode + '\nfiltering_enabled=true' });
@@ -185,6 +189,70 @@ test('overview keeps the main status brief and preserves diagnostics below it', 
   assert.match(h.homePage(), /data-toggle="filtering" checked/);
   h.syncStatusView();
   assert.equal(h.heroDescription.hidden, true);
+});
+
+test('hero tone and icon map every status category on first render', () => {
+  const h = harness();
+  for (const [name, status, error, subtitle, tone, kind] of [
+    ['missing status', null, '', '', 'pending', 'info'],
+    ['device error', null, 'backend offline', '请检查管理器的 Root WebUI 连接。', 'error', 'activity'],
+    ['core stopped', { state: 'paused', dns_core_running: '0' }, '', '', 'off', 'power'],
+    ['manual takeover off', { state: 'bypassed', dns_core_running: '1', dns_takeover: 'off', dns_redirect: '0' }, '', 'DNS 核心仍在运行。', 'off', 'power'],
+    ['paused filtering', { state: 'active', filtering_enabled: 'false' }, '', 'DNS 解析仍在运行。', 'off', 'power'],
+    ['listener error', { state: 'degraded', dns_listener: '0', dns_health: 'listener_failed' }, '', '请在环境诊断中检查监听端口。', 'error', 'activity'],
+    ['api error', { state: 'degraded', dns_health: 'api_failed' }, '', '请查看环境诊断。', 'error', 'activity'],
+    ['cleanup pending', { state: 'degraded', dns_health: 'takeover_cleanup_pending' }, '', '重定向仍在，请检查后再停止核心。', 'error', 'activity'],
+    ['vpn compat error', { state: 'degraded', dns_health: 'vpn_compat_error' }, '', '请查看运行日志与环境诊断。', 'error', 'activity'],
+    ['takeover settings unreadable', { state: 'degraded', dns_health: 'takeover_unknown' }, '', '请查看环境诊断。', 'error', 'activity'],
+    ['redirect failed', { state: 'degraded', dns_takeover: 'on', dns_redirect: '0' }, '', '请在环境诊断中检查重定向。', 'error', 'activity'],
+    ['service degraded', { state: 'degraded' }, '', '请检查监听端口和接管状态。', 'error', 'activity'],
+    ['diagnostic unknown', { state: 'degraded', dns_health: 'takeover_state_unknown', dns_redirect: 'unknown' }, '', '请在环境诊断中检查防火墙规则。', 'error', 'activity'],
+    ['vpn bypass', { state: 'bypassed', dns_core_running: '1', dns_health: 'vpn_paused', vpn_compat_state: 'netproxy_tun', dns_takeover: 'on', dns_redirect: '0' }, '', 'NetProxy（TUN） 已连接，停止并稳定约 15 秒后按设置恢复。', 'bypass', 'globe'],
+    ['vpn state unknown', { state: 'bypassed', dns_health: 'vpn_state_unknown' }, '', '已临时旁路 DNS 接管。', 'bypass', 'globe'],
+    ['vpn resume wait', { state: 'degraded', dns_health: 'vpn_resume_wait' }, '', '代理停止并稳定约 15 秒后恢复。', 'bypass', 'globe'],
+    ['healthy', { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' }, '', '', 'active', 'shield'],
+  ]) {
+    h.state.status = status;
+    h.state.error = error;
+    const summary = h.summaryText();
+    const markup = h.homePage();
+    assert.equal(summary[1], subtitle, name);
+    assert.equal(summary[2], tone, name);
+    assert.match(markup, new RegExp(`class="panel hero" data-tone="${tone}"`), name);
+    assert.match(markup, new RegExp(`class="hero-symbol" data-kind="${kind}"`), name);
+  }
+});
+
+test('live hero follows manual off, real VPN bypass, and recovery without losing the description', () => {
+  const h = harness();
+  h.state.page = 'home';
+  h.state.status = { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_takeover: 'off', dns_redirect: '0' };
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'off');
+  assert.equal(h.heroSymbol.dataset.kind, 'power');
+  assert.equal(h.heroDescription.textContent, 'DNS 核心仍在运行。');
+
+  h.state.status = { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_paused', dns_takeover: 'on', dns_redirect: '0' };
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'bypass');
+  assert.equal(h.heroSymbol.dataset.kind, 'globe');
+
+  h.state.status = { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' };
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'active');
+  assert.equal(h.heroSymbol.dataset.kind, 'shield');
+  assert.equal(h.heroDescription.hidden, true);
+
+  h.state.status = null;
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'pending');
+  assert.equal(h.heroSymbol.dataset.kind, 'info');
+
+  h.state.error = 'backend offline';
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'error');
+  assert.equal(h.heroSymbol.dataset.kind, 'activity');
+  assert.equal(h.heroDescription.textContent, '请检查管理器的 Root WebUI 连接。');
 });
 
 test('listener and firewall failures are not presented as intentional bypass', () => {
