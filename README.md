@@ -1,16 +1,14 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
-  <img src="docs/assets/banner-light.svg" alt="AdBlock Pro — 不止于广告拦截" width="100%">
-</picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg"><img src="docs/assets/banner-light.svg" alt="AdBlock Pro — Android DNS, under your control" width="100%"></picture>
 
-# AdBlock Pro · 不止于广告拦截
+# AdBlock Pro
 
-为 Android Root 用户打造的 DNS 广告过滤、应用级控制与域名分析工具，基于 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome)。
+**不止于广告拦截，更能掌控过滤过程。**
 
-**Android ARM64 · KernelSU / Magisk / APatch**
+基于 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) 的 Android Root DNS 广告过滤、应用级控制与域名分析模块。
+
+Android ARM64 · KernelSU / Magisk / APatch
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Ccmra404/AdBlock-Pro/total?style=flat-square&color=6750A4&label=Downloads)](https://github.com/Ccmra404/AdBlock-Pro/releases)
@@ -18,76 +16,67 @@
 [![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 [![Stars](https://img.shields.io/github/stars/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4)](https://github.com/Ccmra404/AdBlock-Pro/stargazers)
 
-[**下载正式版**](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)　·　[安装与校验](#安装与校验)　·　[使用指南](docs/guide.md)　·　[更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases)　·　[问题反馈](https://github.com/Ccmra404/AdBlock-Pro/issues)
+<a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
+
+[安装与校验](#安装与校验) · [使用指南](docs/guide.md) · [更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [问题反馈](https://github.com/Ccmra404/AdBlock-Pro/issues)
+
+**简体中文** · [English](README_EN.md)
 
 </div>
 
-> **版本与验证说明**：当前版本为 **v0.14.9**，已包含下文展示的 Material 3 五页新版 WebUI。近期 WebUI 真机验证在 **KernelSU** 完成，最新 **Magisk / APatch** 宿主尚未独立完成同轮实测。
+## 四大特色
 
-## 四个核心差异化能力
+| 能力 | 可以解决什么问题 |
+| :--- | :--- |
+| **[VPN / TUN 智能避让](docs/vpn-compatibility.md)** | 代理启用时按需暂停 DNS 接管，稳定后恢复，减少网络冲突。 |
+| **[应用级过滤控制](docs/application-filtering.md)** | 单独选择应用参与或绕过模块 DNS 接管，不必关闭整个模块。 |
+| **[应用域名观察](docs/shared-app-rules.md#短时应用观察)** | 短时观察 DNS 请求，搜索、筛选并查看命中规则与来源。 |
+| **[AI 辅助识别](docs/ai-domain-analysis.md)**（可选） | 辅助识别疑似广告、跟踪和正常服务，最终由用户确认。 |
+
+## 界面预览
+
+新版 Material 3 WebUI，支持浅色、深色、跟随系统和主题色切换。下图为现有本地演示环境截图（示例数据，非真机实拍）；点击可查看原图。
+
+<table>
+<tr>
+<td width="50%" valign="top" align="center"><strong>VPN / TUN 智能避让</strong><br><sub>按需暂停接管，保留过滤核心</sub><br><br><a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" alt="VPN/TUN 兼容与 DNS 接管设置" width="280"></a></td>
+<td width="50%" valign="top" align="center"><strong>应用级过滤</strong><br><sub>单独排除有兼容问题的应用</sub><br><br><a href="docs/assets/screenshots/app-filter-demo.png"><img src="docs/assets/screenshots/app-filter-demo.png" alt="按应用选择参与或排除 DNS 接管" width="280"></a></td>
+</tr>
+<tr>
+<td width="50%" valign="top" align="center"><strong>域名观察</strong><br><sub>追踪候选域名及规则来源</sub><br><br><a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" alt="域名观察搜索、筛选及命中规则" width="280"></a></td>
+<td width="50%" valign="top" align="center"><strong>AI 辅助识别</strong><br><sub>分类分析，人工决定是否拦截</sub><br><br><a href="docs/assets/screenshots/ai-analysis-demo.png"><img src="docs/assets/screenshots/ai-analysis-demo.png" alt="AI 域名分类与人工确认" width="280"></a></td>
+</tr>
+</table>
+
+<details>
+<summary>更多界面：总览与深色规则管理</summary>
+
+<table><tr><td width="50%" valign="top" align="center"><strong>总览</strong><br><sub>运行状态与快捷操作</sub><br><br><a href="docs/assets/screenshots/home-overview.png"><img src="docs/assets/screenshots/home-overview.png" alt="总览页示例" width="280"></a></td><td width="50%" valign="top" align="center"><strong>深色主题</strong><br><sub>订阅与规则管理</sub><br><br><a href="docs/assets/screenshots/rules-dark.png"><img src="docs/assets/screenshots/rules-dark.png" alt="深色规则管理示例" width="280"></a></td></tr></table>
+
+</details>
+
+## 从发现广告到自己的规则
+
+<p align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/rule-workflow-dark.svg"><img src="docs/assets/rule-workflow-light.svg" alt="观察 DNS → 可选 AI 分析 → 人工确认 → 个人名单或社区审核" width="520"></picture>
+</p>
+
+发现广告或误拦截后，选择应用进行短时观察；可以直接人工确认，也可以使用可选 AI 分析。个人名单自动单独应用，无需重新下载所有订阅；共享规则由用户主动提交 Issue，维护者审核后收录。
+
+<details>
+<summary>四大能力的技术边界与隐私说明</summary>
 
 - **VPN / TUN 智能避让** — 周期检测活动 `tun*` / `wg*` 接口与 NetProxy 状态，需要时暂停本模块 DNS 接管、保持核心运行，代理稳定停止后按用户偏好恢复。不承诺所有代理模式无冲突；手动指定代理、Fake-IP 分流或应用内加密 DNS 仍可能重叠，详见 [VPN 与代理兼容](docs/vpn-compatibility.md)。
 - **应用级过滤控制** — 在「设置 → 应用过滤」按应用选择参与或排除本模块 DNS 接管。排除后，**该应用的新明文 DNS 请求绕过本模块接管**，与全局域名白名单相互独立；受共享 UID、系统 DNS 缓存及系统解析器等边界限制，详见 [应用过滤范围](docs/application-filtering.md)。
 - **应用域名观察** — 选择目标应用进行 5–30 秒短时观察，支持搜索、筛选拦截结果并查看命中规则与来源（v0.14.8 已内置），辅助定位广告域名与误拦截。观察窗口可能混入后台请求，不等同于逐应用精确抓包，详见 [共享应用广告规则](docs/shared-app-rules.md#短时应用观察)。
 - **AI 辅助识别（可选）** — 按需配置 DeepSeek、硅基流动、OpenRouter、OpenAI 或本地 Ollama 等兼容接口，人工勾选 1–50 个域名并二次确认发送，辅助区分疑似广告/跟踪、正常服务与无法判断。可能产生 API 费用且判断有误差，不会自动修改名单或上传完整 DNS 日志，详见 [可选 AI 域名分析](docs/ai-domain-analysis.md)。
 
-## 规则维护工作流
+- **个人名单**：应用失败可重试；过滤关闭时不会强制开启，DNS 缓存可能影响即时表现。
+- **社区规则**：用户检查预填 Issue 后主动提交，未审核内容不会进入公共库。规则命中不等于广告必然消失。
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/rule-workflow-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/rule-workflow-light.svg">
-    <img src="docs/assets/rule-workflow-light.svg" alt="规则维护工作流：发现广告 → 选应用短时观察 → 可选 AI 辅助分析（可跳过） → 人工确认 → 个人拦截名单或社区候选审核" width="680">
-  </picture>
-</p>
-
-`发现广告 / 误拦截` → `选应用短时观察（5–30 秒）` → `可选 AI 辅助分析（可跳过）` → `人工勾选确认`：
-- **个人路径**：合并到个人拦截名单，**自动单独应用，无需更新全部订阅**；应用失败可手动重试，过滤处于关闭状态时不会强制开启，系统与浏览器 DNS 缓存可能影响即时表现。
-- **社区路径**：在共享规则库点击「提交候选」生成预填 GitHub Issue 草稿，用户检查并手动提交后，经维护者审核更新共享规则快照；未审核内容不会自动进入公共库。
-- **边界**：规则命中仅表示域名被拦截，不等同于应用内所有广告必然消失。
-
-## 功能与界面预览
-
-以下截图来自新版 Material 3 WebUI（`main` 分支预览），均使用本地示例数据渲染，无真实设备隐私信息。
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="docs/assets/screenshots/app-filter-demo.png"><img src="docs/assets/screenshots/app-filter-demo.png" width="100%" alt="应用过滤选择与排除界面（演示数据）"></a>
-      <p><strong>应用级过滤控制</strong>（演示数据 · <code>main</code>）<br>按应用开关参与或排除模块 DNS 接管，排除列表与全局白名单独立。</p>
-    </td>
-    <td width="50%" valign="top">
-      <a href="docs/assets/screenshots/ai-analysis-demo.png"><img src="docs/assets/screenshots/ai-analysis-demo.png" width="100%" alt="AI 域名分析结果界面（演示数据）"></a>
-      <p><strong>可选 AI 域名分析结果</strong>（演示数据 · <code>main</code>）<br>分类展示疑似广告/跟踪、正常服务与无法判断，正常服务不可批量拦截。</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" width="100%" alt="域名观察结果：搜索、筛选与操作（演示数据）"></a>
-      <p><strong>域名观察搜索与筛选</strong>（演示数据 · <code>main</code>）<br>筛选已拦截或全部域名，查看命中规则后导入个人名单或交由 AI 辅助。</p>
-    </td>
-    <td width="50%" valign="top">
-      <a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" width="100%" alt="设置页：DNS 接管与 VPN/TUN 自动兼容（演示数据）"></a>
-      <p><strong>VPN / TUN 自动兼容</strong>（演示数据 · <code>main</code>）<br>在设置页开启 DNS 接管与代理自动避让，并进入应用过滤管理。</p>
-    </td>
-  </tr>
-</table>
-
-<details>
-<summary>查看更多界面：Material 3 总览与深色主题（演示数据）</summary>
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="docs/assets/screenshots/home-overview.png"><img src="docs/assets/screenshots/home-overview.png" width="100%" alt="Material 3 总览页（演示数据）"></a>
-      <p><sub>总览页展示 DNS 核心、接管状态与快捷入口（演示数据 · <code>main</code>）。</sub></p>
-    </td>
-    <td width="50%" valign="top">
-      <a href="docs/assets/screenshots/rules-dark.png"><img src="docs/assets/screenshots/rules-dark.png" width="100%" alt="规则管理深色主题（演示数据）"></a>
-      <p><sub>Material 3 深色模式与已启用订阅（演示数据 · <code>main</code>）。</sub></p>
-    </td>
-  </tr>
-</table>
 </details>
+
+> **版本与验证**：v0.14.9 已包含新版 Material 3 WebUI。近期真机验证在 KernelSU 完成，Magisk / APatch 最新宿主尚未完成同轮独立实测。
 
 ## 社区规则与基础功能
 
@@ -98,7 +87,7 @@
 ## 安装与校验
 
 > **安装包说明**：请在 [GitHub Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest) 下载 `AdBlock-Pro-<版本>-arm64.zip`（附 `.sha256` 校验文件），或使用维护者提供的 [OpenList 镜像](https://pan.112589.xyz/本地文件/AdBlock-Pro)。
-> **不要**刷入 GitHub 自动生成的 `Source code.zip`（缺少运行配置与初始化工具）；带 `debug` 标记的构建仅用于诊断，不建议日常使用。
+> **不要**刷入 GitHub 自动生成的 `Source code.zip`（缺少运行配置与初始化工具）；旧版带 `debug` 标记的构建仅用于诊断；当前 Debug ZIP 自动发布已暂缓。
 
 1. 确认设备为 **Android ARM64**，已安装 **KernelSU**、**Magisk** 或 **APatch**（具备完整 BusyBox 与 IPv4 `iptables`，未对所有机型与 ROM 完成全量适配）。
 2. 在 Root 管理器刷入 `AdBlock-Pro-<版本>-arm64.zip` 并重启。
@@ -142,4 +131,4 @@
 
 ## 来源与许可
 
-由 **Ccmra** 维护，采用 [GPL-3.0](LICENSE) 开源许可。感谢 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome)、[10007](https://github.com/lingeringsound/10007_auto)、[AWAvenue Ads Rule](https://github.com/TG-Twilight/AWAvenue-Ads-Rule)、[KernelSU](https://github.com/tiann/KernelSU)、[AndroidTProxyShell](https://github.com/CHIZI-0618/AndroidTProxyShell) 与 [go-openai](https://github.com/sashabaranov/go-openai)。第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+由 **Ccmra404** 维护，采用 [GPL-3.0](LICENSE) 开源许可。感谢 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome)、[10007](https://github.com/lingeringsound/10007_auto)、[AWAvenue Ads Rule](https://github.com/TG-Twilight/AWAvenue-Ads-Rule)、[KernelSU](https://github.com/tiann/KernelSU)、[AndroidTProxyShell](https://github.com/CHIZI-0618/AndroidTProxyShell) 与 [go-openai](https://github.com/sashabaranov/go-openai)。第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

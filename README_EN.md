@@ -1,0 +1,103 @@
+<div align="center">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg"><img src="docs/assets/banner-light.svg" alt="AdBlock Pro — Android DNS, under your control" width="100%"></picture>
+
+# AdBlock Pro
+
+**More than ad blocking. Control how filtering works.**
+
+An open-source DNS ad blocker, per-app filtering and domain analysis module for rooted Android, powered by [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome).
+
+Android ARM64 · KernelSU / Magisk / APatch
+
+[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Ccmra404/AdBlock-Pro/total?style=flat-square&color=6750A4&label=Downloads)](https://github.com/Ccmra404/AdBlock-Pro/releases)
+[![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
+[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
+[![Stars](https://img.shields.io/github/stars/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4)](https://github.com/Ccmra404/AdBlock-Pro/stargazers)
+
+<a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
+
+[Installation](#installation) · [User guide (Chinese)](docs/guide.md) · [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases) · [Issues](https://github.com/Ccmra404/AdBlock-Pro/issues)
+
+[简体中文](README.md) · **English**
+
+</div>
+
+## What makes it different
+
+| Feature | What it does |
+| :--- | :--- |
+| **[VPN / TUN automatic bypass](docs/vpn-compatibility.md)** | Pauses module DNS takeover when needed and restores it after stable conditions return, reducing proxy conflicts. |
+| **[Per-app filtering](docs/application-filtering.md)** | Include or exclude individual apps without disabling the entire module. |
+| **[Domain observation](docs/shared-app-rules.md)** | Observe DNS requests, search and filter results, and inspect matching rules and sources. |
+| **[Optional AI-assisted classification](docs/ai-domain-analysis.md)** | Helps distinguish suspected ads/tracking from normal services; users decide what to block. |
+
+## WebUI preview
+
+Material 3-inspired WebUI with light, dark, system themes and selectable accents. Existing local demonstration screenshots use example data and Chinese labels, not physical-device captures. Click an image to enlarge it.
+
+<table><tr><td width="50%" valign="top" align="center"><strong>VPN / TUN compatibility</strong><br><sub>Manage automatic bypass</sub><br><br><a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" alt="VPN and DNS settings" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Per-app filtering</strong><br><sub>Choose apps to exclude</sub><br><br><a href="docs/assets/screenshots/app-filter-demo.png"><img src="docs/assets/screenshots/app-filter-demo.png" alt="Per-app filtering demo" width="280"></a></td></tr><tr><td width="50%" valign="top" align="center"><strong>Domain observation</strong><br><sub>Search and inspect matching rules</sub><br><br><a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" alt="Domain observation demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Optional AI analysis</strong><br><sub>Review classifications manually</sub><br><br><a href="docs/assets/screenshots/ai-analysis-demo.png"><img src="docs/assets/screenshots/ai-analysis-demo.png" alt="AI classification demo" width="280"></a></td></tr></table>
+
+<details><summary>More screenshots: overview and dark theme</summary>
+
+<table><tr><td width="50%" valign="top" align="center"><strong>Overview</strong><br><sub>Status and shortcuts</sub><br><br><a href="docs/assets/screenshots/home-overview.png"><img src="docs/assets/screenshots/home-overview.png" alt="Overview demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Dark theme</strong><br><sub>Subscription management</sub><br><br><a href="docs/assets/screenshots/rules-dark.png"><img src="docs/assets/screenshots/rules-dark.png" alt="Dark rules demo" width="280"></a></td></tr></table>
+
+</details>
+
+## From observation to a personal rule
+
+Observe a selected app for 5–30 seconds → optionally analyze selected domains with AI → confirm manually → apply to personal rules or submit a candidate for community review.
+
+- Personal list changes are applied individually without re-downloading subscriptions. Failed application can be retried; filtering is not forced on if disabled. DNS caches can delay the visible effect.
+- Shared candidates are submitted manually as GitHub Issues and reviewed by maintainers before inclusion in shared snapshots.
+- Observation captures DNS requests during a time window and may include background traffic; it does not prove per-app attribution. A matched rule does not guarantee that all ads disappear.
+
+<details><summary>Technical boundaries and privacy</summary>
+
+- VPN compatibility monitors active tun*/wg* interfaces and NetProxy state. Verified NetProxy eBPF + Direct can coexist when no active tunnel is detected; TUN and non-Direct eBPF modes remain conservatively bypassed. Not all proxies or Fake-IP configurations are guaranteed compatible.
+- App exclusion applies to new plaintext DNS requests within module takeover, subject to shared UIDs, resolver behavior and caching; it is separate from global allowlists.
+- Optional AI supports compatible endpoints (DeepSeek, SiliconFlow, OpenRouter, OpenAI and local Ollama). Only 1–50 user-selected domains are sent after confirmation; no complete DNS log is uploaded and rules are not modified automatically. Results can be wrong and API fees may apply.
+
+</details>
+
+## More capabilities
+
+- Bundled [10007](https://github.com/lingeringsound/10007_auto) and [AWAvenue Ads Rule](https://github.com/TG-Twilight/AWAvenue-Ads-Rule), shared rules, subscriptions and daily updates.
+- Personal block/allow lists, TXT/JSON import (up to 64 KB / 5,000 entries), configurable upstream DNS and complete configuration backup/restore. Backups may contain credentials and API keys; keep them private.
+- Separate filtering and DNS takeover controls, operation logs, diagnostics and optional manual update checks.
+
+## Installation
+
+**Requirements:** rooted Android ARM64, KernelSU / Magisk / APatch, suitable BusyBox and IPv4 iptables. The v0.14.9 Material 3 WebUI was recently tested on KernelSU; equivalent current Magisk/APatch host testing remains outstanding.
+
+1. Download the official ARM64 module ZIP and matching SHA-256 file from [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest). A maintainer-provided [OpenList mirror](https://pan.112589.xyz/本地文件/AdBlock-Pro) is also available; verify the checksum. Do not install GitHub's automatically generated source archive. Automated Debug ZIP publishing is currently paused.
+2. Install with your root manager and reboot.
+3. Open the module WebUI. KernelSU/APatch can use their manager; Magisk requires a compatible ksu.exec WebUI host such as [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable).
+
+The native AdGuard Home dashboard is at http://127.0.0.1:3000/ (local listener). Initial credentials: admin / password. Change the default password on first login; upgrades preserve existing credentials and configuration. Never disclose admin.auth, AI keys or complete backups.
+
+## How it works and limitations
+
+The module redirects plaintext IPv4 TCP/UDP port 53 within its takeover scope to local AdGuard Home. Matching requests are blocked; others go to the configured upstream DNS. IPv6 DNS takeover is disabled by default. Private DNS (DoT), app-level DoH/HTTPDNS, direct IP access, explicit proxies, cached content and ads on the same domain as desired content may bypass DNS filtering. This is not a full-traffic proxy. [GKD](https://github.com/gkd-kit/gkd) may be used separately for splash-screen skipping; it is not embedded.
+
+## Documentation
+
+Most detailed guides are currently in Chinese; the [English module description](docs/kernelsu-listing.md) is also available.
+
+| Topic | Guide |
+| :--- | :--- |
+| Installation, settings, FAQ and backup | [User guide](docs/guide.md) |
+| VPN, app filtering and domain analysis | [VPN compatibility](docs/vpn-compatibility.md) · [App filtering](docs/application-filtering.md) · [Observation and shared rules](docs/shared-app-rules.md) · [AI analysis](docs/ai-domain-analysis.md) |
+| Maintenance | [Upstream DNS](docs/dns-upstreams.md) · [Network diagnostics](docs/network-diagnostics.md) · [Debug diagnostics](docs/adb-debug.md) · [Rule sources](docs/rule-source-maintenance.md) |
+| Release notes and rollback | [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases) · [Rollback guide](docs/guide.md) |
+
+## Contribute and support
+
+Report bugs via [Issues](https://github.com/Ccmra404/AdBlock-Pro/issues), with module version, root manager, Android/device details, reproduction steps and sanitized logs. See [CONTRIBUTING](CONTRIBUTING.md) and [shared rules](docs/shared-app-rules.md) for contributions.
+
+If AdBlock Pro helps you, consider giving this repository a Star so others can discover it. Optional donations are available in the [Chinese README](README.md#参与共建与支持).
+
+## Credits and license
+
+Maintained by **Ccmra404**, licensed under [GPL-3.0](LICENSE). Thanks to [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome), [10007](https://github.com/lingeringsound/10007_auto), [AWAvenue Ads Rule](https://github.com/TG-Twilight/AWAvenue-Ads-Rule), [KernelSU](https://github.com/tiann/KernelSU), [AndroidTProxyShell](https://github.com/CHIZI-0618/AndroidTProxyShell) and [go-openai](https://github.com/sashabaranov/go-openai). See [third-party notices](THIRD_PARTY_NOTICES.md).
