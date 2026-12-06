@@ -488,17 +488,6 @@ case "$1" in
     if [ -z "$tmp" ] && command -v mktemp >/dev/null 2>&1; then
       tmp=$(mktemp "$state_dir/.abp-update.XXXXXX" 2>/dev/null) || tmp=''
     fi
-    if [ -z "$tmp" ]; then
-      i=0
-      while [ "$i" -lt 20 ]; do
-        candidate="$state_dir/.abp-update.$$.$i"
-        if (set -C; : > "$candidate") 2>/dev/null; then
-          tmp=$candidate
-          break
-        fi
-        i=$((i + 1))
-      done
-    fi
     [ -n "$tmp" ] || {
       echo '[!] 无法在模块私有目录创建临时文件。' >&2; exit 1
     }
