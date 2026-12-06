@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const appSource = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8')
@@ -8,7 +8,6 @@ const appSource = readFileSync(new URL('../webroot/app.js', import.meta.url), 'u
 const jobSource = readFileSync(new URL('../webui-job.sh', import.meta.url), 'utf8');
 const installer = readFileSync(new URL('../customize.sh', import.meta.url), 'utf8');
 const debugScript = readFileSync(new URL('../scripts/adb-debug.sh', import.meta.url), 'utf8');
-const workflow = readFileSync(new URL('../.github/workflows/debug-release.yml', import.meta.url), 'utf8');
 const debugDocs = readFileSync(new URL('../docs/adb-debug.md', import.meta.url), 'utf8');
 
 function harness(debugBuild = false) {
@@ -94,15 +93,21 @@ test('debug storage is opt-in, validates a bounded TSV, and uses private atomic 
   assert.doesNotMatch(debugScript, /debug\.log|AdGuardHome\.yaml|admin\.auth|ip addr|iptables -t nat -L/);
 });
 
-test('Debug ZIP is attached only after a successful main release and cannot overwrite assets', () => {
-  assert.match(workflow, /workflow_run:/);
-  assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'main'/);
-  assert.match(workflow, /github\.event\.workflow_run\.event == 'workflow_dispatch'/);
-  assert.match(workflow, /debug-build\.js/);
-  assert.match(workflow, /AdBlock-Pro-\$\{TAG\}-debug-arm64\.zip/);
-  assert.match(workflow, /gh release upload "\$TAG"/);
-  assert.match(workflow, /release assets are immutable/);
-  assert.doesNotMatch(workflow, /gh release create|--clobber|^\s+push:/im);
-  assert.match(debugDocs, /作为单独附件加入对应的 GitHub Release/);
-  assert.match(debugDocs, /文件名带 `-debug`/);
+test('Debug auto-release workflow is paused and formal release remains immutable with formal assets only', () => {
+  const formalWorkflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  assert.equal(existsSync(new URL('../.github/workflows/debug-release.yml', import.meta.url)), false);
+  assert.doesNotMatch(formalWorkflow, /gh release upload|--clobber|debug-build|AdBlock-Pro-Debug/);
+  assert.match(debugDocs, /自动发布流程已暂缓/);
+});
+
+test('KernelSU module.yaml assetPattern selects only the formal release ZIP and excludes Debug ZIPs', () => {
+  const manifest = readFileSync(new URL('../module.yaml', import.meta.url), 'utf8');
+  assert.match(manifest, /^id:\s*bindhosts_personal$/m);
+  assert.match(manifest, /^license:\s*GPL-3\.0-only$/m);
+  assert.match(manifest, /^description:\s*docs\/kernelsu-listing\.md$/m);
+  const m = manifest.match(/assetPattern:\s*"([^"]+)"/);
+  assert.ok(m);
+  const re = new RegExp('^' + m[1].replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
+  assert.equal(re.test('AdBlock-Pro-v0.14.9-arm64.zip'), true);
+  assert.equal(re.test('AdBlock-Pro-debug-v0.14.9-arm64.zip'), false);
 });
