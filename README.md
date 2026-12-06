@@ -12,10 +12,11 @@
 
 **Android ARM64 · KernelSU / Magisk / APatch**
 
-[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro-next?style=flat-square&color=65558F&label=Release)](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest)
-[![License](https://img.shields.io/github/license/Ccmra404/AdBlock-Pro-next?style=flat-square&color=65558F)](LICENSE)
-![Platform](https://img.shields.io/badge/Android-ARM64-65558F?style=flat-square)
-[![Stars](https://img.shields.io/github/stars/Ccmra404/AdBlock-Pro-next?style=flat-square&color=65558F)](https://github.com/Ccmra404/AdBlock-Pro-next/stargazers)
+[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro-next?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Ccmra404/AdBlock-Pro-next/total?style=flat-square&color=6750A4&label=Downloads)](https://github.com/Ccmra404/AdBlock-Pro-next/releases)
+[![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
+[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
+[![Stars](https://img.shields.io/github/stars/Ccmra404/AdBlock-Pro-next?style=flat-square&color=6750A4)](https://github.com/Ccmra404/AdBlock-Pro-next/stargazers)
 
 [**下载正式版**](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest)　·　[安装与校验](#安装与校验)　·　[使用指南](docs/guide.md)　·　[更新日志](https://github.com/Ccmra404/AdBlock-Pro-next/releases)　·　[问题反馈](https://github.com/Ccmra404/AdBlock-Pro-next/issues)
 
