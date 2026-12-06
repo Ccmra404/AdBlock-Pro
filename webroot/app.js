@@ -698,7 +698,7 @@ function managePage() {
       </div></section>
       <div id="ai-settings-panel">${aiSettingsMarkup()}</div>
       <section><h2 class="section-title group-title">关于</h2><div class="action-list m3-group">
-        ${actionRow('info', 'AdBlock Pro 项目', '作者 Ccmra · 点击在浏览器打开', 'data-action="open-project-link"')}
+        ${actionRow('info', 'AdBlock Pro 项目', '作者 Ccmra', 'data-action="open-project-link"')}
         ${actionRow('refresh', '检查模块更新', updateCheckSummary(), 'data-action="check-module-update"' + (state.updateCheckBusy ? ' disabled' : ''))}
       </div><div id="about-update-status">${aboutUpdateMarkup()}</div></section>
     </div>`;
