@@ -185,10 +185,10 @@ test('overview keeps the main status brief and preserves diagnostics below it', 
   assert.equal(h.heroDescription.textContent, 'DNS 核心仍在运行。');
 
   h.state.status = { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' };
-  assert.match(h.homePage(), /class="hero-sub" hidden/);
+  assert.match(h.homePage(), /class="hero-sub">广告过滤和系统 DNS 接管均已启用。/);
   assert.match(h.homePage(), /data-toggle="filtering" checked/);
   h.syncStatusView();
-  assert.equal(h.heroDescription.hidden, true);
+  assert.equal(h.heroDescription.hidden, false);
 });
 
 test('hero tone and icon map every status category on first render', () => {
@@ -210,7 +210,7 @@ test('hero tone and icon map every status category on first render', () => {
     ['vpn bypass', { state: 'bypassed', dns_core_running: '1', dns_health: 'vpn_paused', vpn_compat_state: 'netproxy_tun', dns_takeover: 'on', dns_redirect: '0' }, '', 'NetProxy（TUN） 已连接，停止并稳定约 15 秒后按设置恢复。', 'bypass', 'globe'],
     ['vpn state unknown', { state: 'bypassed', dns_health: 'vpn_state_unknown' }, '', '已临时旁路 DNS 接管。', 'bypass', 'globe'],
     ['vpn resume wait', { state: 'degraded', dns_health: 'vpn_resume_wait' }, '', '代理停止并稳定约 15 秒后恢复。', 'bypass', 'globe'],
-    ['healthy', { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' }, '', '', 'active', 'shield'],
+    ['healthy', { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' }, '', '广告过滤和系统 DNS 接管均已启用。', 'active', 'shield'],
   ]) {
     h.state.status = status;
     h.state.error = error;
@@ -241,7 +241,7 @@ test('live hero follows manual off, real VPN bypass, and recovery without losing
   h.syncStatusView();
   assert.equal(h.hero.dataset.tone, 'active');
   assert.equal(h.heroSymbol.dataset.kind, 'shield');
-  assert.equal(h.heroDescription.hidden, true);
+  assert.equal(h.heroDescription.hidden, false);
 
   h.state.status = null;
   h.syncStatusView();

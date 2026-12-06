@@ -90,7 +90,7 @@ test('unset abp-theme defaults to system and settings expose three appearance ch
   assert.equal(h.state.theme, 'dark');
   h.applyTheme();
   assert.equal(h.document.documentElement.dataset.theme, 'dark');
-  assert.equal(h.meta.content, '#17141e');
+  assert.equal(h.meta.content, '#141318');
 
   const html = vm.runInContext('managePage()', h.context);
   assert.match(html, /<legend[^>]*>外观模式<\/legend>/);
@@ -141,14 +141,14 @@ test('system mode follows live prefers-color-scheme changes', () => {
   media.dispatch(true);
   assert.equal(h.state.theme, 'dark');
   assert.equal(h.document.documentElement.dataset.theme, 'dark');
-  assert.equal(h.meta.content, '#17141e');
+  assert.equal(h.meta.content, '#141318');
   assert.equal(h.shortcut.attributes['aria-label'], '切换为浅色主题');
   assert.equal(h.themeOptions.find(option => option.value === 'system').checked, true);
 
   media.dispatch(false);
   assert.equal(h.state.theme, 'light');
   assert.equal(h.document.documentElement.dataset.theme, 'light');
-  assert.equal(h.meta.content, '#f7f5fc');
+  assert.equal(h.meta.content, '#f9f7fc');
 });
 
 test('top bar shortcut makes the alternate resolved theme an explicit choice', async () => {

@@ -27,7 +27,7 @@ test('the optional paired source explains its scope and uses the module director
   assert.match(markup, /目录外/);
   assert.match(markup, /class="tag accent">已加入模块目录/);
   const css = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
-  assert.match(css, /\.tag\.accent\{color:var\(--primary\);background:var\(--selection\)\}/);
+  assert.match(css, /\.tag\.accent\{color:var\(--on-primary-container\);background:var\(--primary-container\)\}/);
 });
 
 test('a manual allow action refreshes both lists before applying the moved rule', async () => {
@@ -217,8 +217,8 @@ test('observation failure shows its real cause rather than the generic worker-lo
 
 test('domain observation leads personal lists and is absent from the operation log page',()=>{
  const h=harness(), lists=h.personalRulesPage();
- assert(lists.indexOf('>域名观察</h2>')<lists.indexOf('class="panel personal-summary"'));
- assert(lists.indexOf('class="panel personal-summary"')<lists.indexOf('data-action="shared-open"'));
+ assert(lists.indexOf('>域名观察</h2>')<lists.indexOf('class="personal-summary"'));
+ assert(lists.indexOf('class="personal-summary"')<lists.indexOf('data-action="shared-open"'));
  assert(lists.indexOf('data-list-results="whitelist"')<lists.indexOf('data-action="shared-open"'));
  assert.equal((lists.match(/id="observe-app"/g)||[]).length,1);
  h.state.logs=['1000\tsuccess\t--observe\t10\tObservation completed'];
@@ -300,7 +300,7 @@ test('operation log page can copy recent detailed task output',async()=>{
  const h=harness(),toast={};let copied='';
  h.context.document.querySelector=s=>s==='#toast'?toast:null;
  h.context.navigator={clipboard:{writeText:async text=>{copied=text;}}};h.context.setTimeout=()=>1;
- assert.match(h.logsPage(),/data-action="logs-copy">复制日志/);
+ assert.match(h.logsPage(),/aria-label="复制日志"[^>]*data-action="logs-copy"/);
  const button={dataset:{action:'logs-copy'}};
  const click=h.handlers.click({target:{closest:s=>s.includes('[data-action]')?button:null}});
  assert.equal(h.pending.length,1);assert.match(h.pending[0].command,/recent-full$/);
@@ -518,4 +518,34 @@ test('allowing an observed domain confirms first, then saves the whitelist and r
  await new Promise(setImmediate);
  assert.match(h.pending[0].command,/start \d+ --apply-personal$/);h.pending.shift().resolve({errno:0,stdout:'started'});await confirmed;
  assert.deepEqual(Array.from(h.state.lists.whitelist),['ads.example']);assert.equal(h.state.job.action,'--apply-personal');assert.match(h.state.personalApplyMessage,/正在应用/);
+});
+
+test('updated rules overview distinguishes missing data from a real zero count', () => {
+ const h=harness();
+ h.state.status={};
+ assert.match(h.rulesPage(), /data-rule-count>—</);
+ h.state.status={blocked:'0'};
+ assert.match(h.rulesPage(), /data-rule-count>0</);
+ assert.match(h.rulesPage(), /<details id="rule-directory"/);
+});
+
+test('operation logs use recorded dates and handle unknown dates without fabricating a time', () => {
+ const h=harness(), today=new Date(2026,11,6,12), yesterday=new Date(2026,11,5,12);
+ h.state.logs=[
+  String(+today)+'\tsuccess\t--update\t\tRules updated',
+  String(+today-2000)+'\tsuccess\t--diagnose\t\tDiagnostic complete',
+  String(+yesterday)+'\tfailure\t--restart\t\tCore stopped',
+  '99999999999999999999\trunning\t--observe\t\tWaiting',
+  '0\tsuccess\t--update\t\tUnknown time'
+ ];
+ const page=h.logsPage();
+ assert.equal((page.match(/class="log-day"/g)||[]).length,3);
+ assert.match(page,/日期未知/);
+ assert.match(page,/时间未知/);
+ assert.doesNotMatch(page,/Invalid Date/);
+ assert.match(page,/datetime="/);
+ h.state.logFilter='failure';
+ const filtered=h.logsPage();
+ assert.match(filtered,/Core stopped/);
+ assert.doesNotMatch(filtered,/Rules updated/);
 });
