@@ -24,14 +24,16 @@ Android ARM64 · KernelSU / Magisk / APatch
 
 </div>
 
-## 四大特色
+## 主要功能
 
-| 能力 | 可以解决什么问题 |
-| :--- | :--- |
-| **[VPN / TUN 智能避让](docs/vpn-compatibility.md)** | 代理启用时按需暂停 DNS 接管，稳定后恢复，减少网络冲突。 |
-| **[应用级过滤控制](docs/application-filtering.md)** | 单独选择应用参与或绕过模块 DNS 接管，不必关闭整个模块。 |
-| **[应用域名观察](docs/shared-app-rules.md#短时应用观察)** | 短时观察 DNS 请求，搜索、筛选并查看命中规则与来源。 |
-| **[AI 辅助识别](docs/ai-domain-analysis.md)**（可选） | 辅助识别疑似广告、跟踪和正常服务，最终由用户确认。 |
+- **本地 DNS 广告过滤**：基于 AdGuard Home，独立控制广告过滤与系统 DNS 接管。
+- **[VPN / TUN 智能避让](docs/vpn-compatibility.md)**：按需暂停与恢复 DNS 接管，减少代理冲突。
+- **[应用级过滤](docs/application-filtering.md)**：按应用选择参与或绕过模块 DNS 接管。
+- **[应用域名观察](docs/shared-app-rules.md#短时应用观察)**：观察候选域名，搜索、筛选并追踪命中规则与来源。
+- **[AI 辅助识别](docs/ai-domain-analysis.md)**（可选）：辅助判断域名用途，由用户确认是否拦截。
+- **[社区共享规则](docs/shared-app-rules.md)**：浏览与同步经维护者审核的规则，也可主动提交候选。
+
+此外支持规则订阅、每日更新、个人黑白名单导入导出、上游 DNS 设置、配置备份与恢复、运行日志及 Material 3 多主题界面。
 
 ## 界面预览
 
@@ -55,16 +57,21 @@ Android ARM64 · KernelSU / Magisk / APatch
 
 </details>
 
-## 从发现广告到自己的规则
+## 规则维护
+
+发现广告或误拦截 → 短时域名观察 → 可选 AI 分析 → 人工确认 → 个人规则或社区候选。个人名单可单独应用，共享候选须经维护者审核。
+
+<details>
+<summary>查看完整规则维护流程图</summary>
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/rule-workflow-dark.svg"><img src="docs/assets/rule-workflow-light.svg" alt="观察 DNS → 可选 AI 分析 → 人工确认 → 个人名单或社区审核" width="520"></picture>
 </p>
 
-发现广告或误拦截后，选择应用进行短时观察；可以直接人工确认，也可以使用可选 AI 分析。个人名单自动单独应用，无需重新下载所有订阅；共享规则由用户主动提交 Issue，维护者审核后收录。
+</details>
 
 <details>
-<summary>四大能力的技术边界与隐私说明</summary>
+<summary>功能边界与隐私说明</summary>
 
 - **VPN / TUN 智能避让** — 周期检测活动 `tun*` / `wg*` 接口与 NetProxy 状态，需要时暂停本模块 DNS 接管、保持核心运行，代理稳定停止后按用户偏好恢复。不承诺所有代理模式无冲突；手动指定代理、Fake-IP 分流或应用内加密 DNS 仍可能重叠，详见 [VPN 与代理兼容](docs/vpn-compatibility.md)。
 - **应用级过滤控制** — 在「设置 → 应用过滤」按应用选择参与或排除本模块 DNS 接管。排除后，**该应用的新明文 DNS 请求绕过本模块接管**，与全局域名白名单相互独立；受共享 UID、系统 DNS 缓存及系统解析器等边界限制，详见 [应用过滤范围](docs/application-filtering.md)。
@@ -78,11 +85,14 @@ Android ARM64 · KernelSU / Magisk / APatch
 
 > **版本与验证**：v0.14.9 已包含新版 Material 3 WebUI。近期真机验证在 KernelSU 完成，Magisk / APatch 最新宿主尚未完成同轮独立实测。
 
-## 社区规则与基础功能
+<details>
+<summary>规则来源、导入与备份说明</summary>
 
-- **预置与共享规则**：内置 [10007](https://github.com/lingeringsound/10007_auto) 与 [秋风 AdGuard 全规则](https://github.com/TG-Twilight/AWAvenue-Ads-Rule)，并附带维护者审核的共享抓包规则库快照，支持在 WebUI 浏览与同步；本机白名单可覆盖放行。详见 [共享应用广告规则](docs/shared-app-rules.md)。
-- **订阅、个人名单与备份**：支持离线加载随包规则、每日自动更新、TXT/JSON 个人黑白名单校验导入（最多 64 KB / 5,000 条），以及导出完整配置到 `Download/AdBlock Pro`（含账号与 AI 密钥，请妥善保管）。
-- **上游 DNS 与主题**：支持在模块内查看和调整上游 DNS（[DNS 上游设置](docs/dns-upstreams.md)），Material 3 浅/深色默认跟随系统，也支持手动切换。
+- 内置 [10007](https://github.com/lingeringsound/10007_auto) 与 [秋风 AdGuard 全规则](https://github.com/TG-Twilight/AWAvenue-Ads-Rule)，附共享规则快照；本机白名单可覆盖放行，支持离线加载随包规则。
+- TXT/JSON 个人黑白名单导入上限为 64 KB / 5,000 条。完整备份导出到 `Download/AdBlock Pro`，可能含账号与 AI 密钥，请妥善保管。
+- 支持[上游 DNS 设置](docs/dns-upstreams.md)，主题默认跟随系统，也可手动切换。
+
+</details>
 
 ## 安装与校验
 
@@ -112,7 +122,7 @@ Android ARM64 · KernelSU / Magisk / APatch
 | 主题 | 文档链接 |
 | :--- | :--- |
 | 安装、WebUI 与常见问题 | [完整使用指南](docs/guide.md) · [常见问题](docs/guide.md#常见问题) · [配置备份与恢复](docs/guide.md#导出与恢复默认设置) |
-| 四大特色专项说明 | [VPN 与代理兼容](docs/vpn-compatibility.md) · [应用过滤范围](docs/application-filtering.md) · [共享规则与观察](docs/shared-app-rules.md) · [AI 域名分析](docs/ai-domain-analysis.md) |
+| 功能专项说明 | [VPN 与代理兼容](docs/vpn-compatibility.md) · [应用过滤范围](docs/application-filtering.md) · [共享规则与观察](docs/shared-app-rules.md) · [AI 域名分析](docs/ai-domain-analysis.md) |
 | 进阶设置与故障排查 | [DNS 上游设置](docs/dns-upstreams.md) · [Debug 版诊断](docs/adb-debug.md) · [网络诊断说明](docs/network-diagnostics.md) |
 | 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [规则来源维护](docs/rule-source-maintenance.md) · [回退指南](docs/guide.md#从-adguard-home-10-回退) |
 

@@ -24,14 +24,16 @@ Android ARM64 · KernelSU / Magisk / APatch
 
 </div>
 
-## What makes it different
+## Features
 
-| Feature | What it does |
-| :--- | :--- |
-| **[VPN / TUN automatic bypass](docs/vpn-compatibility.md)** | Pauses module DNS takeover when needed and restores it after stable conditions return, reducing proxy conflicts. |
-| **[Per-app filtering](docs/application-filtering.md)** | Include or exclude individual apps without disabling the entire module. |
-| **[Domain observation](docs/shared-app-rules.md)** | Observe DNS requests, search and filter results, and inspect matching rules and sources. |
-| **[Optional AI-assisted classification](docs/ai-domain-analysis.md)** | Helps distinguish suspected ads/tracking from normal services; users decide what to block. |
+- **Local DNS ad blocking** — powered by AdGuard Home, with separate filtering and system DNS takeover controls.
+- **[VPN / TUN automatic bypass](docs/vpn-compatibility.md)** — pause and restore DNS takeover as needed to reduce proxy conflicts.
+- **[Per-app filtering](docs/application-filtering.md)** — choose which apps participate in module DNS takeover.
+- **[Domain observation](docs/shared-app-rules.md)** — observe candidate domains, filter results and inspect matching rules and sources.
+- **[Optional AI-assisted classification](docs/ai-domain-analysis.md)** — assess domain purposes and confirm rules manually.
+- **[Community shared rules](docs/shared-app-rules.md)** — browse and sync maintainer-reviewed rules, or submit a candidate.
+
+Also includes subscriptions, daily updates, personal allow/block list import and export, upstream DNS settings, configuration backup and restore, operation logs and a Material 3 multi-theme WebUI.
 
 ## WebUI preview
 
@@ -45,13 +47,18 @@ Material 3-inspired WebUI with light, dark, system themes and selectable accents
 
 </details>
 
-## From observation to a personal rule
+## Rule workflow
 
-Observe a selected app for 5–30 seconds → optionally analyze selected domains with AI → confirm manually → apply to personal rules or submit a candidate for community review.
+Observe DNS requests for 5–30 seconds → optionally analyze selected domains with AI → confirm manually → apply personal rules or submit a candidate for community review. Personal changes apply separately; shared candidates require maintainer review.
+
+<details>
+<summary>Rule workflow details</summary>
 
 - Personal list changes are applied individually without re-downloading subscriptions. Failed application can be retried; filtering is not forced on if disabled. DNS caches can delay the visible effect.
 - Shared candidates are submitted manually as GitHub Issues and reviewed by maintainers before inclusion in shared snapshots.
 - Observation captures DNS requests during a time window and may include background traffic; it does not prove per-app attribution. A matched rule does not guarantee that all ads disappear.
+
+</details>
 
 <details><summary>Technical boundaries and privacy</summary>
 
@@ -61,11 +68,14 @@ Observe a selected app for 5–30 seconds → optionally analyze selected domain
 
 </details>
 
-## More capabilities
+<details>
+<summary>Bundled rules, imports and backups</summary>
 
-- Bundled [10007](https://github.com/lingeringsound/10007_auto) and [AWAvenue Ads Rule](https://github.com/TG-Twilight/AWAvenue-Ads-Rule), shared rules, subscriptions and daily updates.
-- Personal block/allow lists, TXT/JSON import (up to 64 KB / 5,000 entries), configurable upstream DNS and complete configuration backup/restore. Backups may contain credentials and API keys; keep them private.
-- Separate filtering and DNS takeover controls, operation logs, diagnostics and optional manual update checks.
+- Bundled [10007](https://github.com/lingeringsound/10007_auto) and [AWAvenue Ads Rule](https://github.com/TG-Twilight/AWAvenue-Ads-Rule), shared rules and offline bundled rule loading.
+- Personal TXT/JSON import limits: 64 KB / 5,000 entries. Complete configuration backups may contain credentials and API keys; keep them private.
+- Includes diagnostics and optional manual update checks.
+
+</details>
 
 ## Installation
 
