@@ -229,3 +229,13 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
   .logs-pagination{grid-template-columns:repeat(2,minmax(0,1fr))}
   .logs-pagination span{grid-column:1/-1;grid-row:1}
 }
+.module-update-notice{margin-top:var(--space-3);flex-direction:column;align-items:stretch;gap:var(--space-3);min-width:0}
+.module-update-copy{display:grid;gap:var(--space-1);min-width:0;overflow-wrap:anywhere}
+.module-update-title{display:block;font-size:var(--label-size);line-height:1.4;color:var(--ink)}
+.module-update-ver{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.module-update-copy p{margin:0}
+.module-update-actions{min-width:0}
+.module-update-actions .btn{min-width:0;max-width:100%;white-space:normal;text-align:center}
+.module-update-actions .btn svg{color:currentColor}
+@media(max-width:420px){.module-update-actions .btn{width:100%}}
+@media(max-width:360px){.mobile-item span{white-space:nowrap}}
