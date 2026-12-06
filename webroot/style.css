@@ -298,12 +298,11 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .hero-control>.switch input:checked+.track::after{color:var(--state-accent)}
 .hero-control>.switch input:focus-visible+.track{outline-color:var(--state-on-container)}
 
-/* HOME: 1+2 live metrics that collapse naturally under large text/narrow width. */
+/* HOME: 2 live metrics that collapse naturally under large text/narrow width. */
 .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--group-gap);border-radius:var(--radius-group);overflow:hidden;background:transparent;min-width:0}
 .metric{min-width:0;padding:var(--space-4);background:var(--subtle);border-radius:var(--radius-join)}
-.metrics>.metric:first-child{grid-column:1/-1;border-radius:var(--radius-group) var(--radius-group) var(--radius-join) var(--radius-join)}
-.metrics>.metric:nth-child(2){border-radius:var(--radius-join) var(--radius-join) var(--radius-join) var(--radius-group)}
-.metrics>.metric:nth-child(3){border-radius:var(--radius-join) var(--radius-join) var(--radius-group) var(--radius-join)}
+.metrics>.metric:first-child{border-radius:var(--radius-group) var(--radius-join) var(--radius-join) var(--radius-group)}
+.metrics>.metric:last-child{border-radius:var(--radius-join) var(--radius-group) var(--radius-group) var(--radius-join)}
 .metric-label{font-size:var(--support-size);color:var(--muted);margin-bottom:var(--space-1);line-height:1.4;overflow-wrap:anywhere}
 .metric-value{font-size:clamp(1.5rem,5vw,2rem);font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .metric-unit{font-size:.875rem;font-weight:500}
@@ -311,8 +310,7 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .home-shortcuts{min-width:0}
 @container (max-width:20em){
   .metrics{grid-template-columns:minmax(0,1fr)}
-  .metrics>.metric{grid-column:1/-1;border-radius:var(--radius-group)}
-  .metrics>.metric:first-child{grid-column:1/-1;border-radius:var(--radius-group)}
+  .metrics>.metric,.metrics>.metric:first-child,.metrics>.metric:last-child{grid-column:1/-1;border-radius:var(--radius-group)}
 }
 
 /* Remaining existing components keep their behaviour, restyled to the new tokens. */
@@ -402,8 +400,7 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 }
 @media(max-width:360px){
   .metrics{grid-template-columns:minmax(0,1fr)}
-  .metrics>.metric{grid-column:1/-1;border-radius:var(--radius-group)}
-  .metrics>.metric:first-child{grid-column:1/-1;border-radius:var(--radius-group)}
+  .metrics>.metric,.metrics>.metric:first-child,.metrics>.metric:last-child{grid-column:1/-1;border-radius:var(--radius-group)}
   .top-actions .tag{white-space:normal;text-align:center;font-size:.625rem}
   .heading h1{font-size:1.625rem}
 }

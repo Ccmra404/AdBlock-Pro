@@ -249,13 +249,13 @@ function homePage() {
         <div class="hero-content"><h2 id="overview-status" class="hero-title">${esc(title)}</h2><p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p></div>
         <div class="hero-control"><span class="hero-switch-label" aria-hidden="true">广告过滤</span>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</div>
       </section>
-      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('rules')}已加载规则条目</span></div><div class="metric-value">${loadedRuleCount(s)}</div><div class="metric-foot">不是广告命中次数</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('globe')}DNS 查询统计</span></div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('server')}DNS 核心内存</span></div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
+      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('globe')}DNS 查询统计</span></div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('server')}DNS 核心内存</span></div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
       <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title group-title">快捷操作</h2><div class="action-list m3-group">
         ${actionRow('rules', '规则订阅', '管理来源与更新', 'data-nav="rules"')}
         ${actionRow('globe', '域名观察', '选择应用并记录请求', 'data-action="observe-shortcut"')}
         ${actionRow('activity', '环境诊断', '检查 DNS 与接管', 'data-action="diagnose"')}
       </div></section>
-      <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group">${row('server', 'AdGuard Home', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', '仅接管模块管理的 IPv4 DNS 规则', tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}${row('activity', 'GKD 开屏跳过', '由 GKD 独立管理', tag('独立应用'))}</div></section>
+      <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group">${row('server', 'AdGuard Home', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', '仅接管模块管理的 IPv4 DNS 规则', tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}</div></section>
       <section class="panel recent-update"><h2 class="section-title">最近规则更新</h2><p class="section-sub" data-recent-update>${esc(s ? when(s.last_update) : '读取中')}</p></section>
     </div>`;
 }
@@ -675,10 +675,12 @@ function managePage() {
       </section>
       <section><h2 class="section-title group-title">更多工具</h2><div class="action-list m3-group">
         <a class="action-row" href="http://127.0.0.1:3000/" target="_blank" rel="noopener">${icon('globe')}<span class="action-text"><strong>AdGuard Home 原生后台</strong><small>筛选查询日志、管理订阅和上游 DNS</small></span>${icon('external')}</a>
-        ${actionRow('activity', 'GKD 项目', '复制项目链接，在浏览器中查看', 'data-action="copy-gkd-link"')}
         ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', 'data-action="ai-settings"')}
       </div></section>
       <div id="ai-settings-panel">${aiSettingsMarkup()}</div>
+      <section><h2 class="section-title group-title">关于</h2><div class="action-list m3-group">
+        ${actionRow('info', 'AdBlock Pro 项目', '作者 Ccmra · github.com/Ccmra404/AdBlock-Pro-next', 'data-action="copy-project-link"')}
+      </div></section>
     </div>`;
 }
 const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
@@ -1062,13 +1064,13 @@ function syncStatusView() {
     const values = $$('.metrics .metric-value');
     const count = queryTotal(s?.dns_stats_json);
     const memory = memoryView(s);
-    const valueTexts = [loadedRuleCount(s), count === null ? '—' : fmt(count), memory.value + ' MB'];
+    const valueTexts = [count === null ? '—' : fmt(count), memory.value + ' MB'];
     values.forEach((el, index) => { if (index < valueTexts.length && el.textContent.trim() !== valueTexts[index]) {
-      if (index === 2) el.innerHTML = memory.value + ' <span class="metric-unit">MB</span>';
+      if (index === 1) el.innerHTML = memory.value + ' <span class="metric-unit">MB</span>';
       else el.textContent = valueTexts[index];
     } });
     const metricFeet = $$('.metrics .metric-foot');
-    if (metricFeet[2] && metricFeet[2].textContent !== memory.label) metricFeet[2].textContent = memory.label;
+    if (metricFeet[1] && metricFeet[1].textContent !== memory.label) metricFeet[1].textContent = memory.label;
     const serviceRows = $$('#page-content [data-service-status] .rowitem');
     updateTag($('.tag', serviceRows[0]), coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s));
     updateTag($('.tag', serviceRows[1]), takeoverText(s), s?.dns_redirect === '1');
@@ -1825,17 +1827,6 @@ function updateApplicationResults() {
   const refresh = $('[data-action="apps-refresh"]'); if (refresh) { refresh.disabled = state.busy || state.appsLoading; refresh.textContent = state.appsLoading ? '读取中…' : '刷新应用'; }
 }
 
-function copyGkdLink() {
-  const field = document.createElement('textarea');
-  field.value = 'https://github.com/gkd-kit/gkd';
-  field.style.position = 'fixed'; field.style.opacity = '0';
-  document.body.appendChild(field);
-  try {
-    field.select();
-    if (!document.execCommand('copy')) throw new Error('当前宿主无法复制链接，请在浏览器访问 github.com/gkd-kit/gkd');
-  } finally { field.remove(); }
-}
-
 // Finish the first frame before calling the KernelSU native Shell bridge.
 // An earlier tab's scheduled request cannot start after navigation changed.
 function schedulePageLoad(page) {
@@ -1972,7 +1963,7 @@ document.addEventListener('click', async event => {
     }
     case 'apps-refresh':
     case 'apps-retry': void loadApplications(true); break;
-    case 'copy-gkd-link': try { copyGkdLink(); toast('GKD 项目链接已复制'); } catch (e) { toast(e.message); } break;
+    case 'copy-project-link': try { await copyText('https://github.com/Ccmra404/AdBlock-Pro-next'); toast('项目链接已复制'); } catch (e) { toast(e.message); } break;
     case 'diagnose': startDiagnosis().catch(e => toast(e.message)); break;
     case 'observe-start': startObservation().catch(e => toast(e.message)); break;
     case 'observe-retry': {
