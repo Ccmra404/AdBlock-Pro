@@ -25,7 +25,7 @@ function fixture(t, { vpn = false, paused = vpn, compat = 'on', takeover = 'on',
   writeFileSync(path.join(agh, 'scripts/compat.sh'), compatSource);
   if (compat !== null) writeFileSync(path.join(state, 'vpn-compat'), compat + '\n');
   writeFileSync(path.join(state, 'dns-takeover'), takeover + '\n');
-  writeFileSync(path.join(state, 'vpn-compat-state'), paused ? 'vpn\n' : '');
+  writeFileSync(path.join(state, 'vpn-compat-state'), typeof paused === 'string' ? `${paused}\n` : paused ? 'vpn\n' : '');
   writeFileSync(path.join(state, 'vpn-clear-count'), '0\n');
   writeFileSync(path.join(agh, 'settings.conf'), 'redir_port=5591\nenable_iptables=' + firewallEnabled + '\nreadonly VPN_TEST_SETTING=fixed\n');
   if (disabled) writeFileSync(path.join(mod, 'disable'), '');
@@ -157,8 +157,7 @@ test('NetProxy ebpf_direct still pauses when tun/wg is active or interfaces are 
 });
 
 test('upgrading from legacy netproxy_ebpf pause state recovers under ebpf_direct and manual takeover off stays absent', t => {
-  const f = fixture(t, { netproxy: 'ebpf_direct', paused: true, redirect: false, interfaces: [] });
-  f.setState('vpn-compat-state', 'netproxy_ebpf');
+  const f = fixture(t, { netproxy: 'ebpf_direct', paused: 'netproxy_ebpf', redirect: false, interfaces: [] });
   for (let i = 0; i < 3; i++) assert.equal(f.run('watch').status, 0);
   assert.equal(f.firewall(), '1');
   assert.equal(f.state('vpn-compat-state'), '');
