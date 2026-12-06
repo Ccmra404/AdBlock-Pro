@@ -68,6 +68,9 @@ const icons = {
   trash: '<path d="M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6m4-6v6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>',
   power: '<path d="M12 2v10M6.3 5.9a9 9 0 1 0 11.4 0"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
@@ -89,6 +92,15 @@ function actionRow(ico, title, subtitle, attrs, danger = false) {
   return `<button type="button" class="action-row${danger ? ' action-row-danger' : ''}" ${attrs}>${icon(ico)}<span class="action-text"><strong>${esc(title)}</strong><small>${esc(subtitle)}</small></span>${icon('chevron')}</button>`;
 }
 function heading(title, subtitle = '', action = '') { return `<div class="heading"><div><h1>${title}</h1>${subtitle ? `<p>${subtitle}</p>` : ''}</div>${action}</div>`; }
+function paginationNav(action, page, pageCount, summary, ariaLabel, extraAttr = '', disabled = false) {
+  const prevDisabled = page === 0 || disabled ? 'disabled' : '';
+  const nextDisabled = page >= pageCount - 1 || disabled ? 'disabled' : '';
+  return `<nav class="logs-pagination" aria-label="${esc(ariaLabel)}"><button type="button" class="btn btn-icon-round" data-action="${action}" ${extraAttr} data-page="${page - 1}" aria-label="上一页" title="上一页" ${prevDisabled}>${icon('chevronLeft')}</button><span>${summary}</span><button type="button" class="btn btn-icon-round" data-action="${action}" ${extraAttr} data-page="${page + 1}" aria-label="下一页" title="下一页" ${nextDisabled}>${icon('chevron')}</button></nav>`;
+}
+function hostOf(address) {
+  const match = String(address || '').match(/^[a-z]+:\/\/([^/?#]+)/i);
+  return match ? match[1] : address;
+}
 const themeShortcutLabel = () => `切换为${state.theme === 'dark' ? '浅色' : '深色'}主题`;
 function applyTheme() {
   state.theme = resolveTheme(state.themeMode);
@@ -143,7 +155,7 @@ function layout(content) {
     connectionTag.textContent = state.status ? '设备已连接' : '等待设备';
     return;
   }
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${state.status ? 'connected' : ''}">${state.status ? '设备已连接' : '等待设备'}</span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${state.status ? 'connected' : ''}"><i class="dot ${state.status ? 'on' : 'warn'}" aria-hidden="true"></i>${state.status ? '设备已连接' : '等待设备'}</span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function summaryText() {
   const s = state.status;
@@ -221,9 +233,9 @@ function homePage() {
       <section class="panel hero" data-tone="${tone}" aria-labelledby="overview-status">
         <span class="hero-symbol" data-kind="${kind}">${icon(kind)}</span>
         <div class="hero-content"><h2 id="overview-status" class="hero-title">${esc(title)}</h2><p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p></div>
-        ${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}
+        <div class="hero-control"><span class="hero-switch-label" aria-hidden="true">广告过滤</span>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</div>
       </section>
-      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label">已加载规则条目</div><div class="metric-value">${loadedRuleCount(s)}</div><div class="metric-foot">不是广告命中次数</div></div><div class="metric"><div class="metric-label">DNS 查询统计</div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label">DNS 核心内存</div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
+      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('rules')}已加载规则条目</span></div><div class="metric-value">${loadedRuleCount(s)}</div><div class="metric-foot">不是广告命中次数</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('globe')}DNS 查询统计</span></div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('server')}DNS 核心内存</span></div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
       <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title group-title">快捷操作</h2><div class="action-list m3-group">
         ${actionRow('rules', '规则订阅', '管理来源与更新', 'data-nav="rules"')}
         ${actionRow('globe', '域名观察', '选择应用并记录请求', 'data-action="observe-shortcut"')}
@@ -274,10 +286,10 @@ function externalSubscriptionsMarkup() {
     const enabled = filter.enabled === true;
     const type = filter.list === 'allow' ? '放行订阅' : '拦截订阅';
     const count = filter.rules_count != null && Number.isFinite(Number(filter.rules_count)) ? ` · ${fmt(filter.rules_count)} 条规则` : '';
-    const address = sourceUrl ? `来源：${sourceUrl}` : url;
-    const actions = `<div class="source-actions"><button class="btn" data-action="subscription-toggle" data-url="${esc(url)}" data-list="${filter.list}" data-enabled="${enabled}">${enabled ? '停用' : '启用'}</button><button class="btn" data-action="subscription-rename-open" data-url="${esc(url)}" data-list="${filter.list}">改名</button><button class="btn btn-danger" data-action="subscription-remove" data-url="${esc(url)}" data-list="${filter.list}">移除</button></div>`;
+    const rawAddress = sourceUrl || url;
+    const actions = `<div class="source-actions"><button class="btn" data-action="subscription-toggle" data-url="${esc(url)}" data-list="${filter.list}" data-enabled="${enabled}">${enabled ? '停用' : '启用'}</button><details class="source-more"><summary aria-label="${esc(`管理 ${filter.name || url}`)}">管理订阅</summary><div class="source-menu"><div class="sub-full-url-wrap"><small>完整地址</small><code class="sub-full-url">${esc(rawAddress)}</code></div><button class="btn" data-action="subscription-rename-open" data-url="${esc(url)}" data-list="${filter.list}">改名</button><button class="btn btn-danger" data-action="subscription-remove" data-url="${esc(url)}" data-list="${filter.list}">移除</button></div></details></div>`;
     const rename = state.subscriptionRenameKey === key ? `<form class="subscription-rename-form btn-row" data-url="${esc(url)}" data-list="${filter.list}"><input class="field" name="name" maxlength="64" value="${esc(filter.name || '')}" aria-label="订阅名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="subscription-rename-cancel">取消</button></form>` : '';
-    return `<div class="source-row" data-subscription-key="${esc(key)}"><div class="source-copy"><strong>${esc(filter.name || url)}</strong><small>${esc(type)}${sourceUrl ? ' · 模块镜像来源' : ' · AdGuard Home 管理'}${esc(count)}<br>${esc(address)}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已启用' : '已停用'}</span>${actions}${rename}</div>`;
+    return `<div class="source-row" data-subscription-key="${esc(key)}"><div class="source-copy"><strong>${esc(filter.name || url)}</strong><small>${esc(type)}${sourceUrl ? ' · 模块镜像来源' : ' · AdGuard Home 管理'}${esc(count)} · ${esc(hostOf(rawAddress))}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已启用' : '已停用'}</span>${actions}${rename}</div>`;
   }).join('');
   const content = rows || '<div class="empty-state">AdGuard Home 当前没有普通订阅。个人名单和共享抓包规则仍由模块单独管理。</div>';
   return `<section id="external-subscriptions">${heading}<div class="source-list m3-group">${content}</div><details class="more-help"><summary>订阅操作说明</summary><p>停用、改名或移除会立即同步至 AdGuard Home。模块更新不会恢复已移除的订阅。</p></details></section>`;
@@ -286,7 +298,7 @@ function ruleList(kind) {
   const items = state.lists[kind] || [];
   const title = kind === 'whitelist' ? '放行名单' : '拦截名单';
   const placeholder = kind === 'whitelist' ? 'login.example.com' : 'ads.example.com';
-  return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">${title}</h2><p class="section-sub">${kind === 'whitelist' ? '允许指定域名通过过滤' : '拦截指定域名'}</p></div><span class="tag" data-list-total="${kind}">${fmt(items.length)} 条</span></div><form class="btn-row domain-form" data-kind="${kind}"><input class="field" name="domain" placeholder="${placeholder}" aria-label="添加${title}域名" autocapitalize="none" spellcheck="false" required><button class="btn" type="submit">添加</button></form><input class="field list-search" type="search" data-search-list="${kind}" value="${esc(state.listSearch[kind])}" placeholder="搜索${title}" aria-label="搜索${title}"><p class="field-help list-help">20 条以内全部显示，更多时分页；搜索覆盖完整名单。</p><div class="list-results" data-list-results="${kind}" aria-live="polite">${listResultsMarkup(kind)}</div></section>`;
+  return `<section class="list-section"><div class="list-section-head"><h2 class="section-title group-title">${title}</h2><span class="list-count" data-list-total="${kind}">${fmt(items.length)} 条</span></div><p class="field-help list-sub">${kind === 'whitelist' ? '允许指定域名通过过滤' : '拦截指定域名'}</p><form class="domain-form" data-kind="${kind}"><input class="field" name="domain" placeholder="${placeholder}" aria-label="添加${title}域名" autocapitalize="none" spellcheck="false" required><button class="btn btn-primary btn-icon-round" type="submit" aria-label="添加到${title}" title="添加">${icon('plus')}</button></form><div class="search-field">${icon('search')}<input class="field list-search" type="search" data-search-list="${kind}" value="${esc(state.listSearch[kind])}" placeholder="搜索${title}" aria-label="搜索${title}"></div><p class="field-help list-help">20 条以内全部显示，更多时分页；搜索覆盖完整名单。</p><div class="list-results" data-list-results="${kind}" aria-live="polite">${listResultsMarkup(kind)}</div></section>`;
 }
 function listResultsMarkup(kind) {
   const items = state.lists[kind] || [];
@@ -298,9 +310,9 @@ function listResultsMarkup(kind) {
   state.listPage[kind] = Math.min(state.listPage[kind], pageCount - 1);
   const start = needsPagination ? state.listPage[kind] * LIST_PAGE_SIZE : 0;
   const visible = needsPagination ? matches.slice(start, start + LIST_PAGE_SIZE) : matches;
-  const rows = visible.map(domain => row('globe', domain, '', `<button class="btn btn-danger" data-action="list-delete" data-kind="${kind}" data-domain="${esc(domain)}">删除</button>`)).join('');
+  const rows = visible.map(domain => row('globe', domain, '', `<button type="button" class="btn btn-icon-danger" data-action="list-delete" data-kind="${kind}" data-domain="${esc(domain)}" aria-label="${esc(`删除 ${domain}`)}" title="${esc(`删除 ${domain}`)}">${icon('trash')}</button>`)).join('');
   if (!matches.length) return `<div class="empty-state">${esc(query ? '没有符合条件的域名' : state.listErrors[kind] || '暂无域名')}</div>`;
-  const pagination = needsPagination ? `<nav class="list-pagination logs-pagination" aria-label="${kind === 'whitelist' ? '放行' : '拦截'}名单分页"><button class="btn" data-action="list-page" data-kind="${kind}" data-page="${state.listPage[kind] - 1}" ${state.listPage[kind] === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.listPage[kind] + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条</span><button class="btn" data-action="list-page" data-kind="${kind}" data-page="${state.listPage[kind] + 1}" ${state.listPage[kind] >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>` : query ? `<p class="list-match-count">匹配 ${matches.length} 条</p>` : '';
+  const pagination = needsPagination ? paginationNav('list-page', state.listPage[kind], pageCount, `第 ${state.listPage[kind] + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条`, `${kind === 'whitelist' ? '放行' : '拦截'}名单分页`, `data-kind="${kind}"`) : query ? `<p class="list-match-count">匹配 ${matches.length} 条</p>` : '';
   return `<div class="rows m3-group list-values" data-list="${kind}">${rows}</div>${pagination}`;
 }
 function renderListResults(kind) {
@@ -424,7 +436,7 @@ function sharedResultsMarkup() {
   state.sharedPage = Math.min(state.sharedPage, pageCount - 1);
   const start = state.sharedPage * LIST_PAGE_SIZE;
   const rows = matches.slice(start, start + LIST_PAGE_SIZE).map(domain => row('globe', domain, '', '')).join('');
-  return `<div class="rows m3-group">${rows || `<div class="empty-state">${state.sharedLoaded ? '没有符合条件的域名' : '正在读取共享规则…'}</div>`}</div><nav class="logs-pagination" aria-label="共享规则分页"><button class="btn" data-action="shared-page" data-page="${state.sharedPage - 1}" ${state.sharedPage === 0 ? 'disabled' : ''}>上一页</button><span>${state.sharedPage + 1} / ${pageCount} 页 · ${matches.length} 条</span><button class="btn" data-action="shared-page" data-page="${state.sharedPage + 1}" ${state.sharedPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
+  return `<div class="rows m3-group">${rows || `<div class="empty-state">${state.sharedLoaded ? '没有符合条件的域名' : '正在读取共享规则…'}</div>`}</div>${paginationNav('shared-page', state.sharedPage, pageCount, `${state.sharedPage + 1} / ${pageCount} 页 · ${matches.length} 条`, '共享规则分页')}`;
 }
 function renderSharedResults() {
   const node = $('#shared-results'); if (node) node.innerHTML = sharedResultsMarkup();
@@ -539,7 +551,7 @@ function appFilterResultsMarkup() {
     const detail = `${app.packageName}${app.key.startsWith('0:') ? '' : ` · 用户 ${app.key.split(':')[0]}`}${app.listed ? '' : ' · 当前应用列表不可见，可恢复参与过滤'}`;
     return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-active'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
   }).join('');
-  return `${state.appFilterLoading || state.appsLoading ? '<p class="field-help" role="status">正在读取应用与过滤范围…</p>' : ''}${state.appFilterError ? `<p class="notice warn" role="alert">${esc(state.appFilterError)}</p>` : ''}${state.appsError ? `<p class="notice warn" role="alert">应用列表读取失败：${esc(state.appsError)}。已保存的排除项仍可管理，请点刷新重试。</p>` : ''}${state.appFilterMessage ? `<p class="field-help" role="status">${esc(state.appFilterMessage)}</p>` : ''}<div class="app-filter-list" aria-busy="${state.appFilterBusy || state.appFilterLoading}">${rows || `<p class="empty-state">${state.appFilterLoading || state.appsLoading ? '正在加载…' : state.appFilterQuery.trim() ? '没有匹配的应用' : '当前列表没有应用或排除项，可刷新重试'}</p>`}</div>${entries.length > LIST_PAGE_SIZE ? `<nav class="logs-pagination" aria-label="应用过滤分页"><button type="button" class="btn" data-action="app-filter-page" data-page="${state.appFilterPage - 1}" ${state.appFilterPage === 0 || disabled ? 'disabled' : ''}>上一页</button><span>${state.appFilterPage + 1} / ${count} 页 · ${entries.length} 项</span><button type="button" class="btn" data-action="app-filter-page" data-page="${state.appFilterPage + 1}" ${state.appFilterPage >= count - 1 || disabled ? 'disabled' : ''}>下一页</button></nav>` : ''}`;
+  return `${state.appFilterLoading || state.appsLoading ? '<p class="field-help" role="status">正在读取应用与过滤范围…</p>' : ''}${state.appFilterError ? `<p class="notice warn" role="alert">${esc(state.appFilterError)}</p>` : ''}${state.appsError ? `<p class="notice warn" role="alert">应用列表读取失败：${esc(state.appsError)}。已保存的排除项仍可管理，请点刷新重试。</p>` : ''}${state.appFilterMessage ? `<p class="field-help" role="status">${esc(state.appFilterMessage)}</p>` : ''}<div class="app-filter-list" aria-busy="${state.appFilterBusy || state.appFilterLoading}">${rows || `<p class="empty-state">${state.appFilterLoading || state.appsLoading ? '正在加载…' : state.appFilterQuery.trim() ? '没有匹配的应用' : '当前列表没有应用或排除项，可刷新重试'}</p>`}</div>${entries.length > LIST_PAGE_SIZE ? paginationNav('app-filter-page', state.appFilterPage, count, `${state.appFilterPage + 1} / ${count} 页 · ${entries.length} 项`, '应用过滤分页', '', disabled) : ''}`;
 }
 function appFilterMarkup() {
   return `<section><h2 class="section-title group-title">应用过滤</h2><div class="m3-group">${actionRow('rules', state.appFilterOpen ? '收起应用列表' : '选择应用', '默认全部应用参与模块 DNS 接管', `data-action="app-filter-open" aria-expanded="${state.appFilterOpen}" aria-controls="app-filter-editor"`)}</div>${state.appFilterOpen ? `<div id="app-filter-editor" class="panel settings-editor"><p class="field-help">显示主用户应用；修改后立即应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><details class="more-help"><summary>过滤范围与效果说明</summary><p>已保存但当前列表不可见的排除项也会保留。开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></details></div>` : ''}</section>`;
@@ -658,9 +670,8 @@ function logRow(line, date) {
   return `<article class="log-event ${esc(status)}">
     <span class="log-icon" aria-hidden="true">${status === 'success' ? '✓' : status === 'failure' ? '!' : 'i'}</span>
     <div class="log-event-copy">
-      <div class="log-event-head"><h4>${esc(actionNames[action] || '模块操作')}</h4>${time}</div>
+      <div class="log-event-head"><h4>${esc(actionNames[action] || '模块操作')}</h4><span class="log-tag">${statusLabel}</span>${time}</div>
       <div class="log-event-summary">${esc(summary || argument || '操作已记录')}</div>
-      <span class="log-tag">${statusLabel}</span>
     </div>
     <details class="log-command-details" data-log-id="${esc(id)}">
       <summary class="log-detail-button" title="查看命令输出"><span class="visually-hidden">查看命令输出</span>${icon('chevron')}</summary>
@@ -694,8 +705,8 @@ function logListMarkup() {
     if (!days.has(day)) days.set(day, []);
     days.get(day).push(logRow(line, date));
   }
-  const groups = [...days].map(([day, rows]) => `<section class="log-day"><h3 class="log-day-title">${esc(day)}</h3>${rows.join('')}</section>`).join('');
-  return `${groups}<nav class="logs-pagination" aria-label="日志分页"><button class="btn" data-action="logs-page" data-page="${state.logPage - 1}" ${state.logPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.logPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条</span><button class="btn" data-action="logs-page" data-page="${state.logPage + 1}" ${state.logPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
+  const groups = [...days].map(([day, rows]) => `<section class="log-day"><h3 class="log-day-title">${esc(day)}</h3><div class="log-day-rows m3-group">${rows.join('')}</div></section>`).join('');
+  return `${groups}${paginationNav('logs-page', state.logPage, pageCount, `第 ${state.logPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条`, '日志分页')}`;
 }
 function renderLogList() {
   const list = $('#log-list');
@@ -954,7 +965,7 @@ function logsPage() {
   return `${heading('运行日志')}
     <div class="stack">
       <div class="log-tools">
-        <input id="log-search" class="field" type="search" aria-label="搜索操作日志" placeholder="搜索操作日志" value="${esc(state.logSearch)}">
+        <div class="search-field">${icon('search')}<input id="log-search" class="field" type="search" aria-label="搜索操作日志" placeholder="搜索操作日志" value="${esc(state.logSearch)}"></div>
         <div class="log-filters" role="group" aria-label="日志状态">${filters.map(([key, label]) => `<button class="log-filter ${state.logFilter === key ? 'selected' : ''}" data-filter="${key}" aria-pressed="${state.logFilter === key}">${label}</button>`).join('')}</div>
       </div>
       <section aria-labelledby="log-records-title">

@@ -263,6 +263,20 @@ test('listener and firewall failures are not presented as intentional bypass', (
   assert.match(h.summaryText()[0], /接管未成功/);
 });
 
+test('home hero always labels the filtering switch visibly across protection combinations', () => {
+  const h = harness();
+  for (const status of [
+    { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' },
+    { state: 'degraded', dns_core_running: '1', dns_listener: '1', dns_takeover: 'off', dns_redirect: '0', filtering_enabled: 'true' },
+    { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_paused', dns_takeover: 'on', dns_redirect: '0', filtering_enabled: 'true' },
+  ]) {
+    h.state.status = status;
+    const html = h.homePage();
+    assert.match(html, /class="hero-switch-label"[^>]*>广告过滤<\/span>/);
+    assert.match(html, /data-toggle="filtering" checked/);
+  }
+});
+
 test('home service status rows refresh after the initial unknown render', () => {
   const h = harness();
   h.state.status = { state: 'active', dns_core_running: '1', dns_listener: '1', dns_health: 'active', dns_takeover: 'on', dns_redirect: '1' };

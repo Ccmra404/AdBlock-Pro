@@ -256,7 +256,8 @@ test('rule page shows module and native AdGuard Home subscriptions in one action
  assert.match(external,/manual\.example\/list\.txt\?token=fixture/);
  assert.match(external,/Manual subscription &lt;test&gt;/);
  assert.match(external,/42 条/);
- assert.match(external,/来源：https:\/\/module\.example\/list\.txt/);
+ assert.match(external,/· module\.example<\/small>/);
+ assert.match(external,/<code class="sub-full-url">https:\/\/module\.example\/list\.txt<\/code>/);
  assert.match(external,/allow\.example\/list\.txt/);
  assert.match(external,/已停用/);
  assert.doesNotMatch(external,/adblock-pro-user-rules|adblock-pro-shared-app-rules/);
@@ -544,8 +545,20 @@ test('operation logs use recorded dates and handle unknown dates without fabrica
  assert.match(page,/时间未知/);
  assert.doesNotMatch(page,/Invalid Date/);
  assert.match(page,/datetime="/);
+ assert.match(page,/class="log-day-rows m3-group"/);
+ assert.match(page,/class="search-field"/);
  h.state.logFilter='failure';
  const filtered=h.logsPage();
  assert.match(filtered,/Core stopped/);
  assert.doesNotMatch(filtered,/Rules updated/);
+});
+
+test('personal rules use flat grouped lists, icon delete buttons, and circular add button',()=>{
+ const h=harness();
+ h.state.lists={blacklist:['ads.example.com'],whitelist:['ok.example.com']};
+ const html=h.personalRulesPage();
+ assert.match(html,/class="list-section"/);
+ assert.match(html,/class="btn btn-primary btn-icon-round"[^>]*aria-label="添加到拦截名单"/);
+ assert.match(html,/class="btn btn-icon-danger"[^>]*data-action="list-delete"[^>]*aria-label="删除 ads\.example\.com"/);
+ assert.match(html,/class="search-field"/);
 });
