@@ -185,3 +185,26 @@ test('cached logs skip redundant DOM rebuild when data and view state are unchan
   h.go('logs');
   assert.equal(vm.runInContext('logPaints', h.context), 0, 'unchanged cached logs do not repaint');
 });
+
+test('restoring cached manage or rules pages syncs updated status into their controls', () => {
+  const h = setup();
+  h.state.page = 'home';
+  const toggles = { takeover: { checked: true }, 'vpn-compat': { checked: true }, autostart: { checked: true }, 'auto-update': { checked: true } };
+  const ruleCount = { textContent: '100' };
+  const manage = new Fragment(); manage.appendChild({ name: 'manage' });
+  const rules = new Fragment(); rules.appendChild({ name: 'rules' });
+  h.setCached('manage', manage);
+  h.setCached('rules', rules);
+  vm.runInContext(`syncStatusView = () => {
+    if (state.page === 'manage') toggles.takeover.checked = state.status?.dns_takeover === 'on';
+    if (state.page === 'rules') ruleCount.textContent = String(state.status?.blocked || '0');
+  };`, h.context);
+  h.context.toggles = toggles;
+  h.context.ruleCount = ruleCount;
+
+  h.state.status = { dns_takeover: 'off', blocked: '25000' };
+  h.go('manage');
+  assert.equal(toggles.takeover.checked, false, 'cached manage reflects updated takeover state');
+  h.go('rules');
+  assert.equal(ruleCount.textContent, '25000', 'cached rules reflects updated rule count');
+});

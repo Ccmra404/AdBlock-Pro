@@ -145,3 +145,19 @@ test('recent formats status, action boundaries, control chars and caps at 120 ne
   assert.deepEqual(third.slice(0, 4), ['1791000000123', 'success', '--diagnose', 'arg 1']);
   assert.equal(lines[119].split('\t')[0], '1791000000006');
 });
+
+test('recent handles >64KiB logs and UTF-8 Chinese summaries cleanly', t => {
+  const fixture = rootFixture(t);
+  fixture.addBusybox('Magisk');
+  const dir = mkdtempSync(path.join(tmpdir(), 'adblockpro-jobs-large-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(fixture.dir, 'webui-job.sh');
+  writeFileSync(script, source.replace('DIR=/data/adb/bindhosts_personal/webui-jobs', 'DIR=' + JSON.stringify(shellPath(dir))));
+  writeFileSync(path.join(dir, '1791000000200.log'), 'pad\n'.repeat(18000) + '完成更新：已加载规则 12968 条\n');
+  writeFileSync(path.join(dir, '1791000000200.done'), '0\n');
+  writeFileSync(path.join(dir, '1791000000200.action'), '--update\n\n');
+
+  const result = spawnSync('bash', [shellPath(script), 'recent'], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trimEnd(), '1791000000200\tsuccess\t--update\t\t完成更新：已加载规则 12968 条');
+});

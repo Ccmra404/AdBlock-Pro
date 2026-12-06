@@ -638,3 +638,27 @@ test('completion waits out a pre-completion log read then shares one fresh read 
   assert.deepEqual(Array.from(h.state.logs), ['new completed diagnosis']);
   assert.equal(vm.runInContext('logPaints', h.context), 1);
 });
+
+test('clear bumps log generation so an earlier in-flight recent read cannot restore cleared logs', async () => {
+  const h = harness();
+  h.state.page = 'logs';
+  h.state.logsLoaded = true;
+  h.state.logsLoadedAt = Date.now();
+  h.state.logs = ['1796500000000\tsuccess\t--update\t\told'];
+  vm.runInContext('let logPaints = 0; renderLogList = () => { logPaints++; };', h.context);
+
+  const staleRead = h.loadLogs(true);
+  const staleExec = h.pending.shift();
+  vm.runInContext('logsGeneration += 1; state.logsLoadedAt = 0; lastLogsStdout = null;', h.context);
+  const postClearRead = h.loadLogs(true);
+  staleExec.resolve({ errno: 0, stdout: '1796500000000\tsuccess\t--update\t\tstale' });
+  await staleRead;
+  assert.deepEqual(Array.from(h.state.logs), ['1796500000000\tsuccess\t--update\t\told'], 'stale pre-clear snapshot is ignored');
+
+  const freshExec = h.pending.find(x => x.command.endsWith(' recent'));
+  assert.ok(freshExec, 'post-clear read issues a fresh recent query');
+  freshExec.resolve({ errno: 0, stdout: '' });
+  await postClearRead;
+  assert.deepEqual(Array.from(h.state.logs), []);
+  assert.equal(vm.runInContext('logPaints', h.context), 1);
+});

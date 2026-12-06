@@ -1232,6 +1232,12 @@ function syncListsView() {
   const counts = $$('.personal-counts strong');
   if (counts[0]) counts[0].textContent = fmt(blocked);
   if (counts[1]) counts[1].textContent = fmt(allowed);
+  if (state.rulesView === 'local' && state.observation && !state.observation.active && !state.observationError && $('#observation-list')) {
+    $('#observation-list').innerHTML = observationRows();
+    renderObservationSelection();
+  } else if (state.rulesView === 'local' && state.aiOpen && state.aiResults.length && $('#ai-panel')) {
+    renderAI();
+  }
 }
 
 function parseStatus(text) {
@@ -2015,7 +2021,7 @@ function navigate(next) {
     });
     const breadcrumb = $('.breadcrumb b');
     if (breadcrumb) breadcrumb.textContent = pages[next];
-    if (next === 'home') syncStatusView();
+    syncStatusView();
     if (next === 'manage') { applyTheme(); syncUpdateCheckView(); }
     if (next === 'lists') syncListsView();
     if (next === 'logs' && logsDomDirty()) renderLogList();
@@ -2090,7 +2096,7 @@ document.addEventListener('click', async event => {
     case 'personal-rules-apply': try { await applyPersonalRules(); } catch (e) { toast(e.message); } break;
     case 'personal-rules-import': $('#personal-rules-file')?.click(); break;
     case 'shared-open': state.rulesView = 'shared'; pageFragments.delete('lists'); if (state.page !== 'lists') navigate('lists'); else render(true); void loadSharedRules(); break;
-    case 'shared-back': state.rulesView = 'local'; render(true); break;
+    case 'shared-back': state.rulesView = 'local'; render(true); schedulePageLoad('lists'); break;
     case 'shared-sync': perform('--sync-shared'); break;
     case 'shared-source-add': {
       try { await runConfig('set-source', 'shared', 'on', 'balanced'); invalidateSources(); await loadSources(); toast('共享规则来源已加入；执行更新后生效'); }
@@ -2227,7 +2233,7 @@ document.addEventListener('click', async event => {
     }
     case 'logs-refresh': loadLogs(true).then(() => toast('日志已刷新')).catch(e => toast(e.message)); break;
     case 'logs-copy': try { await copyRecentLogs(); } catch (e) { toast(e.message || '复制日志失败'); } break;
-    case 'logs-clear': confirm('清空操作日志？', '只删除本模块的操作记录，不会影响规则历史或当前过滤配置。', '清空日志', async () => { try { const r = await exec(`${JOB} clear`); if (Number(r.errno)) throw new Error(textOf(r)); await loadLogs(true); toast('操作日志已清空'); } catch (e) { toast(e.message); } }); break;
+    case 'logs-clear': confirm('清空操作日志？', '只删除本模块的操作记录，不会影响规则历史或当前过滤配置。', '清空日志', async () => { try { const r = await exec(`${JOB} clear`); if (Number(r.errno)) throw new Error(textOf(r)); logsGeneration += 1; state.logsLoadedAt = 0; lastLogsStdout = null; await loadLogs(true); toast('操作日志已清空'); } catch (e) { toast(e.message); } }); break;
     case 'logs-export': exportLogs().catch(e => toast(e.message || '日志导出失败')); break;
     case 'logs-page': state.logPage = Number(button.dataset.page); renderLogList(); break;
     case 'list-page': { const kind = button.dataset.kind; state.listPage[kind] = Math.max(0, Number(button.dataset.page) || 0); renderListResults(kind); break; }
@@ -2389,7 +2395,10 @@ async function init() {
         try { state.observation = JSON.parse(localStorage.getItem(OBSERVE_SESSION_KEY) || 'null'); } catch { state.observation = null; }
         if (!state.observation || state.observation.id !== id) state.observation = { id, startedAt: Date.now(), duration: 60, appLabel: '', active: true };
       }
-      state.job = { id, action }; if (action === '--update') state.page = 'rules'; render(); setBusy(true); void monitorJob(id, action);
+      state.job = { id, action };
+      if (action === '--update') { state.page = 'rules'; void loadSources(); }
+      else if (action === '--observe') { void loadList('whitelist'); void loadList('blacklist'); }
+      render(); setBusy(true); void monitorJob(id, action);
     } else localStorage.removeItem('abp-pending-job');
   }
 }
