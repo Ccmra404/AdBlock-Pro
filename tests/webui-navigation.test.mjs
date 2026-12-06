@@ -171,3 +171,17 @@ test('the overview observation shortcut opens local lists even after viewing sha
   assert.equal(vm.runInContext('focused && scrolled', h.context), true);
   assert.equal(h.pending.length, 0, 'the shortcut does not start an observation');
 });
+
+test('cached logs skip redundant DOM rebuild when data and view state are unchanged', () => {
+  const h = setup();
+  h.state.page = 'home';
+  h.state.logsLoaded = true;
+  h.state.logsLoadedAt = Date.now();
+  h.state.logs = ['1796500000000\tsuccess\t--update\t\tdone'];
+  vm.runInContext('markLogsRendered();', h.context);
+  const cached = new Fragment(); cached.appendChild({ name: 'logs' });
+  h.setCached('logs', cached);
+  vm.runInContext('let logPaints = 0; renderLogList = () => { logPaints++; };', h.context);
+  h.go('logs');
+  assert.equal(vm.runInContext('logPaints', h.context), 0, 'unchanged cached logs do not repaint');
+});

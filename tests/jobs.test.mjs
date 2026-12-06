@@ -102,3 +102,46 @@ test('failed worker reports the action failure without falsely claiming a lock c
   assert.match(log, /任务执行失败（退出码 1）；请查看上方具体错误/);
   assert.doesNotMatch(log, /another DNS operation is already running/);
 });
+
+test('recent formats status, action boundaries, control chars and caps at 120 newest numeric entries', t => {
+  const fixture = rootFixture(t);
+  fixture.addBusybox('Magisk');
+  const dir = mkdtempSync(path.join(tmpdir(), 'adblockpro-jobs-recent-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(fixture.dir, 'webui-job.sh');
+  writeFileSync(script, source.replace('DIR=/data/adb/bindhosts_personal/webui-jobs', 'DIR=' + JSON.stringify(shellPath(dir))));
+
+  for (let i = 1; i <= 125; i++) {
+    const id = String(1791000000000 + i);
+    writeFileSync(path.join(dir, `${id}.log`), `line1\nlast_${i}`);
+    writeFileSync(path.join(dir, `${id}.done`), '0\n');
+    writeFileSync(path.join(dir, `${id}.action`), '--update\n\n');
+  }
+  // Override top entries to cover running, empty .done, missing/empty .action, control chars and >240 truncation.
+  writeFileSync(path.join(dir, '1791000000125.log'), 'first\nhead\tmid\r' + 'a'.repeat(260));
+  rmSync(path.join(dir, '1791000000125.done'));
+  rmSync(path.join(dir, '1791000000125.action'));
+  writeFileSync(path.join(dir, '1791000000124.done'), '');
+  writeFileSync(path.join(dir, '1791000000124.action'), '');
+  writeFileSync(path.join(dir, '1791000000123.action'), '--diagnose\narg\t1\n');
+  writeFileSync(path.join(dir, 'not-a-job.log'), 'ignored');
+
+  const result = spawnSync('bash', [shellPath(script), 'recent'], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(result.status, 0, result.stderr);
+  const lines = result.stdout.trimEnd().split('\n');
+  assert.equal(lines.length, 120);
+  const first = lines[0].split('\t');
+  assert.equal(first[0], '1791000000125');
+  assert.equal(first[1], 'running');
+  assert.equal(first[2], 'unknown');
+  assert.equal(first[3], '');
+  assert.equal(first[4].length, 240);
+  assert.equal(first[4].startsWith('head mid '), true);
+
+  const second = lines[1].split('\t');
+  assert.deepEqual(second.slice(0, 4), ['1791000000124', 'failure', '', '']);
+
+  const third = lines[2].split('\t');
+  assert.deepEqual(third.slice(0, 4), ['1791000000123', 'success', '--diagnose', 'arg 1']);
+  assert.equal(lines[119].split('\t')[0], '1791000000006');
+});
