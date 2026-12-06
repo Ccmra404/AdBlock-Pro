@@ -1,0 +1,16 @@
+schemaVersion: 1
+id: bindhosts_personal
+name: AdBlock Pro
+summary: Local DNS ad blocking for rooted Android, powered by AdGuard Home, with per-app filtering, VPN/TUN compatibility bypass, domain observation and optional AI-assisted analysis.
+description: docs/kernelsu-listing.md
+license: GPL-3.0-only
+homepage: https://github.com/Ccmra404/AdBlock-Pro-next
+support: https://github.com/Ccmra404/AdBlock-Pro-next/issues
+tags: [adblocking, dns, privacy, android, root, kernelsu, magisk, apatch, adguard-home, networking]
+authors:
+  - name: Ccmra404
+    url: https://github.com/Ccmra404
+compatibility:
+  architectures: [arm64-v8a]
+release:
+  assetPattern: "AdBlock-Pro-v*-arm64.zip"

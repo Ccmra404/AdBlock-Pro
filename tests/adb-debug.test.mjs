@@ -99,10 +99,22 @@ test('Debug ZIP is attached only after a successful main release and cannot over
   assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'main'/);
   assert.match(workflow, /github\.event\.workflow_run\.event == 'workflow_dispatch'/);
   assert.match(workflow, /debug-build\.js/);
-  assert.match(workflow, /AdBlock-Pro-\$\{TAG\}-debug-arm64\.zip/);
+  assert.match(workflow, /AdBlock-Pro-debug-\$\{TAG\}-arm64\.zip/);
   assert.match(workflow, /gh release upload "\$TAG"/);
   assert.match(workflow, /release assets are immutable/);
   assert.doesNotMatch(workflow, /gh release create|--clobber|^\s+push:/im);
   assert.match(debugDocs, /作为单独附件加入对应的 GitHub Release/);
   assert.match(debugDocs, /文件名带 `-debug`/);
+});
+
+test('KernelSU module.yaml assetPattern selects only the formal release ZIP and excludes Debug ZIPs', () => {
+  const manifest = readFileSync(new URL('../module.yaml', import.meta.url), 'utf8');
+  assert.match(manifest, /^id:\s*bindhosts_personal$/m);
+  assert.match(manifest, /^license:\s*GPL-3\.0-only$/m);
+  assert.match(manifest, /^description:\s*docs\/kernelsu-listing\.md$/m);
+  const m = manifest.match(/assetPattern:\s*"([^"]+)"/);
+  assert.ok(m);
+  const re = new RegExp('^' + m[1].replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
+  assert.equal(re.test('AdBlock-Pro-v0.14.8-arm64.zip'), true);
+  assert.equal(re.test('AdBlock-Pro-debug-v0.14.8-arm64.zip'), false);
 });
