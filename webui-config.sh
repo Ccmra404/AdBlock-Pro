@@ -476,26 +476,30 @@ case "$1" in
       update_url='https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json' ;; esac
     case "$current_code" in ''|*[!0-9]*) current_code=0 ;; esac
     [ -n "$current_version" ] || current_version=unknown
-    tmp="/data/local/tmp/abp-update-$$.json"
-    [ -d /data/local/tmp ] || tmp="${TMPDIR:-/tmp}/abp-update-$$.json"
+    state_dir=$DIR
+    [ "$DIR" = /data/adb/bindhosts_personal ] && [ -d /data/adb/adblockpro/state ] && state_dir=/data/adb/adblockpro/state
+    [ -d "$state_dir" ] || abp_mkdir_one "$state_dir" || {
+      echo '[!] 模块私有目录不可用。' >&2; exit 1
+    }
+    tmp=$("$BB" mktemp "$state_dir/.abp-update.XXXXXX" 2>/dev/null) || {
+      echo '[!] 无法在模块私有目录创建临时文件。' >&2; exit 1
+    }
+    trap 'rm -f "$tmp"' EXIT INT TERM HUP
     cacert=''
     [ -s /data/adb/adblockpro/certs/cacert.pem ] && cacert=/data/adb/adblockpro/certs/cacert.pem
-    fetched=0
-    for candidate_url in "$update_url" "https://edgeone.gh-proxy.org/$update_url"; do
-      if [ -n "$cacert" ]; then
-        "$CURL" --cacert "$cacert" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 12 --max-filesize 65536 "$candidate_url" -o "$tmp" 2>/dev/null && { fetched=1; break; }
-      else
-        "$CURL" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 12 --max-filesize 65536 "$candidate_url" -o "$tmp" 2>/dev/null && { fetched=1; break; }
-      fi
-    done
-    if [ "$fetched" -ne 1 ] || [ ! -s "$tmp" ]; then
-      rm -f "$tmp"
-      echo '[!] 无法获取最新版本信息，请检查网络后重试。' >&2
+    if [ -n "$cacert" ]; then
+      "$CURL" --cacert "$cacert" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 12 --max-filesize 65536 "$update_url" -o "$tmp" 2>/dev/null
+    else
+      "$CURL" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 12 --max-filesize 65536 "$update_url" -o "$tmp" 2>/dev/null
+    fi
+    if [ "$?" -ne 0 ] || [ ! -s "$tmp" ]; then
+      echo '[!] 无法从 GitHub 官方地址获取最新版本信息，请检查网络后重试。' >&2
       exit 1
     fi
     printf '%s\t%s\n' "$current_version" "$current_code"
     cat "$tmp"
     rm -f "$tmp"
+    trap - EXIT INT TERM HUP
     ;;
   *) echo '[!] Unsupported configuration action.' >&2; exit 1 ;;
 esac

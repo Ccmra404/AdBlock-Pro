@@ -635,14 +635,29 @@ function updateCheckSummary() {
   if (state.updateCheckBusy) return '正在检查更新…';
   if (state.updateCheck?.hasUpdate) return `发现新版本 ${state.updateCheck.remoteVersion}`;
   if (state.updateCheck?.upToDate) return `已是最新 · ${state.updateCheck.currentVersion}`;
+  if (state.updateCheck?.localNewer) return `本地版本较新 · ${state.updateCheck.currentVersion}`;
+  if (state.updateCheck?.unknownCurrent) return `远端版本 ${state.updateCheck.remoteVersion} · 本地版本未知`;
   const ver = installedModuleVersion();
   return ver ? `当前版本 ${ver} · 点击检查` : '点击检查新版本';
 }
 function aboutUpdateMarkup() {
   const u = state.updateCheck;
-  if (!u || u.upToDate) return '';
+  if (!u || u.upToDate || u.localNewer) return '';
   if (u.error) return `<div class="notice warn">${esc(u.error)}<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">前往 Release 页面</button></div></div>`;
+  if (u.unknownCurrent) return `<div class="notice warn">无法确认本地版本编号，请核对官方 Release（最新官方版本 ${esc(u.remoteVersion)}）。<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">前往 Release 页面</button></div></div>`;
   return `<div class="notice"><strong>发现新版本 ${esc(u.remoteVersion)}</strong>（当前 ${esc(u.currentVersion)}）。建议直接在 KernelSU / Magisk 模块页更新，或前往 Release 页面查看。<div class="btn-row"><button type="button" class="btn btn-primary" data-action="open-release-link">在浏览器查看 Release</button></div></div>`;
+}
+function syncUpdateCheckView() {
+  pageFragments.delete('manage');
+  if (state.page !== 'manage') return;
+  const button = $('[data-action="check-module-update"]');
+  if (button) {
+    button.disabled = state.updateCheckBusy;
+    const small = $('small', button);
+    if (small) small.textContent = updateCheckSummary();
+  }
+  const box = $('#about-update-status');
+  if (box) box.innerHTML = aboutUpdateMarkup();
 }
 function managePage() {
   const s = state.status;
@@ -1857,30 +1872,50 @@ async function openExternalUrl(url, label = '链接') {
   toast(`未能直接跳转浏览器，已复制${label}`);
 }
 
+function parsePositiveCode(value) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  if (typeof value === 'string' && /^[1-9][0-9]{0,9}$/.test(value.trim())) {
+    const n = Number(value.trim());
+    return Number.isSafeInteger(n) && n <= 2147483647 ? n : 0;
+  }
+  return 0;
+}
+
 async function checkModuleUpdate() {
   if (state.updateCheckBusy) return;
   state.updateCheckBusy = true;
-  if (state.page === 'manage') render();
+  syncUpdateCheckView();
   try {
     const result = await exec('sh /data/adb/modules/bindhosts_personal/webui-config.sh check-update');
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法获取最新版本信息');
     const lines = String(result.stdout || '').trim().split(/\r?\n/);
     const [rawVer = 'unknown', rawCode = '0'] = (lines.shift() || '').split('\t');
-    const remote = JSON.parse(lines.join('\n') || '{}');
-    const currentCode = Number(rawCode) || 0;
-    const remoteCode = Number(remote?.versionCode);
-    const remoteVersion = typeof remote?.version === 'string' && remote.version.trim() ? remote.version.trim() : '';
-    if (!remoteVersion || !Number.isInteger(remoteCode) || remoteCode <= 0) throw new Error('远端版本信息格式无效');
-    const hasUpdate = currentCode > 0 ? remoteCode > currentCode : remoteVersion !== rawVer;
-    state.updateCheck = { currentVersion: rawVer, currentCode, remoteVersion, remoteCode, hasUpdate, upToDate: !hasUpdate, error: '' };
-    toast(hasUpdate ? `发现新版本 ${remoteVersion}` : '当前已是最新版本');
+    let remote;
+    try { remote = JSON.parse(lines.join('\n') || ''); } catch { throw new Error('远端版本信息格式无效'); }
+    if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new Error('远端版本信息格式无效');
+    const currentCode = parsePositiveCode(rawCode);
+    const remoteCode = parsePositiveCode(remote.versionCode);
+    const remoteVersion = typeof remote.version === 'string' && remote.version.trim() ? remote.version.trim() : '';
+    if (!remoteVersion || !remoteCode) throw new Error('远端版本信息格式无效');
+    if (!currentCode) {
+      state.updateCheck = { currentVersion: rawVer, currentCode: 0, remoteVersion, remoteCode, unknownCurrent: true, error: '' };
+      toast('无法确认本地版本编号');
+    } else if (remoteCode > currentCode) {
+      state.updateCheck = { currentVersion: rawVer, currentCode, remoteVersion, remoteCode, hasUpdate: true, error: '' };
+      toast(`发现新版本 ${remoteVersion}`);
+    } else if (remoteCode < currentCode) {
+      state.updateCheck = { currentVersion: rawVer, currentCode, remoteVersion, remoteCode, localNewer: true, error: '' };
+      toast('当前本地版本较新');
+    } else {
+      state.updateCheck = { currentVersion: rawVer, currentCode, remoteVersion, remoteCode, upToDate: true, error: '' };
+      toast('当前已是最新版本');
+    }
   } catch (error) {
     state.updateCheck = { error: error.message || '检查更新失败，请稍后重试' };
     toast(state.updateCheck.error);
   } finally {
     state.updateCheckBusy = false;
-    pageFragments.delete('manage');
-    if (state.page === 'manage') render();
+    syncUpdateCheckView();
   }
 }
 

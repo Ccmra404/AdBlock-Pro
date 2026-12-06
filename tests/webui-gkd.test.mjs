@@ -65,26 +65,54 @@ test('openExternalUrl launches browser via am start and falls back to clipboard 
   await assert.rejects(() => vm.runInContext("openExternalUrl('https://evil.example', 'x')", ok.context), /不允许的外部链接/);
 });
 
-test('checkModuleUpdate compares versionCode and handles up-to-date, update-available, and error states', async () => {
-  const up = setup(true, async () => ({
-    errno: 0,
-    stdout: 'v0.14.8\t63\n{"version":"v0.15.0","versionCode":64}',
-    stderr: '',
-  }));
-  await vm.runInContext('checkModuleUpdate()', up.context);
-  const htmlUp = vm.runInContext('managePage()', up.context);
-  assert.match(htmlUp, /发现新版本 v0\.15\.0/);
-  assert.match(htmlUp, /data-action="open-release-link"/);
+test('checkModuleUpdate compares versionCode strictly, preserves drafts, and handles errors', async () => {
+  let renderCalls = 0;
+  const h = setup(true, async () => ({ errno: 0, stdout: 'v0.14.8\t63\n{"version":"v0.15.0","versionCode":64}', stderr: '' }));
+  const btn = { disabled: false, small: { textContent: '' }, querySelector(s) { return s === 'small' ? this.small : null; } };
+  const statusBox = { innerHTML: '' };
+  const draftInput = { value: 'AdBlock-Pro-config-20261206-120000.tar.gz' };
+  vm.runInContext(`state.page = 'manage';`, h.context);
+  const origQS = h.context.document.querySelector;
+  h.context.document.querySelector = sel => sel === '[data-action="check-module-update"]' ? btn
+    : sel === '#about-update-status' ? statusBox
+    : sel === '#backup-filename' ? draftInput
+    : origQS(sel);
+  const origRender = h.context.render;
+  h.context.render = () => { renderCalls += 1; return origRender(); };
 
-  const same = setup(true, async () => ({
-    errno: 0,
-    stdout: 'v0.14.8\t63\n{"version":"v0.14.8","versionCode":63}',
-    stderr: '',
-  }));
+  await vm.runInContext('checkModuleUpdate()', h.context);
+  assert.equal(renderCalls, 0);
+  assert.equal(draftInput.value, 'AdBlock-Pro-config-20261206-120000.tar.gz');
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.small.textContent, '发现新版本 v0.15.0');
+  assert.match(statusBox.innerHTML, /发现新版本 v0\.15\.0/);
+  assert.match(statusBox.innerHTML, /data-action="open-release-link"/);
+
+  const same = setup(true, async () => ({ errno: 0, stdout: 'v0.14.8\t63\n{"version":"v0.14.8","versionCode":63}', stderr: '' }));
   await vm.runInContext('checkModuleUpdate()', same.context);
   const htmlSame = vm.runInContext('managePage()', same.context);
   assert.match(htmlSame, /已是最新 · v0\.14\.8/);
   assert.doesNotMatch(htmlSame, /当前已是最新版本（/);
+
+  const olderRemote = setup(true, async () => ({ errno: 0, stdout: 'v0.15.0\t64\n{"version":"v0.14.8","versionCode":63}', stderr: '' }));
+  await vm.runInContext('checkModuleUpdate()', olderRemote.context);
+  const htmlNewer = vm.runInContext('managePage()', olderRemote.context);
+  assert.match(htmlNewer, /本地版本较新 · v0\.15\.0/);
+  assert.doesNotMatch(htmlNewer, /发现新版本/);
+
+  const badLocal = setup(true, async () => ({ errno: 0, stdout: 'unknown\t0\n{"version":"v0.14.8","versionCode":63}', stderr: '' }));
+  await vm.runInContext('checkModuleUpdate()', badLocal.context);
+  assert.match(vm.runInContext('managePage()', badLocal.context), /无法确认本地版本编号/);
+
+  for (const badBody of ['not-json', '{"version":"v0.15.0","versionCode":true}', '{"version":"v0.15.0","versionCode":[64]}', '{"version":"v0.15.0","versionCode":0}']) {
+    const malformed = setup(true, async () => ({ errno: 0, stdout: `v0.14.8\t63\n${badBody}`, stderr: '' }));
+    await vm.runInContext('checkModuleUpdate()', malformed.context);
+    assert.match(vm.runInContext('managePage()', malformed.context), /远端版本信息格式无效/);
+  }
+
+  const netErr = setup(true, async () => ({ errno: 1, stdout: '', stderr: 'network timeout' }));
+  await vm.runInContext('checkModuleUpdate()', netErr.context);
+  assert.match(vm.runInContext('managePage()', netErr.context), /network timeout/);
 });
 
 test('unsupported clipboard reports a useful error and removes the temporary field', async () => {
