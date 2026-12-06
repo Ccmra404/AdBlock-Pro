@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+mkdir -p "$out/en" "$out/assets/screenshots"
+cp site/index.html site/404.html site/sitemap.xml site/.nojekyll "$out/"
+cp site/en/index.html "$out/en/"
+cp site/assets/style.css site/assets/main.js docs/assets/logo.svg docs/assets/social-preview.svg "$out/assets/"
+for img in home-overview.png rules-dark.png settings-vpn-app-filter.png app-filter-demo.png home-observation.png ai-analysis-demo.png; do
+  cp "docs/assets/screenshots/$img" "$out/assets/screenshots/"
+done
+rsvg-convert -w 1280 -h 640 "$out/assets/social-preview.svg" -o "$out/assets/social-preview.png"
+python3 site/validate.py "$out"
+mkdir -p _pages
+# Refuse to overwrite unrelated files from a prior local run.
+test -z "$(ls -A _pages)" || { echo '_pages must be empty' >&2; exit 1; }
+cp -a "$out/." _pages/
