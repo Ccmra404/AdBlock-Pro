@@ -6,7 +6,7 @@
 
 # AdBlock Pro
 
-**More than ad blocking. Control how filtering works.**
+**More than ad blocking.**
 
 An open-source DNS ad blocker, per-app filtering and domain analysis module for rooted Android, powered by [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome).
 
