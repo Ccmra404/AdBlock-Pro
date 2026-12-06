@@ -6,7 +6,7 @@
 
 # AdBlock Pro
 
-**不止于广告拦截，更能掌控过滤过程。**
+**不止于广告拦截**
 
 基于 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) 的 Android Root DNS 广告过滤、应用级控制与域名分析模块。
 
