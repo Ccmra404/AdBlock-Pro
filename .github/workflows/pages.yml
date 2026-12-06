@@ -1,0 +1,46 @@
+name: AdBlock Pro website
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'docs/assets/screenshots/**'
+      - 'docs/assets/logo.svg'
+      - 'docs/assets/social-preview.svg'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
+      - run: bash -n site/prepare.sh && node --check site/assets/main.js && bash site/prepare.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: website-preview
+          path: _pages/
+          include-hidden-files: true
+          retention-days: 7
+      - uses: actions/upload-pages-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          path: _pages/
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4
