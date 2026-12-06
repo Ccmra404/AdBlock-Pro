@@ -100,25 +100,33 @@ esac
     state: name => readIfPresent(path.join(state, name)).trim(), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
 }
 
-for (const backend of ['tun', 'ebpf']) {
-  test(`running NetProxy ${backend} automatically bypasses DNS takeover and resumes after stop`, t => {
-    const f = fixture(t, { netproxy: backend, interfaces: backend === 'tun' ? [['netproxy', '0x1001']] : [] });
-    assert.equal(f.run('start-guard').stdout.trim(), 'paused-netproxy');
-    assert.equal(f.state('vpn-compat-state'), `netproxy_${backend}`);
-    assert.equal(f.firewall(), '0');
-    assert.equal(f.state('dns-takeover'), 'on');
-    f.setNetProxyStatus('unknown');
+test('running NetProxy tun automatically bypasses DNS takeover and resumes after stop', t => {
+  const f = fixture(t, { netproxy: 'tun', interfaces: [['netproxy', '0x1001']] });
+  assert.equal(f.run('start-guard').stdout.trim(), 'paused-netproxy');
+  assert.equal(f.state('vpn-compat-state'), 'netproxy_tun');
+  assert.equal(f.firewall(), '0');
+  assert.equal(f.state('dns-takeover'), 'on');
+  f.setNetProxyStatus('unknown');
+  assert.equal(f.run('watch').status, 0);
+  assert.equal(f.firewall(), '0');
+  f.setNetProxyStatus('stopped');
+  for (let i = 0; i < 2; i++) {
     assert.equal(f.run('watch').status, 0);
     assert.equal(f.firewall(), '0');
-    f.setNetProxyStatus('stopped');
-    for (let i = 0; i < 2; i++) {
-      assert.equal(f.run('watch').status, 0);
-      assert.equal(f.firewall(), '0');
-    }
-    assert.equal(f.run('watch').status, 0);
-    assert.equal(f.firewall(), '1');
-  });
-}
+  }
+  assert.equal(f.run('watch').status, 0);
+  assert.equal(f.firewall(), '1');
+});
+
+test('running NetProxy ebpf keeps DNS takeover active without pausing', t => {
+  const f = fixture(t, { netproxy: 'ebpf', interfaces: [] });
+  assert.equal(f.run('start-guard').stdout.trim(), 'ready');
+  assert.equal(f.run('netproxy-status').stdout.trim(), 'ebpf');
+  assert.equal(f.state('vpn-compat-state'), '');
+  assert.equal(f.firewall(), '1');
+  assert.equal(f.run('watch').status, 0);
+  assert.equal(f.firewall(), '1');
+});
 
 for (const compat of ['on', 'off']) {
   test(`failed startup DNS takeover retries after the firewall becomes available (compatibility ${compat})`, t => {

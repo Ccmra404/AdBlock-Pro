@@ -114,7 +114,7 @@ detect_proxy() {
   [ "$tunnel" != 0 ] || { pause_reason=vpn; return 0; }
   case "$(netproxy_status)" in
     tun) pause_reason=netproxy_tun; return 0 ;;
-    ebpf) pause_reason=netproxy_ebpf; return 0 ;;
+    ebpf) return "$tunnel" ;;
     unknown) return 2 ;;
     *) return "$tunnel" ;;
   esac
