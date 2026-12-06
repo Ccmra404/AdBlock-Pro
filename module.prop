@@ -4,4 +4,4 @@ version=v0.14.8
 versionCode=63
 author=Ccmra404
 description=AdGuard Home DNS filtering for KernelSU, Magisk and APatch
-updateJson=https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json
+updateJson=https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json

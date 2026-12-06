@@ -67,7 +67,7 @@ def validate(path, version, version_code, require_combined_helper=False):
             raise ValueError('module identity changed')
         if props.get('version') != version or props.get('versionCode') != str(version_code):
             raise ValueError('incorrect candidate version metadata')
-        if props.get('updateJson') != 'https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json':
+        if props.get('updateJson') != 'https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json':
             raise ValueError('incorrect Root-manager update URL')
         binaries = ['bin/AdGuardHome', 'bin/adblock-bootstrap', 'bin/curl']
         # The debug workflow can repackage a previous release.

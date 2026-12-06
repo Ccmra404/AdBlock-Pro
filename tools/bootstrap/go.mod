@@ -1,4 +1,4 @@
-module github.com/Ccmra404/AdBlock-Pro-next/tools/bootstrap
+module github.com/Ccmra404/AdBlock-Pro/tools/bootstrap
 
 go 1.23.0
 

@@ -16,4 +16,4 @@ AdBlock Pro is a local DNS ad-blocking, per-app filtering, and domain-analysis m
 - **Architecture**: `arm64-v8a` Android devices with Root (`KernelSU`, `Magisk`, or `APatch`).
 - **Scope**: Intercepts plaintext system DNS (`UDP/TCP 53`) managed by the module; Private DNS (DoT) and in-app DoH/DoT or hardcoded IPs may bypass DNS-level filtering.
 - **Native Console**: `http://127.0.0.1:3000/` (default credentials `admin` / `password` — change on first use).
-- **Support & Feedback**: Report issues or feature requests at [GitHub Issues](https://github.com/Ccmra404/AdBlock-Pro-next/issues).
+- **Support & Feedback**: Report issues or feature requests at [GitHub Issues](https://github.com/Ccmra404/AdBlock-Pro/issues).

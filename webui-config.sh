@@ -472,8 +472,8 @@ case "$1" in
     current_version=$("$BB" sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
     current_code=$("$BB" sed -n 's/^versionCode=//p' "$MODDIR/module.prop" 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
     update_url=$("$BB" sed -n 's/^updateJson=//p' "$MODDIR/module.prop" 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
-    case "$update_url" in https://github.com/Ccmra404/AdBlock-Pro-next/*) ;; *)
-      update_url='https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json' ;; esac
+    case "$update_url" in https://github.com/Ccmra404/AdBlock-Pro/*) ;; *)
+      update_url='https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json' ;; esac
     case "$current_code" in ''|*[!0-9]*) current_code=0 ;; esac
     [ -n "$current_version" ] || current_version=unknown
     state_dir=$DIR

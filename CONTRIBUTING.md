@@ -8,8 +8,8 @@
 git fetch origin --prune
 git status --short
 git log -1 --oneline origin/main
-gh pr list --repo Ccmra404/AdBlock-Pro-next --state open
-gh release list --repo Ccmra404/AdBlock-Pro-next --limit 5
+gh pr list --repo Ccmra404/AdBlock-Pro --state open
+gh release list --repo Ccmra404/AdBlock-Pro --limit 5
 ```
 
 有未提交的本地修改先保存或建立自己的工作树；不要直接强制清理他人的文件。

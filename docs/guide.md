@@ -1,11 +1,11 @@
 # AdBlock Pro 使用指南
 
-[返回项目主页](../README.md) · [GitHub 下载](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest) · [OpenList 下载](https://pan.112589.xyz/本地文件/AdBlock-Pro)
+[返回项目主页](../README.md) · [GitHub 下载](https://github.com/Ccmra404/AdBlock-Pro/releases/latest) · [OpenList 下载](https://pan.112589.xyz/本地文件/AdBlock-Pro)
 
 AdBlock Pro 在手机本地运行 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome)，通过模块管理的 DNS 重定向、订阅规则和个人黑白名单，过滤广告及部分跟踪域名。项目提供适配手机与平板的 Root WebUI，让规则、开关、日志和诊断尽量集中在一个界面完成。
 
 > [!IMPORTANT]
-> 从 [最新稳定版](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest) 下载完整 ARM64 模块 ZIP。GitHub 自动生成的 `Source code` 压缩包不是可安装模块；兼容性与验证范围以对应版本说明为准。
+> 从 [最新稳定版](https://github.com/Ccmra404/AdBlock-Pro/releases/latest) 下载完整 ARM64 模块 ZIP。GitHub 自动生成的 `Source code` 压缩包不是可安装模块；兼容性与验证范围以对应版本说明为准。
 
 **项目定位：** 优先兼顾国内 Android 应用的日常兼容性、可维护的过滤规则，以及异常情况下的 DNS 可用性。不追求“规则条数越多越好”，也不承诺拦截所有应用广告。
 
@@ -197,7 +197,7 @@ AdBlock-Pro/
 
 ## 版本与验证
 
-版本号、更新日志和下载文件以 [最新稳定版](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest) 为准。自动化检查和设备验证范围以该版本的 Release 说明为准；CI 通过不代表所有 Root 管理器和设备都已实测。
+版本号、更新日志和下载文件以 [最新稳定版](https://github.com/Ccmra404/AdBlock-Pro/releases/latest) 为准。自动化检查和设备验证范围以该版本的 Release 说明为准；CI 通过不代表所有 Root 管理器和设备都已实测。
 
 ## 常见问题
 

@@ -183,7 +183,7 @@ test('a rule update refreshes the online registry before downloading enabled bui
   const result=f.run(); assert.equal(result.status,0,result.stderr+result.stdout);
   assert.equal(readFileSync(path.join(f.state, 'source-registry.tsv'),'utf8'), remote);
   assert.deepEqual(readFileSync(f.curlCalls,'utf8').trim().split('\n'), [
-    'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/source-registry.tsv', mirror,
+    'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/source-registry.tsv', mirror,
   ]);
 });
 

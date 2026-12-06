@@ -16,6 +16,6 @@ goodbyeads-allow	https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/ma
 goodbyeads-allow	https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt
 goodbyeads-allow	https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/allow.txt
 goodbyeads-allow	https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/allow.txt
-shared	https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/shared-app-domains.txt
-shared	https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@main/rules/shared-app-domains.txt
-shared	https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@main/rules/shared-app-domains.txt
+shared	https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt
+shared	https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt
+shared	https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt

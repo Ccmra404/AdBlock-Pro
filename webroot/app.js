@@ -626,7 +626,7 @@ async function setAppFilter(key, enabled) {
   } catch (error) { state.appFilterLoaded = false; state.appFilterError = `${error.message || '应用失败'}；请刷新确认当前过滤范围后重试。`; }
   finally { state.appFilterBusy = false; setBusy(false); renderAppFilter(); }
 }
-const PROJECT_URL = 'https://github.com/Ccmra404/AdBlock-Pro-next';
+const PROJECT_URL = 'https://github.com/Ccmra404/AdBlock-Pro';
 const RELEASES_URL = `${PROJECT_URL}/releases`;
 function installedModuleVersion() {
   const match = String(state.status?.module || '').match(/version=([^\s/]+)/);
@@ -849,7 +849,7 @@ function communityIssueUrl(domains = selectedObservationDomains()) {
   if (!domains.length) throw new Error('请先在域名观察结果中选择候选域名');
   const title = `[规则候选] ${domains.length} 个域名`;
   const body = `## 候选域名\n\n每行一个完整域名。请只提交你愿意公开的域名。\n\n\`\`\`text\n${domains.join('\n')}\n\`\`\`\n\n## 观察说明\n\n来自短时 DNS 域名观察的候选，可能混入后台请求，尚待人工核验。\n\n## 隐私确认\n\n- [ ] 我检查过内容，只包含我愿意公开的域名与说明。\n- [ ] 我没有附上原始 DNS 查询日志、应用名称、设备标识、IP 地址、账号信息或其他个人数据。\n\n维护者会检查格式、重复项、误拦截风险及必要服务影响；未经审核的候选不会进入共享规则，也不会影响其他用户。`;
-  return `https://github.com/Ccmra404/AdBlock-Pro-next/issues/new?template=shared-rule-candidate.md&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  return `https://github.com/Ccmra404/AdBlock-Pro/issues/new?template=shared-rule-candidate.md&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
 }
 async function copyText(text) {
   if (!text) throw new Error('没有可复制的内容');

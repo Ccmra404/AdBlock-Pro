@@ -15,7 +15,7 @@ function setup(t, curlScript) {
   mkdirSync(path.join(modDir, 'scripts'), { recursive: true });
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(path.join(modDir, 'scripts', 'compat.sh'), readFileSync(f.compatFile, 'utf8'));
-  writeFileSync(path.join(modDir, 'module.prop'), 'id=bindhosts_personal\nversion=v0.14.8\nversionCode=63\nupdateJson=https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json\n');
+  writeFileSync(path.join(modDir, 'module.prop'), 'id=bindhosts_personal\nversion=v0.14.8\nversionCode=63\nupdateJson=https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json\n');
   const configScript = path.join(modDir, 'webui-config.sh');
   writeFileSync(configScript, original.replace('DIR=/data/adb/bindhosts_personal', `DIR=${shellPath(dataDir)}`));
   const curlPath = path.join(f.dir, 'fake-curl');
@@ -42,7 +42,7 @@ printf '{"version":"v0.15.0","versionCode":64}\\n' > "$out"
     env: { ...ok.f.env('KernelSU'), CURL: shellPath(ok.curlPath), ABP_URL_LOG: shellPath(urlLog), ABP_OUT_LOG: shellPath(outLog) },
   });
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(readFileSync(urlLog, 'utf8').trim(), 'https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json');
+  assert.equal(readFileSync(urlLog, 'utf8').trim(), 'https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json');
   const tmpUsed = readFileSync(outLog, 'utf8').trim();
   assert.equal(tmpUsed.startsWith(shellPath(ok.dataDir) + '/.abp-update.'), true);
   assert.equal(readdirSync(ok.dataDir).filter(x => x.startsWith('.abp-update.')).length, 0);
@@ -65,7 +65,7 @@ test('check-update fails cleanly when private directory cannot be created', t =>
   mkdirSync(path.join(modDir, 'scripts'), { recursive: true });
   writeFileSync(blockedFile, 'occupied');
   writeFileSync(path.join(modDir, 'scripts', 'compat.sh'), readFileSync(f.compatFile, 'utf8'));
-  writeFileSync(path.join(modDir, 'module.prop'), 'id=bindhosts_personal\nversion=v0.14.8\nversionCode=63\nupdateJson=https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json\n');
+  writeFileSync(path.join(modDir, 'module.prop'), 'id=bindhosts_personal\nversion=v0.14.8\nversionCode=63\nupdateJson=https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json\n');
   const configScript = path.join(modDir, 'webui-config.sh');
   writeFileSync(configScript, original.replace('DIR=/data/adb/bindhosts_personal', `DIR=${shellPath(blockedFile)}`));
   const curlPath = path.join(f.dir, 'fake-curl');
