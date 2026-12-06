@@ -1,74 +1,73 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" role="img" aria-labelledby="rwd-title rwd-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 690" role="img" aria-labelledby="rwd-title rwd-desc">
   <title id="rwd-title">AdBlock Pro 规则维护工作流</title>
-  <desc id="rwd-desc">发现广告后选择应用进行短时域名观察，可选 AI 辅助分析并人工确认，分别沉淀到个人拦截名单或提交 GitHub Issue 候选经维护者审核进入共享规则快照。</desc>
+  <desc id="rwd-desc">发现广告后选应用短时观察，可选 AI 辅助分析（可跳过），人工确认后进入个人拦截名单或提交社区候选审核。</desc>
   <defs>
-    <marker id="arrow-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="arr-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0 10 5 0 10Z" fill="#D0BCFF"/>
     </marker>
     <style>
       text { font-family: Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
-      .h { font-size: 19px; font-weight: 700; fill: #F3EDF7; }
-      .p { font-size: 14px; fill: #CAC4D0; }
-      .tag { font-size: 12px; font-weight: 650; fill: #D0BCFF; }
+      .h { font-size: 22px; font-weight: 750; fill: #F3EDF7; }
+      .p { font-size: 17px; fill: #CAC4D0; }
+      .tag { font-size: 14px; font-weight: 700; fill: #D0BCFF; }
     </style>
   </defs>
 
-  <rect width="1200" height="540" rx="28" fill="#141318" stroke="#36343B" stroke-width="1.5"/>
-  <text x="48" y="54" font-size="26" font-weight="800" fill="#F3EDF7">从发现广告到规则沉淀</text>
-  <text x="48" y="82" font-size="15" fill="#CAC4D0">AI 辅助分析为可选步骤，所有名单变更与社区提交均需人工确认</text>
+  <rect width="720" height="690" rx="28" fill="#141318" stroke="#36343B" stroke-width="1.5"/>
+  <text x="36" y="52" font-size="26" font-weight="800" fill="#F3EDF7">规则维护工作流</text>
+  <text x="36" y="82" font-size="16" fill="#CAC4D0">AI 辅助分析可跳过，所有改动均由人工确认</text>
 
-  <!-- Top Row: 4 Main Steps -->
-  <rect x="48" y="114" width="230" height="122" rx="20" fill="#211F26" stroke="#3B3842" stroke-width="1.5"/>
-  <text x="68" y="144" class="tag">STEP 1</text>
-  <text x="68" y="174" class="h">发现广告 / 误拦截</text>
-  <text x="68" y="200" class="p">在日常使用中定位目标应用</text>
-  <text x="68" y="220" class="p">或排查被拦截的正常服务</text>
+  <!-- Row 1: Step 1 -> Step 2 -->
+  <rect x="36" y="110" width="300" height="120" rx="20" fill="#211F26" stroke="#3B3842" stroke-width="1.5"/>
+  <text x="56" y="142" class="tag">1 · 发现问题</text>
+  <text x="56" y="176" class="h">发现广告 / 误拦截</text>
+  <text x="56" y="206" class="p">定位目标应用或异常域名</text>
 
-  <path d="M278 175h34" stroke="#D0BCFF" stroke-width="2.5" marker-end="url(#arrow-d)"/>
+  <path d="M336 170h42" stroke="#D0BCFF" stroke-width="3" marker-end="url(#arr-d)"/>
 
-  <rect x="320" y="114" width="256" height="122" rx="20" fill="#352B4F" stroke="#5A4A84" stroke-width="1.5"/>
-  <text x="340" y="144" class="tag">STEP 2</text>
-  <text x="340" y="174" class="h">选择应用并短时观察</text>
-  <text x="340" y="200" class="p">5–30 秒短时观察 DNS 请求</text>
-  <text x="340" y="220" class="p">支持搜索、筛选与查看命中规则</text>
+  <rect x="384" y="110" width="300" height="120" rx="20" fill="#352B4F" stroke="#5A4A84" stroke-width="1.5"/>
+  <text x="404" y="142" class="tag">2 · 短时观察</text>
+  <text x="404" y="176" class="h">选应用观察 5–30 秒</text>
+  <text x="404" y="206" class="p">搜索筛选与查看命中规则</text>
 
-  <path d="M576 175h34" stroke="#D0BCFF" stroke-width="2.5" marker-end="url(#arrow-d)"/>
+  <!-- Down arrow from Step 2 to Step 3 -->
+  <path d="M534 230v36" stroke="#D0BCFF" stroke-width="3" marker-end="url(#arr-d)"/>
 
-  <rect x="618" y="114" width="256" height="122" rx="20" fill="#211F26" stroke="#D0BCFF" stroke-width="1.5" stroke-dasharray="6 4"/>
-  <text x="638" y="144" class="tag">STEP 3 · 可选</text>
-  <text x="638" y="174" class="h">AI 辅助分析</text>
-  <text x="638" y="200" class="p">仅发送人工勾选的 1–50 个域名</text>
-  <text x="638" y="220" class="p">不上传完整日志，可跳过此步</text>
+  <!-- Row 2: Step 4 <- Step 3 (Optional) -->
+  <rect x="384" y="274" width="300" height="120" rx="20" fill="#211F26" stroke="#D0BCFF" stroke-width="2" stroke-dasharray="7 5"/>
+  <text x="404" y="306" class="tag">3 · 可选（可跳过）</text>
+  <text x="404" y="340" class="h">AI 辅助分析</text>
+  <text x="404" y="370" class="p">仅发勾选域名，不传全日志</text>
 
-  <path d="M874 175h34" stroke="#D0BCFF" stroke-width="2.5" marker-end="url(#arrow-d)"/>
+  <path d="M384 334h-42" stroke="#D0BCFF" stroke-width="3" marker-end="url(#arr-d)"/>
 
-  <rect x="916" y="114" width="236" height="122" rx="20" fill="#4D3D75" stroke="#D0BCFF" stroke-width="2"/>
-  <text x="936" y="144" class="tag">STEP 4 · 必需</text>
-  <text x="936" y="174" class="h">人工核对与确认</text>
-  <text x="936" y="200" class="p">勾选需要拦截或放行的域名</text>
-  <text x="936" y="220" class="p">选择沉淀到个人或社区路径</text>
+  <rect x="36" y="274" width="300" height="120" rx="20" fill="#4D3D75" stroke="#D0BCFF" stroke-width="2"/>
+  <text x="56" y="306" class="tag">4 · 人工确认</text>
+  <text x="56" y="340" class="h">勾选并选择路径</text>
+  <text x="56" y="370" class="p">不自动修改名单或上传</text>
 
-  <!-- Branch Lines from Step 4 -->
-  <path d="M1034 236v36H320v34" fill="none" stroke="#D0BCFF" stroke-width="2.5" marker-end="url(#arrow-d)"/>
-  <path d="M1034 236v36H880v34" fill="none" stroke="#D0BCFF" stroke-width="2.5" marker-end="url(#arrow-d)"/>
+  <!-- Skip arrow from Step 2 directly to Step 4 -->
+  <path d="M444 230v18H186v20" fill="none" stroke="#A694D4" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arr-d)"/>
+  <text x="275" y="242" font-size="13" font-weight="650" fill="#D0BCFF">跳过 AI 直接确认</text>
 
-  <!-- Path A: Personal -->
-  <rect x="48" y="314" width="540" height="148" rx="22" fill="#211F26" stroke="#3B3842" stroke-width="1.5"/>
-  <rect x="68" y="332" width="96" height="26" rx="13" fill="#4D3D75"/>
-  <text x="116" y="350" text-anchor="middle" font-size="13" font-weight="700" fill="#E9DDFF">个人路径</text>
-  <text x="176" y="350" class="h">合并到个人拦截名单 → 单独即时应用</text>
-  <text x="68" y="388" class="p">• 保留现有黑白名单并跳过重复或冲突条目</text>
-  <text x="68" y="414" class="p">• 仅重载本地个人过滤器，不必重新下载全部规则订阅</text>
-  <text x="68" y="440" class="p">• 规则只留在本地，不上传至 GitHub</text>
+  <!-- Branch arrows from Step 4 to Personal & Community -->
+  <path d="M186 394v46" stroke="#D0BCFF" stroke-width="3" marker-end="url(#arr-d)"/>
+  <path d="M186 416h348v24" fill="none" stroke="#D0BCFF" stroke-width="3" marker-end="url(#arr-d)"/>
 
-  <!-- Path B: Community -->
-  <rect x="612" y="314" width="540" height="148" rx="22" fill="#211F26" stroke="#3B3842" stroke-width="1.5"/>
-  <rect x="632" y="332" width="96" height="26" rx="13" fill="#4D3D75"/>
-  <text x="680" y="350" text-anchor="middle" font-size="13" font-weight="700" fill="#E9DDFF">社区路径</text>
-  <text x="740" y="350" class="h">GitHub Issue 候选 → 审核 → 共享规则快照</text>
-  <text x="632" y="388" class="p">• 复制预填 Issue 草稿链接，用户检查后手动提交</text>
-  <text x="632" y="414" class="p">• 维护者查重并评估误拦截风险后，更新共享规则快照</text>
-  <text x="632" y="440" class="p">• 其他设备按现有机制同步，未审核内容不会自动进入公共库</text>
+  <!-- Row 3: Two Paths -->
+  <rect x="36" y="448" width="300" height="168" rx="22" fill="#211F26" stroke="#3B3842" stroke-width="1.5"/>
+  <rect x="56" y="468" width="104" height="28" rx="14" fill="#4D3D75"/>
+  <text x="108" y="488" text-anchor="middle" font-size="14" font-weight="750" fill="#E9DDFF">个人路径</text>
+  <text x="56" y="528" class="h">合并个人拦截名单</text>
+  <text x="56" y="560" class="p">自动单独应用</text>
+  <text x="56" y="588" class="p">无需更新全部订阅</text>
 
-  <text x="48" y="502" font-size="14" fill="#D0BCFF">边界说明：观察窗口可能混入后台应用请求；规则命中仅表示域名被拦截，不保证应用内所有广告必然消失。</text>
+  <rect x="384" y="448" width="300" height="168" rx="22" fill="#211F26" stroke="#3B3842" stroke-width="1.5"/>
+  <rect x="404" y="468" width="104" height="28" rx="14" fill="#4D3D75"/>
+  <text x="456" y="488" text-anchor="middle" font-size="14" font-weight="750" fill="#E9DDFF">社区路径</text>
+  <text x="404" y="528" class="h">提交 Issue 候选</text>
+  <text x="404" y="560" class="p">维护者审核后</text>
+  <text x="404" y="588" class="p">进入共享规则快照</text>
+
+  <text x="36" y="654" font-size="15" fill="#D0BCFF">边界：观察可能含后台请求；规则命中不等同于广告必然消失。</text>
 </svg>
