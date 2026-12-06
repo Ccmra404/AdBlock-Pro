@@ -168,18 +168,43 @@ case "$1" in
   ;;
  recent)
   abp_mkdir_p "$DIR" || exit 1
-  keys="$DIR/.recent-keys.$$"
-  for file in "$DIR"/*.log; do [ -f "$file" ] || continue; key=${file##*/}; key=${key%.log}; printf '%s\n' "$key"; done |
-   "$BB" sort -nr | "$BB" head -n 120 > "$keys" || { rm -f "$keys"; exit 1; }
-  while IFS= read -r key; do
+  for file in "$DIR"/*.log; do
+   [ -f "$file" ] || continue
+   key=${file##*/}; key=${key%.log}
    case "$key" in ''|*[!0-9]*) continue ;; esac
-   if [ -f "$DIR/$key.done" ]; then code=$(cat "$DIR/$key.done"); [ "$code" = 0 ] && status=success || status=failure; else status=running; fi
-   action=unknown; argument=''
-   if [ -f "$DIR/$key.action" ]; then action=$(sed -n '1p' "$DIR/$key.action"); argument=$(sed -n '2p' "$DIR/$key.action"); fi
-   summary=$(tail -n 1 "$DIR/$key.log" 2>/dev/null | tr '\t\r\n' '   ' | cut -c 1-240)
-   printf '%s\t%s\t%s\t%s\t%s\n' "$key" "$status" "$action" "$argument" "$summary"
-  done < "$keys"
-  rm -f "$keys"
+   printf '%s\n' "$key"
+  done | "$BB" sort -nr | "$BB" head -n 120 | "$BB" awk -v dir="$DIR" '
+   {
+    key = $0
+    done_file = dir "/" key ".done"
+    done_rc = (getline code < done_file)
+    if (done_rc >= 0) close(done_file)
+    if (done_rc > 0) status = (code == "0") ? "success" : "failure"
+    else if (done_rc == 0) status = "failure"
+    else status = "running"
+
+    action_file = dir "/" key ".action"
+    action = "unknown"; argument = ""
+    act_rc = (getline a1 < action_file)
+    if (act_rc > 0) {
+     action = a1
+     if ((getline a2 < action_file) > 0) argument = a2
+    } else if (act_rc == 0) {
+     action = ""
+    }
+    if (act_rc >= 0) close(action_file)
+    gsub(/[\t\r\n]/, " ", action)
+    gsub(/[\t\r\n]/, " ", argument)
+
+    log_file = dir "/" key ".log"
+    last = ""
+    while ((getline line < log_file) > 0) last = line
+    close(log_file)
+    gsub(/[\t\r\n]/, " ", last)
+    if (length(last) > 240) last = substr(last, 1, 240)
+    printf "%s\t%s\t%s\t%s\t%s\n", key, status, action, argument, last
+   }
+  '
   ;;
  recent-full)
   abp_mkdir_p "$DIR" || exit 1

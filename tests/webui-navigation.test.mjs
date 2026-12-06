@@ -171,3 +171,40 @@ test('the overview observation shortcut opens local lists even after viewing sha
   assert.equal(vm.runInContext('focused && scrolled', h.context), true);
   assert.equal(h.pending.length, 0, 'the shortcut does not start an observation');
 });
+
+test('cached logs skip redundant DOM rebuild when data and view state are unchanged', () => {
+  const h = setup();
+  h.state.page = 'home';
+  h.state.logsLoaded = true;
+  h.state.logsLoadedAt = Date.now();
+  h.state.logs = ['1796500000000\tsuccess\t--update\t\tdone'];
+  vm.runInContext('markLogsRendered();', h.context);
+  const cached = new Fragment(); cached.appendChild({ name: 'logs' });
+  h.setCached('logs', cached);
+  vm.runInContext('let logPaints = 0; renderLogList = () => { logPaints++; };', h.context);
+  h.go('logs');
+  assert.equal(vm.runInContext('logPaints', h.context), 0, 'unchanged cached logs do not repaint');
+});
+
+test('restoring cached manage or rules pages syncs updated status into their controls', () => {
+  const h = setup();
+  h.state.page = 'home';
+  const toggles = { takeover: { checked: true }, 'vpn-compat': { checked: true }, autostart: { checked: true }, 'auto-update': { checked: true } };
+  const ruleCount = { textContent: '100' };
+  const manage = new Fragment(); manage.appendChild({ name: 'manage' });
+  const rules = new Fragment(); rules.appendChild({ name: 'rules' });
+  h.setCached('manage', manage);
+  h.setCached('rules', rules);
+  vm.runInContext(`syncStatusView = () => {
+    if (state.page === 'manage') toggles.takeover.checked = state.status?.dns_takeover === 'on';
+    if (state.page === 'rules') ruleCount.textContent = String(state.status?.blocked || '0');
+  };`, h.context);
+  h.context.toggles = toggles;
+  h.context.ruleCount = ruleCount;
+
+  h.state.status = { dns_takeover: 'off', blocked: '25000' };
+  h.go('manage');
+  assert.equal(toggles.takeover.checked, false, 'cached manage reflects updated takeover state');
+  h.go('rules');
+  assert.equal(ruleCount.textContent, '25000', 'cached rules reflects updated rule count');
+});

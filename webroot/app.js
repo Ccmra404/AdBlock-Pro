@@ -733,19 +733,39 @@ function logDate(id) {
   const timestamp = Number(id);
   return new Date(timestamp > 0 ? timestamp : NaN);
 }
-function logRow(line, date) {
-  const [id, status, action, argument, summary] = line.split('\t');
-  const statusLabel = status === 'success' ? '成功' : status === 'failure' ? '提醒' : '进行中';
-  const time = Number.isNaN(date.getTime())
-    ? '<span>时间未知</span>'
-    : `<time datetime="${date.toISOString()}">${esc(date.toLocaleTimeString())}</time>`;
-  return `<article class="log-event ${esc(status)}">
-    <span class="log-icon" aria-hidden="true">${status === 'success' ? '✓' : status === 'failure' ? '!' : 'i'}</span>
+let parsedLogsCache = { source: null, entries: [] };
+let renderedLogState = null;
+function parsedLogs() {
+  if (parsedLogsCache.source === state.logs) return parsedLogsCache.entries;
+  const entries = state.logs.map(line => {
+    const [id, status, action, argument, summary] = String(line).split('\t');
+    const validId = /^\d{1,20}$/.test(id || '');
+    const date = validId ? logDate(id) : new Date(NaN);
+    const validDate = !Number.isNaN(date.getTime());
+    const fullTime = validDate ? date.toLocaleString() : '日期未知 时间未知';
+    return {
+      id, status, action, argument, summary, validId,
+      iso: validDate ? date.toISOString() : '',
+      timeLabel: validDate ? date.toLocaleTimeString() : '',
+      dayLabel: validDate ? date.toLocaleDateString() : '日期未知',
+      searchText: `${actionNames[action] || action} ${argument} ${summary} ${fullTime}`.toLowerCase(),
+    };
+  });
+  parsedLogsCache = { source: state.logs, entries };
+  return entries;
+}
+function logRow(entry) {
+  const statusLabel = entry.status === 'success' ? '成功' : entry.status === 'failure' ? '提醒' : '进行中';
+  const time = entry.iso
+    ? `<time datetime="${entry.iso}">${esc(entry.timeLabel)}</time>`
+    : '<span>时间未知</span>';
+  return `<article class="log-event ${esc(entry.status)}">
+    <span class="log-icon" aria-hidden="true">${entry.status === 'success' ? '✓' : entry.status === 'failure' ? '!' : 'i'}</span>
     <div class="log-event-copy">
-      <div class="log-event-head"><h4>${esc(actionNames[action] || '模块操作')}</h4><span class="log-tag">${statusLabel}</span>${time}</div>
-      <div class="log-event-summary">${esc(summary || argument || '操作已记录')}</div>
+      <div class="log-event-head"><h4>${esc(actionNames[entry.action] || '模块操作')}</h4><span class="log-tag">${statusLabel}</span>${time}</div>
+      <div class="log-event-summary">${esc(entry.summary || entry.argument || '操作已记录')}</div>
     </div>
-    <details class="log-command-details" data-log-id="${esc(id)}">
+    <details class="log-command-details" data-log-id="${esc(entry.id)}">
       <summary class="log-detail-button" title="查看命令输出"><span class="visually-hidden">查看命令输出</span>${icon('chevron')}</summary>
       <pre class="log-command-output">展开后读取</pre>
       <button type="button" class="btn" data-action="logs-copy-output" hidden>复制命令输出</button>
@@ -754,30 +774,51 @@ function logRow(line, date) {
 }
 function matchingLogs() {
   const query = state.logSearch.trim().toLowerCase();
-  return state.logs.filter(line => {
-    const [id, status, action, argument, summary] = line.split('\t');
-    if (!/^\d{1,20}$/.test(id || '') || (state.logFilter !== 'all' && status !== state.logFilter)) return false;
-    const date = logDate(id);
-    const time = Number.isNaN(date.getTime()) ? '日期未知 时间未知' : date.toLocaleString();
-    return `${actionNames[action] || action} ${argument} ${summary} ${time}`.toLowerCase().includes(query);
+  return parsedLogs().filter(entry => {
+    if (!entry.validId || (state.logFilter !== 'all' && entry.status !== state.logFilter)) return false;
+    return !query || entry.searchText.includes(query);
   });
 }
+function logsDomDirty() {
+  return !renderedLogState ||
+    renderedLogState.logs !== state.logs ||
+    renderedLogState.filter !== state.logFilter ||
+    renderedLogState.search !== state.logSearch ||
+    renderedLogState.page !== state.logPage ||
+    renderedLogState.loaded !== state.logsLoaded ||
+    renderedLogState.error !== state.logsError;
+}
+function markLogsRendered() {
+  renderedLogState = {
+    logs: state.logs,
+    filter: state.logFilter,
+    search: state.logSearch,
+    page: state.logPage,
+    loaded: state.logsLoaded,
+    error: state.logsError,
+  };
+}
 function logListMarkup() {
-  if (!state.logsLoaded && !state.logs.length) return `<div class="empty-state">${esc(state.logsError || '正在读取日志…')}</div>`;
+  if (!state.logsLoaded && !state.logs.length) {
+    markLogsRendered();
+    return `<div class="empty-state">${esc(state.logsError || '正在读取日志…')}</div>`;
+  }
   const matches = matchingLogs();
-  if (!matches.length) return `<div class="empty-state">${esc(state.logsError || (state.logs.length ? '没有符合条件的日志' : '暂无操作记录'))}</div>`;
+  if (!matches.length) {
+    markLogsRendered();
+    return `<div class="empty-state">${esc(state.logsError || (state.logs.length ? '没有符合条件的日志' : '暂无操作记录'))}</div>`;
+  }
   const pageCount = Math.ceil(matches.length / LOG_PAGE_SIZE);
   state.logPage = Math.min(state.logPage, pageCount - 1);
   const start = state.logPage * LOG_PAGE_SIZE;
   const visible = matches.slice(start, start + LOG_PAGE_SIZE);
   const days = new Map();
-  for (const line of visible) {
-    const date = logDate(line.split('\t', 1)[0]);
-    const day = Number.isNaN(date.getTime()) ? '日期未知' : date.toLocaleDateString();
-    if (!days.has(day)) days.set(day, []);
-    days.get(day).push(logRow(line, date));
+  for (const entry of visible) {
+    if (!days.has(entry.dayLabel)) days.set(entry.dayLabel, []);
+    days.get(entry.dayLabel).push(logRow(entry));
   }
   const groups = [...days].map(([day, rows]) => `<section class="log-day"><h3 class="log-day-title">${esc(day)}</h3><div class="log-day-rows m3-group">${rows.join('')}</div></section>`).join('');
+  markLogsRendered();
   return `${groups}${paginationNav('logs-page', state.logPage, pageCount, `第 ${state.logPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条`, '日志分页')}`;
 }
 function renderLogList() {
@@ -1009,8 +1050,7 @@ function requestAIAnalysis() {
 }
 async function importAIResults() {
   const domains = selectedAIResults(); if (!domains.length) return;
-  await Promise.all([loadList('whitelist', true), loadList('blacklist', true)]);
-  if (state.listErrors.whitelist || state.listErrors.blacklist) throw new Error('请先刷新本机名单，避免覆盖已有规则');
+  await ensurePersonalListsReady(true);
   const preview = preparePersonalImport({ blacklist: domains, whitelist: [] });
   const count = preview.lists.blacklist.length;
   if (!count) {
@@ -1191,6 +1231,12 @@ function syncListsView() {
   const counts = $$('.personal-counts strong');
   if (counts[0]) counts[0].textContent = fmt(blocked);
   if (counts[1]) counts[1].textContent = fmt(allowed);
+  if (state.rulesView === 'local' && state.observation && !state.observation.active && !state.observationError && $('#observation-list')) {
+    $('#observation-list').innerHTML = observationRows();
+    renderObservationSelection();
+  } else if (state.rulesView === 'local' && state.aiOpen && state.aiResults.length && $('#ai-panel')) {
+    renderAI();
+  }
 }
 
 function parseStatus(text) {
@@ -1301,14 +1347,23 @@ async function loadList(kind, force = false) {
     } catch (error) {
       if (requestId !== listRequestIds[kind]) return await listPending[kind];
       state.listErrors[kind] = error.message || '无法连接设备后端';
+    } finally {
+      if (listRequestIds[kind] === requestId) delete listPending[kind];
     }
     syncListsView();
   })();
   listPending[kind] = pending;
   return await pending;
 }
+async function ensurePersonalListsReady(force = false) {
+  await Promise.all([loadList('whitelist', force), loadList('blacklist', force)]);
+  if (state.listErrors.whitelist || state.listErrors.blacklist) {
+    throw new Error('请先刷新本机名单，避免覆盖已有规则');
+  }
+}
 let logsGeneration = 0;
 let logsRequestGeneration = 0;
+let lastLogsStdout = null;
 function loadLogs(force = false) {
   if (state.logsPromise) {
     if (logsRequestGeneration === logsGeneration) return state.logsPromise;
@@ -1320,20 +1375,30 @@ function loadLogs(force = false) {
   const generation = logsGeneration;
   logsRequestGeneration = generation;
   state.logsPromise = (async () => {
+    let changed = false;
     try {
       const result = await exec(`${JOB} recent`);
       if (generation !== logsGeneration) return;
       if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取日志失败');
-      state.logs = (result.stdout || '').split(/\r?\n/).filter(Boolean);
-      state.logsLoaded = true; state.logsLoadedAt = Date.now(); state.logPage = 0; state.logsError = '';
+      const stdout = result.stdout || '';
+      const sameData = state.logsLoaded && !state.logsError && stdout === lastLogsStdout;
+      if (!sameData) {
+        lastLogsStdout = stdout;
+        state.logs = stdout.split(/\r?\n/).filter(Boolean);
+        state.logPage = 0;
+        changed = true;
+      }
+      if (!state.logsLoaded || state.logsError) changed = true;
+      state.logsLoaded = true; state.logsLoadedAt = Date.now(); state.logsError = '';
     } catch (error) {
       if (generation !== logsGeneration) return;
       state.logsError = error.message || '无法连接设备后端';
-      if (!state.logsLoaded) state.logs = [];
+      if (!state.logsLoaded) { state.logs = []; lastLogsStdout = null; }
+      changed = true;
       throw error;
     } finally {
       state.logsPromise = null;
-      if (generation === logsGeneration && state.page === 'logs') renderLogList();
+      if (changed && generation === logsGeneration && state.page === 'logs' && logsDomDirty()) renderLogList();
     }
   })();
   return state.logsPromise;
@@ -1811,7 +1876,9 @@ async function importPersonalLists(lists, message = '个人名单已合并保存
 async function importPersonalFile(file) {
   if (!file) return;
   if (file.size > 65536) throw new Error('文件不能超过 64 KB，请拆分后导入');
-  const preview = preparePersonalImport(parsePersonalImport(await file.text()));
+  const parsed = parsePersonalImport(await file.text());
+  await ensurePersonalListsReady();
+  const preview = preparePersonalImport(parsed);
   const additions = preview.lists.blacklist.length + preview.lists.whitelist.length;
   if (!additions) throw new Error('没有新域名可导入；现有名单中的重复或冲突项已跳过');
   confirm('确认导入个人名单？', `预览：新增拦截 ${preview.lists.blacklist.length} 个、放行 ${preview.lists.whitelist.length} 个；跳过现有名单重复或冲突项 ${preview.skipped} 个。无效域名会在预览前拒绝。`, '确认导入', async () => {
@@ -1966,13 +2033,12 @@ function navigate(next) {
     syncStatusView();
     if (next === 'manage') { applyTheme(); syncUpdateCheckView(); }
     if (next === 'lists') syncListsView();
-    if (next === 'logs') renderLogList();
+    if (next === 'logs' && logsDomDirty()) renderLogList();
     if (next === 'rules') updateSourcesView();
     if (next === 'rules' && state.progress) drawProgress();
     setBusy(state.busy);
   } else {
     render(true);
-    syncStatusView();
   }
   schedulePageLoad(next);
 }
@@ -2039,7 +2105,7 @@ document.addEventListener('click', async event => {
     case 'personal-rules-apply': try { await applyPersonalRules(); } catch (e) { toast(e.message); } break;
     case 'personal-rules-import': $('#personal-rules-file')?.click(); break;
     case 'shared-open': state.rulesView = 'shared'; pageFragments.delete('lists'); if (state.page !== 'lists') navigate('lists'); else render(true); void loadSharedRules(); break;
-    case 'shared-back': state.rulesView = 'local'; render(true); break;
+    case 'shared-back': state.rulesView = 'local'; render(true); schedulePageLoad('lists'); break;
     case 'shared-sync': perform('--sync-shared'); break;
     case 'shared-source-add': {
       try { await runConfig('set-source', 'shared', 'on', 'balanced'); invalidateSources(); await loadSources(); toast('共享规则来源已加入；执行更新后生效'); }
@@ -2095,6 +2161,7 @@ document.addEventListener('click', async event => {
       break;
     case 'observe-import-personal': {
       const chosen = selectedObservationDomains();
+      try { await ensurePersonalListsReady(); } catch (error) { toast(error.message); break; }
       const preview = preparePersonalImport({ blacklist: chosen, whitelist: [] });
       const domains = preview.lists.blacklist, skipped = preview.skipped;
       if (!domains.length) { toast('所选域名已存在于个人名单或与现有规则重叠，无需重复导入'); break; }
@@ -2176,7 +2243,7 @@ document.addEventListener('click', async event => {
     }
     case 'logs-refresh': loadLogs(true).then(() => toast('日志已刷新')).catch(e => toast(e.message)); break;
     case 'logs-copy': try { await copyRecentLogs(); } catch (e) { toast(e.message || '复制日志失败'); } break;
-    case 'logs-clear': confirm('清空操作日志？', '只删除本模块的操作记录，不会影响规则历史或当前过滤配置。', '清空日志', async () => { try { const r = await exec(`${JOB} clear`); if (Number(r.errno)) throw new Error(textOf(r)); await loadLogs(true); toast('操作日志已清空'); } catch (e) { toast(e.message); } }); break;
+    case 'logs-clear': confirm('清空操作日志？', '只删除本模块的操作记录，不会影响规则历史或当前过滤配置。', '清空日志', async () => { try { const r = await exec(`${JOB} clear`); if (Number(r.errno)) throw new Error(textOf(r)); logsGeneration += 1; state.logsLoadedAt = 0; lastLogsStdout = null; await loadLogs(true); toast('操作日志已清空'); } catch (e) { toast(e.message); } }); break;
     case 'logs-export': exportLogs().catch(e => toast(e.message || '日志导出失败')); break;
     case 'logs-page': state.logPage = Number(button.dataset.page); renderLogList(); break;
     case 'list-page': { const kind = button.dataset.kind; state.listPage[kind] = Math.max(0, Number(button.dataset.page) || 0); renderListResults(kind); break; }
@@ -2328,7 +2395,7 @@ async function init() {
   const aiPending = localStorage.getItem(AI_PENDING_KEY);
   if (/^\d{1,20}$/.test(aiPending || '')) { state.aiOpen = true; void monitorAI(aiPending); }
   else localStorage.removeItem(AI_PENDING_KEY);
-  await Promise.allSettled([refreshStatus(true), loadSources(), loadList('whitelist'), loadList('blacklist')]);
+  await Promise.allSettled([refreshStatus(true)]);
   syncStatusView();
   const pending = localStorage.getItem('abp-pending-job');
   if (pending) {
@@ -2338,7 +2405,10 @@ async function init() {
         try { state.observation = JSON.parse(localStorage.getItem(OBSERVE_SESSION_KEY) || 'null'); } catch { state.observation = null; }
         if (!state.observation || state.observation.id !== id) state.observation = { id, startedAt: Date.now(), duration: 60, appLabel: '', active: true };
       }
-      state.job = { id, action }; if (action === '--update') state.page = 'rules'; render(); setBusy(true); void monitorJob(id, action);
+      state.job = { id, action };
+      if (action === '--update') { state.page = 'rules'; void loadSources(); }
+      else if (action === '--observe') { void loadList('whitelist'); void loadList('blacklist'); }
+      render(); setBusy(true); void monitorJob(id, action);
     } else localStorage.removeItem('abp-pending-job');
   }
 }
