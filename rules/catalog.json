@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "revision": 2026120701,
+  "items": [
+    {
+      "id": "10007",
+      "name": "10007 基础广告规则",
+      "category": "基础拦截",
+      "description": "针对国内常见移动应用与网页广告的基础 DNS 拦截规则。",
+      "url": "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward",
+      "listType": "block",
+      "format": "adblock-dns",
+      "source": "github.com/lingeringsound/10007_auto"
+    },
+    {
+      "id": "awa-full",
+      "name": "秋风 AdGuard 全规则",
+      "category": "综合拦截",
+      "description": "面向中文环境的综合广告与跟踪拦截规则，适合与 10007 搭配使用。",
+      "url": "https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "source": "github.com/TG-Twilight/AWAvenue-Ads-Rule"
+    },
+    {
+      "id": "goodbyeads",
+      "name": "GOODBYEADS DNS",
+      "category": "综合拦截",
+      "description": "覆盖常见中文区广告的 DNS 规则，更新时自动合并官方配套放行规则。",
+      "url": "https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "companionNote": "含配套放行（拦截与放行成对更新，减少误杀）",
+      "overlapNote": "与秋风 AdGuard 全规则存在部分重复，按需选择",
+      "source": "github.com/8680/GOODBYEADS"
+    },
+    {
+      "id": "antiad",
+      "name": "anti-AD DNS",
+      "category": "综合拦截",
+      "description": "专注中文区广告与隐私追踪的 DNS 过滤规则。",
+      "url": "https://anti-ad.net/easylist.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "source": "anti-ad.net"
+    },
+    {
+      "id": "adguard",
+      "name": "AdGuard DNS",
+      "category": "基础拦截",
+      "description": "AdGuard 官方维护的通用 DNS 过滤规则，兼容性与稳定性较高。",
+      "url": "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "source": "github.com/AdguardTeam/AdGuardSDNSFilter"
+    },
+    {
+      "id": "hagezi-light",
+      "name": "HaGeZi Light",
+      "category": "轻量与隐私",
+      "description": "HaGeZi 轻量级多合一拦截与隐私规则，适合低误杀日常场景。",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "overlapNote": "与 HaGeZi Pro Mini 择一使用；可能与其他综合规则重复",
+      "source": "github.com/hagezi/dns-blocklists"
+    },
+    {
+      "id": "hagezi-pro-mini",
+      "name": "HaGeZi Pro Mini",
+      "category": "轻量与隐私",
+      "description": "HaGeZi 较严格精简版规则，拦截更强但误杀风险相对略高。",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "overlapNote": "与 HaGeZi Light 择一使用；可能与其他综合规则重复",
+      "source": "github.com/hagezi/dns-blocklists"
+    },
+    {
+      "id": "shared",
+      "name": "共享抓包规则",
+      "category": "模块协同",
+      "description": "由维护者审核发布的共享抓包域名库，在「个人规则 → 共享抓包规则库」中单独同步与提交候选。",
+      "url": "shared",
+      "listType": "block",
+      "format": "domain-list",
+      "special": "shared",
+      "source": "github.com/Ccmra404/AdBlock-Pro"
+    }
+  ]
+}

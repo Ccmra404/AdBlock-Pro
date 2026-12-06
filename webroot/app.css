@@ -239,3 +239,23 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .module-update-actions .btn svg{color:currentColor}
 @media(max-width:420px){.module-update-actions .btn{width:100%}}
 @media(max-width:360px){.mobile-item span{white-space:nowrap}}
+.rules-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:1rem}
+.rules-toolbar>.btn{flex:1 1 auto;margin-top:0}
+.rules-more-menu{flex:0 0 auto}
+.rules-more-menu .source-menu{min-width:180px}
+.sub-list-head,.sub-catalog-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:.375rem}
+.sub-list-head .group-title,.sub-catalog-head .field-help{margin:0}
+.sub-row{grid-template-columns:minmax(0,1fr);gap:.625rem}
+.sub-copy{cursor:pointer}
+.sub-row-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sub-row-controls .tag{margin-inline-end:auto;justify-self:start}
+.sub-manage-btn{padding:7px 12px}
+.sub-manage-menu{margin-top:0}
+.sub-detail-box{padding:10px 12px;border-radius:var(--radius-small);background:var(--surface);display:grid;gap:6px;min-width:0}
+.sub-detail-box .field-help{margin:0}
+.sub-add-tabs{margin-bottom:8px}
+.sub-custom-form{display:grid;gap:10px;margin-top:10px}
+.catalog-list{display:grid;gap:8px;margin-top:10px}
+.catalog-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-radius:var(--radius-small);background:var(--subtle);min-width:0}
+.catalog-row .source-copy{flex:1 1 200px}
+@media(max-width:420px){.catalog-row .btn{width:100%}}

@@ -27,7 +27,7 @@ SOURCE_MIGRATION=$DIR/source-url-migration-v1
 SHARED_SOURCE=shared
 umask 077
 
-case "$1" in list-whitelist|list-blacklist|list-sources|shared-rules|export-file|app-filter-list|application-labels|check-update) ;; *)
+case "$1" in list-whitelist|list-blacklist|list-sources|shared-rules|export-file|app-filter-list|application-labels|check-update|rule-catalog) ;; *)
   if [ "${ABP_CONFIG_LOCKED:-0}" != 1 ]; then
     export ABP_CONFIG_LOCKED=1
     exec "$BB" flock -n "$DIR/update.lock" "$BB" sh "$0" "$@"
@@ -466,6 +466,12 @@ case "$1" in
     result=$?
     rm -f "$catalog" "$selected" "$visible"
     [ "$result" -eq 0 ] || exit "$result"
+    if [ -f "$PENDING_SOURCE_ADDS" ]; then
+      "$BB" awk 'NF { printf "pending_add\t%s\n", $0 }' "$PENDING_SOURCE_ADDS"
+    fi
+    if [ -f "$PENDING_SOURCE_REPLACES" ]; then
+      "$BB" awk -F '\t' 'NF >= 2 && $1 != "" && $2 != "" { printf "pending_replace\t%s\t%s\n", $1, $2 }' "$PENDING_SOURCE_REPLACES"
+    fi
     ;;
   check-update)
     CURL=$(abp_find_curl) || exit 1
@@ -507,6 +513,57 @@ case "$1" in
     cat "$tmp"
     rm -f "$tmp"
     trap - EXIT INT TERM HUP
+    ;;
+  rule-catalog)
+    catalog_bundle=$MODDIR/rules/catalog.json
+    catalog_cache=$DIR/rule-catalog.json
+    valid_catalog_file() {
+      [ -s "$1" ] && [ "$(wc -c < "$1")" -le 65536 ] &&
+        "$BB" grep -q '"schemaVersion"' "$1" && "$BB" grep -q '"revision"' "$1" && "$BB" grep -q '"items"' "$1"
+    }
+    if [ "$2" = refresh ]; then
+      CURL=$(abp_find_curl) || { echo '[!] 下载工具不可用，继续使用本地推荐目录。' >&2; exit 1; }
+      abp_mkdir_one "$DIR" || { echo '[!] 模块私有目录不可用。' >&2; exit 1; }
+      tmp=''
+      if "$BB" mktemp --help >/dev/null 2>&1; then
+        tmp=$("$BB" mktemp "$DIR/.abp-catalog.XXXXXX" 2>/dev/null) || tmp=''
+      fi
+      if [ -z "$tmp" ] && command -v mktemp >/dev/null 2>&1; then
+        tmp=$(mktemp "$DIR/.abp-catalog.XXXXXX" 2>/dev/null) || tmp=''
+      fi
+      [ -n "$tmp" ] || { echo '[!] 无法创建临时目录文件。' >&2; exit 1; }
+      trap 'rm -f "$tmp"' EXIT INT TERM HUP
+      cacert=''
+      [ -s /data/adb/adblockpro/certs/cacert.pem ] && cacert=/data/adb/adblockpro/certs/cacert.pem
+      catalog_urls='https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json'
+      fetched=0
+      for catalog_url in $catalog_urls; do
+        if [ -n "$cacert" ]; then
+          "$CURL" --cacert "$cacert" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 6 --max-time 12 --max-filesize 65536 "$catalog_url" -o "$tmp" 2>/dev/null
+        else
+          "$CURL" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 6 --max-time 12 --max-filesize 65536 "$catalog_url" -o "$tmp" 2>/dev/null
+        fi
+        if [ "$?" -eq 0 ] && valid_catalog_file "$tmp"; then
+          chmod 600 "$tmp" && mv -f "$tmp" "$catalog_cache" || exit 1
+          fetched=1
+          break
+        fi
+        rm -f "$tmp"
+      done
+      trap - EXIT INT TERM HUP
+      if [ "$fetched" != 1 ]; then
+        echo '[!] 在线推荐目录刷新失败，继续使用本地有效目录。' >&2
+        exit 1
+      fi
+    fi
+    if valid_catalog_file "$catalog_cache"; then
+      cat "$catalog_cache"
+    elif valid_catalog_file "$catalog_bundle"; then
+      cat "$catalog_bundle"
+    else
+      echo '[!] 推荐规则目录不可用。' >&2
+      exit 1
+    fi
     ;;
   *) echo '[!] Unsupported configuration action.' >&2; exit 1 ;;
 esac

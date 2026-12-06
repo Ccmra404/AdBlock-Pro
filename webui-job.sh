@@ -83,6 +83,7 @@ case "$1" in
    export-rules) case "$3" in local|shared) ;; *) exit 1 ;; esac ;;
    export-file) case "$3" in operation-logs|observed-domains) ;; *) exit 1 ;; esac; case "$4" in ''|*[!0-9]*) exit 1 ;; esac; [ ${#4} -le 20 ] || exit 1; case "$5" in ''|*[!A-Za-z0-9+/=]*) exit 1 ;; esac; [ ${#5} -le 90000 ] || exit 1 ;;
    list-sources) case "$3" in ''|light|balanced|strict) ;; *) exit 1;; esac ;;
+   rule-catalog) case "$3" in ''|refresh) ;; *) exit 1;; esac ;;
    add-whitelist|add-blacklist|remove-whitelist|remove-blacklist) echo "$3" | "$BB" grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || exit 1 ;;
    auto-update|autostart|vpn-compat) case "$3" in on|off) ;; *) exit 1;; esac ;;
    set-mode) case "$3" in light|balanced|strict) ;; *) exit 1;; esac ;;
@@ -107,7 +108,7 @@ case "$1" in
   # Serialize configuration writes with DNS worker operations across WebUI
   # sessions. Reads intentionally remain non-blocking.
   case "$2" in
-   list-whitelist|list-blacklist|list-sources|shared-rules|export-file|app-filter-list) ;;
+   list-whitelist|list-blacklist|list-sources|shared-rules|export-file|app-filter-list|rule-catalog) ;;
    *)
     if [ "${ABP_JOB_CONFIG_LOCKED:-0}" != 1 ]; then
      abp_mkdir_p "$DIR" || exit 1
@@ -125,7 +126,7 @@ case "$1" in
    add-source|app-filter-set) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    rename-source) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    edit-source) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
-   list-sources) result=$(sh "$CONFIG" "$2" "$3" 2>&1); event_id='' ;;
+   list-sources|rule-catalog) result=$(sh "$CONFIG" "$2" "$3" 2>&1); event_id='' ;;
    shared-rules|app-filter-list) result=$(sh "$CONFIG" "$2" 2>&1); event_id='' ;;
    export-rules) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$4 ;;
    export-file) result=$(sh "$CONFIG" "$2" "$3" "$4" "$5" 2>&1); event_id='' ;;
