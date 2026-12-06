@@ -32,7 +32,7 @@
 
 ## 使用 VPN/TUN 自动兼容
 
-模块默认开启 **系统设置 → VPN/TUN 自动兼容**。模块每 5 秒检查 `tun*` 和 `wg*`，也读取已安装的 NetProxy 服务状态。检测到活动接口、运行中的 NetProxy TUN／eBPF，或暂时无法确认代理状态时，会旁路本模块的 DNS 重定向，AdGuard Home 核心继续运行。代理连续 3 次确认停止，且核心与 TCP、UDP 监听均就绪后，根据已保存的 DNS 接管偏好恢复。
+模块默认开启 **系统设置 → VPN/TUN 自动兼容**。模块每 5 秒检查 `tun*` 和 `wg*`，也读取已安装的 NetProxy 服务状态。检测到活动接口、运行中的 NetProxy TUN 或非 `Direct` 模式的 NetProxy eBPF（如 `Rule`/`Proxy`），或暂时无法确认代理状态时，会旁路本模块的 DNS 重定向，AdGuard Home 核心继续运行；仅在未检测到活动 `tun*`/`wg*` 接口且确认 NetProxy 处于 `eBPF + Direct` 模式时保持本模块 DNS 接管共存。代理连续 3 次确认停止（或切回 `eBPF + Direct`），且核心与 TCP、UDP 监听均就绪后，根据已保存的 DNS 接管偏好恢复。
 
 NetProxy 安装后处于停止状态不会触发旁路。网络诊断会显示 NetProxy 的后端状态。旁路期间 AdGuard Home 的本地 DNS 监听仍可用（默认 `127.0.0.1:5591`）。要同时使用代理和过滤，需要验证 NetProxy 将目标查询实际送到这个地址，并检查 AdGuard Home 的上游查询能正常出站。[NetProxy 8.7.4 路由与 DNS 配置](https://github.com/Fanju6/NetProxy-Magisk/blob/9b5a94d6858f92775958994bdc4fc988205c3c4c/docs/config/routing.md)
 

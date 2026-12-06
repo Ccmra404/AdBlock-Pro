@@ -100,32 +100,73 @@ esac
     state: name => readIfPresent(path.join(state, name)).trim(), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
 }
 
-test('running NetProxy tun automatically bypasses DNS takeover and resumes after stop', t => {
-  const f = fixture(t, { netproxy: 'tun', interfaces: [['netproxy', '0x1001']] });
-  assert.equal(f.run('start-guard').stdout.trim(), 'paused-netproxy');
-  assert.equal(f.state('vpn-compat-state'), 'netproxy_tun');
-  assert.equal(f.firewall(), '0');
-  assert.equal(f.state('dns-takeover'), 'on');
-  f.setNetProxyStatus('unknown');
-  assert.equal(f.run('watch').status, 0);
-  assert.equal(f.firewall(), '0');
-  f.setNetProxyStatus('stopped');
-  for (let i = 0; i < 2; i++) {
+for (const backend of ['tun', 'ebpf']) {
+  test(`running NetProxy ${backend} automatically bypasses DNS takeover and resumes after stop`, t => {
+    const f = fixture(t, { netproxy: backend, interfaces: backend === 'tun' ? [['netproxy', '0x1001']] : [] });
+    assert.equal(f.run('start-guard').stdout.trim(), 'paused-netproxy');
+    assert.equal(f.state('vpn-compat-state'), `netproxy_${backend}`);
+    assert.equal(f.firewall(), '0');
+    assert.equal(f.state('dns-takeover'), 'on');
+    f.setNetProxyStatus('unknown');
     assert.equal(f.run('watch').status, 0);
     assert.equal(f.firewall(), '0');
-  }
-  assert.equal(f.run('watch').status, 0);
-  assert.equal(f.firewall(), '1');
-});
+    f.setNetProxyStatus('stopped');
+    for (let i = 0; i < 2; i++) {
+      assert.equal(f.run('watch').status, 0);
+      assert.equal(f.firewall(), '0');
+    }
+    assert.equal(f.run('watch').status, 0);
+    assert.equal(f.firewall(), '1');
+  });
+}
 
-test('running NetProxy ebpf keeps DNS takeover active without pausing', t => {
-  const f = fixture(t, { netproxy: 'ebpf', interfaces: [] });
+test('running NetProxy ebpf_direct keeps DNS takeover active without pausing', t => {
+  const f = fixture(t, { netproxy: 'ebpf_direct', interfaces: [] });
   assert.equal(f.run('start-guard').stdout.trim(), 'ready');
-  assert.equal(f.run('netproxy-status').stdout.trim(), 'ebpf');
+  assert.equal(f.run('netproxy-status').stdout.trim(), 'ebpf_direct');
   assert.equal(f.state('vpn-compat-state'), '');
   assert.equal(f.firewall(), '1');
   assert.equal(f.run('watch').status, 0);
   assert.equal(f.firewall(), '1');
+});
+
+test('NetProxy ebpf_direct still pauses when tun/wg is active or interfaces are unreadable, and recovers when stable', t => {
+  const withTun = fixture(t, { netproxy: 'ebpf_direct', interfaces: [['wg0', '0x1001']] });
+  assert.equal(withTun.run('start-guard').stdout.trim(), 'paused-vpn');
+  assert.equal(withTun.state('vpn-compat-state'), 'vpn');
+  assert.equal(withTun.firewall(), '0');
+
+  const unreadable = fixture(t, { netproxy: 'ebpf_direct', netReadable: false });
+  assert.equal(unreadable.run('start-guard').stdout.trim(), 'paused-unknown');
+  assert.equal(unreadable.state('vpn-compat-state'), 'unknown');
+  assert.equal(unreadable.firewall(), '0');
+
+  const switchMode = fixture(t, { netproxy: 'ebpf_direct', interfaces: [] });
+  switchMode.setNetProxyStatus('ebpf');
+  assert.equal(switchMode.run('watch').status, 0);
+  assert.equal(switchMode.state('vpn-compat-state'), 'netproxy_ebpf');
+  assert.equal(switchMode.firewall(), '0');
+  switchMode.setNetProxyStatus('ebpf_direct');
+  for (let i = 0; i < 2; i++) {
+    assert.equal(switchMode.run('watch').status, 0);
+    assert.equal(switchMode.firewall(), '0');
+  }
+  assert.equal(switchMode.run('watch').status, 0);
+  assert.equal(switchMode.firewall(), '1');
+  assert.equal(switchMode.state('vpn-compat-state'), '');
+});
+
+test('upgrading from legacy netproxy_ebpf pause state recovers under ebpf_direct and manual takeover off stays absent', t => {
+  const f = fixture(t, { netproxy: 'ebpf_direct', paused: true, redirect: false, interfaces: [] });
+  f.setState('vpn-compat-state', 'netproxy_ebpf');
+  for (let i = 0; i < 3; i++) assert.equal(f.run('watch').status, 0);
+  assert.equal(f.firewall(), '1');
+  assert.equal(f.state('vpn-compat-state'), '');
+
+  const off = fixture(t, { netproxy: 'ebpf_direct', takeover: 'off', redirect: false, interfaces: [] });
+  assert.equal(off.run('start-guard').stdout.trim(), 'ready');
+  assert.equal(off.run('watch').status, 0);
+  assert.equal(off.firewall(), '0');
 });
 
 for (const compat of ['on', 'off']) {

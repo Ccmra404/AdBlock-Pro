@@ -32,9 +32,10 @@ func readNetProxyStatus(input io.Reader) (string, error) {
 		OK     bool   `json:"ok"`
 		Code   string `json:"code"`
 		Data   *struct {
-			State   string `json:"state"`
-			PID     *int   `json:"pid"`
-			Backend string `json:"active_backend"`
+			State        string `json:"state"`
+			PID          *int   `json:"pid"`
+			Backend      string `json:"active_backend"`
+			OutboundMode string `json:"outbound_mode"`
 		} `json:"data"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(input, maxStatusBytes+1))
@@ -46,8 +47,16 @@ func readNetProxyStatus(input io.Reader) (string, error) {
 	data := status.Data
 	switch data.State {
 	case "ready":
-		if data.PID != nil && *data.PID > 1 && (data.Backend == "tun" || data.Backend == "ebpf") {
-			return data.Backend, nil
+		if data.PID != nil && *data.PID > 1 {
+			if data.Backend == "tun" {
+				return "tun", nil
+			}
+			if data.Backend == "ebpf" {
+				if data.OutboundMode == "Direct" {
+					return "ebpf_direct", nil
+				}
+				return "ebpf", nil
+			}
 		}
 	case "stopped", "failed":
 		if data.PID == nil && data.Backend == "" {

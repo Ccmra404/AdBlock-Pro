@@ -666,12 +666,12 @@ function managePage() {
       <section><h2 class="section-title group-title">运行设置</h2>
         <div class="rows m3-group">
           ${row('globe', 'DNS 接管', '让模块处理系统 DNS 请求', toggle('takeover', s?.dns_takeover === 'on', 'DNS 接管'))}
-          ${row('shield', 'VPN/TUN 自动兼容', '检测到 VPN 或 NetProxy 时暂停接管', toggle('vpn-compat', s?.vpn_compat === 'on', 'VPN/TUN 自动兼容'))}
+          ${row('shield', 'VPN/TUN 自动兼容', '检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管', toggle('vpn-compat', s?.vpn_compat === 'on', 'VPN/TUN 自动兼容'))}
           ${row('power', '开机启动 DNS 核心', '', toggle('autostart', s?.autostart !== 'off', '开机启动 DNS 核心'))}
           ${row('refresh', '每日更新规则', '下载已启用的规则，失败时重试', toggle('auto-update', s?.auto_update !== 'off', '每日更新规则'))}
         </div>
         <div class="notice warn settings-warning">${icon('info')}<span>关闭自动兼容可能影响代理联网。</span></div>
-        <details class="more-help"><summary>VPN/TUN 自动兼容说明</summary><p>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口或运行中的 NetProxy 会旁路本模块的整机 DNS 接管，核心继续运行；代理停止稳定约 15 秒后恢复。分应用 VPN 也会旁路；启用 IPv6 DNS 接管/阻断时，对应规则会临时移除再重建。即使代理仍在运行，关闭自动兼容也会立即按 DNS 接管开关恢复重定向。私人 DNS 和应用内 DoH/DoT 仍可能绕过模块。</p></details>
+        <details class="more-help"><summary>VPN/TUN 自动兼容说明</summary><p>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口、NetProxy TUN 或非 Direct 模式的 NetProxy eBPF 会旁路本模块的整机 DNS 接管，核心继续运行；仅已验证的 NetProxy eBPF（Direct）且无活动 TUN/WireGuard 接口时保持共存。代理停止稳定约 15 秒后恢复。分应用 VPN 也会旁路；启用 IPv6 DNS 接管/阻断时，对应规则会临时移除再重建。即使代理仍在运行，关闭自动兼容也会立即按 DNS 接管开关恢复重定向。私人 DNS 和应用内 DoH/DoT 仍可能绕过模块。</p></details>
       </section>
       <div id="app-filter-panel">${appFilterMarkup()}</div>
       <section><h2 class="section-title group-title">运行维护</h2><div class="action-list m3-group">

@@ -12,7 +12,11 @@ func TestNetProxyServiceStatus(t *testing.T) {
 		want string
 	}{
 		{`{"state":"ready","pid":1234,"active_backend":"tun"}`, "tun"},
+		{`{"state":"ready","pid":1234,"active_backend":"tun","outbound_mode":"Direct"}`, "tun"},
 		{`{"state":"ready","pid":2345,"active_backend":"ebpf"}`, "ebpf"},
+		{`{"state":"ready","pid":2345,"active_backend":"ebpf","outbound_mode":"Rule"}`, "ebpf"},
+		{`{"state":"ready","pid":2345,"active_backend":"ebpf","outbound_mode":"Proxy"}`, "ebpf"},
+		{`{"state":"ready","pid":2345,"active_backend":"ebpf","outbound_mode":"Direct"}`, "ebpf_direct"},
 		{`{"state":"stopped","pid":null,"active_backend":null,"configured_backend":"tun"}`, "stopped"},
 		{`{"state":"failed","pid":null,"active_backend":null}`, "stopped"},
 		{`{"state":"starting","pid":1234,"active_backend":null}`, "unknown"},

@@ -330,7 +330,7 @@ test('VPN compatibility is enabled by default and explains whole-device bypass a
   const markup = h.managePage();
   assert.match(markup, /VPN\/TUN 自动兼容/);
   assert.match(markup, /VPN\/TUN 自动兼容默认开启/);
-  assert.match(markup, /运行中的 NetProxy 会旁路本模块的整机 DNS 接管/);
+  assert.match(markup, /NetProxy TUN 或非 Direct 模式的 NetProxy eBPF 会旁路本模块的整机 DNS 接管/);
   assert.match(markup, /IPv6 DNS 接管\/阻断/);
   assert.match(markup, /即使代理仍在运行/);
   assert.match(markup, /data-toggle="vpn-compat" checked/);
