@@ -17,7 +17,7 @@ const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'd
 const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), accent: normalizeAccent(localStorage.getItem('abp-accent')), status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
-Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false });
+Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
@@ -625,6 +625,26 @@ async function setAppFilter(key, enabled) {
   } catch (error) { state.appFilterLoaded = false; state.appFilterError = `${error.message || '应用失败'}；请刷新确认当前过滤范围后重试。`; }
   finally { state.appFilterBusy = false; setBusy(false); renderAppFilter(); }
 }
+const PROJECT_URL = 'https://github.com/Ccmra404/AdBlock-Pro-next';
+const RELEASES_URL = `${PROJECT_URL}/releases/latest`;
+function installedModuleVersion() {
+  const match = String(state.status?.module || '').match(/version=([^\s/]+)/);
+  return match ? match[1] : '';
+}
+function updateCheckSummary() {
+  if (state.updateCheckBusy) return '正在检查更新…';
+  if (state.updateCheck?.hasUpdate) return `发现新版本 ${state.updateCheck.remoteVersion}`;
+  if (state.updateCheck?.upToDate) return `已是最新 · ${state.updateCheck.currentVersion}`;
+  const ver = installedModuleVersion();
+  return ver ? `当前版本 ${ver} · 点击检查` : '点击检查新版本';
+}
+function aboutUpdateMarkup() {
+  const u = state.updateCheck;
+  if (!u) return '';
+  if (u.error) return `<div class="notice warn">${esc(u.error)}<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">前往 Release 页面</button></div></div>`;
+  if (u.hasUpdate) return `<div class="notice"><strong>发现新版本 ${esc(u.remoteVersion)}</strong>（当前 ${esc(u.currentVersion)}）。建议直接在 KernelSU / Magisk 模块页更新，或前往 Release 页面查看。<div class="btn-row"><button type="button" class="btn btn-primary" data-action="open-release-link">在浏览器查看 Release</button></div></div>`;
+  return `<div class="notice">当前已是最新版本（${esc(u.currentVersion)}）。</div>`;
+}
 function managePage() {
   const s = state.status;
   return `${heading('设置')}
@@ -679,8 +699,9 @@ function managePage() {
       </div></section>
       <div id="ai-settings-panel">${aiSettingsMarkup()}</div>
       <section><h2 class="section-title group-title">关于</h2><div class="action-list m3-group">
-        ${actionRow('info', 'AdBlock Pro 项目', '作者 Ccmra · github.com/Ccmra404/AdBlock-Pro-next', 'data-action="copy-project-link"')}
-      </div></section>
+        ${actionRow('info', 'AdBlock Pro 项目', '作者 Ccmra · 点击在浏览器打开', 'data-action="open-project-link"')}
+        ${actionRow('refresh', '检查模块更新', updateCheckSummary(), 'data-action="check-module-update"' + (state.updateCheckBusy ? ' disabled' : ''))}
+      </div><div id="about-update-status">${aboutUpdateMarkup()}</div></section>
     </div>`;
 }
 const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
@@ -1827,6 +1848,43 @@ function updateApplicationResults() {
   const refresh = $('[data-action="apps-refresh"]'); if (refresh) { refresh.disabled = state.busy || state.appsLoading; refresh.textContent = state.appsLoading ? '读取中…' : '刷新应用'; }
 }
 
+async function openExternalUrl(url, label = '链接') {
+  if (url !== PROJECT_URL && url !== RELEASES_URL) throw new Error('不允许的外部链接');
+  try {
+    const result = await exec(`am start --user 0 -a android.intent.action.VIEW -d ${shellArg(url)}`);
+    if (Number(result?.errno) === 0) { toast(`已尝试在浏览器打开${label}`); return; }
+  } catch { /* Fall back to clipboard when the host cannot launch an external Activity. */ }
+  await copyText(url);
+  toast(`未能直接跳转浏览器，已复制${label}`);
+}
+
+async function checkModuleUpdate() {
+  if (state.updateCheckBusy) return;
+  state.updateCheckBusy = true;
+  if (state.page === 'manage') render();
+  try {
+    const result = await exec('sh /data/adb/modules/bindhosts_personal/webui-config.sh check-update');
+    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法获取最新版本信息');
+    const lines = String(result.stdout || '').trim().split(/\r?\n/);
+    const [rawVer = 'unknown', rawCode = '0'] = (lines.shift() || '').split('\t');
+    const remote = JSON.parse(lines.join('\n') || '{}');
+    const currentCode = Number(rawCode) || 0;
+    const remoteCode = Number(remote?.versionCode);
+    const remoteVersion = typeof remote?.version === 'string' && remote.version.trim() ? remote.version.trim() : '';
+    if (!remoteVersion || !Number.isInteger(remoteCode) || remoteCode <= 0) throw new Error('远端版本信息格式无效');
+    const hasUpdate = currentCode > 0 ? remoteCode > currentCode : remoteVersion !== rawVer;
+    state.updateCheck = { currentVersion: rawVer, currentCode, remoteVersion, remoteCode, hasUpdate, upToDate: !hasUpdate, error: '' };
+    toast(hasUpdate ? `发现新版本 ${remoteVersion}` : '当前已是最新版本');
+  } catch (error) {
+    state.updateCheck = { error: error.message || '检查更新失败，请稍后重试' };
+    toast(state.updateCheck.error);
+  } finally {
+    state.updateCheckBusy = false;
+    pageFragments.delete('manage');
+    if (state.page === 'manage') render();
+  }
+}
+
 // Finish the first frame before calling the KernelSU native Shell bridge.
 // An earlier tab's scheduled request cannot start after navigation changed.
 function schedulePageLoad(page) {
@@ -1963,7 +2021,9 @@ document.addEventListener('click', async event => {
     }
     case 'apps-refresh':
     case 'apps-retry': void loadApplications(true); break;
-    case 'copy-project-link': try { await copyText('https://github.com/Ccmra404/AdBlock-Pro-next'); toast('项目链接已复制'); } catch (e) { toast(e.message); } break;
+    case 'open-project-link': try { await openExternalUrl(PROJECT_URL, '项目链接'); } catch (e) { toast(e.message); } break;
+    case 'open-release-link': try { await openExternalUrl(RELEASES_URL, 'Release 链接'); } catch (e) { toast(e.message); } break;
+    case 'check-module-update': void checkModuleUpdate(); break;
     case 'diagnose': startDiagnosis().catch(e => toast(e.message)); break;
     case 'observe-start': startObservation().catch(e => toast(e.message)); break;
     case 'observe-retry': {
