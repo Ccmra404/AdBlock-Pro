@@ -27,7 +27,7 @@ SOURCE_MIGRATION=$DIR/source-url-migration-v1
 SHARED_SOURCE=shared
 umask 077
 
-case "$1" in list-whitelist|list-blacklist|list-sources|shared-rules|export-file|app-filter-list|application-labels) ;; *)
+case "$1" in list-whitelist|list-blacklist|list-sources|shared-rules|export-file|app-filter-list|application-labels|check-update) ;; *)
   if [ "${ABP_CONFIG_LOCKED:-0}" != 1 ]; then
     export ABP_CONFIG_LOCKED=1
     exec "$BB" flock -n "$DIR/update.lock" "$BB" sh "$0" "$@"
@@ -466,6 +466,47 @@ case "$1" in
     result=$?
     rm -f "$catalog" "$selected" "$visible"
     [ "$result" -eq 0 ] || exit "$result"
+    ;;
+  check-update)
+    CURL=$(abp_find_curl) || exit 1
+    current_version=$("$BB" sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
+    current_code=$("$BB" sed -n 's/^versionCode=//p' "$MODDIR/module.prop" 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
+    update_url=$("$BB" sed -n 's/^updateJson=//p' "$MODDIR/module.prop" 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
+    case "$update_url" in https://github.com/Ccmra404/AdBlock-Pro-next/*) ;; *)
+      update_url='https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json' ;; esac
+    case "$current_code" in ''|*[!0-9]*) current_code=0 ;; esac
+    [ -n "$current_version" ] || current_version=unknown
+    state_dir=$DIR
+    [ "$DIR" = /data/adb/bindhosts_personal ] && [ -d /data/adb/adblockpro/state ] && state_dir=/data/adb/adblockpro/state
+    [ -d "$state_dir" ] || abp_mkdir_one "$state_dir" || {
+      echo '[!] 模块私有目录不可用。' >&2; exit 1
+    }
+    tmp=''
+    if "$BB" mktemp --help >/dev/null 2>&1; then
+      tmp=$("$BB" mktemp "$state_dir/.abp-update.XXXXXX" 2>/dev/null) || tmp=''
+    fi
+    if [ -z "$tmp" ] && command -v mktemp >/dev/null 2>&1; then
+      tmp=$(mktemp "$state_dir/.abp-update.XXXXXX" 2>/dev/null) || tmp=''
+    fi
+    [ -n "$tmp" ] || {
+      echo '[!] 无法在模块私有目录创建临时文件。' >&2; exit 1
+    }
+    trap 'rm -f "$tmp"' EXIT INT TERM HUP
+    cacert=''
+    [ -s /data/adb/adblockpro/certs/cacert.pem ] && cacert=/data/adb/adblockpro/certs/cacert.pem
+    if [ -n "$cacert" ]; then
+      "$CURL" --cacert "$cacert" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 12 --max-filesize 65536 "$update_url" -o "$tmp" 2>/dev/null
+    else
+      "$CURL" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 12 --max-filesize 65536 "$update_url" -o "$tmp" 2>/dev/null
+    fi
+    if [ "$?" -ne 0 ] || [ ! -s "$tmp" ]; then
+      echo '[!] 无法从 GitHub 官方地址获取最新版本信息，请检查网络后重试。' >&2
+      exit 1
+    fi
+    printf '%s\t%s\n' "$current_version" "$current_code"
+    cat "$tmp"
+    rm -f "$tmp"
+    trap - EXIT INT TERM HUP
     ;;
   *) echo '[!] Unsupported configuration action.' >&2; exit 1 ;;
 esac
