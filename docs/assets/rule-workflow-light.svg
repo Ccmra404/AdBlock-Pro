@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 690" role="img" aria-labelledby="rwl-title rwl-desc">
+  <title id="rwl-title">AdBlock Pro 规则维护工作流</title>
+  <desc id="rwl-desc">发现广告后选应用短时观察，可选 AI 辅助分析（可跳过），人工确认后进入个人拦截名单或提交社区候选审核。</desc>
+  <defs>
+    <marker id="arr-l" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#65558F"/>
+    </marker>
+    <style>
+      text { font-family: Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .h { font-size: 22px; font-weight: 750; fill: #25134B; }
+      .p { font-size: 17px; fill: #49454F; }
+      .tag { font-size: 14px; font-weight: 700; fill: #65558F; }
+    </style>
+  </defs>
+
+  <rect width="720" height="690" rx="28" fill="#F9F7FC" stroke="#E4DBF4" stroke-width="1.5"/>
+  <text x="36" y="52" font-size="26" font-weight="800" fill="#25134B">规则维护工作流</text>
+  <text x="36" y="82" font-size="16" fill="#49454F">AI 辅助分析可跳过，所有改动均由人工确认</text>
+
+  <!-- Row 1: Step 1 -> Step 2 -->
+  <rect x="36" y="110" width="300" height="120" rx="20" fill="#FFFFFF" stroke="#DCD2EE" stroke-width="1.5"/>
+  <text x="56" y="142" class="tag">1 · 发现问题</text>
+  <text x="56" y="176" class="h">发现广告 / 误拦截</text>
+  <text x="56" y="206" class="p">定位目标应用或异常域名</text>
+
+  <path d="M336 170h42" stroke="#65558F" stroke-width="3" marker-end="url(#arr-l)"/>
+
+  <rect x="384" y="110" width="300" height="120" rx="20" fill="#E9DDFF" stroke="#CFC0EE" stroke-width="1.5"/>
+  <text x="404" y="142" class="tag">2 · 短时观察</text>
+  <text x="404" y="176" class="h">选应用观察 5–30 秒</text>
+  <text x="404" y="206" class="p">搜索筛选与查看命中规则</text>
+
+  <!-- Down arrow from Step 2 to Step 3 -->
+  <path d="M534 230v36" stroke="#65558F" stroke-width="3" marker-end="url(#arr-l)"/>
+
+  <!-- Row 2: Step 4 <- Step 3 (Optional) -->
+  <rect x="384" y="274" width="300" height="120" rx="20" fill="#FFFFFF" stroke="#65558F" stroke-width="2" stroke-dasharray="7 5"/>
+  <text x="404" y="306" class="tag">3 · 可选（可跳过）</text>
+  <text x="404" y="340" class="h">AI 辅助分析</text>
+  <text x="404" y="370" class="p">仅发勾选域名，不传全日志</text>
+
+  <path d="M384 334h-42" stroke="#65558F" stroke-width="3" marker-end="url(#arr-l)"/>
+
+  <rect x="36" y="274" width="300" height="120" rx="20" fill="#E9DDFF" stroke="#65558F" stroke-width="2"/>
+  <text x="56" y="306" class="tag">4 · 人工确认</text>
+  <text x="56" y="340" class="h">勾选并选择路径</text>
+  <text x="56" y="370" class="p">不自动修改名单或上传</text>
+
+  <!-- Skip arrow from Step 2 directly to Step 4 -->
+  <path d="M444 230v18H186v20" fill="none" stroke="#8C7BB3" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arr-l)"/>
+  <text x="275" y="242" font-size="13" font-weight="650" fill="#65558F">跳过 AI 直接确认</text>
+
+  <!-- Branch arrows from Step 4 to Personal & Community -->
+  <path d="M186 394v46" stroke="#65558F" stroke-width="3" marker-end="url(#arr-l)"/>
+  <path d="M186 416h348v24" fill="none" stroke="#65558F" stroke-width="3" marker-end="url(#arr-l)"/>
+
+  <!-- Row 3: Two Paths -->
+  <rect x="36" y="448" width="300" height="168" rx="22" fill="#FFFFFF" stroke="#DCD2EE" stroke-width="1.5"/>
+  <rect x="56" y="468" width="104" height="28" rx="14" fill="#E9DDFF"/>
+  <text x="108" y="488" text-anchor="middle" font-size="14" font-weight="750" fill="#25134B">个人路径</text>
+  <text x="56" y="528" class="h">合并个人拦截名单</text>
+  <text x="56" y="560" class="p">自动单独应用</text>
+  <text x="56" y="588" class="p">无需更新全部订阅</text>
+
+  <rect x="384" y="448" width="300" height="168" rx="22" fill="#FFFFFF" stroke="#DCD2EE" stroke-width="1.5"/>
+  <rect x="404" y="468" width="104" height="28" rx="14" fill="#E9DDFF"/>
+  <text x="456" y="488" text-anchor="middle" font-size="14" font-weight="750" fill="#25134B">社区路径</text>
+  <text x="404" y="528" class="h">提交 Issue 候选</text>
+  <text x="404" y="560" class="p">维护者审核后</text>
+  <text x="404" y="588" class="p">进入共享规则快照</text>
+
+  <text x="36" y="654" font-size="15" fill="#65558F">边界：观察可能含后台请求；规则命中不等同于广告必然消失。</text>
+</svg>
