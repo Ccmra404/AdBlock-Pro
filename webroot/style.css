@@ -404,6 +404,11 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
   .top-actions .tag{white-space:normal;text-align:center;font-size:.625rem}
   .heading h1{font-size:1.625rem}
 }
+.about-star{display:grid;gap:var(--space-3);margin-top:var(--space-3);background:var(--subtle)}
+.about-star-copy strong{display:inline-flex;align-items:center;gap:6px;font-size:.9375rem;color:var(--text)}
+.about-star-copy strong svg{width:17px;height:17px;color:var(--accent)}
+.about-star-copy .field-help{margin:4px 0 0}
+.about-star-btn{justify-self:start;background:var(--accent-soft);color:var(--accent)}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
   .btn:not(:disabled):active,.theme-btn:active,.mobile-item:active svg{transform:none}

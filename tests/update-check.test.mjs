@@ -9,15 +9,16 @@ const original = readFileSync(new URL('../webui-config.sh', import.meta.url), 'u
 
 function setup(t, curlScript) {
   const f = rootFixture(t);
-  const modDir = path.join(f.root, 'mod');
-  const dataDir = path.join(f.root, 'data');
+  f.addBusybox('KernelSU');
+  const modDir = path.join(f.dir, 'mod');
+  const dataDir = path.join(f.dir, 'data');
   mkdirSync(path.join(modDir, 'scripts'), { recursive: true });
   mkdirSync(dataDir, { recursive: true });
-  writeFileSync(path.join(modDir, 'scripts', 'compat.sh'), readFileSync(new URL('../scripts/compat.sh', import.meta.url), 'utf8'));
+  writeFileSync(path.join(modDir, 'scripts', 'compat.sh'), readFileSync(f.compatFile, 'utf8'));
   writeFileSync(path.join(modDir, 'module.prop'), 'id=bindhosts_personal\nversion=v0.14.8\nversionCode=63\nupdateJson=https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json\n');
   const configScript = path.join(modDir, 'webui-config.sh');
   writeFileSync(configScript, original.replace('DIR=/data/adb/bindhosts_personal', `DIR=${shellPath(dataDir)}`));
-  const curlPath = path.join(f.root, 'fake-curl');
+  const curlPath = path.join(f.dir, 'fake-curl');
   writeFileSync(curlPath, curlScript);
   chmodSync(curlPath, 0o755);
   return { f, modDir, dataDir, configScript, curlPath };
@@ -30,17 +31,17 @@ url=""
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) out="$2"; shift 2 ;; http*) url="$1"; shift ;; *) shift ;; esac
 done
-printf '%s\\n' "$url" > "${'${ABP_URL_LOG}'}"
-printf '%s\\n' "$out" > "${'${ABP_OUT_LOG}'}"
+printf '%s\\n' "$url" > "\${ABP_URL_LOG}"
+printf '%s\\n' "$out" > "\${ABP_OUT_LOG}"
 printf '{"version":"v0.15.0","versionCode":64}\\n' > "$out"
 `);
-  const urlLog = path.join(ok.f.root, 'url.log');
-  const outLog = path.join(ok.f.root, 'out.log');
+  const urlLog = path.join(ok.f.dir, 'url.log');
+  const outLog = path.join(ok.f.dir, 'out.log');
   const res = spawnSync('sh', [shellPath(ok.configScript), 'check-update'], {
     encoding: 'utf8',
-    env: { ...ok.f.env, CURL: shellPath(ok.curlPath), ABP_URL_LOG: shellPath(urlLog), ABP_OUT_LOG: shellPath(outLog) },
+    env: { ...ok.f.env('KernelSU'), CURL: shellPath(ok.curlPath), ABP_URL_LOG: shellPath(urlLog), ABP_OUT_LOG: shellPath(outLog) },
   });
-  assert.equal(res.status, 0);
+  assert.equal(res.status, 0, res.stderr);
   assert.equal(readFileSync(urlLog, 'utf8').trim(), 'https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json');
   const tmpUsed = readFileSync(outLog, 'utf8').trim();
   assert.equal(tmpUsed.startsWith(shellPath(ok.dataDir) + '/.abp-update.'), true);
@@ -50,7 +51,7 @@ printf '{"version":"v0.15.0","versionCode":64}\\n' > "$out"
   const fail = setup(t, '#!/bin/sh\nexit 22\n');
   const resFail = spawnSync('sh', [shellPath(fail.configScript), 'check-update'], {
     encoding: 'utf8',
-    env: { ...fail.f.env, CURL: shellPath(fail.curlPath) },
+    env: { ...fail.f.env('KernelSU'), CURL: shellPath(fail.curlPath) },
   });
   assert.notEqual(resFail.status, 0);
   assert.equal(readdirSync(fail.dataDir).filter(x => x.startsWith('.abp-update.')).length, 0);
@@ -58,20 +59,21 @@ printf '{"version":"v0.15.0","versionCode":64}\\n' > "$out"
 
 test('check-update fails cleanly when private directory cannot be created', t => {
   const f = rootFixture(t);
-  const modDir = path.join(f.root, 'mod');
-  const blockedFile = path.join(f.root, 'not-a-dir');
+  f.addBusybox('KernelSU');
+  const modDir = path.join(f.dir, 'mod');
+  const blockedFile = path.join(f.dir, 'not-a-dir');
   mkdirSync(path.join(modDir, 'scripts'), { recursive: true });
   writeFileSync(blockedFile, 'occupied');
-  writeFileSync(path.join(modDir, 'scripts', 'compat.sh'), readFileSync(new URL('../scripts/compat.sh', import.meta.url), 'utf8'));
+  writeFileSync(path.join(modDir, 'scripts', 'compat.sh'), readFileSync(f.compatFile, 'utf8'));
   writeFileSync(path.join(modDir, 'module.prop'), 'id=bindhosts_personal\nversion=v0.14.8\nversionCode=63\nupdateJson=https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json\n');
   const configScript = path.join(modDir, 'webui-config.sh');
   writeFileSync(configScript, original.replace('DIR=/data/adb/bindhosts_personal', `DIR=${shellPath(blockedFile)}`));
-  const curlPath = path.join(f.root, 'fake-curl');
+  const curlPath = path.join(f.dir, 'fake-curl');
   writeFileSync(curlPath, '#!/bin/sh\nexit 0\n');
   chmodSync(curlPath, 0o755);
   const res = spawnSync('sh', [shellPath(configScript), 'check-update'], {
     encoding: 'utf8',
-    env: { ...f.env, CURL: shellPath(curlPath) },
+    env: { ...f.env('KernelSU'), CURL: shellPath(curlPath) },
   });
   assert.notEqual(res.status, 0);
 });

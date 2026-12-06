@@ -72,6 +72,7 @@ const icons = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   chevronLeft: '<path d="m15 18-6-6 6-6"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -626,7 +627,7 @@ async function setAppFilter(key, enabled) {
   finally { state.appFilterBusy = false; setBusy(false); renderAppFilter(); }
 }
 const PROJECT_URL = 'https://github.com/Ccmra404/AdBlock-Pro-next';
-const RELEASES_URL = `${PROJECT_URL}/releases/latest`;
+const RELEASES_URL = `${PROJECT_URL}/releases`;
 function installedModuleVersion() {
   const match = String(state.status?.module || '').match(/version=([^\s/]+)/);
   return match ? match[1] : '';
@@ -643,12 +644,11 @@ function updateCheckSummary() {
 function aboutUpdateMarkup() {
   const u = state.updateCheck;
   if (!u || u.upToDate || u.localNewer) return '';
-  if (u.error) return `<div class="notice warn">${esc(u.error)}<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">前往 Release 页面</button></div></div>`;
-  if (u.unknownCurrent) return `<div class="notice warn">无法确认本地版本编号，请核对官方 Release（最新官方版本 ${esc(u.remoteVersion)}）。<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">前往 Release 页面</button></div></div>`;
-  return `<div class="notice"><strong>发现新版本 ${esc(u.remoteVersion)}</strong>（当前 ${esc(u.currentVersion)}）。建议直接在 KernelSU / Magisk 模块页更新，或前往 Release 页面查看。<div class="btn-row"><button type="button" class="btn btn-primary" data-action="open-release-link">在浏览器查看 Release</button></div></div>`;
+  if (u.error) return `<div class="notice warn">${esc(u.error)}<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">${icon('download')} 前往 GitHub Releases</button></div></div>`;
+  if (u.unknownCurrent) return `<div class="notice warn">无法确认本地版本编号，请核对官方 Releases（最新官方版本 ${esc(u.remoteVersion)}）。<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">${icon('download')} 前往 GitHub Releases</button></div></div>`;
+  return `<div class="notice"><strong>发现新版本 ${esc(u.remoteVersion)}</strong>（当前 ${esc(u.currentVersion)}）。点击下方按钮前往 GitHub Releases 下载安装包，再通过 KernelSU / Magisk / APatch 管理器手动安装。<div class="btn-row"><button type="button" class="btn btn-primary" data-action="open-release-link">${icon('download')} 前往 GitHub 下载更新</button></div></div>`;
 }
 function syncUpdateCheckView() {
-  pageFragments.delete('manage');
   if (state.page !== 'manage') return;
   const button = $('[data-action="check-module-update"]');
   if (button) {
@@ -715,7 +715,14 @@ function managePage() {
       <section><h2 class="section-title group-title">关于</h2><div class="action-list m3-group">
         ${actionRow('info', 'AdBlock Pro 项目', '作者 Ccmra', 'data-action="open-project-link"')}
         ${actionRow('refresh', '检查模块更新', updateCheckSummary(), 'data-action="check-module-update"' + (state.updateCheckBusy ? ' disabled' : ''))}
-      </div><div id="about-update-status">${aboutUpdateMarkup()}</div></section>
+      </div><div id="about-update-status">${aboutUpdateMarkup()}</div>
+      <div class="panel about-star">
+        <div class="about-star-copy">
+          <strong>${icon('star')} 喜欢这个项目？</strong>
+          <p class="field-help">如果 AdBlock Pro 对你有帮助，欢迎在 GitHub 点亮一颗 Star，支持项目持续维护。</p>
+        </div>
+        <button type="button" class="btn about-star-btn" data-action="open-project-link">${icon('star')} 去 GitHub 点个 Star</button>
+      </div></section>
     </div>`;
 }
 const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
@@ -1957,7 +1964,7 @@ function navigate(next) {
     const breadcrumb = $('.breadcrumb b');
     if (breadcrumb) breadcrumb.textContent = pages[next];
     syncStatusView();
-    if (next === 'manage') applyTheme();
+    if (next === 'manage') { applyTheme(); syncUpdateCheckView(); }
     if (next === 'lists') syncListsView();
     if (next === 'logs') renderLogList();
     if (next === 'rules') updateSourcesView();
