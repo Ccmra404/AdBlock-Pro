@@ -1,6 +1,6 @@
 import { exec, listApplications } from './kernelsu.js';
 
-const MODULE_DIR = '/data/adb/modules/bindhosts_personal';
+const MODULE_DIR = '/data/adb/modules/adblock_pro';
 const COMMAND = `sh ${MODULE_DIR}/bindhosts.sh`;
 const JOB = `sh ${MODULE_DIR}/webui-job.sh`;
 const DEBUG_BUILD = window.ABP_DEBUG_BUILD === true;
@@ -1893,7 +1893,7 @@ async function checkModuleUpdate() {
   state.updateCheckBusy = true;
   syncUpdateCheckView();
   try {
-    const result = await exec('sh /data/adb/modules/bindhosts_personal/webui-config.sh check-update');
+    const result = await exec('sh /data/adb/modules/adblock_pro/webui-config.sh check-update');
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法获取最新版本信息');
     const lines = String(result.stdout || '').trim().split(/\r?\n/);
     const [rawVer = 'unknown', rawCode = '0'] = (lines.shift() || '').split('\t');

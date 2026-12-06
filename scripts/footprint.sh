@@ -2,7 +2,7 @@
 # Read-only storage and memory footprint snapshot. Called by --diagnose.
 # Never prints credentials or deletes user files.
 AGH_DIR=${ABP_AGH_DIR:-/data/adb/adblockpro}
-MODULE_DIR=${ABP_MODULE_DIR:-/data/adb/modules/bindhosts_personal}
+MODULE_DIR=${ABP_MODULE_DIR:-/data/adb/modules/adblock_pro}
 STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 PROC_DIR=${ABP_PROC_DIR:-/proc}
 

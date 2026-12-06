@@ -22,7 +22,7 @@
 
 </div>
 
-> **版本与验证说明**：当前版本为 **v0.14.9**，已包含下文展示的 Material 3 五页新版 WebUI。近期 WebUI 真机验证在 **KernelSU** 完成，最新 **Magisk / APatch** 宿主尚未独立完成同轮实测。
+> **版本与验证说明**：当前版本为 **v0.14.10**，已包含下文展示的 Material 3 五页新版 WebUI。近期 WebUI 真机验证在 **KernelSU** 完成，最新 **Magisk / APatch** 宿主尚未独立完成同轮实测。
 
 ## 四个核心差异化能力
 

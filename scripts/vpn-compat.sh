@@ -2,7 +2,7 @@
 # Optional VPN/TUN compatibility for module-owned DNS interception.
 AGH_DIR=${ABP_AGH_DIR:-/data/adb/adblockpro}
 STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
-MOD_PATH=${ABP_MODULE_DIR:-/data/adb/modules/bindhosts_personal}
+MOD_PATH=${ABP_MODULE_DIR:-/data/adb/modules/adblock_pro}
 SYS_CLASS_NET=${ABP_SYS_CLASS_NET:-/sys/class/net}
 PROC_ROOT=${ABP_PROC_ROOT:-/proc}
 NETPROXY_DIR=${ABP_NETPROXY_DIR:-/data/adb/modules/netproxy}

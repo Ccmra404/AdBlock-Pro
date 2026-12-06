@@ -20,7 +20,7 @@ def build_manifest(properties, tag):
         props[key] = value
     if not re.fullmatch(r'v\d+\.\d+\.\d+', tag) or props.get('version') != tag:
         raise ValueError('Update metadata requires the exact stable module version')
-    if props.get('id') != 'bindhosts_personal' or props.get('updateJson') != UPDATE_URL:
+    if props.get('id') != 'adblock_pro' or props.get('updateJson') != UPDATE_URL:
         raise ValueError('Unexpected module identity or update endpoint')
     code = props.get('versionCode', '')
     if not re.fullmatch(r'[1-9][0-9]{0,9}', code) or int(code) > 2147483647:

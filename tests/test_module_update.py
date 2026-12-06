@@ -10,7 +10,7 @@ spec.loader.exec_module(updater)
 
 class ModuleUpdateTests(unittest.TestCase):
     def props(self, **overrides):
-        values = dict(id='bindhosts_personal', version='v0.13.2', versionCode='48', updateJson=updater.UPDATE_URL)
+        values = dict(id='adblock_pro', version='v0.13.2', versionCode='48', updateJson=updater.UPDATE_URL)
         values.update(overrides)
         return '\n'.join(key + '=' + value for key, value in values.items())
 

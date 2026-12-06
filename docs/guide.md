@@ -149,13 +149,13 @@ boot_network_wait=20
 
 ```sh
 # 查询服务、过滤和 DNS 接管状态
-su -c 'sh /data/adb/modules/bindhosts_personal/bindhosts.sh --status'
+su -c 'sh /data/adb/modules/adblock_pro/bindhosts.sh --status'
 
 # 运行模块诊断
-su -c 'sh /data/adb/modules/bindhosts_personal/bindhosts.sh --diagnose'
+su -c 'sh /data/adb/modules/adblock_pro/bindhosts.sh --diagnose'
 
 # 网络异常时，尝试撤销本模块的 DNS 接管
-su -c 'sh /data/adb/modules/bindhosts_personal/bindhosts.sh --takeover off'
+su -c 'sh /data/adb/modules/adblock_pro/bindhosts.sh --takeover off'
 ```
 
 > [!WARNING]

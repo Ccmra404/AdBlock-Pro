@@ -63,7 +63,7 @@ def validate(path, version, version_code, require_combined_helper=False):
         if not context.cert_store_stats()['x509_ca']:
             raise ValueError('empty CA certificate store')
         props = dict(line.split('=', 1) for line in archive.read('module.prop').decode().splitlines() if '=' in line)
-        if props.get('id') != 'bindhosts_personal':
+        if props.get('id') != 'adblock_pro':
             raise ValueError('module identity changed')
         if props.get('version') != version or props.get('versionCode') != str(version_code):
             raise ValueError('incorrect candidate version metadata')

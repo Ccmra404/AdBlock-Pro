@@ -6,7 +6,7 @@ watchdog_only=0
 [ "${1:-}" != --watchdog ] || watchdog_only=1
 
 # Keep the old helper through staging so the previous WebUI still works.
-if [ "$watchdog_only" = 0 ] && [ "$MODDIR" -ef /data/adb/modules/bindhosts_personal ]; then
+if [ "$watchdog_only" = 0 ] && [ "$MODDIR" -ef /data/adb/modules/adblock_pro ]; then
   rm -f /data/adb/adblockpro/bin/adblock-ai
 fi
 

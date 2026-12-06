@@ -64,9 +64,13 @@ validate_runtime_settings() {
       sub(/=.*/, "", key)
       if (seen[key]++) exit 1
     }
-    /^readonly (AGH_DIR="\/data\/adb\/adblockpro"|BIN_DIR="\$AGH_DIR\/bin"|SCRIPT_DIR="\$AGH_DIR\/scripts"|PID_FILE="\$AGH_DIR\/bin\/agh[.]pid"|MOD_PATH="\/data\/adb\/modules\/bindhosts_personal")$/ {
+    /^readonly (AGH_DIR="\/data\/adb\/adblockpro"|BIN_DIR="\$AGH_DIR\/bin"|SCRIPT_DIR="\$AGH_DIR\/scripts"|PID_FILE="\$AGH_DIR\/bin\/agh[.]pid"|MOD_PATH="\/data\/adb\/modules\/(adblock_pro|bindhosts_personal)")$/ {
       fixed_paths++
-      paths[key] = $0
+      if (key == "MOD_PATH") {
+        paths[key] = "readonly MOD_PATH=\"/data/adb/modules/adblock_pro\""
+      } else {
+        paths[key] = $0
+      }
       next
     }
     /^(enable_iptables|block_ipv6_dns|enable_ipv6_dns)=(true|false)$/ ||

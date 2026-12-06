@@ -4,7 +4,7 @@ umask 022
 
 DATA_DIR=/data/adb/adblockpro
 STATE_DIR=/data/adb/bindhosts_personal
-MODULE_ID=bindhosts_personal
+MODULE_ID=adblock_pro
 
 fail() {
   ui_print "[AdBlock Pro] $1"
@@ -38,6 +38,10 @@ esac
 
 if [ -d /data/adb/modules/AdGuardHome ] && [ ! -f /data/adb/modules/AdGuardHome/disable ]; then
   fail "Another AdGuardHome module is enabled. Disable it before switching engines."
+fi
+
+if [ -d /data/adb/modules/bindhosts_personal ] && [ ! -f /data/adb/modules/bindhosts_personal/disable ] && [ ! -f /data/adb/modules/bindhosts_personal/remove ]; then
+  fail "Legacy AdBlock Pro module (bindhosts_personal) is still enabled. Disable it in your root manager first, then install adblock_pro."
 fi
 
 installed_core="$DATA_DIR/bin/AdGuardHome"
@@ -269,6 +273,13 @@ if [ ! -f "$DATA_DIR/bin/data/filters/1791638912.txt" ]; then
 fi
 if [ ! -f "$DATA_DIR/settings.conf" ]; then
   unzip -oq "$ZIPFILE" "settings.conf" -d "$DATA_DIR" || fail "Cannot extract runtime settings."
+elif "$BB" grep -Fq 'readonly MOD_PATH="/data/adb/modules/bindhosts_personal"' "$DATA_DIR/settings.conf"; then
+  tmp_settings="$DATA_DIR/settings.conf.tmp.$$"
+  "$BB" sed 's|^readonly MOD_PATH="/data/adb/modules/bindhosts_personal"$|readonly MOD_PATH="/data/adb/modules/adblock_pro"|' "$DATA_DIR/settings.conf" > "$tmp_settings" &&
+    chmod 600 "$tmp_settings" && mv -f "$tmp_settings" "$DATA_DIR/settings.conf" || {
+      rm -f "$tmp_settings"
+      fail "Cannot update module path in runtime settings."
+    }
 fi
 unzip -oq "$ZIPFILE" "config-blacklist.txt" "config-whitelist.txt" -d "$MODPATH" || fail "Cannot extract list defaults."
 

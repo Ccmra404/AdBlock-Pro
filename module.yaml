@@ -1,5 +1,5 @@
 schemaVersion: 1
-id: bindhosts_personal
+id: adblock_pro
 name: AdBlock Pro
 summary: Local DNS ad blocking for rooted Android, powered by AdGuard Home, with per-app filtering, VPN/TUN compatibility bypass, domain observation and optional AI-assisted analysis.
 description: docs/kernelsu-listing.md

@@ -2,7 +2,7 @@
 # Only reviewed source addresses are fetched; user selections are never rewritten.
 STATE=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
-MODULE=${ABP_MODULE_DIR:-/data/adb/modules/bindhosts_personal}
+MODULE=${ABP_MODULE_DIR:-/data/adb/modules/adblock_pro}
 . "${0%/*}/compat.sh" || exit 1
 SOURCE=https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/source-registry.tsv
 BUNDLE=$MODULE/rules/source-registry.tsv

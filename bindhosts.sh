@@ -1299,7 +1299,7 @@ diagnose() {
       fi
     fi
     pending=no
-    [ ! -d /data/adb/modules_update/bindhosts_personal ] || pending=yes
+    [ ! -d /data/adb/modules_update/adblock_pro ] || pending=yes
     printf 'diag_debug_service_stage=%s\ndiag_debug_migration=%s\ndiag_debug_update_pending=%s\n' "$debug_stage_state" "$debug_migration" "$pending"
   fi
   root_uid=$(id -u 2>/dev/null); case "$root_uid" in ''|*[!0-9]*) root_uid=unknown ;; esac

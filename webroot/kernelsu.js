@@ -59,7 +59,7 @@ export async function listApplications() {
   // Read labels locally once; a missing/failed helper keeps package search usable.
   if (missingLabels.size) {
     try {
-      const result = await exec('sh /data/adb/modules/bindhosts_personal/webui-config.sh application-labels');
+      const result = await exec('sh /data/adb/modules/adblock_pro/webui-config.sh application-labels');
       const info = Number(result.errno) === 0 ? JSON.parse(result.stdout) : null;
       if (Array.isArray(info)) {
         const labels = new Map(info.filter(x => x && missingLabels.has(x.packageName) && typeof x.appLabel === 'string' && x.appLabel.trim()).map(x => [x.packageName, x.appLabel.slice(0, 255)]));

@@ -24,7 +24,7 @@ class ModuleZipTests(unittest.TestCase):
                 info.external_attr = 0o100755 << 16
                 data = b'fixture'
                 if name == 'module.prop':
-                    props = f'id=bindhosts_personal\nversion={version}\nversionCode=45\n'
+                    props = f'id=adblock_pro\nversion={version}\nversionCode=45\n'
                     if update_url is not None:
                         props += 'updateJson=' + update_url + '\n'
                     data = props.encode()

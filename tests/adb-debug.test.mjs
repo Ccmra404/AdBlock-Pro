@@ -102,7 +102,7 @@ test('Debug auto-release workflow is paused and formal release remains immutable
 
 test('KernelSU module.yaml assetPattern selects only the formal release ZIP and excludes Debug ZIPs', () => {
   const manifest = readFileSync(new URL('../module.yaml', import.meta.url), 'utf8');
-  assert.match(manifest, /^id:\s*bindhosts_personal$/m);
+  assert.match(manifest, /^id:\s*adblock_pro$/m);
   assert.match(manifest, /^license:\s*GPL-3\.0-only$/m);
   assert.match(manifest, /^description:\s*docs\/kernelsu-listing\.md$/m);
   const m = manifest.match(/assetPattern:\s*"([^"]+)"/);

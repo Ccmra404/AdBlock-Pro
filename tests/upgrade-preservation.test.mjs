@@ -40,7 +40,7 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     function remap(text) {
       return text.replaceAll('/data/adb/adblockpro', shellPath(runtime))
         .replaceAll('/data/adb/bindhosts_personal', shellPath(state))
-        .replaceAll('/data/adb/modules/bindhosts_personal', shellPath(module))
+        .replaceAll('/data/adb/modules/adblock_pro', shellPath(module))
         .replaceAll('/data/adb/modules/AdGuardHome', shellPath(path.join(root.dir, 'absent-conflicting-module')));
     }
     const files = ['action.sh', 'module.prop', 'post-fs-data.sh', 'service.sh', 'uninstall.sh', 'bindhosts.sh',

@@ -3,7 +3,7 @@ umask 077
 
 AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
 STATE=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
-MODULE=${ABP_MODULE_DIR:-/data/adb/modules/bindhosts_personal}
+MODULE=${ABP_MODULE_DIR:-/data/adb/modules/adblock_pro}
 JOBS=${ABP_JOBS_DIR:-$STATE/webui-jobs}
 TOOL=${ABP_TOOL:-$AGH/scripts/tool.sh}
 BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}

@@ -9,7 +9,7 @@ Debug 版在观察完成后会把本轮域名摘要保存在设备本地 24 小�
 手机连接电脑并授权 USB 调试后，在电脑终端运行：
 
 ```powershell
-adb shell su -c "sh /data/adb/modules/bindhosts_personal/scripts/adb-debug.sh collect"
+adb shell su -c "sh /data/adb/modules/adblock_pro/scripts/adb-debug.sh collect"
 ```
 
 观察完成且页面读取结果后，命令会直接输出汇总报告。请把终端输出发来即可。报告 24 小时后自动过期；再次观察会替换上一份摘要。
