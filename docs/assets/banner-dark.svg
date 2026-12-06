@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 450" role="img" aria-labelledby="bd-title bd-desc">
+  <title id="bd-title">AdBlock Pro — 不止于广告拦截</title>
+  <desc id="bd-desc">为 Android Root 用户打造的 DNS 广告过滤、应用级控制与域名分析工具，基于 AdGuard Home。</desc>
+  <defs>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141318"/>
+      <stop offset="100%" stop-color="#1D1B23"/>
+    </linearGradient>
+    <linearGradient id="card-grad-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#211F26"/>
+      <stop offset="100%" stop-color="#282432"/>
+    </linearGradient>
+    <style>
+      text { font-family: Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="450" rx="36" fill="url(#bg-dark)"/>
+  <circle cx="1095" cy="70" r="145" fill="#4D3D75" fill-opacity="0.35"/>
+  <circle cx="90" cy="405" r="115" fill="#4D3D75" fill-opacity="0.25"/>
+
+  <!-- Left Brand Block -->
+  <g transform="translate(68 62)">
+    <rect width="72" height="72" rx="20" fill="#4D3D75"/>
+    <path d="M36 14 57 22v15c0 14-8.8 23-21 27.5C23.8 60 15 51 15 37V22l21-8Z" fill="#D0BCFF"/>
+    <path d="m27.5 38 6 6L45 32.5" fill="none" stroke="#25134B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="90" y="34" font-size="28" font-weight="750" fill="#F3EDF7">AdBlock Pro</text>
+    <text x="90" y="61" font-size="16" font-weight="600" fill="#D0BCFF">Android ARM64 · KernelSU / Magisk / APatch · AdGuard Home</text>
+  </g>
+
+  <text x="68" y="206" font-size="52" font-weight="800" fill="#F3EDF7">不止于广告拦截</text>
+  <text x="68" y="252" font-size="21" font-weight="500" fill="#CAC4D0">为 Android Root 用户打造的 DNS 广告过滤、应用级控制与域名分析工具</text>
+
+  <!-- Feature Pills -->
+  <g transform="translate(68 292)">
+    <rect x="0" y="0" width="184" height="44" rx="22" fill="#4D3D75"/>
+    <text x="92" y="28" text-anchor="middle" font-size="16" font-weight="650" fill="#E9DDFF">VPN / TUN 智能避让</text>
+
+    <rect x="198" y="0" width="172" height="44" rx="22" fill="#4D3D75"/>
+    <text x="284" y="28" text-anchor="middle" font-size="16" font-weight="650" fill="#E9DDFF">应用级过滤控制</text>
+
+    <rect x="0" y="58" width="156" height="44" rx="22" fill="#211F26" stroke="#49454F" stroke-width="1.5"/>
+    <text x="78" y="86" text-anchor="middle" font-size="16" font-weight="650" fill="#E6E1E5">应用域名观察</text>
+
+    <rect x="170" y="58" width="174" height="44" rx="22" fill="#211F26" stroke="#49454F" stroke-width="1.5"/>
+    <text x="257" y="86" text-anchor="middle" font-size="16" font-weight="650" fill="#E6E1E5">可选 AI 辅助识别</text>
+
+    <rect x="358" y="58" width="174" height="44" rx="22" fill="#211F26" stroke="#49454F" stroke-width="1.5"/>
+    <text x="445" y="86" text-anchor="middle" font-size="16" font-weight="650" fill="#E6E1E5">个人与共享规则库</text>
+  </g>
+
+  <!-- Right Minimal M3 UI Schematic -->
+  <g transform="translate(765 56)">
+    <rect width="370" height="338" rx="28" fill="url(#card-grad-dark)" stroke="#49454F" stroke-width="1.5"/>
+    <rect x="24" y="24" width="322" height="78" rx="20" fill="#4D3D75"/>
+    <circle cx="58" cy="63" r="18" fill="#D0BCFF"/>
+    <path d="m50.5 63.5 5 5L66 58" fill="none" stroke="#25134B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="90" y="57" font-size="18" font-weight="700" fill="#F3EDF7">本机 DNS 过滤 + 域名分析</text>
+    <text x="90" y="81" font-size="14" fill="#E9DDFF">AdGuard Home · Material 3</text>
+
+    <rect x="24" y="118" width="322" height="58" rx="16" fill="#1B1920" stroke="#36343B"/>
+    <text x="42" y="144" font-size="15" font-weight="650" fill="#E6E1E5">1. 代理兼容</text>
+    <text x="42" y="165" font-size="13" fill="#CAC4D0">VPN / TUN / NetProxy 自动旁路与恢复</text>
+
+    <rect x="24" y="188" width="322" height="58" rx="16" fill="#1B1920" stroke="#36343B"/>
+    <text x="42" y="214" font-size="15" font-weight="650" fill="#E6E1E5">2. 按应用范围控制</text>
+    <text x="42" y="235" font-size="13" fill="#CAC4D0">应用排除名单与全局白名单独立</text>
+
+    <rect x="24" y="258" width="322" height="58" rx="16" fill="#1B1920" stroke="#36343B"/>
+    <text x="42" y="284" font-size="15" font-weight="650" fill="#E6E1E5">3. 观察 · 可选 AI · 规则沉淀</text>
+    <text x="42" y="305" font-size="13" fill="#CAC4D0">短时观察 → 人工确认 → 个人 / 社区规则</text>
+  </g>
+</svg>
