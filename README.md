@@ -1,5 +1,7 @@
 <div align="center">
 
+**简体中文** · [English](README_EN.md)
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg"><img src="docs/assets/banner-light.svg" alt="AdBlock Pro — Android DNS, under your control" width="100%"></picture>
 
 # AdBlock Pro
@@ -8,20 +10,17 @@
 
 基于 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) 的 Android Root DNS 广告过滤、应用级控制与域名分析模块。
 
-
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
+[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 
 [![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-6750A4?style=flat-square&logo=android&logoColor=white)](#安装与校验)
 [![Root: Required](https://img.shields.io/badge/Root-Required-6750A4?style=flat-square)](#安装与校验)
 [![Root managers: KernelSU, Magisk, APatch](https://img.shields.io/badge/Managers-KernelSU%20%7C%20Magisk%20%7C%20APatch-6750A4?style=flat-square)](#安装与校验)
-[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 
 <a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
 
 [安装与校验](#安装与校验) · [使用指南](docs/guide.md) · [更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [问题反馈](https://github.com/Ccmra404/AdBlock-Pro/issues)
-
-**简体中文** · [English](README_EN.md)
 
 </div>
 
@@ -42,7 +41,7 @@
 
 <table>
 <tr>
-<td width="50%" valign="top" align="center"><strong>VPN / TUN 智能避让</strong><br><sub>按需暂停接管，保留过滤核心</sub><br><br><a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" alt="VPN/TUN 兼容与 DNS 接管设置" width="280"></a></td>
+<td width="50%" valign="top" align="center"><strong>VPN / TUN 智能避让</strong><br><sub>按需暂停接管，保留过滤核心</sub><br><br><a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" alt="VPN 自动旁路状态示例" width="280"></a></td>
 <td width="50%" valign="top" align="center"><strong>应用级过滤</strong><br><sub>单独排除有兼容问题的应用</sub><br><br><a href="docs/assets/screenshots/app-filter-demo.png"><img src="docs/assets/screenshots/app-filter-demo.png" alt="按应用选择参与或排除 DNS 接管" width="280"></a></td>
 </tr>
 <tr>
@@ -76,7 +75,7 @@
 
 - **VPN / TUN 智能避让** — 周期检测活动 `tun*` / `wg*` 接口与 NetProxy 状态，需要时暂停本模块 DNS 接管、保持核心运行，代理稳定停止后按用户偏好恢复。不承诺所有代理模式无冲突；手动指定代理、Fake-IP 分流或应用内加密 DNS 仍可能重叠，详见 [VPN 与代理兼容](docs/vpn-compatibility.md)。
 - **应用级过滤控制** — 在「设置 → 应用过滤」按应用选择参与或排除本模块 DNS 接管。排除后，**该应用的新明文 DNS 请求绕过本模块接管**，与全局域名白名单相互独立；受共享 UID、系统 DNS 缓存及系统解析器等边界限制，详见 [应用过滤范围](docs/application-filtering.md)。
-- **应用域名观察** — 选择目标应用进行 5–30 秒短时观察，支持搜索、筛选拦截结果并查看命中规则与来源（v0.14.8 已内置），辅助定位广告域名与误拦截。观察窗口可能混入后台请求，不等同于逐应用精确抓包，详见 [共享应用广告规则](docs/shared-app-rules.md#短时应用观察)。
+- **应用域名观察** — 选择目标应用进行 5–30 秒短时观察，支持搜索、筛选拦截结果并查看命中规则与来源，辅助定位广告域名与误拦截。观察窗口可能混入后台请求，不等同于逐应用精确抓包，详见 [共享应用广告规则](docs/shared-app-rules.md#短时应用观察)。
 - **AI 辅助识别（可选）** — 按需配置 DeepSeek、硅基流动、OpenRouter、OpenAI 或本地 Ollama 等兼容接口，人工勾选 1–50 个域名并二次确认发送，辅助区分疑似广告/跟踪、正常服务与无法判断。可能产生 API 费用且判断有误差，不会自动修改名单或上传完整 DNS 日志，详见 [可选 AI 域名分析](docs/ai-domain-analysis.md)。
 
 - **个人名单**：应用失败可重试；过滤关闭时不会强制开启，DNS 缓存可能影响即时表现。
@@ -104,6 +103,28 @@
 2. 在 Root 管理器刷入 `AdBlock-Pro-<版本>-arm64.zip` 并重启。
 3. 打开模块 WebUI：KernelSU / APatch 可从管理器直接打开；Magisk 需使用兼容 `ksu.exec` 的 WebUI 宿主（如 [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable)，详见 [管理器与工具兼容](docs/guide.md#管理器与工具兼容)）。
 
+
+<details>
+<summary>安装前如何校验 SHA-256</summary>
+
+将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.14.9 为例，请将文件名替换为实际下载的版本：
+
+```bash
+# Linux
+sha256sum AdBlock-Pro-v0.14.9-arm64.zip
+# macOS
+shasum -a 256 AdBlock-Pro-v0.14.9-arm64.zip
+```
+
+```powershell
+# Windows PowerShell
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.14.9-arm64.zip
+```
+
+将计算得到的 64 位十六进制字符串与官方 Release 的 `.sha256` 文件核对（不区分大小写）；不一致时不要安装。
+
+</details>
+
 **原生 AdGuard Home 后台与安全提示**：
 
 - 本机地址：`http://127.0.0.1:3000/`（仅监听本机）。首次安装默认账号 `admin`、密码 `password`，覆盖安装保留现有配置与账密。
@@ -112,7 +133,7 @@
 ## 工作原理及限制
 
 <p align="center">
-  <a href="docs/assets/architecture.svg"><img src="docs/assets/architecture.svg" alt="AdBlock Pro DNS 过滤架构：Android 应用 → Root 模块接管 IPv4 TCP/UDP 53 → 本地 AdGuard Home → 上游 DNS" width="100%"></a>
+  <a href="docs/assets/architecture.svg"><img src="docs/assets/architecture.svg" alt="AdBlock Pro DNS 过滤架构：Android 应用 → Root 模块接管 IPv4 TCP/UDP 53 → 本地 AdGuard Home → 上游 DNS" width="680"></a>
 </p>
 
 - **工作路径**：模块在接管范围内将设备 **IPv4 明文 TCP/UDP 53** 查询重定向到本地 AdGuard Home，命中拦截、未命中放行至上游 DNS。

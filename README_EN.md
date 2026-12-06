@@ -1,5 +1,7 @@
 <div align="center">
 
+[简体中文](README.md) · **English**
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg"><img src="docs/assets/banner-light.svg" alt="AdBlock Pro — Android DNS, under your control" width="100%"></picture>
 
 # AdBlock Pro
@@ -8,20 +10,17 @@
 
 An open-source DNS ad blocker, per-app filtering and domain analysis module for rooted Android, powered by [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome).
 
-
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
+[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 
 [![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-6750A4?style=flat-square&logo=android&logoColor=white)](#installation)
 [![Root: Required](https://img.shields.io/badge/Root-Required-6750A4?style=flat-square)](#installation)
 [![Root managers: KernelSU, Magisk, APatch](https://img.shields.io/badge/Managers-KernelSU%20%7C%20Magisk%20%7C%20APatch-6750A4?style=flat-square)](#installation)
-[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 
 <a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
 
 [Installation](#installation) · [User guide (Chinese)](docs/guide.md) · [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases) · [Issues](https://github.com/Ccmra404/AdBlock-Pro/issues)
-
-[简体中文](README.md) · **English**
 
 </div>
 
@@ -40,7 +39,7 @@ Also includes subscriptions, daily updates, personal allow/block list import and
 
 Material 3-inspired WebUI with light, dark, system themes and selectable accents. Existing local demonstration screenshots use example data and Chinese labels, not physical-device captures. Click an image to enlarge it.
 
-<table><tr><td width="50%" valign="top" align="center"><strong>VPN / TUN compatibility</strong><br><sub>Manage automatic bypass</sub><br><br><a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" alt="VPN and DNS settings" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Per-app filtering</strong><br><sub>Choose apps to exclude</sub><br><br><a href="docs/assets/screenshots/app-filter-demo.png"><img src="docs/assets/screenshots/app-filter-demo.png" alt="Per-app filtering demo" width="280"></a></td></tr><tr><td width="50%" valign="top" align="center"><strong>Domain observation</strong><br><sub>Search and inspect matching rules</sub><br><br><a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" alt="Domain observation demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Optional AI analysis</strong><br><sub>Review classifications manually</sub><br><br><a href="docs/assets/screenshots/ai-analysis-demo.png"><img src="docs/assets/screenshots/ai-analysis-demo.png" alt="AI classification demo" width="280"></a></td></tr></table>
+<table><tr><td width="50%" valign="top" align="center"><strong>VPN / TUN compatibility</strong><br><sub>Manage automatic bypass</sub><br><br><a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" alt="VPN automatic bypass status demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Per-app filtering</strong><br><sub>Choose apps to exclude</sub><br><br><a href="docs/assets/screenshots/app-filter-demo.png"><img src="docs/assets/screenshots/app-filter-demo.png" alt="Per-app filtering demo" width="280"></a></td></tr><tr><td width="50%" valign="top" align="center"><strong>Domain observation</strong><br><sub>Search and inspect matching rules</sub><br><br><a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" alt="Domain observation demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Optional AI analysis</strong><br><sub>Review classifications manually</sub><br><br><a href="docs/assets/screenshots/ai-analysis-demo.png"><img src="docs/assets/screenshots/ai-analysis-demo.png" alt="AI classification demo" width="280"></a></td></tr></table>
 
 <details><summary>More screenshots: overview and dark theme</summary>
 
@@ -85,6 +84,28 @@ Observe DNS requests for 5–30 seconds → optionally analyze selected domains 
 1. Download the official ARM64 module ZIP and matching SHA-256 file from [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest). A maintainer-provided [OpenList mirror](https://pan.112589.xyz/本地文件/AdBlock-Pro) is also available; verify the checksum. Do not install GitHub's automatically generated source archive. Automated Debug ZIP publishing is currently paused.
 2. Install with your root manager and reboot.
 3. Open the module WebUI. KernelSU/APatch can use their manager; Magisk requires a compatible ksu.exec WebUI host such as [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable).
+
+
+<details>
+<summary>Verify the SHA-256 checksum before installation</summary>
+
+Download the ZIP and its matching `.sha256` file to the same directory. Calculate the SHA-256 of the ZIP (replace the filename with the downloaded version):
+
+```bash
+# Linux
+sha256sum AdBlock-Pro-v0.14.9-arm64.zip
+# macOS
+shasum -a 256 AdBlock-Pro-v0.14.9-arm64.zip
+```
+
+```powershell
+# Windows PowerShell
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.14.9-arm64.zip
+```
+
+Compare the 64 hexadecimal characters with the `.sha256` file from the official Release (case insensitive). Do not install if they differ.
+
+</details>
 
 The native AdGuard Home dashboard is at http://127.0.0.1:3000/ (local listener). Initial credentials: admin / password. Change the default password on first login; upgrades preserve existing credentials and configuration. Never disclose admin.auth, AI keys or complete backups.
 
