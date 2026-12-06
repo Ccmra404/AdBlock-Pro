@@ -7,10 +7,17 @@ const DEBUG_BUILD = window.ABP_DEBUG_BUILD === true;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const state = { page: 'home', theme: localStorage.getItem('abp-theme') === 'dark' ? 'dark' : 'light', status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
+const ACCENT_OPTIONS = [['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色']];
+const THEME_OPTIONS = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']];
+const normalizeAccent = value => ACCENT_OPTIONS.some(([accent]) => accent === value) ? value : 'purple';
+const normalizeThemeMode = value => THEME_OPTIONS.some(([mode]) => mode === value) ? value : 'system';
+const initialThemeMode = normalizeThemeMode(localStorage.getItem('abp-theme'));
+const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
+const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
+const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), accent: normalizeAccent(localStorage.getItem('abp-accent')), status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
-Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false });
+Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
@@ -55,7 +62,17 @@ const icons = {
   external: '<path d="M13 4h7v7M20 4l-9 9"/><path d="M20 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 11v6m0-10h.01"/>',
   moon: '<path d="M20.5 14.5A9 9 0 0 1 9.5 3.5 9 9 0 1 0 20.5 14.5Z"/>',
+  system: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+  trash: '<path d="M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6m4-6v6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>',
   power: '<path d="M12 2v10M6.3 5.9a9 9 0 1 0 11.4 0"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -68,13 +85,73 @@ function nav(mobile = false) {
   return Object.entries(pages).map(([id, label]) => `<button type="button" data-nav="${id}" class="${mobile ? 'mobile-item' : 'nav-btn'} ${id === state.page ? 'selected' : ''}" aria-current="${id === state.page ? 'page' : 'false'}">${icon(({ home: 'home', rules: 'rules', lists: 'globe', manage: 'settings', logs: 'logs' })[id])}<span>${label}</span></button>`).join('');
 }
 function toggle(key, checked, label) {
-  return `<label class="switch" aria-label="${esc(label)}"><input type="checkbox" data-toggle="${key}" ${checked ? 'checked' : ''}><span class="track"></span></label>`;
+  return `<label class="switch"><input type="checkbox" aria-label="${esc(label)}" data-toggle="${key}" ${checked ? 'checked' : ''}><span class="track"></span></label>`;
 }
 function tag(label, color = '') { return `<span class="tag ${color}">${esc(label)}</span>`; }
-function row(ico, title, subtitle, end) { return `<div class="rowitem"><div class="rowleft"><span class="rowicon">${icon(ico)}</span><div><div class="rowname">${esc(title)}</div><div class="rowdesc">${esc(subtitle)}</div></div></div>${end}</div>`; }
-function heading(title, subtitle, action = '') { return `<div class="heading"><div><h1>${title}</h1><p>${subtitle}</p></div>${action}</div>`; }
+function row(ico, title, subtitle, end) { return `<div class="rowitem"><div class="rowleft"><span class="rowicon">${icon(ico)}</span><div><div class="rowname">${esc(title)}</div>${subtitle ? `<div class="rowdesc">${esc(subtitle)}</div>` : ''}</div></div>${end}</div>`; }
+function actionRow(ico, title, subtitle, attrs, danger = false) {
+  return `<button type="button" class="action-row${danger ? ' action-row-danger' : ''}" ${attrs}>${icon(ico)}<span class="action-text"><strong>${esc(title)}</strong><small>${esc(subtitle)}</small></span>${icon('chevron')}</button>`;
+}
+function heading(title, subtitle = '', action = '') { return `<div class="heading"><div><h1>${title}</h1>${subtitle ? `<p>${subtitle}</p>` : ''}</div>${action}</div>`; }
+function paginationNav(action, page, pageCount, summary, ariaLabel, extraAttr = '', disabled = false) {
+  const prevDisabled = page === 0 || disabled ? 'disabled' : '';
+  const nextDisabled = page >= pageCount - 1 || disabled ? 'disabled' : '';
+  return `<nav class="logs-pagination" aria-label="${esc(ariaLabel)}"><button type="button" class="btn btn-icon-round" data-action="${action}" ${extraAttr} data-page="${page - 1}" aria-label="上一页" title="上一页" ${prevDisabled}>${icon('chevronLeft')}</button><span>${summary}</span><button type="button" class="btn btn-icon-round" data-action="${action}" ${extraAttr} data-page="${page + 1}" aria-label="下一页" title="下一页" ${nextDisabled}>${icon('chevron')}</button></nav>`;
+}
+function hostOf(address) {
+  const match = String(address || '').match(/^[a-z]+:\/\/([^/?#]+)/i);
+  return match ? match[1] : address;
+}
+const themeShortcutLabel = () => `切换为${state.theme === 'dark' ? '浅色' : '深色'}主题`;
+function applyTheme() {
+  state.theme = resolveTheme(state.themeMode);
+  const root = document.documentElement;
+  root.dataset.theme = state.theme;
+  root.dataset.accent = state.accent;
+  $$('[data-accent-option]').forEach(option => { option.checked = option.value === state.accent; });
+  $$('[data-theme-option]').forEach(option => { option.checked = option.value === state.themeMode; });
+  $('meta[name="theme-color"]')?.setAttribute('content', state.theme === 'dark' ? '#141318' : '#f9f7fc');
+  const shortcut = $('.theme-btn');
+  if (shortcut && shortcut.title !== themeShortcutLabel()) {
+    shortcut.title = themeShortcutLabel();
+    shortcut.setAttribute('aria-label', shortcut.title);
+    shortcut.innerHTML = icon(state.theme === 'dark' ? 'sun' : 'moon');
+  }
+}
+function setThemeMode(value) {
+  state.themeMode = normalizeThemeMode(value);
+  if (state.themeMode === 'system') localStorage.removeItem('abp-theme');
+  else localStorage.setItem('abp-theme', state.themeMode);
+  applyTheme();
+}
+const handleSystemThemeChange = () => { if (state.themeMode === 'system') applyTheme(); };
+function watchSystemTheme() {
+  const query = systemThemeQuery;
+  if (!query) return;
+  if (typeof query.addEventListener === 'function') query.addEventListener('change', handleSystemThemeChange);
+  else if (typeof query.addListener === 'function') query.addListener(handleSystemThemeChange);
+}
+function setAccent(value) {
+  state.accent = normalizeAccent(value);
+  localStorage.setItem('abp-accent', state.accent);
+  applyTheme();
+}
+function syncDeviceTag(tag) {
+  if (!tag) return;
+  const connected = Boolean(state.status) && !state.error;
+  const label = state.error ? '连接异常' : connected ? '设备已连接' : '等待设备';
+  tag.classList.toggle('connected', connected);
+  const dot = $('.dot', tag);
+  if (dot) dot.className = 'dot ' + (connected ? 'on' : 'warn');
+  const text = $('.device-tag-label', tag);
+  if (text) {
+    if (text.textContent !== label) text.textContent = label;
+  } else if (tag.textContent !== label) {
+    tag.textContent = label;
+  }
+}
 function layout(content) {
-  document.documentElement.dataset.theme = state.theme;
+  applyTheme();
   const sideState = state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const app = $('#app .app');
   if (app) {
@@ -88,35 +165,39 @@ function layout(content) {
     const sideLabel = $('.side-footer strong');
     sideLabel.innerHTML = `<span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}`;
     $('.side-footer p').textContent = state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。';
-    const connectionTag = $('.top-actions .tag');
-    connectionTag.classList.toggle('green', Boolean(state.status));
-    connectionTag.textContent = state.status ? '设备已连接' : '等待设备';
+    syncDeviceTag($('.top-actions .tag'));
     return;
   }
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag ${state.status ? 'green' : ''}">${state.status ? '设备已连接' : '等待设备'}</span><button class="theme-btn" data-action="theme" aria-label="切换深浅色">${icon('moon')}</button></div></header><div id="page-content">${content}</div><footer class="footnote">AdBlock Pro · Root WebUI</footer></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  const connected = Boolean(state.status) && !state.error;
+  const deviceLabel = state.error ? '连接异常' : connected ? '设备已连接' : '等待设备';
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${connected ? 'connected' : ''}"><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="device-tag-label">${deviceLabel}</span></span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function summaryText() {
   const s = state.status;
-  if (state.error) return ['设备状态暂不可用', '后端状态读取失败，当前数据可能已经过期。请检查管理器的 Root WebUI 连接。'];
-  if (!s) return ['正在读取设备状态', '正在读取本机 AdGuard Home 状态。'];
-  if (s.dns_core_running === '0' || s.state === 'paused') return ['DNS 核心已停止', '系统 DNS 未接入本地过滤服务。'];
-  if (s.dns_health === 'listener_failed' || s.dns_listener === '0') return ['DNS 监听异常', '核心进程存在，但 TCP/UDP DNS 监听未全部就绪。请查看环境检测。'];
-  if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '核心进程存在，但无法读取 AdGuard Home API。请查看环境检测。'];
-  if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return ['系统 DNS 接管状态未知', '无法可靠读取防火墙规则；尚不能确认接管已应用或已清理。请查看环境检测。'];
-  if (s.dns_health === 'takeover_cleanup_pending') return ['系统接管尚未清理', '已保存关闭偏好，但仍检测到本模块重定向。请检查后再停止核心。'];
+  if (state.error) return ['设备状态暂不可用', '请检查管理器的 Root WebUI 连接。', 'error'];
+  if (!s) return ['正在读取设备状态', '', 'pending'];
+  if (s.dns_core_running === '0' || s.state === 'paused') return ['DNS 核心已停止', '', 'off'];
+  if (s.dns_health === 'listener_failed' || s.dns_listener === '0') return ['DNS 监听异常', '请在环境诊断中检查监听端口。', 'error'];
+  if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '请查看环境诊断。', 'error'];
+  if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return ['接管状态未知', '请在环境诊断中检查防火墙规则。', 'error'];
+  if (s.dns_health === 'takeover_cleanup_pending') return ['接管尚未清理', '重定向仍在，请检查后再停止核心。', 'error'];
   if (s.dns_health === 'vpn_paused') {
     const proxy = { netproxy_tun: 'NetProxy（TUN）', netproxy_ebpf: 'NetProxy（eBPF）' }[s.vpn_compat_state] || 'VPN 接口';
-    return [`检测到 ${proxy}，DNS 接管暂时旁路`, '过滤核心继续运行。代理停止并稳定约 15 秒后，将按设置恢复 DNS 接管。'];
+    return ['DNS 接管已旁路', `${proxy} 已连接，停止并稳定约 15 秒后按设置恢复。`, 'bypass'];
   }
-  if (s.dns_health === 'vpn_state_unknown') return ['代理状态暂不可读', '为避免影响联网，DNS 重定向已暂时旁路；状态可确认并稳定后会自动恢复。'];
-  if (s.dns_health === 'vpn_resume_wait') return ['正在等待代理状态稳定', '连续确认代理停止约 15 秒后才恢复 DNS 接管。'];
-  if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容状态异常', '未能确认 DNS 重定向切换结果，请查看运行日志与环境诊断。'];
-  if (s.dns_takeover === 'off') return ['已关闭系统接管，DNS 核心仍运行', '这是已保存的关闭偏好；系统 DNS 不会经过本模块过滤。可在设置中重新开启。'];
-  if (s.dns_health === 'takeover_unknown') return ['系统接管偏好无法读取', '未确认已保存的接管设置，请查看环境检测。'];
-  if (s.dns_redirect === '0') return ['系统 DNS 接管未成功', 'DNS 核心正在运行，但本模块重定向尚未应用。请查看环境检测。'];
-  if (s.state === 'degraded') return ['DNS 服务未完全就绪', '检查监听端口和 DNS 接管状态。'];
-  if (s.filtering_enabled === 'false') return ['DNS 服务已接管，过滤已暂停', '解析仍由 AdGuard Home 处理，广告规则暂不拦截。'];
-  return ['广告防护已开启', 'AdGuard Home DNS 引擎与系统 DNS 接管均已就绪。'];
+  if (s.dns_health === 'vpn_state_unknown') return ['代理状态未知', '已临时旁路 DNS 接管。', 'bypass'];
+  if (s.dns_health === 'vpn_resume_wait') return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。', 'bypass'];
+  if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容异常', '请查看运行日志与环境诊断。', 'error'];
+  if (s.dns_takeover === 'off') return ['已关闭系统接管', 'DNS 核心仍在运行。', 'off'];
+  if (s.dns_health === 'takeover_unknown') return ['接管设置无法读取', '请查看环境诊断。', 'error'];
+  if (s.dns_redirect === '0') return ['DNS 接管未成功', '请在环境诊断中检查重定向。', 'error'];
+  if (s.state === 'degraded') return ['DNS 服务未就绪', '请检查监听端口和接管状态。', 'error'];
+  if (s.filtering_enabled === 'false') return ['过滤已暂停', 'DNS 解析仍在运行。', 'off'];
+  const enabled = s.filtering_enabled === 'true' && s.dns_takeover === 'on' && s.dns_redirect === '1';
+  return ['广告防护已开启', enabled ? '广告过滤和系统 DNS 接管均已启用。' : '', 'active'];
+}
+function statusIcon(tone) {
+  return ({ active: 'shield', off: 'power', error: 'activity', bypass: 'globe', pending: 'info' })[tone] || 'info';
 }
 function coreRunning(s = state.status) {
   return s?.dns_core_running !== undefined ? s.dns_core_running === '1'
@@ -152,19 +233,31 @@ function memoryView(s = state.status) {
       : 'RSS 估计 · 环境检测可精确采样',
   };
 }
+function loadedRuleCount(status) {
+  return /^\d+$/.test(String(status?.blocked ?? '')) ? fmt(status.blocked) : '—';
+}
 function homePage() {
   const s = state.status;
-  const [title, subtitle] = summaryText();
+  const [title, subtitle, tone] = summaryText();
+  const kind = statusIcon(tone);
   const stats = s?.dns_stats_json || null;
   const queryCount = queryTotal(stats);
   const memory = memoryView(s);
-  const headAction = `<button class="btn" data-action="diagnose">${icon('activity')} 环境诊断</button>`;
-  return `${heading('总览', '查看过滤与 DNS 服务状态', headAction)}
+  return `${heading('总览')}
     <div class="stack">
-      <section class="panel hero"><div class="hero-content"><span class="hero-symbol ${s?.state === 'active' ? '' : 'off'}">${icon(s?.state === 'active' ? 'shield' : 'power')}</span><div><div class="hero-title">${esc(title)}</div><div class="hero-sub">${esc(subtitle)}</div><div class="status-pills"><span class="mini-status"><i class="dot ${coreRunning(s) ? 'on' : 'warn'}"></i> DNS ${coreRunning(s) ? '运行中' : s ? '已停止' : '待检查'}</span><span class="mini-status"><i class="dot ${s?.dns_redirect === '1' ? 'on' : 'warn'}"></i> DNS 重定向 ${redirectText(s)}</span></div></div></div>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</section>
-      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label">已加载规则条目</div><div class="metric-value">${s ? fmt(s.blocked) : '—'}</div><div class="metric-foot">不是广告命中次数</div></div><div class="metric"><div class="metric-label">DNS 查询统计</div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label">DNS 核心内存</div><div class="metric-value">${memory.value} <span style="font-size:14px">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
-      <section class="panel" data-service-status><div class="panel-head"><div><h2 class="section-title">服务状态</h2><p class="section-sub">模块与独立应用状态</p></div></div><div class="rows">${row('server', 'AdGuard Home', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'green' : 'yellow'))}${row('globe', '系统 DNS 接管', '仅接管模块管理的 IPv4 DNS 规则', tag(takeoverText(s), s?.dns_redirect === '1' ? 'green' : 'yellow'))}${row('activity', 'GKD 开屏跳过', '由 GKD 独立管理', tag('独立应用'))}</div></section>
-      <section class="panel"><div class="panel-head"><div><h2 class="section-title">最近规则更新</h2><p class="section-sub">${esc(s ? when(s.last_update) : '读取中')}</p></div><button class="btn" data-nav="rules">规则管理</button></div><div class="notice">${icon('info')}<span>仅显示设备实际返回的数据。当前模块不采集每次 DNS 请求或广告命中日志。</span></div></section>
+      <section class="panel hero" data-tone="${tone}" aria-labelledby="overview-status">
+        <span class="hero-symbol" data-kind="${kind}">${icon(kind)}</span>
+        <div class="hero-content"><h2 id="overview-status" class="hero-title">${esc(title)}</h2><p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p></div>
+        <div class="hero-control"><span class="hero-switch-label" aria-hidden="true">广告过滤</span>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</div>
+      </section>
+      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('globe')}DNS 查询统计</span></div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('server')}DNS 核心内存</span></div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
+      <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title group-title">快捷操作</h2><div class="action-list m3-group">
+        ${actionRow('rules', '规则订阅', '管理来源与更新', 'data-nav="rules"')}
+        ${actionRow('globe', '域名观察', '选择应用并记录请求', 'data-action="observe-shortcut"')}
+        ${actionRow('activity', '环境诊断', '检查 DNS 与接管', 'data-action="diagnose"')}
+      </div></section>
+      <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group">${row('server', 'AdGuard Home', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', '仅接管模块管理的 IPv4 DNS 规则', tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}</div></section>
+      <section class="panel recent-update"><h2 class="section-title">最近规则更新</h2><p class="section-sub" data-recent-update>${esc(s ? when(s.last_update) : '读取中')}</p></section>
     </div>`;
 }
 function sourceRows() {
@@ -175,22 +268,36 @@ function sourceRows() {
     const editing = state.sourceEditUrl === source.url;
     const detail = source.url === 'shared' ? '维护者审核的共享抓包规则' : source.id === 'goodbyeads' ? `${source.url} · 拦截与放行成对更新；与秋风部分重复，按需选择` : ['hagezi-light', 'hagezi-pro-mini'].includes(source.id) ? `${source.url} · 两个 HaGeZi 版本择一使用，可能与其他规则重复` : source.url;
     const shared = source.url === 'shared' ? state.status?.dns_filter_json?.filters?.find(x => x.url?.endsWith('/adblock-pro-shared-app-rules.txt')) : null;
-    const actions = `<div class="source-actions"><button class="btn" data-action="source-toggle" data-url="${esc(source.url)}" data-enabled="${source.enabled}">${enabled ? '移出目录' : '加入目录'}</button>${source.url === 'shared' ? '' : `<button class="btn" data-action="source-url-open" data-url="${esc(source.url)}">修改链接</button>`}<button class="btn" data-action="source-rename-open" data-url="${esc(source.url)}">编辑来源名称</button><button class="btn btn-danger" data-action="source-delete" data-url="${esc(source.url)}">移除目录项</button></div>`;
+    const actions = `<div class="source-actions"><button class="btn" data-action="source-toggle" data-url="${esc(source.url)}" data-enabled="${source.enabled}">${enabled ? '移出目录' : '加入目录'}</button><details class="source-more"><summary aria-label="${esc(`管理 ${source.label}`)}">管理</summary><div class="source-menu">${source.url === 'shared' ? '' : `<button class="btn" data-action="source-url-open" data-url="${esc(source.url)}">修改链接</button>`}<button class="btn" data-action="source-rename-open" data-url="${esc(source.url)}">编辑来源名称</button><button class="btn btn-danger" data-action="source-delete" data-url="${esc(source.url)}">移除目录项</button></div></details></div>`;
     const rename = renaming ? `<form class="source-rename-form btn-row" data-url="${esc(source.url)}"><input class="field" name="name" maxlength="64" value="${esc(source.label)}" aria-label="规则来源名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="source-rename-cancel">取消</button></form>` : '';
     const edit = editing ? `<form class="source-edit-form btn-row" data-url="${esc(source.url)}"><input class="field" name="url" type="url" value="${esc(source.url)}" aria-label="规则订阅链接" autocapitalize="none" required><button class="btn btn-primary" type="submit">保存链接</button><button class="btn" type="button" data-action="source-url-cancel">取消</button></form>` : '';
     const subtitle = source.url === 'shared' ? `${detail} · ${shared ? fmt(shared.rules_count) + ' 条已加载' : '随模块预置'}` : detail;
-    return `<div class="source-row" data-source-url="${esc(source.url)}"><div class="source-copy"><strong>${esc(source.label)}</strong><small>${esc(subtitle)}</small></div><span class="tag ${enabled ? 'green' : ''}">${enabled ? '已加入模块目录' : '目录外'}</span>${actions}${rename}${edit}</div>`;
+    return `<div class="source-row" data-source-url="${esc(source.url)}"><div class="source-copy"><strong>${esc(source.label)}</strong><small>${esc(subtitle)}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已加入模块目录' : '目录外'}</span>${actions}${rename}${edit}</div>`;
   }).join('');
   return rows;
 }
+function sigHash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+}
+function externalSubscriptionsSignature() {
+  return sigHash(JSON.stringify([
+    Boolean(state.status),
+    state.status?.module_source_map || '',
+    state.status?.dns_filter_json || null,
+    state.subscriptionRenameKey || '',
+  ]));
+}
 function externalSubscriptionsMarkup() {
+  const sig = externalSubscriptionsSignature();
   const status = state.status?.dns_filter_json;
   const hasFilterLists = status && Object.prototype.hasOwnProperty.call(status, 'filters') && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters');
   const filters = status?.filters === null ? [] : status?.filters;
   const whitelistFilters = status?.whitelist_filters === null ? [] : status?.whitelist_filters;
-  const heading = `<div class="panel-head"><div><h2 class="section-title">当前订阅</h2><p class="section-sub">与 AdGuard Home 后台共用同一份订阅状态；这里的操作会立即同步到后台</p></div></div>`;
+  const heading = `<h2 class="section-title group-title">当前订阅</h2>`;
   if (!hasFilterLists || !Array.isArray(filters) || !Array.isArray(whitelistFilters)) {
-    return `<section class="panel" id="external-subscriptions">${heading}<div class="empty-state">${state.status ? '暂时无法读取完整订阅状态；为避免显示错误数据，请检查 DNS 核心和管理接口。' : '尚未读取 AdGuard Home 订阅。'}</div></section>`;
+    return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}<div class="empty-state">${state.status ? '暂时无法读取完整订阅状态；为避免显示错误数据，请检查 DNS 核心和管理接口。' : '尚未读取 AdGuard Home 订阅。'}</div></section>`;
   }
   const moduleMap = new Map(String(state.status.module_source_map || '').split('|').filter(Boolean).map(pair => {
     const split = pair.indexOf('\t');
@@ -208,19 +315,19 @@ function externalSubscriptionsMarkup() {
     const enabled = filter.enabled === true;
     const type = filter.list === 'allow' ? '放行订阅' : '拦截订阅';
     const count = filter.rules_count != null && Number.isFinite(Number(filter.rules_count)) ? ` · ${fmt(filter.rules_count)} 条规则` : '';
-    const address = sourceUrl ? `来源：${sourceUrl}` : url;
-    const actions = `<div class="source-actions"><button class="btn" data-action="subscription-toggle" data-url="${esc(url)}" data-list="${filter.list}" data-enabled="${enabled}">${enabled ? '停用' : '启用'}</button><button class="btn" data-action="subscription-rename-open" data-url="${esc(url)}" data-list="${filter.list}">改名</button><button class="btn btn-danger" data-action="subscription-remove" data-url="${esc(url)}" data-list="${filter.list}">移除</button></div>`;
+    const rawAddress = sourceUrl || url;
+    const actions = `<div class="source-actions"><button class="btn" data-action="subscription-toggle" data-url="${esc(url)}" data-list="${filter.list}" data-enabled="${enabled}">${enabled ? '停用' : '启用'}</button><details class="source-more"><summary aria-label="${esc(`管理 ${filter.name || url}`)}">管理订阅</summary><div class="source-menu"><div class="sub-full-url-wrap"><small>完整地址</small><code class="sub-full-url">${esc(rawAddress)}</code></div><button class="btn" data-action="subscription-rename-open" data-url="${esc(url)}" data-list="${filter.list}">改名</button><button class="btn btn-danger" data-action="subscription-remove" data-url="${esc(url)}" data-list="${filter.list}">移除</button></div></details></div>`;
     const rename = state.subscriptionRenameKey === key ? `<form class="subscription-rename-form btn-row" data-url="${esc(url)}" data-list="${filter.list}"><input class="field" name="name" maxlength="64" value="${esc(filter.name || '')}" aria-label="订阅名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="subscription-rename-cancel">取消</button></form>` : '';
-    return `<div class="source-row" data-subscription-key="${esc(key)}"><div class="source-copy"><strong>${esc(filter.name || url)}</strong><small>${esc(type)}${sourceUrl ? ' · 模块镜像来源' : ' · AdGuard Home 管理'}${esc(count)}<br>${esc(address)}</small></div><span class="tag ${enabled ? 'green' : ''}">${enabled ? '已启用' : '已停用'}</span>${actions}${rename}</div>`;
+    return `<div class="source-row" data-subscription-key="${esc(key)}"><div class="source-copy"><strong>${esc(filter.name || url)}</strong><small>${esc(type)}${sourceUrl ? ' · 模块镜像来源' : ' · AdGuard Home 管理'}${esc(count)} · ${esc(hostOf(rawAddress))}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已启用' : '已停用'}</span>${actions}${rename}</div>`;
   }).join('');
   const content = rows || '<div class="empty-state">AdGuard Home 当前没有普通订阅。个人名单和共享抓包规则仍由模块单独管理。</div>';
-  return `<section class="panel" id="external-subscriptions">${heading}<p class="field-help">停用、改名或移除会立即作用于 AdGuard Home。模块更新不会重新启用或自动恢复你在此移除的订阅。</p><div class="source-list">${content}</div></section>`;
+  return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}<div class="source-list m3-group">${content}</div><details class="more-help"><summary>订阅操作说明</summary><p>停用、改名或移除会立即同步至 AdGuard Home。模块更新不会恢复已移除的订阅。</p></details></section>`;
 }
 function ruleList(kind) {
   const items = state.lists[kind] || [];
   const title = kind === 'whitelist' ? '放行名单' : '拦截名单';
   const placeholder = kind === 'whitelist' ? 'login.example.com' : 'ads.example.com';
-  return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">${title}</h2><p class="section-sub">${kind === 'whitelist' ? '允许指定域名通过过滤' : '拦截指定域名'}</p></div><span class="tag" data-list-total="${kind}">${fmt(items.length)} 条</span></div><form class="btn-row domain-form" data-kind="${kind}"><input class="field" name="domain" placeholder="${placeholder}" autocapitalize="none" spellcheck="false" required><button class="btn" type="submit">添加</button></form><p class="field-help">修改后自动应用个人名单，无需更新订阅。</p><input class="field list-search" type="search" data-search-list="${kind}" value="${esc(state.listSearch[kind])}" placeholder="搜索${title}" style="margin-top:10px"><p class="field-help list-help">20 条以内全部显示；更多时每页显示 10 条。搜索范围为完整名单。</p><div class="list-results" data-list-results="${kind}" aria-live="polite">${listResultsMarkup(kind)}</div></section>`;
+  return `<section class="list-section"><div class="list-section-head"><h2 class="section-title group-title">${title}</h2><span class="list-count" data-list-total="${kind}">${fmt(items.length)} 条</span></div><p class="field-help list-sub">${kind === 'whitelist' ? '允许指定域名通过过滤' : '拦截指定域名'}</p><form class="domain-form" data-kind="${kind}"><input class="field" name="domain" placeholder="${placeholder}" aria-label="添加${title}域名" autocapitalize="none" spellcheck="false" required><button class="btn btn-primary btn-icon-round" type="submit" aria-label="添加到${title}" title="添加">${icon('plus')}</button></form><div class="search-field">${icon('search')}<input class="field list-search" type="search" data-search-list="${kind}" value="${esc(state.listSearch[kind])}" placeholder="搜索${title}" aria-label="搜索${title}"></div><p class="field-help list-help">20 条以内全部显示，更多时分页；搜索覆盖完整名单。</p><div class="list-results" data-list-results="${kind}" aria-live="polite">${listResultsMarkup(kind)}</div></section>`;
 }
 function listResultsMarkup(kind) {
   const items = state.lists[kind] || [];
@@ -232,10 +339,10 @@ function listResultsMarkup(kind) {
   state.listPage[kind] = Math.min(state.listPage[kind], pageCount - 1);
   const start = needsPagination ? state.listPage[kind] * LIST_PAGE_SIZE : 0;
   const visible = needsPagination ? matches.slice(start, start + LIST_PAGE_SIZE) : matches;
-  const rows = visible.map(domain => row('globe', domain, '', `<button class="btn btn-danger" data-action="list-delete" data-kind="${kind}" data-domain="${esc(domain)}">删除</button>`)).join('');
+  const rows = visible.map(domain => row('globe', domain, '', `<button type="button" class="btn btn-icon-danger" data-action="list-delete" data-kind="${kind}" data-domain="${esc(domain)}" aria-label="${esc(`删除 ${domain}`)}" title="${esc(`删除 ${domain}`)}">${icon('trash')}</button>`)).join('');
   if (!matches.length) return `<div class="empty-state">${esc(query ? '没有符合条件的域名' : state.listErrors[kind] || '暂无域名')}</div>`;
-  const pagination = needsPagination ? `<nav class="list-pagination logs-pagination" aria-label="${kind === 'whitelist' ? '放行' : '拦截'}名单分页"><button class="btn" data-action="list-page" data-kind="${kind}" data-page="${state.listPage[kind] - 1}" ${state.listPage[kind] === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.listPage[kind] + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条</span><button class="btn" data-action="list-page" data-kind="${kind}" data-page="${state.listPage[kind] + 1}" ${state.listPage[kind] >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>` : query ? `<p class="list-match-count">匹配 ${matches.length} 条</p>` : '';
-  return `<div class="rows list-values" data-list="${kind}">${rows}</div>${pagination}`;
+  const pagination = needsPagination ? paginationNav('list-page', state.listPage[kind], pageCount, `第 ${state.listPage[kind] + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条`, `${kind === 'whitelist' ? '放行' : '拦截'}名单分页`, `data-kind="${kind}"`) : query ? `<p class="list-match-count">匹配 ${matches.length} 条</p>` : '';
+  return `<div class="rows m3-group list-values" data-list="${kind}">${rows}</div>${pagination}`;
 }
 function renderListResults(kind) {
   const results = $(`[data-list-results="${kind}"]`);
@@ -316,20 +423,40 @@ async function checkDomain(value) {
   finally { if (requestId === domainCheckRequestId) { state.domainCheck.pending = false; syncDomainCheck(); } }
 }
 function rulesPage() {
-  const s = state.status;
   const selectedCount = state.sources.filter(source => source.enabled === 'enabled').length;
-  return `${heading('规则管理', '来源、更新与历史回滚')}
-    <div class="stack"><section id="update-progress" class="panel progress-card hidden" aria-live="polite"><div class="panel-head"><b class="section-title">规则更新</b><span id="update-elapsed" class="small muted"></span></div><div id="update-stage" class="small">等待任务</div><div class="progress-track"><span class="progress-bar"></span></div><p id="update-help" class="field-help">下载期间本页面仍可切换；不要重复启动更新。</p></section>
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">模块规则源目录</h2><p class="section-sub">这里管理模块下载、校验和镜像回退的来源；当前启用与移除状态以 AdGuard Home 的订阅列表为准</p></div><span class="tag" data-source-count>${state.sourceError ? (state.sourceError === '正在读取规则来源…' ? '加载中' : '设备未连接') : `${selectedCount} 个已加入目录`}</span></div><div id="source-list" class="source-list">${sourceRows()}</div><form id="source-form" class="btn-row"><input class="field" name="name" maxlength="64" placeholder="来源名称" required><input class="field" name="url" type="url" placeholder="HTTPS 订阅地址" autocapitalize="none" required><button class="btn" type="submit">加入模块目录</button></form><p id="rules-feedback" class="field-help" aria-live="polite">加入目录后，点“立即检查并更新”会下载校验并注册本地规则。对已存在的订阅，模块不会覆盖 AdGuard Home 的名称、启用或删除状态。</p><div class="divider"></div><div class="btn-row"><button class="btn btn-primary" data-action="update">立即检查并更新</button><select id="history-select" class="field" aria-label="选择要恢复的规则历史"><option value="">选择历史版本</option>${(s?.history || []).map(item => { const [key, count] = item.split(':'); return `<option value="${esc(key)}">${esc(key.slice(0,4)+'-'+key.slice(4,6)+'-'+key.slice(6,8)+' '+key.slice(8,10)+':'+key.slice(10,12))} · ${fmt(count)} 条</option>`; }).join('')}</select><button class="btn btn-danger" data-action="rollback">恢复</button></div></section>
-    ${externalSubscriptionsMarkup()}
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">域名检查</h2><p class="section-sub">查看本地过滤规则的判定，排查疑似误拦截</p></div></div><label class="field-label" for="check-domain">要检查的域名</label><form id="domain-form" class="btn-row"><input id="check-domain" class="field" name="domain" value="${esc(state.domainCheckInput)}" placeholder="例如 ads.example.com" autocapitalize="none" spellcheck="false" required><button class="btn" type="submit" ${state.domainCheck?.pending ? 'disabled' : ''}>${state.domainCheck?.pending ? '检查中…' : '检查'}</button></form><div id="domain-result" class="domain-check-result" role="status" aria-live="polite" aria-atomic="true" aria-busy="${Boolean(state.domainCheck?.pending)}">${domainCheckMarkup()}</div><p class="field-help">此检查不测试网络速度或网站可达性，也不能证明应用广告已消失。</p></section></div>`;
+  const count = state.sourceError ? (state.sourceError === '正在读取规则来源…' ? '加载中' : '设备未连接') : `${selectedCount} 个已加入目录`;
+  return `${heading('规则管理')}
+    <div class="stack">
+      <section class="panel rules-summary" aria-labelledby="rule-count-title">
+        <h2 id="rule-count-title" class="section-title">已加载规则条目</h2>
+        <strong class="rule-count" data-rule-count>${loadedRuleCount(state.status)}</strong>
+        <p class="section-sub">规则加载总量，不是广告命中次数</p>
+        <button class="btn btn-primary" data-action="update">${icon('refresh')} 立即检查并更新</button>
+      </section>
+      <section id="update-progress" class="panel progress-card hidden" aria-live="polite"><div class="panel-head"><b class="section-title">规则更新</b><span id="update-elapsed" class="small muted"></span></div><div id="update-stage" class="small">等待任务</div><div class="progress-track"><span class="progress-bar"></span></div><p id="update-help" class="field-help">下载期间本页面仍可切换；不要重复启动更新。</p></section>
+      ${externalSubscriptionsMarkup()}
+      <details id="rule-directory" class="group-disclosure"${state.sourceDirectoryOpen ? ' open' : ''}>
+        <summary class="action-row">${icon('rules')}<span class="action-text"><strong>模块规则源目录</strong><small data-source-count>${count}</small></span>${icon('chevron')}</summary>
+        <div class="disclosure-body">
+          <p class="field-help">管理下载、校验与镜像回退来源。加入目录后需要更新才会注册，启用状态以当前订阅为准。</p>
+          <div id="source-list" class="source-list m3-group">${sourceRows()}</div>
+          <form id="source-form" class="btn-row"><input class="field" name="name" maxlength="64" placeholder="来源名称" aria-label="来源名称" required><input class="field" name="url" type="url" placeholder="HTTPS 订阅地址" aria-label="HTTPS 订阅地址" autocapitalize="none" required><button class="btn" type="submit">加入模块目录</button></form>
+          <p id="rules-feedback" class="field-help" aria-live="polite">更新不会覆盖已有订阅的名称或开关。</p>
+          <div class="rule-history"><label for="history-select" class="field-label">历史回滚</label><div class="btn-row"><select id="history-select" class="field" aria-label="选择要恢复的规则历史"><option value="">选择历史版本</option></select><button class="btn btn-danger" data-action="rollback">恢复</button></div></div>
+        </div>
+      </details>
+      <section class="domain-check-section">
+        <h2 class="section-title group-title">域名检查</h2>
+        <div class="panel"><label class="field-label" for="check-domain">要检查的域名</label><form id="domain-form" class="btn-row"><input id="check-domain" class="field" name="domain" value="${esc(state.domainCheckInput)}" placeholder="例如 ads.example.com" autocapitalize="none" spellcheck="false" required><button class="btn" type="submit" ${state.domainCheck?.pending ? 'disabled' : ''}>${state.domainCheck?.pending ? '检查中…' : '检查'}</button></form><div id="domain-result" class="domain-check-result" role="status" aria-live="polite" aria-atomic="true" aria-busy="${Boolean(state.domainCheck?.pending)}">${domainCheckMarkup()}</div><details class="more-help"><summary>检查范围</summary><p>此检查不测试网络速度或网站可达性，也不能证明应用广告已消失。</p></details></div>
+      </section>
+    </div>`;
 }
 function personalRulesPage() {
   if (state.rulesView === 'shared') return sharedRulesPage();
   const blocked = state.lists.blacklist || [];
   const allowed = state.lists.whitelist || [];
-  return `${heading('个人规则', '本机名单独立保存；共享抓包规则供各设备同步 · 导出到 Download/AdBlock Pro', '<div class="btn-row"><button class="btn" data-action="personal-rules-apply">应用个人名单</button><button class="btn" data-action="personal-rules-import">导入</button><button class="btn" data-action="personal-rules-export">导出</button></div>')}<input id="personal-rules-file" type="file" accept=".txt,.json,text/plain,application/json" hidden>
-    <div class="stack">${observationPanel()}<section class="panel personal-summary"><div class="panel-head"><div><h2 class="section-title">名单概览</h2><p class="section-sub">仅统计本机个人规则，不含订阅规则和 DNS 查询记录</p></div>${tag(`${blocked.length + allowed.length} 条`)}</div><p id="personal-apply-status" class="field-help${state.personalApplyError ? ' notice warn' : ''}" role="status">${esc(state.personalApplyMessage || '修改名单后自动单独应用；失败可点“应用个人名单”重试。')}</p><div class="personal-counts"><div><strong>${fmt(blocked.length)}</strong><span>拦截域名</span></div><div><strong>${fmt(allowed.length)}</strong><span>放行域名</span></div></div></section><div class="twocol">${ruleList('blacklist')}${ruleList('whitelist')}</div><button type="button" class="panel shared-entry" data-action="shared-open"><span>${icon('globe')}<strong>共享抓包规则库</strong></span><span>查看与同步 ${icon('external')}</span></button></div>`;
+  return `${heading('个人规则')}<input id="personal-rules-file" type="file" accept=".txt,.json,text/plain,application/json" hidden>
+    <div class="stack">${observationPanel()}<section class="personal-summary"><h2 class="section-title group-title">名单概览</h2><div class="personal-counts"><div><strong>${fmt(blocked.length)}</strong><span>拦截域名</span></div><div><strong>${fmt(allowed.length)}</strong><span>放行域名</span></div></div><div class="btn-row personal-actions" role="group" aria-label="名单操作"><button class="btn" data-action="personal-rules-apply">应用名单</button><button class="btn" data-action="personal-rules-import">导入</button><button class="btn" data-action="personal-rules-export">导出</button></div><p id="personal-apply-status" class="field-help${state.personalApplyError ? ' notice warn' : ''}" role="status">${esc(state.personalApplyMessage || '修改后自动应用。失败时点“应用名单”重试。')}</p><p class="field-help">导出位置为 Download/AdBlock Pro。</p></section><div class="twocol">${ruleList('blacklist')}${ruleList('whitelist')}</div><div class="m3-group">${actionRow('globe', '共享抓包规则库', '查看与同步', 'data-action="shared-open"')}</div></div>`;
 }
 function sharedResultsMarkup() {
   const query = state.sharedSearch.trim().toLowerCase();
@@ -338,7 +465,7 @@ function sharedResultsMarkup() {
   state.sharedPage = Math.min(state.sharedPage, pageCount - 1);
   const start = state.sharedPage * LIST_PAGE_SIZE;
   const rows = matches.slice(start, start + LIST_PAGE_SIZE).map(domain => row('globe', domain, '', '')).join('');
-  return `<div class="rows">${rows || `<div class="empty-state">${state.sharedLoaded ? '没有符合条件的域名' : '正在读取共享规则…'}</div>`}</div><nav class="logs-pagination" aria-label="共享规则分页"><button class="btn" data-action="shared-page" data-page="${state.sharedPage - 1}" ${state.sharedPage === 0 ? 'disabled' : ''}>上一页</button><span>${state.sharedPage + 1} / ${pageCount} 页 · ${matches.length} 条</span><button class="btn" data-action="shared-page" data-page="${state.sharedPage + 1}" ${state.sharedPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
+  return `<div class="rows m3-group">${rows || `<div class="empty-state">${state.sharedLoaded ? '没有符合条件的域名' : '正在读取共享规则…'}</div>`}</div>${paginationNav('shared-page', state.sharedPage, pageCount, `${state.sharedPage + 1} / ${pageCount} 页 · ${matches.length} 条`, '共享规则分页')}`;
 }
 function renderSharedResults() {
   const node = $('#shared-results'); if (node) node.innerHTML = sharedResultsMarkup();
@@ -355,8 +482,8 @@ function dnsFeedbackMarkup() {
 function dnsSettingsMarkup() {
   if (!state.dnsOpen) return '';
   const info = state.dnsInfo, c = state.dnsDraft;
-  const fields = c ? `<fieldset ${state.dnsBusy || !info?.editable ? 'disabled' : ''}><div class="btn-row"><button type="button" class="btn" data-action="dns-preset" data-preset="plain">填入国内普通 DNS</button><button type="button" class="btn" data-action="dns-preset" data-preset="doh">填入阿里 + 腾讯 DoH</button></div><p class="field-help">预设只填入草稿，保留当前查询模式及备用 DNS；测试并保存后才生效。</p><div class="dns-fields">${[['upstream_dns','上游 DNS','用于日常解析，每行一个地址。'],['bootstrap_dns','引导 DNS','用于解析加密 DNS 的主机名，填写 IP 地址，每行一个。'],['fallback_dns','备用 DNS','可留空。填写普通 IP 时，回退查询使用明文 DNS。']].map(([key,label,help]) => `<label class="${key === 'upstream_dns' ? 'dns-wide' : ''}">${label}<textarea class="field" data-dns-field="${key}" spellcheck="false" autocapitalize="none" rows="3">${esc(c[key].join('\n'))}</textarea><span class="field-help">${help}</span></label>`).join('')}<label class="dns-wide">查询模式<select class="field" data-dns-field="upstream_mode">${[['load_balance','负载均衡'],['parallel','并行查询'],['fastest_addr','最快地址（额外探测）']].map(([value,label])=>`<option value="${value}" ${c.upstream_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div><div class="btn-row"><button type="button" class="btn" data-action="dns-test">测试草稿</button><button type="submit" class="btn btn-primary">测试并保存</button><button type="button" class="btn" data-action="dns-restore" ${info?.backup_available ? '' : 'disabled'}>恢复上次配置</button></div></fieldset>` : '';
-  return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">DNS 上游设置</h2><p class="section-sub">通过本地核心管理解析服务，不修改系统私人 DNS 或 VPN</p></div><button type="button" class="btn" data-action="dns-close">收起</button></div><p class="field-help">保存前会重新测试并保留私有恢复点；仅修改上游、引导、备用 DNS 和查询模式。</p>${info && !info.editable ? '<p class="notice warn">当前使用高级 DNS 配置，此处只读；请在 AdGuard Home 后台管理，避免覆盖复杂规则。</p>' : ''}<form id="dns-settings-form">${fields}</form><div id="dns-feedback" aria-live="polite">${dnsFeedbackMarkup()}</div><button type="button" class="btn btn-plain" data-action="dns-reload" ${state.dnsBusy ? 'disabled' : ''}>重新读取当前配置（放弃草稿）</button></section>`;
+  const fields = c ? `<fieldset ${state.dnsBusy || !info?.editable ? 'disabled' : ''}><div class="btn-row"><button type="button" class="btn" data-action="dns-preset" data-preset="plain">填入国内普通 DNS</button><button type="button" class="btn" data-action="dns-preset" data-preset="doh">填入阿里 + 腾讯 DoH</button></div><p class="field-help">预设只填入草稿，测试并保存后生效。</p><div class="dns-fields">${[['upstream_dns','上游 DNS'],['bootstrap_dns','引导 DNS'],['fallback_dns','备用 DNS']].map(([key,label]) => `<label class="${key === 'upstream_dns' ? 'dns-wide' : ''}">${label}<textarea class="field" data-dns-field="${key}" spellcheck="false" autocapitalize="none" rows="3">${esc(c[key].join('\n'))}</textarea></label>`).join('')}<label class="dns-wide">查询模式<select class="field" data-dns-field="upstream_mode">${[['load_balance','负载均衡'],['parallel','并行查询'],['fastest_addr','最快地址（额外探测）']].map(([value,label])=>`<option value="${value}" ${c.upstream_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div><details class="more-help"><summary>字段说明与保存规则</summary><p>上游 DNS 用于日常解析，每行一个地址；引导 DNS 用于解析加密 DNS 的主机名，填写 IP 地址；备用 DNS 可留空，填写普通 IP 时回退使用明文查询。预设会保留当前查询模式及备用 DNS；保存前会重新测试并保留操作前的私有恢复点，只修改上游、引导、备用和查询模式。</p></details><div class="btn-row"><button type="button" class="btn" data-action="dns-test">测试草稿</button><button type="submit" class="btn btn-primary">测试并保存</button><button type="button" class="btn" data-action="dns-restore" ${info?.backup_available ? '' : 'disabled'}>恢复上次配置</button></div></fieldset>` : '';
+  return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">DNS 上游设置</h2><p class="section-sub">修改本地核心的上游解析；不改变系统私人 DNS 或 VPN</p></div><button type="button" class="btn" data-action="dns-close">收起</button></div>${info && !info.editable ? '<p class="notice warn">当前使用高级 DNS 配置，此处只读；请在 AdGuard Home 后台管理，避免覆盖复杂规则。</p>' : ''}<form id="dns-settings-form">${fields}</form><div id="dns-feedback" aria-live="polite">${dnsFeedbackMarkup()}</div><button type="button" class="btn btn-plain" data-action="dns-reload" ${state.dnsBusy ? 'disabled' : ''}>重新读取当前配置（放弃草稿）</button></section>`;
 }
 function renderDNSSettings() {
   pageFragments.delete('manage');
@@ -451,12 +578,12 @@ function appFilterResultsMarkup() {
   const rows = entries.slice(state.appFilterPage * LIST_PAGE_SIZE, (state.appFilterPage + 1) * LIST_PAGE_SIZE).map(app => {
     const excluded = appFilterCache.excludedKeys.has(app.key);
     const detail = `${app.packageName}${app.key.startsWith('0:') ? '' : ` · 用户 ${app.key.split(':')[0]}`}${app.listed ? '' : ' · 当前应用列表不可见，可恢复参与过滤'}`;
-    return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-good'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
+    return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-active'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
   }).join('');
-  return `${state.appFilterLoading || state.appsLoading ? '<p class="field-help" role="status">正在读取应用与过滤范围…</p>' : ''}${state.appFilterError ? `<p class="notice warn" role="alert">${esc(state.appFilterError)}</p>` : ''}${state.appsError ? `<p class="notice warn" role="alert">应用列表读取失败：${esc(state.appsError)}。已保存的排除项仍可管理，请点刷新重试。</p>` : ''}${state.appFilterMessage ? `<p class="field-help" role="status">${esc(state.appFilterMessage)}</p>` : ''}<div class="app-filter-list" aria-busy="${state.appFilterBusy || state.appFilterLoading}">${rows || `<p class="empty-state">${state.appFilterLoading || state.appsLoading ? '正在加载…' : state.appFilterQuery.trim() ? '没有匹配的应用' : '当前列表没有应用或排除项，可刷新重试'}</p>`}</div>${entries.length > LIST_PAGE_SIZE ? `<nav class="logs-pagination" aria-label="应用过滤分页"><button type="button" class="btn" data-action="app-filter-page" data-page="${state.appFilterPage - 1}" ${state.appFilterPage === 0 || disabled ? 'disabled' : ''}>上一页</button><span>${state.appFilterPage + 1} / ${count} 页 · ${entries.length} 项</span><button type="button" class="btn" data-action="app-filter-page" data-page="${state.appFilterPage + 1}" ${state.appFilterPage >= count - 1 || disabled ? 'disabled' : ''}>下一页</button></nav>` : ''}`;
+  return `${state.appFilterLoading || state.appsLoading ? '<p class="field-help" role="status">正在读取应用与过滤范围…</p>' : ''}${state.appFilterError ? `<p class="notice warn" role="alert">${esc(state.appFilterError)}</p>` : ''}${state.appsError ? `<p class="notice warn" role="alert">应用列表读取失败：${esc(state.appsError)}。已保存的排除项仍可管理，请点刷新重试。</p>` : ''}${state.appFilterMessage ? `<p class="field-help" role="status">${esc(state.appFilterMessage)}</p>` : ''}<div class="app-filter-list" aria-busy="${state.appFilterBusy || state.appFilterLoading}">${rows || `<p class="empty-state">${state.appFilterLoading || state.appsLoading ? '正在加载…' : state.appFilterQuery.trim() ? '没有匹配的应用' : '当前列表没有应用或排除项，可刷新重试'}</p>`}</div>${entries.length > LIST_PAGE_SIZE ? paginationNav('app-filter-page', state.appFilterPage, count, `${state.appFilterPage + 1} / ${count} 页 · ${entries.length} 项`, '应用过滤分页', '', disabled) : ''}`;
 }
 function appFilterMarkup() {
-  return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">应用过滤</h2><p class="section-sub">默认全部应用参与；关闭开关可将应用排除在模块 DNS 接管之外</p></div><button type="button" class="btn" data-action="app-filter-open" aria-expanded="${state.appFilterOpen}" aria-controls="app-filter-editor">${state.appFilterOpen ? '收起' : '选择应用'}</button></div>${state.appFilterOpen ? `<div id="app-filter-editor"><p class="field-help">列表显示主用户的应用，已保存但当前列表不可见的排除项也会保留。修改后直接应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><p class="field-help">开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></div>` : ''}</section>`;
+  return `<section><h2 class="section-title group-title">应用过滤</h2><div class="m3-group">${actionRow('rules', state.appFilterOpen ? '收起应用列表' : '选择应用', '默认全部应用参与模块 DNS 接管', `data-action="app-filter-open" aria-expanded="${state.appFilterOpen}" aria-controls="app-filter-editor"`)}</div>${state.appFilterOpen ? `<div id="app-filter-editor" class="panel settings-editor"><p class="field-help">显示主用户应用；修改后立即应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><details class="more-help"><summary>过滤范围与效果说明</summary><p>已保存但当前列表不可见的排除项也会保留。开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></details></div>` : ''}</section>`;
 }
 function renderAppFilter() {
   pageFragments.delete('manage');
@@ -499,32 +626,139 @@ async function setAppFilter(key, enabled) {
   } catch (error) { state.appFilterLoaded = false; state.appFilterError = `${error.message || '应用失败'}；请刷新确认当前过滤范围后重试。`; }
   finally { state.appFilterBusy = false; setBusy(false); renderAppFilter(); }
 }
+const PROJECT_URL = 'https://github.com/Ccmra404/AdBlock-Pro-next';
+const RELEASES_URL = `${PROJECT_URL}/releases`;
+function installedModuleVersion() {
+  const match = String(state.status?.module || '').match(/version=([^\s/]+)/);
+  return match ? match[1] : '';
+}
+function updateCheckSummary() {
+  if (state.updateCheckBusy) return '正在检查更新…';
+  if (state.updateCheck?.hasUpdate) return `发现新版本 ${state.updateCheck.remoteVersion}`;
+  if (state.updateCheck?.upToDate) return `已是最新 · ${state.updateCheck.currentVersion}`;
+  if (state.updateCheck?.localNewer) return `本地版本较新 · ${state.updateCheck.currentVersion}`;
+  if (state.updateCheck?.unknownCurrent) return `远端版本 ${state.updateCheck.remoteVersion} · 本地版本未知`;
+  const ver = installedModuleVersion();
+  return ver ? `当前版本 ${ver} · 点击检查` : '点击检查新版本';
+}
+function aboutUpdateMarkup() {
+  const u = state.updateCheck;
+  if (!u || u.upToDate || u.localNewer) return '';
+  if (u.error) return `<div class="notice warn">${esc(u.error)}<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">${icon('download')} 前往 GitHub Releases</button></div></div>`;
+  if (u.unknownCurrent) return `<div class="notice warn">无法确认本地版本编号，请核对官方 Releases（最新官方版本 ${esc(u.remoteVersion)}）。<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">${icon('download')} 前往 GitHub Releases</button></div></div>`;
+  return `<div class="notice"><strong>发现新版本 ${esc(u.remoteVersion)}</strong>（当前 ${esc(u.currentVersion)}）。点击下方按钮前往 GitHub Releases 下载安装包，再通过 KernelSU / Magisk / APatch 管理器手动安装。<div class="btn-row"><button type="button" class="btn btn-primary" data-action="open-release-link">${icon('download')} 前往 GitHub 下载更新</button></div></div>`;
+}
+function syncUpdateCheckView() {
+  if (state.page !== 'manage') return;
+  const button = $('[data-action="check-module-update"]');
+  if (button) {
+    button.disabled = state.updateCheckBusy;
+    const small = $('small', button);
+    if (small) small.textContent = updateCheckSummary();
+  }
+  const box = $('#about-update-status');
+  if (box) box.innerHTML = aboutUpdateMarkup();
+}
 function managePage() {
   const s = state.status;
-  return `${heading('系统设置', '管理 DNS 接管、自动运行与维护')}
-    <div class="stack"><section class="panel"><div class="panel-head"><div><h2 class="section-title">运行设置</h2><p class="section-sub">过滤暂停不会关闭 DNS 核心；DNS 接管可单独撤销</p></div></div><div class="rows">${row('globe','DNS 接管','控制本模块的 DNS 重定向规则',toggle('takeover',s?.dns_takeover === 'on','DNS 接管'))}${row('shield','VPN/TUN 自动兼容','检测到 VPN 接口或运行中的 NetProxy 时暂停 DNS 接管',toggle('vpn-compat',s?.vpn_compat === 'on','VPN/TUN 自动兼容'))}${row('power','开机自动运行','关闭后下次开机不自动启动核心',toggle('autostart',s?.autostart !== 'off','开机自动运行'))}${row('refresh','每日自动更新','由模块每日下载已启用的规则；失败后间隔重试',toggle('auto-update',s?.auto_update !== 'off','每日自动更新'))}</div><div class="notice warn" style="margin-top:14px">${icon('info')}<span>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口或运行中的 NetProxy 会旁路本模块的整机 DNS 接管，AdGuard Home 核心继续运行。代理停止并稳定约 15 秒后按原设置恢复。分应用 VPN 期间也会旁路整机 DNS。若启用了模块的 IPv6 DNS 接管/阻断，对应规则也会临时移除并在恢复时重建。关闭此选项会立即按 DNS 接管开关恢复重定向，即使代理仍在运行。私人 DNS、应用内 DoH/DoT 仍可能绕过本模块。</span></div></section>
-    <div id="app-filter-panel">${appFilterMarkup()}</div>
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">运行维护</h2><p class="section-sub">诊断结果统一保存在运行日志中</p></div></div><div class="btn-row"><button class="btn" data-action="diagnose">${icon('activity')} 运行诊断</button><button class="btn" data-action="dns-settings">${icon('globe')} DNS 上游设置</button><button class="btn" data-action="restart">${icon('refresh')} 重启 DNS 核心</button><button class="btn btn-danger" data-action="disable-takeover">${icon('power')} 紧急解除接管</button><button class="btn" data-nav="logs">查看运行日志</button></div></section><div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">配置备份</h2><p class="section-sub">将完整模块配置导出到 Download/AdBlock Pro</p></div></div><p class="field-help">完整备份包含 AdGuard Home 账号和 AI 密钥等凭据。只恢复你信任来源的备份文件，并妥善保管，不要分享。</p><div class="btn-row"><button class="btn" data-action="backup-export">导出完整备份</button><label>备份文件名<input class="field" id="backup-filename" type="text" autocomplete="off" placeholder="AdBlock-Pro-config-20261129-123456.tar.gz"></label><button class="btn" data-action="backup-restore">恢复所选备份</button></div><p class="field-help">请输入 Download/AdBlock Pro 中格式为 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz 的文件名（PID 为可选的 1–10 位数字）。</p></section>
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">恢复默认设置</h2><p class="section-sub">按当前安装包的默认状态重新初始化模块</p></div></div><p class="field-help">会重置订阅源及名称、个人黑白名单、应用排除名单、AI 接口密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享快照、日志和历史。DNS 接管恢复为 IPv4 默认开启，IPv6 接管仍关闭。执行前请先手动导出备份；恢复默认设置不会自动备份。</p><button class="btn btn-danger" data-action="restore-defaults">${icon('refresh')} 恢复默认设置</button></section>
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">管理入口</h2><p class="section-sub">规则高级配置由 AdGuard Home 原生后台提供</p></div></div><div class="action-grid"><a class="action-card" href="http://127.0.0.1:3000/" target="_blank" rel="noopener">${icon('external')}<span class="action-text"><strong>AdGuard Home 原生后台</strong><small>筛选查询日志、管理订阅和上游 DNS</small></span></a><button type="button" class="action-card" data-action="copy-gkd-link">${icon('activity')}<span class="action-text"><strong>GKD 项目</strong><small>复制项目链接，在浏览器中查看</small></span></button><button type="button" class="action-card" data-action="ai-settings">${icon('settings')}<span class="action-text"><strong>AI 域名分析</strong><small>DeepSeek 或自定义兼容接口</small></span></button></div><p class="field-help">WebUI 不保存或展示 AdGuard Home 管理密码；首次登录凭据由安装包单独提供。</p></section><div id="ai-settings-panel">${aiSettingsMarkup()}</div></div>`;
+  return `${heading('设置')}
+    <div class="stack settings-stack">
+      <section><h2 class="section-title group-title">运行设置</h2>
+        <div class="rows m3-group">
+          ${row('globe', 'DNS 接管', '让模块处理系统 DNS 请求', toggle('takeover', s?.dns_takeover === 'on', 'DNS 接管'))}
+          ${row('shield', 'VPN/TUN 自动兼容', '检测到 VPN 或 NetProxy 时暂停接管', toggle('vpn-compat', s?.vpn_compat === 'on', 'VPN/TUN 自动兼容'))}
+          ${row('power', '开机启动 DNS 核心', '', toggle('autostart', s?.autostart !== 'off', '开机启动 DNS 核心'))}
+          ${row('refresh', '每日更新规则', '下载已启用的规则，失败时重试', toggle('auto-update', s?.auto_update !== 'off', '每日更新规则'))}
+        </div>
+        <div class="notice warn settings-warning">${icon('info')}<span>关闭自动兼容可能影响代理联网。</span></div>
+        <details class="more-help"><summary>VPN/TUN 自动兼容说明</summary><p>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口或运行中的 NetProxy 会旁路本模块的整机 DNS 接管，核心继续运行；代理停止稳定约 15 秒后恢复。分应用 VPN 也会旁路；启用 IPv6 DNS 接管/阻断时，对应规则会临时移除再重建。即使代理仍在运行，关闭自动兼容也会立即按 DNS 接管开关恢复重定向。私人 DNS 和应用内 DoH/DoT 仍可能绕过模块。</p></details>
+      </section>
+      <div id="app-filter-panel">${appFilterMarkup()}</div>
+      <section><h2 class="section-title group-title">运行维护</h2><div class="action-list m3-group">
+        ${actionRow('globe', 'DNS 上游设置', '设置上游、备用和引导 DNS', 'data-action="dns-settings"')}
+        ${actionRow('activity', '运行诊断', '检查 DNS 服务和当前接管', 'data-action="diagnose"')}
+        ${actionRow('logs', '运行日志', '查看操作结果和诊断输出', 'data-nav="logs"')}
+        ${actionRow('refresh', '重启 DNS 核心', '重新启动本机过滤服务', 'data-action="restart"')}
+        ${actionRow('power', '紧急解除接管', '让系统 DNS 恢复原有路径', 'data-action="disable-takeover"', true)}
+      </div></section>
+      <div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
+      <section class="settings-appearance">
+        <h2 class="section-title group-title">外观与个性化</h2>
+        <fieldset class="accent-picker" data-theme-group><legend class="section-title visually-hidden">外观模式</legend><div class="accent-choices theme-choices">
+          ${THEME_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-theme-choice="${value}"><input type="radio" name="theme-mode" value="${value}" class="visually-hidden" data-theme-option${state.themeMode === value ? ' checked' : ''}><span class="accent-chip">${icon(({ light: 'sun', dark: 'moon', system: 'system' })[value])}${label}</span></label>`).join('')}
+        </div></fieldset>
+        <fieldset class="accent-picker"><legend class="section-title group-title">主题色</legend><div class="accent-choices swatch-choices">
+          ${ACCENT_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-swatch="${value}"><input type="radio" name="theme-accent" value="${value}" class="visually-hidden" data-accent-option${state.accent === value ? ' checked' : ''}><span class="swatch-option"><span class="accent-dot" aria-hidden="true"></span>${label}</span></label>`).join('')}
+        </div></fieldset>
+      </section>
+      <section>
+        <h2 class="section-title group-title">配置备份与恢复</h2>
+        <div class="action-list m3-group">
+          ${actionRow('download', '导出完整备份', '保存至 Download/AdBlock Pro', 'data-action="backup-export"')}
+          <details id="backup-disclosure" class="m3-row group-disclosure"${state.backupDisclosureOpen ? ' open' : ''}>
+            <summary class="action-row">${icon('server')}<span class="action-text"><strong>恢复所选备份</strong><small>输入备份文件名</small></span>${icon('chevron')}</summary>
+            <div class="disclosure-body backup-restore">
+              <label for="backup-filename" class="field-label">备份文件名</label>
+              <div class="btn-row"><input class="field" id="backup-filename" type="text" autocomplete="off" placeholder="AdBlock-Pro-config-20261129-123456.tar.gz"><button class="btn" data-action="backup-restore">恢复所选备份</button></div>
+              <p class="field-help">文件需为 Download/AdBlock Pro 中的 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz。PID 为可选的 1–10 位数字。</p>
+            </div>
+          </details>
+          ${actionRow('refresh', '恢复默认设置', '清空配置与名单，恢复前请先导出', 'data-action="restore-defaults"', true)}
+        </div>
+        <p class="field-help settings-help">备份含 AdGuard Home 账号和 AI 密钥。只恢复你信任来源的备份文件。恢复默认设置会清空名单、订阅、密钥、账号、日志与历史，并恢复默认 DNS 接管设置。恢复默认设置不会自动备份，请先导出。</p>
+      </section>
+      <section><h2 class="section-title group-title">更多工具</h2><div class="action-list m3-group">
+        <a class="action-row" href="http://127.0.0.1:3000/" target="_blank" rel="noopener">${icon('globe')}<span class="action-text"><strong>AdGuard Home 原生后台</strong><small>筛选查询日志、管理订阅和上游 DNS</small></span>${icon('external')}</a>
+        ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', 'data-action="ai-settings"')}
+      </div></section>
+      <div id="ai-settings-panel">${aiSettingsMarkup()}</div>
+      <section><h2 class="section-title group-title">关于</h2><div class="action-list m3-group">
+        ${actionRow('info', 'AdBlock Pro 项目', '作者 Ccmra', 'data-action="open-project-link"')}
+        ${actionRow('refresh', '检查模块更新', updateCheckSummary(), 'data-action="check-module-update"' + (state.updateCheckBusy ? ' disabled' : ''))}
+      </div><div id="about-update-status">${aboutUpdateMarkup()}</div>
+      <div class="panel about-star">
+        <div class="about-star-copy">
+          <strong>${icon('star')} 喜欢这个项目？</strong>
+          <p class="field-help">如果 AdBlock Pro 对你有帮助，欢迎在 GitHub 点亮一颗 Star，支持项目持续维护。</p>
+        </div>
+        <button type="button" class="btn about-star-btn" data-action="open-project-link">${icon('star')} 去 GitHub 点个 Star</button>
+      </div></section>
+    </div>`;
 }
 const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
 actionNames['app-filter-set'] = '应用过滤设置';
 actionNames['--backup-export'] = '导出完整备份';
 actionNames['--backup-restore'] = '恢复完整备份';
-function logRow(line) {
+function logDate(id) {
+  const timestamp = Number(id);
+  return new Date(timestamp > 0 ? timestamp : NaN);
+}
+function logRow(line, date) {
   const [id, status, action, argument, summary] = line.split('\t');
-  if (!/^\d{1,20}$/.test(id || '')) return '';
-  const time = new Date(Number(id)).toLocaleString();
-  return `<article class="log-event ${esc(status)}" data-status="${esc(status)}" data-search="${esc(`${actionNames[action] || action} ${argument} ${summary} ${time}`.toLowerCase())}"><span class="log-icon">${status === 'success' ? '✓' : status === 'failure' ? '!' : 'i'}</span><div><div class="log-event-head"><b>${esc(actionNames[action] || '模块操作')}</b><time>${esc(time)}</time></div><div class="log-event-summary">${esc(summary || argument || '操作已记录')}</div><span class="log-tag">${status === 'success' ? '成功' : status === 'failure' ? '提醒' : '进行中'}</span><details class="log-command-details" data-log-id="${esc(id)}"><summary>查看命令输出</summary><pre class="log-command-output">展开后读取</pre></details></div></article>`;
+  const statusLabel = status === 'success' ? '成功' : status === 'failure' ? '提醒' : '进行中';
+  const time = Number.isNaN(date.getTime())
+    ? '<span>时间未知</span>'
+    : `<time datetime="${date.toISOString()}">${esc(date.toLocaleTimeString())}</time>`;
+  return `<article class="log-event ${esc(status)}">
+    <span class="log-icon" aria-hidden="true">${status === 'success' ? '✓' : status === 'failure' ? '!' : 'i'}</span>
+    <div class="log-event-copy">
+      <div class="log-event-head"><h4>${esc(actionNames[action] || '模块操作')}</h4><span class="log-tag">${statusLabel}</span>${time}</div>
+      <div class="log-event-summary">${esc(summary || argument || '操作已记录')}</div>
+    </div>
+    <details class="log-command-details" data-log-id="${esc(id)}">
+      <summary class="log-detail-button" title="查看命令输出"><span class="visually-hidden">查看命令输出</span>${icon('chevron')}</summary>
+      <pre class="log-command-output">展开后读取</pre>
+      <button type="button" class="btn" data-action="logs-copy-output" hidden>复制命令输出</button>
+    </details>
+  </article>`;
 }
 function matchingLogs() {
   const query = state.logSearch.trim().toLowerCase();
   return state.logs.filter(line => {
     const [id, status, action, argument, summary] = line.split('\t');
     if (!/^\d{1,20}$/.test(id || '') || (state.logFilter !== 'all' && status !== state.logFilter)) return false;
-    const time = new Date(Number(id)).toLocaleString();
+    const date = logDate(id);
+    const time = Number.isNaN(date.getTime()) ? '日期未知 时间未知' : date.toLocaleString();
     return `${actionNames[action] || action} ${argument} ${summary} ${time}`.toLowerCase().includes(query);
   });
 }
@@ -536,7 +770,15 @@ function logListMarkup() {
   state.logPage = Math.min(state.logPage, pageCount - 1);
   const start = state.logPage * LOG_PAGE_SIZE;
   const visible = matches.slice(start, start + LOG_PAGE_SIZE);
-  return `${visible.map(logRow).join('')}<nav class="logs-pagination" aria-label="日志分页"><button class="btn" data-action="logs-page" data-page="${state.logPage - 1}" ${state.logPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.logPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条</span><button class="btn" data-action="logs-page" data-page="${state.logPage + 1}" ${state.logPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
+  const days = new Map();
+  for (const line of visible) {
+    const date = logDate(line.split('\t', 1)[0]);
+    const day = Number.isNaN(date.getTime()) ? '日期未知' : date.toLocaleDateString();
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(logRow(line, date));
+  }
+  const groups = [...days].map(([day, rows]) => `<section class="log-day"><h3 class="log-day-title">${esc(day)}</h3><div class="log-day-rows m3-group">${rows.join('')}</div></section>`).join('');
+  return `${groups}${paginationNav('logs-page', state.logPage, pageCount, `第 ${state.logPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${matches.length} 条`, '日志分页')}`;
 }
 function renderLogList() {
   const list = $('#log-list');
@@ -598,7 +840,7 @@ function observationSelectionTools(selected = selectedObservationDomains()) {
   const disabled = selected.length ? '' : 'disabled';
   const aiDisabled = state.aiBusy || !selected.length || selected.length > 50;
   const aiLabel = state.aiBusy ? 'AI 分析中…' : selected.length > 50 ? 'AI 一次最多 50 个' : `AI 分析所选（${selected.length}）`;
-  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button><button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入处理全部已选域名，不含应用名、设备标识或原始 DNS 日志。提交共享候选请前往共享规则库。</p></div>`;
+  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button><button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入只处理已选域名。提交共享候选请前往共享规则库。</p></div>`;
 }
 function observationAIPrompt() {
   return `请分析下面这些在短时 DNS 观察中出现的候选域名。观察期间可能混入后台应用请求，请将每项谨慎分为“疑似广告/跟踪”“疑似正常服务”“无法判断”，说明判断依据，不要声称仅凭域名可以确定。只返回输入中已有的域名，不要编造域名。最后只输出可导入的纯文本，不要代码围栏、解释文字或列表标记：\n[拦截名单]\n<仅放入有较强广告/跟踪证据的域名>\n\n[放行名单]\n<确认属于必要服务且用户希望放行的域名>\n\n候选域名：\n${selectedObservationDomains().join('\n')}`;
@@ -628,7 +870,7 @@ function renderObservationSelection() {
   if (state.aiOpen) renderAI();
 }
 function observationRows() {
-  if (!state.observationDomains.length) return `<div class="empty-state">本次没有记录到经过 AdGuard Home 的 DNS 域名。旧域名只要在本次观察中再次查询也会显示；缓存、应用自带 DoH/HTTPDNS 或绕过模块的 VPN 请求可能不可见。</div>`;
+  if (!state.observationDomains.length) return `<div class="empty-state">本次没有记录到经过 AdGuard Home 的 DNS 域名；旧域名再次查询会显示。</div>`;
   const filtered = filteredObservationDomains();
   if (!filtered.length) return '<div class="empty-state">没有符合条件的域名，请调整搜索或筛选条件。</div>';
   const candidateCount = filtered.length;
@@ -651,8 +893,8 @@ function observationPanel() {
   const error = state.observationError ? `<div class="notice warn observe-error">${icon('info')}<span>${esc(state.observationError)}${observation?.id ? ` <button class="btn btn-plain" data-action="observe-retry">重试读取</button>` : ''}</span></div>` : '';
   const truncation = state.observationTruncated ? '<div class="notice warn" role="status">请求量较高或后续分页读取失败，本次最多读取 2,000 条 DNS 记录，结果可能不完整。</div>' : '';
   const debugNotice = DEBUG_BUILD && observation && !active ? `<p class="field-help">${state.debugSaveError ? esc(state.debugSaveError) : '调试版会在本机保留脱敏后的域名摘要 24 小时，供电脑通过 ADB 读取；不保存原始 DNS 日志。'}</p>` : '';
-  const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 显示观察窗口内查到的域名，重复请求合并计数；以前出现过的域名再次查询也会显示。观察记录来自整台设备的 DNS，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或绕过模块的 VPN 请求可能不可见。</p>${truncation}${debugNotice}<div class="btn-row"><label>搜索域名<input id="observation-search" class="field" type="search" placeholder="输入域名" value="${esc(state.observationSearch)}"></label><label>结果筛选<select id="observation-filter" class="field"><option value="all" ${state.observationFilter === 'all' ? 'selected' : ''}>全部域名</option><option value="blocked" ${state.observationFilter === 'blocked' ? 'selected' : ''}>已拦截</option></select></label></div><div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
-  return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">域名观察</h2><p class="section-sub">选择本机应用，自动重新打开并观察开屏请求</p></div><div class="btn-row">${tag('仅本机处理')}<button class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button></div></div><p class="field-help observe-help">输入应用名称或包名并选择匹配项。开始后会重新打开这个应用，结束后返回本页查看。这里只能记录经过 AdGuard Home 的 DNS 请求；结果不会自动上传，AI 分析需另行确认。</p><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div id="observe-app-results" class="app-results">${applicationResults()}</div>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
+  const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 重复请求合并计数；以前出现过的域名再次查询也会显示。</p>${truncation}${debugNotice}<div class="btn-row"><label>搜索域名<input id="observation-search" class="field" type="search" placeholder="输入域名" value="${esc(state.observationSearch)}"></label><label>结果筛选<select id="observation-filter" class="field"><option value="all" ${state.observationFilter === 'all' ? 'selected' : ''}>全部域名</option><option value="blocked" ${state.observationFilter === 'blocked' ? 'selected' : ''}>已拦截</option></select></label></div><div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
+  return `<section id="domain-observation" class="panel observation-card" tabindex="-1" aria-labelledby="domain-observation-title"><div class="panel-head observation-head"><span class="observation-icon">${icon('globe')}</span><div class="entry-copy"><h2 id="domain-observation-title" class="section-title">域名观察</h2><p class="section-sub">开始时会重开应用</p></div><button class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button></div><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div id="observe-app-results" class="app-results">${applicationResults()}</div><details class="more-help"><summary>记录范围与隐私</summary><p>只记录经过 AdGuard Home 的 DNS 请求，来自整台设备，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或 VPN 可能不可见。结果不会自动上传；复制或导出只含所选域名，不含应用名、设备标识或原始 DNS 日志。AI 分析需另行确认。</p></details>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
 }
 function aiSettingsMarkup() {
   if (!state.aiSettingsOpen) return '';
@@ -791,8 +1033,22 @@ async function importAIResults() {
 
 function logsPage() {
   const filters = [['all', '全部'], ['running', '进行中'], ['failure', '提醒'], ['success', '成功']];
-  return `${heading('运行日志', '统一查看模块操作与环境诊断')}
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">操作记录</h2><p class="section-sub">最近最多 120 条 · 每页 10 条 · 不保存 DNS 请求详情 · 导出到 Download/AdBlock Pro</p></div><div class="btn-row log-head-actions"><button class="btn" data-action="logs-refresh">刷新</button><button class="btn" data-action="logs-copy">复制日志</button><button class="btn" data-action="logs-export">导出</button></div></div><div class="log-tools"><input id="log-search" class="field" type="search" placeholder="搜索操作日志" value="${esc(state.logSearch)}"><div class="log-filters">${filters.map(([key, label]) => `<button class="log-filter ${state.logFilter === key ? 'selected' : ''}" data-filter="${key}">${label}</button>`).join('')}</div><button class="btn btn-danger" data-action="logs-clear">清空</button></div><div id="log-list" class="log-list">${logListMarkup()}</div></section>`;
+  const tools = [['refresh', '刷新', 'refresh'], ['copy', '复制日志', 'copy'], ['export', '导出', 'download'], ['clear', '清空日志', 'trash']];
+  return `${heading('运行日志')}
+    <div class="stack">
+      <div class="log-tools">
+        <div class="search-field">${icon('search')}<input id="log-search" class="field" type="search" aria-label="搜索操作日志" placeholder="搜索操作日志" value="${esc(state.logSearch)}"></div>
+        <div class="log-filters" role="group" aria-label="日志状态">${filters.map(([key, label]) => `<button class="log-filter ${state.logFilter === key ? 'selected' : ''}" data-filter="${key}" aria-pressed="${state.logFilter === key}">${label}</button>`).join('')}</div>
+      </div>
+      <section aria-labelledby="log-records-title">
+        <div class="log-panel-head">
+          <h2 id="log-records-title" class="section-title group-title">操作记录</h2>
+          <div class="log-head-actions">${tools.map(([action, label, symbol]) => `<button type="button" class="btn log-icon-button${action === 'clear' ? ' btn-danger' : ''}" aria-label="${label}" title="${label}" data-action="logs-${action}">${icon(symbol)}</button>`).join('')}</div>
+        </div>
+        <p class="section-sub log-retention">仅保留最近 120 条操作，不含 DNS 请求详情。</p>
+        <div id="log-list" class="log-list">${logListMarkup()}</div>
+      </section>
+    </div>`;
 }
 function render(preservePageCache = false) {
   // Full state changes invalidate detached pages; ordinary navigation retains them.
@@ -819,66 +1075,55 @@ function updateChromeStatus() {
     if (sideLabel.lastChild?.nodeType === 3) sideLabel.lastChild.textContent = ' ' + sideState;
   }
   setText('.side-footer p', state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。');
-  const tag = $('.top-actions .tag');
-  if (tag) {
-    const connected = Boolean(state.status) && !state.error;
-    const label = state.error ? '连接异常' : connected ? '设备已连接' : '等待设备';
-    tag.classList.toggle('green', connected);
-    if (tag.textContent !== label) tag.textContent = label;
-  }
+  syncDeviceTag($('.top-actions .tag'));
 }
 function updateTag(el, value, good) {
   if (!el) return;
   if (el.textContent !== value) el.textContent = value;
-  el.classList.toggle('green', good);
+  el.classList.toggle('accent', good);
   el.classList.toggle('yellow', !good);
 }
 function syncStatusView() {
   updateChromeStatus();
   const s = state.status;
   if (state.page === 'home') {
-    const [title, subtitle] = summaryText();
+    const [title, subtitle, tone] = summaryText();
     setText('.hero-title', title);
-    setText('.hero-sub', subtitle);
+    const description = $('.hero-sub');
+    if (description) {
+      if (description.textContent !== subtitle) description.textContent = subtitle;
+      description.hidden = !subtitle;
+    }
+    const hero = $('.hero');
+    if (hero && hero.dataset.tone !== tone) hero.dataset.tone = tone;
     const symbol = $('.hero-symbol');
     if (symbol) {
-      const kind = s?.state === 'active' ? 'shield' : 'power';
-      symbol.classList.toggle('off', kind !== 'shield');
+      const kind = statusIcon(tone);
       if (symbol.dataset.kind !== kind) { symbol.innerHTML = icon(kind); symbol.dataset.kind = kind; }
-    }
-    const pills = $$('.status-pills .mini-status');
-    if (pills[0]) {
-      const dot = $('.dot', pills[0]);
-      if (dot) dot.className = 'dot ' + (coreRunning(s) ? 'on' : 'warn');
-      if (pills[0].lastChild?.nodeType === 3) pills[0].lastChild.textContent = ' DNS ' + (coreRunning(s) ? '运行中' : s ? '已停止' : '待检查');
-    }
-    if (pills[1]) {
-      const dot = $('.dot', pills[1]);
-      if (dot) dot.className = 'dot ' + (s?.dns_redirect === '1' ? 'on' : 'warn');
-      if (pills[1].lastChild?.nodeType === 3) pills[1].lastChild.textContent = ' DNS 重定向 ' + redirectText(s);
     }
     const filtering = $('[data-toggle="filtering"]');
     if (filtering && !state.busy && !filtering.disabled) filtering.checked = s?.filtering_enabled === 'true';
     const values = $$('.metrics .metric-value');
     const count = queryTotal(s?.dns_stats_json);
     const memory = memoryView(s);
-    const valueTexts = [s ? fmt(s.blocked) : '—', count === null ? '—' : fmt(count), memory.value + ' MB'];
+    const valueTexts = [count === null ? '—' : fmt(count), memory.value + ' MB'];
     values.forEach((el, index) => { if (index < valueTexts.length && el.textContent.trim() !== valueTexts[index]) {
-      if (index === 2) el.innerHTML = memory.value + ' <span style="font-size:14px">MB</span>';
+      if (index === 1) el.innerHTML = memory.value + ' <span class="metric-unit">MB</span>';
       else el.textContent = valueTexts[index];
     } });
     const metricFeet = $$('.metrics .metric-foot');
-    if (metricFeet[2] && metricFeet[2].textContent !== memory.label) metricFeet[2].textContent = memory.label;
+    if (metricFeet[1] && metricFeet[1].textContent !== memory.label) metricFeet[1].textContent = memory.label;
     const serviceRows = $$('#page-content [data-service-status] .rowitem');
     updateTag($('.tag', serviceRows[0]), coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s));
     updateTag($('.tag', serviceRows[1]), takeoverText(s), s?.dns_redirect === '1');
-    setText('#page-content .stack > .panel:last-child .panel-head .section-sub', s ? when(s.last_update) : '读取中');
+    setText('[data-recent-update]', s ? when(s.last_update) : '读取中');
   } else if (state.page === 'manage') {
     for (const [key, on] of [['takeover', s?.dns_takeover === 'on'], ['vpn-compat', s?.vpn_compat === 'on'], ['autostart', s?.autostart !== 'off'], ['auto-update', s?.auto_update !== 'off']]) {
       const input = $('[data-toggle="' + key + '"]');
       if (input && !state.busy && !input.disabled) input.checked = Boolean(s && on);
     }
   } else if (state.page === 'rules') {
+    setText('[data-rule-count]', loadedRuleCount(s));
     updateExternalSubscriptionsView();
     const select = $('#history-select');
     const history = (s?.history || []).join(',');
@@ -909,8 +1154,31 @@ function updateSourcesView() {
 }
 function updateExternalSubscriptionsView() {
   const panel = $('#external-subscriptions');
+  if (!panel) return;
+  const sig = externalSubscriptionsSignature();
+  if (panel.dataset?.subSig === sig) return;
+  const openKeys = new Set($$('.source-row', panel).filter(row => $('details.source-more[open]', row)).map(row => row.dataset?.subscriptionKey).filter(Boolean));
+  const activeRename = $('.subscription-rename-form input[name="name"]', panel);
+  const renameDraft = activeRename ? { key: activeRename.closest?.('.source-row')?.dataset?.subscriptionKey || '', value: activeRename.value, focused: document.activeElement === activeRename } : null;
   const markup = externalSubscriptionsMarkup();
-  if (panel && panel.outerHTML !== markup) panel.outerHTML = markup;
+  if (panel.outerHTML === markup) return;
+  panel.outerHTML = markup;
+  const next = $('#external-subscriptions');
+  if (!next) return;
+  for (const row of $$('.source-row', next)) {
+    if (openKeys.has(row.dataset?.subscriptionKey)) {
+      const details = $('details.source-more', row);
+      if (details) details.open = true;
+    }
+  }
+  if (renameDraft?.key) {
+    const targetRow = $$('.source-row', next).find(row => row.dataset?.subscriptionKey === renameDraft.key);
+    const input = targetRow ? $('.subscription-rename-form input[name="name"]', targetRow) : null;
+    if (input) {
+      input.value = renameDraft.value;
+      if (renameDraft.focused) input.focus();
+    }
+  }
 }
 function syncListsView() {
   if (state.page !== 'lists') return;
@@ -920,7 +1188,6 @@ function syncListsView() {
     renderListResults(kind);
   }
   const blocked = state.lists.blacklist.length, allowed = state.lists.whitelist.length;
-  setText('.personal-summary .tag', fmt(blocked + allowed) + ' 条');
   const counts = $$('.personal-counts strong');
   if (counts[0]) counts[0].textContent = fmt(blocked);
   if (counts[1]) counts[1].textContent = fmt(allowed);
@@ -1108,7 +1375,7 @@ async function withButtonPending(button, action) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  const controls = $$('.btn, .choice, .source-actions button, [data-toggle], [data-app-filter], form input, form textarea, form select, form button');
+  const controls = $$('.btn, .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-app-filter], form input, form textarea, form select, form button');
   for (const control of controls) {
     if (busy) {
       if (!control.disabled) {
@@ -1204,7 +1471,7 @@ async function monitorJob(id, action) {
       if (action === '--update') progress(code === 0 ? '规则更新完成' : '更新失败，请查看日志', `耗时 ${Math.floor((Date.now() - start) / 1000)} 秒`, code === 0 ? 'done' : 'failed');
       if (action === '--apply-personal') {
         state.personalApplyError = code !== 0;
-        state.personalApplyMessage = code === 0 ? (state.status?.filtering_enabled === 'false' ? '个人名单已应用；过滤当前关闭，开启过滤后生效。' : '个人名单已应用，未更新其他订阅。') : '名单已保存，但应用失败；可点“应用个人名单”重试，详情见运行日志。';
+        state.personalApplyMessage = code === 0 ? (state.status?.filtering_enabled === 'false' ? '个人名单已应用；过滤当前关闭，开启过滤后生效。' : '个人名单已应用，未更新其他订阅。') : '名单已保存，但应用失败；可点“应用名单”重试，详情见运行日志。';
         pageFragments.delete('lists');
       }
       state.job = null; setBusy(false);
@@ -1356,8 +1623,10 @@ async function startObservation() {
 }
 function confirm(title, message, yesLabel, onYes) {
   const modal = $('#modal');
-  modal.innerHTML = `<section class="dialog" role="dialog" aria-modal="true"><h2>${esc(title)}</h2><p>${esc(message)}</p><div class="dialog-actions"><button class="btn" data-modal="cancel">取消</button><button class="btn btn-primary" data-modal="yes">${esc(yesLabel)}</button></div></section>`;
-  modal.hidden = false; modal.callback = onYes;
+  modal.innerHTML = `<section class="dialog"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel" autofocus>取消</button><button type="button" class="btn btn-primary" data-modal="yes">${esc(yesLabel)}</button></div></section>`;
+  modal.callback = onYes;
+  if (modal.open) $('[data-modal="cancel"]', modal).focus();
+  else modal.showModal();
 }
 
 async function perform(action, argument = '') {
@@ -1511,7 +1780,7 @@ async function applyPersonalRules() {
   catch (error) {
     setBusy(false);
     state.personalApplyError = true;
-    state.personalApplyMessage = '名单已保存，但尚未应用；请稍后点“应用个人名单”重试。';
+    state.personalApplyMessage = '名单已保存，但尚未应用；请稍后点“应用名单”重试。';
     throw new Error(`${state.personalApplyMessage} ${error.message}`);
   } finally { pageFragments.delete('lists'); if (state.page === 'lists') render(); }
 }
@@ -1587,7 +1856,7 @@ function resolveApplication() {
   state.selectedApp = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
 }
 function applicationResults() {
-  if (!state.appQuery.trim()) return '<p class="field-help">输入名称匹配本机应用。旧宿主没有名称接口时，可输入应用包名。</p>';
+  if (!state.appQuery.trim()) return '<p class="field-help">支持应用名称或包名。</p>';
   if (state.appsLoading) return '<p class="field-help" role="status">正在匹配本机应用…</p>';
   if (state.appsError) return `<p class="field-help">${esc(state.appsError)} <button class="btn" data-action="apps-retry">重试</button></p>`;
   const matches = matchingApplications();
@@ -1600,15 +1869,61 @@ function updateApplicationResults() {
   const refresh = $('[data-action="apps-refresh"]'); if (refresh) { refresh.disabled = state.busy || state.appsLoading; refresh.textContent = state.appsLoading ? '读取中…' : '刷新应用'; }
 }
 
-function copyGkdLink() {
-  const field = document.createElement('textarea');
-  field.value = 'https://github.com/gkd-kit/gkd';
-  field.style.position = 'fixed'; field.style.opacity = '0';
-  document.body.appendChild(field);
+async function openExternalUrl(url, label = '链接') {
+  if (url !== PROJECT_URL && url !== RELEASES_URL) throw new Error('不允许的外部链接');
   try {
-    field.select();
-    if (!document.execCommand('copy')) throw new Error('当前宿主无法复制链接，请在浏览器访问 github.com/gkd-kit/gkd');
-  } finally { field.remove(); }
+    const result = await exec(`am start --user 0 -a android.intent.action.VIEW -d ${shellArg(url)}`);
+    if (Number(result?.errno) === 0) { toast(`已尝试在浏览器打开${label}`); return; }
+  } catch { /* Fall back to clipboard when the host cannot launch an external Activity. */ }
+  await copyText(url);
+  toast(`未能直接跳转浏览器，已复制${label}`);
+}
+
+function parsePositiveCode(value) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  if (typeof value === 'string' && /^[1-9][0-9]{0,9}$/.test(value.trim())) {
+    const n = Number(value.trim());
+    return Number.isSafeInteger(n) && n <= 2147483647 ? n : 0;
+  }
+  return 0;
+}
+
+async function checkModuleUpdate() {
+  if (state.updateCheckBusy) return;
+  state.updateCheckBusy = true;
+  syncUpdateCheckView();
+  try {
+    const result = await exec('sh /data/adb/modules/bindhosts_personal/webui-config.sh check-update');
+    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法获取最新版本信息');
+    const lines = String(result.stdout || '').trim().split(/\r?\n/);
+    const [rawVer = 'unknown', rawCode = '0'] = (lines.shift() || '').split('\t');
+    let remote;
+    try { remote = JSON.parse(lines.join('\n') || ''); } catch { throw new Error('远端版本信息格式无效'); }
+    if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new Error('远端版本信息格式无效');
+    const currentCode = parsePositiveCode(rawCode);
+    const remoteCode = parsePositiveCode(remote.versionCode);
+    const remoteVersion = typeof remote.version === 'string' && remote.version.trim() ? remote.version.trim() : '';
+    if (!remoteVersion || !remoteCode) throw new Error('远端版本信息格式无效');
+    if (!currentCode) {
+      state.updateCheck = { currentVersion: rawVer, currentCode: 0, remoteVersion, remoteCode, unknownCurrent: true, error: '' };
+      toast('无法确认本地版本编号');
+    } else if (remoteCode > currentCode) {
+      state.updateCheck = { currentVersion: rawVer, currentCode, remoteVersion, remoteCode, hasUpdate: true, error: '' };
+      toast(`发现新版本 ${remoteVersion}`);
+    } else if (remoteCode < currentCode) {
+      state.updateCheck = { currentVersion: rawVer, currentCode, remoteVersion, remoteCode, localNewer: true, error: '' };
+      toast('当前本地版本较新');
+    } else {
+      state.updateCheck = { currentVersion: rawVer, currentCode, remoteVersion, remoteCode, upToDate: true, error: '' };
+      toast('当前已是最新版本');
+    }
+  } catch (error) {
+    state.updateCheck = { error: error.message || '检查更新失败，请稍后重试' };
+    toast(state.updateCheck.error);
+  } finally {
+    state.updateCheckBusy = false;
+    syncUpdateCheckView();
+  }
 }
 
 // Finish the first frame before calling the KernelSU native Shell bridge.
@@ -1649,6 +1964,7 @@ function navigate(next) {
     const breadcrumb = $('.breadcrumb b');
     if (breadcrumb) breadcrumb.textContent = pages[next];
     syncStatusView();
+    if (next === 'manage') { applyTheme(); syncUpdateCheckView(); }
     if (next === 'lists') syncListsView();
     if (next === 'logs') renderLogList();
     if (next === 'rules') updateSourcesView();
@@ -1661,14 +1977,43 @@ function navigate(next) {
   schedulePageLoad(next);
 }
 
+function openObservationFromHome() {
+  if (state.rulesView === 'shared') {
+    state.rulesView = 'local';
+    pageFragments.delete('lists');
+  }
+  navigate('lists');
+  const observation = $('#domain-observation');
+  observation.focus({ preventScroll: true });
+  observation.scrollIntoView({ block: 'start', behavior: 'instant' });
+}
+
 document.addEventListener('click', async event => {
   const navButton = event.target.closest('[data-nav]');
   if (navButton) { navigate(navButton.dataset.nav); return; }
   const modalButton = event.target.closest('[data-modal]');
-  if (modalButton) { const modal = $('#modal'); const cb = modal.callback; const yes = modalButton.dataset.modal === 'yes'; modal.hidden = true; modal.innerHTML = ''; if (yes && cb) cb(); return; }
+  if (modalButton) {
+    const modal = $('#modal');
+    const callback = modal.callback;
+    modal.callback = null;
+    const yes = modalButton.dataset.modal === 'yes';
+    modal.close();
+    if (yes && callback) callback();
+    return;
+  }
   const button = event.target.closest('[data-action], [data-filter]');
+  if (button?.dataset.action === 'observe-shortcut') { openObservationFromHome(); return; }
   if (!button || (state.busy && button.dataset.action !== 'theme' && !button.dataset.filter)) return;
-  if (button.dataset.filter) { state.logFilter = button.dataset.filter; state.logPage = 0; $$('.log-filter').forEach(x => x.classList.toggle('selected', x === button)); renderLogList(); return; }
+  if (button.dataset.filter) {
+    state.logFilter = button.dataset.filter;
+    state.logPage = 0;
+    $$('.log-filter').forEach(filter => {
+      filter.classList.toggle('selected', filter === button);
+      filter.setAttribute('aria-pressed', String(filter === button));
+    });
+    renderLogList();
+    return;
+  }
   switch (button.dataset.action) {
     case 'app-filter-open':
       state.appFilterOpen = !state.appFilterOpen; renderAppFilter();
@@ -1689,7 +2034,7 @@ document.addEventListener('click', async event => {
     case 'ai-clear-selection': state.aiSelected = []; renderAI(); break;
     case 'ai-import': importAIResults().catch(e => toast(e.message)); break;
     case 'ai-submit': { const domains = selectedAIResults(); if (domains.length) confirm('准备共享候选草稿？', '所选域名将写入 GitHub 草稿链接。请仅选择愿意公开的域名；需你手动提交，审核通过后才会进入共享规则。', '复制草稿链接', async () => { try { await copyText(communityIssueUrl(domains)); toast('草稿链接已复制，请在浏览器检查并手动提交'); } catch (e) { toast(e.message); } }); break; }
-    case 'theme': state.theme = state.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('abp-theme', state.theme); document.documentElement.dataset.theme = state.theme; break;
+    case 'theme': setThemeMode(state.theme === 'dark' ? 'light' : 'dark'); break;
     case 'personal-rules-export': exportPersonalRules().catch(e => toast(e.message)); break;
     case 'personal-rules-apply': try { await applyPersonalRules(); } catch (e) { toast(e.message); } break;
     case 'personal-rules-import': $('#personal-rules-file')?.click(); break;
@@ -1717,7 +2062,9 @@ document.addEventListener('click', async event => {
     }
     case 'apps-refresh':
     case 'apps-retry': void loadApplications(true); break;
-    case 'copy-gkd-link': try { copyGkdLink(); toast('GKD 项目链接已复制'); } catch (e) { toast(e.message); } break;
+    case 'open-project-link': try { await openExternalUrl(PROJECT_URL, '项目链接'); } catch (e) { toast(e.message); } break;
+    case 'open-release-link': try { await openExternalUrl(RELEASES_URL, 'Release 链接'); } catch (e) { toast(e.message); } break;
+    case 'check-module-update': void checkModuleUpdate(); break;
     case 'diagnose': startDiagnosis().catch(e => toast(e.message)); break;
     case 'observe-start': startObservation().catch(e => toast(e.message)); break;
     case 'observe-retry': {
@@ -1781,7 +2128,7 @@ document.addEventListener('click', async event => {
     case 'backup-restore': {
       const filename = $('#backup-filename')?.value.trim() || '';
       if (!/^AdBlock-Pro-config-\d{8}-\d{6}(?:-\d{1,10})?\.tar\.gz$/.test(filename)) { toast('请输入 Download/AdBlock Pro 中格式为 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz 的文件名；PID 为可选的 1–10 位数字'); break; }
-      confirm('恢复完整备份？', `将用 Download/AdBlock Pro/${filename} 替换当前完整配置，包括账号和密钥。`, '恢复备份', () => perform('--backup-restore', filename)); break;
+      confirm('恢复完整备份？', `将用 Download/AdBlock Pro/${filename} 替换当前完整配置，包括账号和密钥。只恢复可信来源的文件。`, '恢复备份', () => perform('--backup-restore', filename)); break;
     }
     case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。请先手动导出备份；此操作不会自动备份。恢复完成后会重启 DNS 核心。', '恢复默认设置', () => perform('--factory-reset')); break;
     case 'disable-takeover': confirm('紧急解除 DNS 接管', '只会移除本模块创建的 DNS 重定向规则，AdGuard Home 服务会继续运行。', '解除接管', () => perform('--takeover', 'off')); break;
@@ -1819,6 +2166,14 @@ document.addEventListener('click', async event => {
     case 'source-url-open': state.sourceEditUrl = button.dataset.url; state.sourceRenameUrl = ''; updateSourcesView(); break;
     case 'source-url-cancel': state.sourceEditUrl = ''; updateSourcesView(); break;
     case 'list-delete': { const kind = button.dataset.kind, domain = button.dataset.domain; try { await savePersonalDomain(`remove-${kind}`, domain, kind); } catch (e) { toast(e.message); } break; }
+    case 'logs-copy-output': {
+      const details = button.closest('.log-command-details');
+      if (button.hidden || details.dataset.loaded !== 'true') break;
+      const output = $('.log-command-output', details);
+      try { await copyText(output.textContent); toast('命令输出已复制'); }
+      catch (e) { toast(e.message); }
+      break;
+    }
     case 'logs-refresh': loadLogs(true).then(() => toast('日志已刷新')).catch(e => toast(e.message)); break;
     case 'logs-copy': try { await copyRecentLogs(); } catch (e) { toast(e.message || '复制日志失败'); } break;
     case 'logs-clear': confirm('清空操作日志？', '只删除本模块的操作记录，不会影响规则历史或当前过滤配置。', '清空日志', async () => { try { const r = await exec(`${JOB} clear`); if (Number(r.errno)) throw new Error(textOf(r)); await loadLogs(true); toast('操作日志已清空'); } catch (e) { toast(e.message); } }); break;
@@ -1832,6 +2187,8 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('change', async event => {
   const input = event.target;
+  if (input.matches('[data-accent-option]')) { if (input.checked) setAccent(input.value); return; }
+  if (input.matches('[data-theme-option]')) { if (input.checked) setThemeMode(input.value); return; }
   if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {
     const providers = {
@@ -1938,12 +2295,34 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('toggle', async event => {
   const details = event.target;
+  if (details.matches('#backup-disclosure')) { state.backupDisclosureOpen = details.open; return; }
+  if (details.matches('#rule-directory')) { state.sourceDirectoryOpen = details.open; return; }
   if (details.matches('#observe-results')) { state.observationResultsOpen = details.open; return; }
   if (!details.matches('.log-command-details') || !details.open || details.dataset.loaded === 'true' || details.dataset.loading === 'true') return;
-  details.dataset.loading = 'true'; const output = $('.log-command-output', details); output.textContent = '正在读取命令输出…';
-  try { const result = await exec(`${JOB} detail ${details.dataset.logId}`); if (Number(result.errno)) throw new Error(textOf(result)); output.textContent = result.stdout || '该操作没有额外输出'; details.dataset.loaded = 'true'; } catch (e) { output.textContent = `读取失败：${e.message}`; } finally { delete details.dataset.loading; }
+  details.dataset.loading = 'true';
+  const output = $('.log-command-output', details);
+  output.textContent = '正在读取命令输出…';
+  try {
+    const result = await exec(`${JOB} detail ${details.dataset.logId}`);
+    if (Number(result.errno)) throw new Error(textOf(result));
+    output.textContent = result.stdout || '该操作没有额外输出';
+    details.dataset.loaded = 'true';
+    $('[data-action="logs-copy-output"]', details).hidden = !result.stdout;
+  } catch (e) {
+    output.textContent = `读取失败：${e.message}`;
+  } finally {
+    delete details.dataset.loading;
+  }
 }, true);
 
+document.addEventListener('close', event => {
+  const modal = event.target;
+  if (modal.id !== 'modal' || modal.open) return;
+  modal.callback = null;
+  modal.replaceChildren();
+}, true);
+
+watchSystemTheme();
 async function init() {
   render();
   const aiPending = localStorage.getItem(AI_PENDING_KEY);

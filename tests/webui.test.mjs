@@ -12,6 +12,9 @@ function harness() {
   const timers = [];
   const controls = [];
   const toastNode = {};
+  const heroDescription = { textContent: '', hidden: true };
+  const heroSymbol = { innerHTML: '', dataset: {} };
+  const hero = { dataset: {} };
   const serviceRows = ['未知', '未重定向'].map(text => {
     const tag = { textContent: text, classes: new Set(), classList: { toggle(name, enabled) {
       if (enabled) tag.classes.add(name); else tag.classes.delete(name);
@@ -24,7 +27,13 @@ function harness() {
     body: {},
     hidden: false,
     addEventListener() {},
-    querySelector(selector) { return selector === '#toast' ? toastNode : null; },
+    querySelector(selector) {
+      if (selector === '#toast') return toastNode;
+      if (selector === '.hero-sub') return heroDescription;
+      if (selector === '.hero') return hero;
+      if (selector === '.hero-symbol') return heroSymbol;
+      return null;
+    },
     querySelectorAll(selector) {
       return selector === '#page-content [data-service-status] .rowitem' ? serviceRows : controls;
     },
@@ -47,7 +56,7 @@ function harness() {
   vm.runInContext(source, context);
   const methods = vm.runInContext(
     '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation })', context);
-  return { ...methods, pending, controls, timers, serviceRows, context };
+  return { ...methods, pending, controls, timers, serviceRows, heroDescription, hero, heroSymbol, context };
 }
 const status = (state, mode = 'balanced') =>
   ({ errno: 0, stdout: 'state=' + state + ' blocked=25 mode=' + mode + '\nfiltering_enabled=true' });
@@ -163,12 +172,87 @@ test('memory labels distinguish approximate RSS from a dated exact diagnostic sa
   assert.match(h.memoryView().label, /PSS/);
 });
 
-test('healthy core with user-disabled takeover remains running, not faulty', () => {
+test('overview keeps the main status brief and preserves diagnostics below it', () => {
   const h = harness();
   h.state.status = { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'takeover_off', dns_takeover: 'off', dns_redirect: '0' };
-  assert.match(h.summaryText()[0], /已关闭系统接管/);
-  assert.match(h.homePage(), /DNS 运行中/);
+  assert.equal(h.summaryText()[0], '已关闭系统接管');
+  assert.equal(h.summaryText()[1], 'DNS 核心仍在运行。');
+  assert.doesNotMatch(h.homePage(), /class="status-pills"/);
+  assert.match(h.homePage(), /data-service-status/);
   assert.doesNotMatch(h.summaryText().join(' '), /故障|未完全就绪/);
+  h.syncStatusView();
+  assert.equal(h.heroDescription.hidden, false);
+  assert.equal(h.heroDescription.textContent, 'DNS 核心仍在运行。');
+
+  h.state.status = { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' };
+  assert.match(h.homePage(), /class="hero-sub">广告过滤和系统 DNS 接管均已启用。/);
+  assert.match(h.homePage(), /data-toggle="filtering" checked/);
+  h.syncStatusView();
+  assert.equal(h.heroDescription.hidden, false);
+});
+
+test('hero tone and icon map every status category on first render', () => {
+  const h = harness();
+  for (const [name, status, error, subtitle, tone, kind] of [
+    ['missing status', null, '', '', 'pending', 'info'],
+    ['device error', null, 'backend offline', '请检查管理器的 Root WebUI 连接。', 'error', 'activity'],
+    ['core stopped', { state: 'paused', dns_core_running: '0' }, '', '', 'off', 'power'],
+    ['manual takeover off', { state: 'bypassed', dns_core_running: '1', dns_takeover: 'off', dns_redirect: '0' }, '', 'DNS 核心仍在运行。', 'off', 'power'],
+    ['paused filtering', { state: 'active', filtering_enabled: 'false' }, '', 'DNS 解析仍在运行。', 'off', 'power'],
+    ['listener error', { state: 'degraded', dns_listener: '0', dns_health: 'listener_failed' }, '', '请在环境诊断中检查监听端口。', 'error', 'activity'],
+    ['api error', { state: 'degraded', dns_health: 'api_failed' }, '', '请查看环境诊断。', 'error', 'activity'],
+    ['cleanup pending', { state: 'degraded', dns_health: 'takeover_cleanup_pending' }, '', '重定向仍在，请检查后再停止核心。', 'error', 'activity'],
+    ['vpn compat error', { state: 'degraded', dns_health: 'vpn_compat_error' }, '', '请查看运行日志与环境诊断。', 'error', 'activity'],
+    ['takeover settings unreadable', { state: 'degraded', dns_health: 'takeover_unknown' }, '', '请查看环境诊断。', 'error', 'activity'],
+    ['redirect failed', { state: 'degraded', dns_takeover: 'on', dns_redirect: '0' }, '', '请在环境诊断中检查重定向。', 'error', 'activity'],
+    ['service degraded', { state: 'degraded' }, '', '请检查监听端口和接管状态。', 'error', 'activity'],
+    ['diagnostic unknown', { state: 'degraded', dns_health: 'takeover_state_unknown', dns_redirect: 'unknown' }, '', '请在环境诊断中检查防火墙规则。', 'error', 'activity'],
+    ['vpn bypass', { state: 'bypassed', dns_core_running: '1', dns_health: 'vpn_paused', vpn_compat_state: 'netproxy_tun', dns_takeover: 'on', dns_redirect: '0' }, '', 'NetProxy（TUN） 已连接，停止并稳定约 15 秒后按设置恢复。', 'bypass', 'globe'],
+    ['vpn state unknown', { state: 'bypassed', dns_health: 'vpn_state_unknown' }, '', '已临时旁路 DNS 接管。', 'bypass', 'globe'],
+    ['vpn resume wait', { state: 'degraded', dns_health: 'vpn_resume_wait' }, '', '代理停止并稳定约 15 秒后恢复。', 'bypass', 'globe'],
+    ['healthy', { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' }, '', '广告过滤和系统 DNS 接管均已启用。', 'active', 'shield'],
+  ]) {
+    h.state.status = status;
+    h.state.error = error;
+    const summary = h.summaryText();
+    const markup = h.homePage();
+    assert.equal(summary[1], subtitle, name);
+    assert.equal(summary[2], tone, name);
+    assert.match(markup, new RegExp(`class="panel hero" data-tone="${tone}"`), name);
+    assert.match(markup, new RegExp(`class="hero-symbol" data-kind="${kind}"`), name);
+  }
+});
+
+test('live hero follows manual off, real VPN bypass, and recovery without losing the description', () => {
+  const h = harness();
+  h.state.page = 'home';
+  h.state.status = { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_takeover: 'off', dns_redirect: '0' };
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'off');
+  assert.equal(h.heroSymbol.dataset.kind, 'power');
+  assert.equal(h.heroDescription.textContent, 'DNS 核心仍在运行。');
+
+  h.state.status = { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_paused', dns_takeover: 'on', dns_redirect: '0' };
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'bypass');
+  assert.equal(h.heroSymbol.dataset.kind, 'globe');
+
+  h.state.status = { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' };
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'active');
+  assert.equal(h.heroSymbol.dataset.kind, 'shield');
+  assert.equal(h.heroDescription.hidden, false);
+
+  h.state.status = null;
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'pending');
+  assert.equal(h.heroSymbol.dataset.kind, 'info');
+
+  h.state.error = 'backend offline';
+  h.syncStatusView();
+  assert.equal(h.hero.dataset.tone, 'error');
+  assert.equal(h.heroSymbol.dataset.kind, 'activity');
+  assert.equal(h.heroDescription.textContent, '请检查管理器的 Root WebUI 连接。');
 });
 
 test('listener and firewall failures are not presented as intentional bypass', () => {
@@ -179,18 +263,62 @@ test('listener and firewall failures are not presented as intentional bypass', (
   assert.match(h.summaryText()[0], /接管未成功/);
 });
 
+test('home hero always labels the filtering switch visibly across protection combinations', () => {
+  const h = harness();
+  for (const status of [
+    { state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1', filtering_enabled: 'true' },
+    { state: 'degraded', dns_core_running: '1', dns_listener: '1', dns_takeover: 'off', dns_redirect: '0', filtering_enabled: 'true' },
+    { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_paused', dns_takeover: 'on', dns_redirect: '0', filtering_enabled: 'true' },
+  ]) {
+    h.state.status = status;
+    const html = h.homePage();
+    assert.match(html, /class="hero-switch-label"[^>]*>广告过滤<\/span>/);
+    assert.match(html, /data-toggle="filtering" checked/);
+  }
+});
+
+test('syncStatusView preserves topbar status dot across wait, connected, error, and recovery', () => {
+  const h = harness();
+  const dot = { className: 'dot warn' };
+  const label = { textContent: '等待设备' };
+  const classes = new Set(['tag', 'device-tag']);
+  const tagEl = {
+    classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) },
+    querySelector: sel => sel === '.dot' ? dot : sel === '.device-tag-label' ? label : null,
+  };
+  const prevDoc = h.context.document.querySelector;
+  h.context.document.querySelector = sel => sel === '#app .app' ? {} : sel === '.top-actions .tag' ? tagEl : prevDoc(sel);
+  h.state.status = { state: 'active' };
+  h.state.error = '';
+  h.syncStatusView();
+  assert.equal(dot.className, 'dot on');
+  assert.equal(label.textContent, '设备已连接');
+  assert.equal(classes.has('connected'), true);
+
+  h.state.error = 'disconnected';
+  h.syncStatusView();
+  assert.equal(dot.className, 'dot warn');
+  assert.equal(label.textContent, '连接异常');
+  assert.equal(classes.has('connected'), false);
+
+  h.state.error = '';
+  h.syncStatusView();
+  assert.equal(dot.className, 'dot on');
+  assert.equal(label.textContent, '设备已连接');
+});
+
 test('home service status rows refresh after the initial unknown render', () => {
   const h = harness();
   h.state.status = { state: 'active', dns_core_running: '1', dns_listener: '1', dns_health: 'active', dns_takeover: 'on', dns_redirect: '1' };
   h.syncStatusView();
   assert.equal(h.serviceRows[0].tag.textContent, '运行中');
   assert.equal(h.serviceRows[1].tag.textContent, '重定向已应用');
-  assert.equal(h.serviceRows[0].tag.classes.has('green'), true);
-  assert.equal(h.serviceRows[1].tag.classes.has('green'), true);
+  assert.equal(h.serviceRows[0].tag.classes.has('accent'), true);
+  assert.equal(h.serviceRows[1].tag.classes.has('accent'), true);
   h.state.status = { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_paused', dns_takeover: 'on', dns_redirect: '0' };
   h.syncStatusView();
   assert.equal(h.serviceRows[1].tag.textContent, 'VPN 下暂停');
-  assert.equal(h.serviceRows[1].tag.classes.has('green'), false);
+  assert.equal(h.serviceRows[1].tag.classes.has('accent'), false);
   h.state.status.vpn_compat_state = 'netproxy_ebpf';
   h.syncStatusView();
   assert.equal(h.serviceRows[1].tag.textContent, 'NetProxy 下暂停');
@@ -235,11 +363,11 @@ for (const takeover of ['on', 'off']) test(`unknown firewall state is not displa
   const h = harness();
   h.state.status = { state: 'degraded', dns_core_running: '1', dns_listener: '1', dns_health: 'takeover_state_unknown', dns_takeover: takeover, dns_redirect: 'unknown' };
   assert.match(h.summaryText()[0], /接管状态未知/);
-  assert.match(h.homePage(), /DNS 重定向 状态未知/);
+  assert.match(h.homePage(), /重定向状态未知/);
   assert.doesNotMatch(h.summaryText().join(' '), /已关闭系统接管|接管未成功/);
   h.syncStatusView();
   assert.equal(h.serviceRows[1].tag.textContent, '重定向状态未知');
-  assert.equal(h.serviceRows[1].tag.classes.has('green'), false);
+  assert.equal(h.serviceRows[1].tag.classes.has('accent'), false);
 });
 
 test('simultaneous status reads share one native call', async () => {

@@ -10,18 +10,24 @@ function harness() {
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},window:{},
     exec:command=>new Promise(resolve=>pending.push({command,resolve})),setTimeout,clearTimeout,setInterval(){return 1;},requestAnimationFrame(){},cancelAnimationFrame(){} });
   vm.runInContext(source,context);
-  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,externalSubscriptionsMarkup,sharedResultsMarkup,startObservation,savePersonalDomain})',context)};
+  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,externalSubscriptionsMarkup,updateExternalSubscriptionsView,sharedResultsMarkup,startObservation,savePersonalDomain})',context)};
 }
 
 test('the optional paired source explains its scope and uses the module directory controls', () => {
   const h = harness();
-  h.state.sources = [{id:'goodbyeads', label:'GOODBYEADS DNS（含配套放行）', url:'https://filters.example/dns.txt', enabled:'disabled'}];
+  h.state.sources = [
+    {id:'goodbyeads', label:'GOODBYEADS DNS（含配套放行）', url:'https://filters.example/dns.txt', enabled:'disabled'},
+    {id:'custom', label:'已启用来源', url:'https://enabled.example/dns.txt', enabled:'enabled'},
+  ];
   const markup = h.sourceRows();
   assert.match(markup, /拦截与放行成对更新/);
   assert.match(markup, /与秋风部分重复，按需选择/);
   assert.match(markup, /data-action="source-toggle"[^>]*>加入目录/);
   assert.match(markup, /data-action="source-delete"/);
   assert.match(markup, /目录外/);
+  assert.match(markup, /class="tag accent">已加入模块目录/);
+  const css = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.tag\.accent\{color:var\(--on-primary-container\);background:var\(--primary-container\)\}/);
 });
 
 test('a manual allow action refreshes both lists before applying the moved rule', async () => {
@@ -211,8 +217,8 @@ test('observation failure shows its real cause rather than the generic worker-lo
 
 test('domain observation leads personal lists and is absent from the operation log page',()=>{
  const h=harness(), lists=h.personalRulesPage();
- assert(lists.indexOf('>域名观察</h2>')<lists.indexOf('class="panel personal-summary"'));
- assert(lists.indexOf('class="panel personal-summary"')<lists.indexOf('data-action="shared-open"'));
+ assert(lists.indexOf('>域名观察</h2>')<lists.indexOf('class="personal-summary"'));
+ assert(lists.indexOf('class="personal-summary"')<lists.indexOf('data-action="shared-open"'));
  assert(lists.indexOf('data-list-results="whitelist"')<lists.indexOf('data-action="shared-open"'));
  assert.equal((lists.match(/id="observe-app"/g)||[]).length,1);
  h.state.logs=['1000\tsuccess\t--observe\t10\tObservation completed'];
@@ -250,7 +256,8 @@ test('rule page shows module and native AdGuard Home subscriptions in one action
  assert.match(external,/manual\.example\/list\.txt\?token=fixture/);
  assert.match(external,/Manual subscription &lt;test&gt;/);
  assert.match(external,/42 条/);
- assert.match(external,/来源：https:\/\/module\.example\/list\.txt/);
+ assert.match(external,/· module\.example<\/small>/);
+ assert.match(external,/<code class="sub-full-url">https:\/\/module\.example\/list\.txt<\/code>/);
  assert.match(external,/allow\.example\/list\.txt/);
  assert.match(external,/已停用/);
  assert.doesNotMatch(external,/adblock-pro-user-rules|adblock-pro-shared-app-rules/);
@@ -273,7 +280,7 @@ test('native subscription panel distinguishes unavailable status from an empty l
 });
 
 test('removing a module directory entry leaves current AdGuard Home subscriptions untouched',async()=>{
- const h=harness(),modal={},toast={textContent:'',hidden:true};
+ const h=harness(),modal={showModal(){}},toast={textContent:'',hidden:true};
  h.state.sources=[{id:'shared',label:'共享抓包规则',url:'shared',enabled:'enabled',removable:'removable'}];
  h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;h.context.setTimeout=()=>1;
  const button={dataset:{action:'source-delete',url:'shared'}};
@@ -294,7 +301,7 @@ test('operation log page can copy recent detailed task output',async()=>{
  const h=harness(),toast={};let copied='';
  h.context.document.querySelector=s=>s==='#toast'?toast:null;
  h.context.navigator={clipboard:{writeText:async text=>{copied=text;}}};h.context.setTimeout=()=>1;
- assert.match(h.logsPage(),/data-action="logs-copy">复制日志/);
+ assert.match(h.logsPage(),/aria-label="复制日志"[^>]*data-action="logs-copy"/);
  const button={dataset:{action:'logs-copy'}};
  const click=h.handlers.click({target:{closest:s=>s.includes('[data-action]')?button:null}});
  assert.equal(h.pending.length,1);assert.match(h.pending[0].command,/recent-full$/);
@@ -445,7 +452,7 @@ test('community candidate template requires privacy review and maintainer valida
 });
 
 test('selected observed domains are imported only after explicit confirmation and do not override whitelist entries',async()=>{
- const h=harness(),modal={},toast={};
+ const h=harness(),modal={showModal(){}},toast={};
  h.state.observationDomains=[{domain:'ads.example',count:2},{domain:'allowed.example',count:1}];
  h.state.selectedObservationDomains=['ads.example','allowed.example'];
  h.state.lists.whitelist=['allowed.example'];
@@ -469,7 +476,7 @@ test('selected observed domains are imported only after explicit confirmation an
 });
 
 test('observed-domain import skips existing parent and child rules without changing the selected batch', async () => {
- const h=harness(),modal={};
+ const h=harness(),modal={showModal(){}};
  const selected=['ads.allowed.example','blocked.example','tracker.example','new.example','child.new.example'];
  h.state.observationDomains=selected.map(domain=>({domain,count:1}));
  h.state.selectedObservationDomains=selected;
@@ -484,7 +491,7 @@ test('observed-domain import skips existing parent and child rules without chang
 });
 
 test('AI or manual TXT import previews additions and skips existing or overlapping entries until confirmed',async()=>{
- const h=harness(),modal={},toast={};h.state.lists.blacklist=['ads.example'];h.state.lists.whitelist=['login.example'];
+ const h=harness(),modal={showModal(){}},toast={};h.state.lists.blacklist=['ads.example'];h.state.lists.whitelist=['login.example'];
  h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;h.context.setTimeout=()=>1;vm.runInContext('render=()=>{}',h.context);
  await h.importPersonalFile({size:100,text:async()=> '[拦截名单]\nads.example\nnew.example\n[放行名单]\nlogin.example\napi.login.example\nallow.example'});
  assert.equal(h.pending.length,0);assert.match(modal.innerHTML,/新增拦截 1 个、放行 1 个；跳过现有名单重复或冲突项 3 个/);
@@ -498,7 +505,7 @@ test('AI or manual TXT import previews additions and skips existing or overlappi
 });
 
 test('allowing an observed domain confirms first, then saves the whitelist and refreshes its count',async()=>{
- const h=harness(),modal={},toast={};
+ const h=harness(),modal={showModal(){}},toast={};
  h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;
  h.context.setTimeout=()=>1;
  vm.runInContext('render=()=>{}',h.context);
@@ -512,4 +519,68 @@ test('allowing an observed domain confirms first, then saves the whitelist and r
  await new Promise(setImmediate);
  assert.match(h.pending[0].command,/start \d+ --apply-personal$/);h.pending.shift().resolve({errno:0,stdout:'started'});await confirmed;
  assert.deepEqual(Array.from(h.state.lists.whitelist),['ads.example']);assert.equal(h.state.job.action,'--apply-personal');assert.match(h.state.personalApplyMessage,/正在应用/);
+});
+
+test('updated rules overview distinguishes missing data from a real zero count', () => {
+ const h=harness();
+ h.state.status={};
+ assert.match(h.rulesPage(), /data-rule-count>—</);
+ h.state.status={blocked:'0'};
+ assert.match(h.rulesPage(), /data-rule-count>0</);
+ assert.match(h.rulesPage(), /<details id="rule-directory"/);
+});
+
+test('operation logs use recorded dates and handle unknown dates without fabricating a time', () => {
+ const h=harness(), today=new Date(2026,11,6,12), yesterday=new Date(2026,11,5,12);
+ h.state.logs=[
+  String(+today)+'\tsuccess\t--update\t\tRules updated',
+  String(+today-2000)+'\tsuccess\t--diagnose\t\tDiagnostic complete',
+  String(+yesterday)+'\tfailure\t--restart\t\tCore stopped',
+  '99999999999999999999\trunning\t--observe\t\tWaiting',
+  '0\tsuccess\t--update\t\tUnknown time'
+ ];
+ const page=h.logsPage();
+ assert.equal((page.match(/class="log-day"/g)||[]).length,3);
+ assert.match(page,/日期未知/);
+ assert.match(page,/时间未知/);
+ assert.doesNotMatch(page,/Invalid Date/);
+ assert.match(page,/datetime="/);
+ assert.match(page,/class="log-day-rows m3-group"/);
+ assert.match(page,/class="search-field"/);
+ h.state.logFilter='failure';
+ const filtered=h.logsPage();
+ assert.match(filtered,/Core stopped/);
+ assert.doesNotMatch(filtered,/Rules updated/);
+});
+
+test('personal rules use flat grouped lists, icon delete buttons, and circular add button',()=>{
+ const h=harness();
+ h.state.lists={blacklist:['ads.example.com'],whitelist:['ok.example.com']};
+ const html=h.personalRulesPage();
+ assert.match(html,/class="list-section"/);
+ assert.match(html,/class="btn btn-primary btn-icon-round"[^>]*aria-label="添加到拦截名单"/);
+ assert.match(html,/class="btn btn-icon-danger"[^>]*data-action="list-delete"[^>]*aria-label="删除 ads\.example\.com"/);
+ assert.match(html,/class="search-field"/);
+});
+
+test('external subscriptions keep open menu and rename draft when periodic status refresh has unchanged data',()=>{
+ const h=harness();
+ h.state.status={module_source_map:'',dns_filter_json:{filters:[{name:'SubA',url:'https://sub.example/a.txt',enabled:true,rules_count:12}],whitelist_filters:[]}};
+ const sig=h.externalSubscriptionsMarkup().match(/data-sub-sig="([^"]+)"/)?.[1];
+ assert.ok(sig);
+ let replaced=0;
+ const panel={
+  dataset:{subSig:sig},
+  querySelector(){return null;},
+  querySelectorAll(){return [];},
+  get outerHTML(){return '<section id="external-subscriptions" data-sub-sig="'+sig+'"></section>';},
+  set outerHTML(_){replaced+=1;},
+ };
+ const prevDoc=h.context.document.querySelector;
+ h.context.document.querySelector=sel=>sel==='#external-subscriptions'?panel:prevDoc.call(h.context.document,sel);
+ h.updateExternalSubscriptionsView();
+ assert.equal(replaced,0,'unchanged signature must not replace subscription DOM');
+ h.state.status={module_source_map:'',dns_filter_json:{filters:[{name:'SubA',url:'https://sub.example/a.txt',enabled:false,rules_count:12}],whitelist_filters:[]}};
+ h.updateExternalSubscriptionsView();
+ assert.equal(replaced,1,'changed subscription data must update DOM');
 });
