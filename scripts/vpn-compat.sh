@@ -105,16 +105,17 @@ netproxy_status() {
   [ -x "$NETPROXY_DIR/netproxyctl" ] || { echo not_installed; return 0; }
   status=$("$AGH_DIR/bin/adblock-bootstrap" netproxy-status "$NETPROXY_DIR/netproxyctl" 2>/dev/null) ||
     { echo unknown; return 0; }
-  case "$status" in tun|ebpf|stopped) printf '%s\n' "$status" ;; *) echo unknown ;; esac
+  case "$status" in tun|ebpf|ebpf_direct|stopped) printf '%s\n' "$status" ;; *) echo unknown ;; esac
 }
 
 detect_proxy() {
-  local tunnel
+  local tunnel np_status
   detect_tunnel; tunnel=$?
   [ "$tunnel" != 0 ] || { pause_reason=vpn; return 0; }
-  case "$(netproxy_status)" in
-    tun) pause_reason=netproxy_tun; return 0 ;;
-    ebpf) pause_reason=netproxy_ebpf; return 0 ;;
+  np_status=$(netproxy_status)
+  case "$np_status" in
+    tun|ebpf) pause_reason="netproxy_$np_status"; return 0 ;;
+    ebpf_direct) return "$tunnel" ;;
     unknown) return 2 ;;
     *) return "$tunnel" ;;
   esac

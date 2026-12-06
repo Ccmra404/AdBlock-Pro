@@ -67,7 +67,8 @@ printf 'diag_vpn=%s\n' "$vpn"
 netproxy=$("$BB" sh "$AGH_DIR/scripts/vpn-compat.sh" netproxy-status 2>/dev/null) || netproxy=unknown
 case "$netproxy" in
   tun) text='TUN 运行中' ;;
-  ebpf) text='eBPF 运行中' ;;
+  ebpf) text='eBPF 运行中（保守旁路）' ;;
+  ebpf_direct) text='eBPF（Direct）运行中' ;;
   stopped) text='已停止' ;;
   not_installed) text='未安装' ;;
   *) netproxy=unknown; text='暂时无法确认' ;;
