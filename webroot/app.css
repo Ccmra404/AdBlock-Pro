@@ -104,6 +104,18 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .rules-operations,.backup-actions{display:grid;justify-items:start;gap:14px}
 .rule-history,.backup-restore{width:100%;border-top:1px solid var(--line);padding-top:14px}
 .rule-history .field,.backup-restore .field{flex:1 1 145px;min-width:0}
+.settings-stack .panel-head{margin-bottom:12px}
+.settings-stack>:is(#dns-settings-panel,#ai-settings-panel):empty{display:none}
+.settings-stack .action-list{background:transparent;border-radius:12px}
+.settings-stack .action-row{grid-template-columns:30px minmax(0,1fr) 16px;padding-inline:4px}
+.settings-stack .action-row>svg:first-child{box-sizing:content-box;width:18px;height:18px;padding:6px;border-radius:9px;background:var(--selection)}
+.settings-stack .action-row-danger>svg:first-child{background:var(--error-surface)}
+.settings-appearance .accent-choices{max-width:360px}
+.settings-appearance .accent-chip{font-size:var(--label-size)}
+.settings-stack .backup-actions,.settings-reset>.btn{margin-top:12px}
+.settings-reset{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.settings-reset h3{margin:0;font-size:var(--label-size);font-weight:650}
+@media(max-width:500px){.settings-appearance .accent-choices{max-width:none}}
 .personal-actions{margin-top:14px}
 #domain-observation{scroll-margin-top:12px}
 @media(max-width:430px){.shared-entry{flex-wrap:wrap}.app-match strong{flex-basis:100%}.heading>.btn-row{flex-wrap:wrap}}
