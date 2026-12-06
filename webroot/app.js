@@ -8,8 +8,13 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const ACCENT_OPTIONS = [['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色']];
+const THEME_OPTIONS = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']];
 const normalizeAccent = value => ACCENT_OPTIONS.some(([accent]) => accent === value) ? value : 'purple';
-const state = { page: 'home', theme: localStorage.getItem('abp-theme') === 'dark' ? 'dark' : 'light', accent: normalizeAccent(localStorage.getItem('abp-accent')), status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
+const normalizeThemeMode = value => THEME_OPTIONS.some(([mode]) => mode === value) ? value : 'system';
+const initialThemeMode = normalizeThemeMode(localStorage.getItem('abp-theme'));
+const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
+const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
+const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), accent: normalizeAccent(localStorage.getItem('abp-accent')), status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false });
@@ -57,6 +62,7 @@ const icons = {
   external: '<path d="M13 4h7v7M20 4l-9 9"/><path d="M20 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 11v6m0-10h.01"/>',
   moon: '<path d="M20.5 14.5A9 9 0 0 1 9.5 3.5 9 9 0 1 0 20.5 14.5Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>',
   power: '<path d="M12 2v10M6.3 5.9a9 9 0 1 0 11.4 0"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
 };
@@ -71,7 +77,7 @@ function nav(mobile = false) {
   return Object.entries(pages).map(([id, label]) => `<button type="button" data-nav="${id}" class="${mobile ? 'mobile-item' : 'nav-btn'} ${id === state.page ? 'selected' : ''}" aria-current="${id === state.page ? 'page' : 'false'}">${icon(({ home: 'home', rules: 'rules', lists: 'globe', manage: 'settings', logs: 'logs' })[id])}<span>${label}</span></button>`).join('');
 }
 function toggle(key, checked, label) {
-  return `<label class="switch" aria-label="${esc(label)}"><input type="checkbox" data-toggle="${key}" ${checked ? 'checked' : ''}><span class="track"></span></label>`;
+  return `<label class="switch"><input type="checkbox" aria-label="${esc(label)}" data-toggle="${key}" ${checked ? 'checked' : ''}><span class="track"></span></label>`;
 }
 function tag(label, color = '') { return `<span class="tag ${color}">${esc(label)}</span>`; }
 function row(ico, title, subtitle, end) { return `<div class="rowitem"><div class="rowleft"><span class="rowicon">${icon(ico)}</span><div><div class="rowname">${esc(title)}</div>${subtitle ? `<div class="rowdesc">${esc(subtitle)}</div>` : ''}</div></div>${end}</div>`; }
@@ -79,12 +85,34 @@ function actionRow(ico, title, subtitle, attrs, danger = false) {
   return `<button type="button" class="action-row${danger ? ' action-row-danger' : ''}" ${attrs}>${icon(ico)}<span class="action-text"><strong>${esc(title)}</strong><small>${esc(subtitle)}</small></span>${icon('chevron')}</button>`;
 }
 function heading(title, subtitle = '', action = '') { return `<div class="heading"><div><h1>${title}</h1>${subtitle ? `<p>${subtitle}</p>` : ''}</div>${action}</div>`; }
+const themeShortcutLabel = () => `切换为${state.theme === 'dark' ? '浅色' : '深色'}主题`;
 function applyTheme() {
+  state.theme = resolveTheme(state.themeMode);
   const root = document.documentElement;
   root.dataset.theme = state.theme;
   root.dataset.accent = state.accent;
   $$('[data-accent-option]').forEach(option => { option.checked = option.value === state.accent; });
+  $$('[data-theme-option]').forEach(option => { option.checked = option.value === state.themeMode; });
   $('meta[name="theme-color"]')?.setAttribute('content', state.theme === 'dark' ? '#17141e' : '#f7f5fc');
+  const shortcut = $('.theme-btn');
+  if (shortcut && shortcut.title !== themeShortcutLabel()) {
+    shortcut.title = themeShortcutLabel();
+    shortcut.setAttribute('aria-label', shortcut.title);
+    shortcut.innerHTML = icon(state.theme === 'dark' ? 'sun' : 'moon');
+  }
+}
+function setThemeMode(value) {
+  state.themeMode = normalizeThemeMode(value);
+  if (state.themeMode === 'system') localStorage.removeItem('abp-theme');
+  else localStorage.setItem('abp-theme', state.themeMode);
+  applyTheme();
+}
+const handleSystemThemeChange = () => { if (state.themeMode === 'system') applyTheme(); };
+function watchSystemTheme() {
+  const query = systemThemeQuery;
+  if (!query) return;
+  if (typeof query.addEventListener === 'function') query.addEventListener('change', handleSystemThemeChange);
+  else if (typeof query.addListener === 'function') query.addListener(handleSystemThemeChange);
 }
 function setAccent(value) {
   state.accent = normalizeAccent(value);
@@ -111,7 +139,7 @@ function layout(content) {
     connectionTag.textContent = state.status ? '设备已连接' : '等待设备';
     return;
   }
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${state.status ? 'connected' : ''}">${state.status ? '设备已连接' : '等待设备'}</span><button class="theme-btn" data-action="theme" aria-label="切换深浅色">${icon('moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${state.status ? 'connected' : ''}">${state.status ? '设备已连接' : '等待设备'}</span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function summaryText() {
   const s = state.status;
@@ -187,12 +215,12 @@ function homePage() {
         <div class="hero-content"><h2 id="overview-status" class="hero-title">${esc(title)}</h2><p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p></div>
         ${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}
       </section>
+      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label">已加载规则条目</div><div class="metric-value">${s ? fmt(s.blocked) : '—'}</div><div class="metric-foot">不是广告命中次数</div></div><div class="metric"><div class="metric-label">DNS 查询统计</div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label">DNS 核心内存</div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
       <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title">快捷操作</h2><div class="action-list">
         ${actionRow('rules', '规则订阅', '管理来源与更新', 'data-nav="rules"')}
         ${actionRow('globe', '域名观察', '选择应用并记录请求', 'data-action="observe-shortcut"')}
         ${actionRow('activity', '环境诊断', '检查 DNS 与接管', 'data-action="diagnose"')}
       </div></section>
-      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label">已加载规则条目</div><div class="metric-value">${s ? fmt(s.blocked) : '—'}</div><div class="metric-foot">不是广告命中次数</div></div><div class="metric"><div class="metric-label">DNS 查询统计</div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label">DNS 核心内存</div><div class="metric-value">${memory.value} <span style="font-size:14px">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
       <section class="panel" data-service-status><div class="panel-head"><div><h2 class="section-title">服务状态</h2><p class="section-sub">模块与独立应用状态</p></div></div><div class="rows">${row('server', 'AdGuard Home', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', '仅接管模块管理的 IPv4 DNS 规则', tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}${row('activity', 'GKD 开屏跳过', '由 GKD 独立管理', tag('独立应用'))}</div></section>
       <section class="panel"><div class="panel-head"><div><h2 class="section-title">最近规则更新</h2><p class="section-sub">${esc(s ? when(s.last_update) : '读取中')}</p></div></div></section>
     </div>`;
@@ -541,7 +569,9 @@ function managePage() {
       ${actionRow('refresh', '重启 DNS 核心', '重新启动本机过滤服务', 'data-action="restart"')}
       ${actionRow('power', '紧急解除接管', '让系统 DNS 恢复原有路径', 'data-action="disable-takeover"', true)}
     </div></section><div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
-    <section class="panel settings-appearance"><fieldset class="accent-picker"><legend class="section-title">主题色</legend><div class="accent-choices">
+    <section class="panel settings-appearance"><fieldset class="accent-picker" data-theme-group><legend class="section-title">外观模式</legend><div class="accent-choices">
+      ${THEME_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-theme-choice="${value}"><input type="radio" name="theme-mode" value="${value}" class="visually-hidden" data-theme-option${state.themeMode === value ? ' checked' : ''}><span class="accent-chip"><span class="accent-dot" aria-hidden="true"></span>${label}</span></label>`).join('')}
+    </div></fieldset><fieldset class="accent-picker"><legend class="section-title">主题色</legend><div class="accent-choices">
       ${ACCENT_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-swatch="${value}"><input type="radio" name="theme-accent" value="${value}" class="visually-hidden" data-accent-option${state.accent === value ? ' checked' : ''}><span class="accent-chip"><span class="accent-dot" aria-hidden="true"></span>${label}</span></label>`).join('')}
     </div></fieldset></section>
     <section class="panel"><div class="panel-head"><h2 class="section-title">配置备份</h2></div><p class="field-help">备份含 AdGuard Home 账号和 AI 密钥；只恢复你信任来源的备份文件，勿分享。</p><div class="backup-actions"><button class="btn" data-action="backup-export">导出完整备份</button><div class="backup-restore"><label for="backup-filename" class="field-label">备份文件名</label><div class="btn-row"><input class="field" id="backup-filename" type="text" autocomplete="off" placeholder="AdBlock-Pro-config-20261129-123456.tar.gz"><button class="btn" data-action="backup-restore">恢复所选备份</button></div></div></div><details class="more-help"><summary>文件名与存放位置</summary><p>文件需为 Download/AdBlock Pro 中的 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz；PID 为可选的 1–10 位数字。</p></details><section class="settings-reset"><h3 class="section-title">恢复默认设置</h3><p class="field-help">会清空名单、订阅、密钥、账号、日志与历史，DNS 接管恢复默认；恢复默认设置不会自动备份，请先导出。</p><button class="btn btn-danger" data-action="restore-defaults">${icon('refresh')} 恢复默认设置</button></section></section>
@@ -835,7 +865,7 @@ async function importAIResults() {
 function logsPage() {
   const filters = [['all', '全部'], ['running', '进行中'], ['failure', '提醒'], ['success', '成功']];
   return `${heading('运行日志')}
-    <section class="panel"><div class="panel-head log-panel-head"><div><h2 class="section-title">操作记录</h2><p class="section-sub">仅保留最近 120 条操作，不含 DNS 请求详情。</p></div><div class="btn-row log-head-actions"><button class="btn" data-action="logs-refresh">刷新</button><button class="btn" data-action="logs-copy">复制日志</button><button class="btn" data-action="logs-export">导出</button></div></div><div class="log-tools"><input id="log-search" class="field" type="search" placeholder="搜索操作日志" value="${esc(state.logSearch)}"><div class="log-filters">${filters.map(([key, label]) => `<button class="log-filter ${state.logFilter === key ? 'selected' : ''}" data-filter="${key}">${label}</button>`).join('')}</div><button class="btn btn-danger" data-action="logs-clear">清空</button></div><div id="log-list" class="log-list">${logListMarkup()}</div></section>`;
+    <section class="panel"><div class="panel-head log-panel-head"><div><h2 class="section-title">操作记录</h2><p class="section-sub">仅保留最近 120 条操作，不含 DNS 请求详情。</p></div><div class="btn-row log-head-actions"><button class="btn" data-action="logs-refresh">刷新</button><button class="btn" data-action="logs-copy">复制日志</button><button class="btn" data-action="logs-export">导出</button></div></div><div class="log-tools"><input id="log-search" class="field" type="search" placeholder="搜索操作日志" value="${esc(state.logSearch)}"><div class="log-filters" role="group" aria-label="日志状态">${filters.map(([key, label]) => `<button class="log-filter ${state.logFilter === key ? 'selected' : ''}" data-filter="${key}" aria-pressed="${state.logFilter === key}">${label}</button>`).join('')}</div><button class="btn btn-danger" data-action="logs-clear">清空</button></div><div id="log-list" class="log-list">${logListMarkup()}</div></section>`;
 }
 function render(preservePageCache = false) {
   // Full state changes invalidate detached pages; ordinary navigation retains them.
@@ -901,7 +931,7 @@ function syncStatusView() {
     const memory = memoryView(s);
     const valueTexts = [s ? fmt(s.blocked) : '—', count === null ? '—' : fmt(count), memory.value + ' MB'];
     values.forEach((el, index) => { if (index < valueTexts.length && el.textContent.trim() !== valueTexts[index]) {
-      if (index === 2) el.innerHTML = memory.value + ' <span style="font-size:14px">MB</span>';
+      if (index === 2) el.innerHTML = memory.value + ' <span class="metric-unit">MB</span>';
       else el.textContent = valueTexts[index];
     } });
     const metricFeet = $$('.metrics .metric-foot');
@@ -1688,6 +1718,7 @@ function navigate(next) {
     const breadcrumb = $('.breadcrumb b');
     if (breadcrumb) breadcrumb.textContent = pages[next];
     syncStatusView();
+    if (next === 'manage') applyTheme();
     if (next === 'lists') syncListsView();
     if (next === 'logs') renderLogList();
     if (next === 'rules') updateSourcesView();
@@ -1727,7 +1758,16 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action], [data-filter]');
   if (button?.dataset.action === 'observe-shortcut') { openObservationFromHome(); return; }
   if (!button || (state.busy && button.dataset.action !== 'theme' && !button.dataset.filter)) return;
-  if (button.dataset.filter) { state.logFilter = button.dataset.filter; state.logPage = 0; $$('.log-filter').forEach(x => x.classList.toggle('selected', x === button)); renderLogList(); return; }
+  if (button.dataset.filter) {
+    state.logFilter = button.dataset.filter;
+    state.logPage = 0;
+    $$('.log-filter').forEach(filter => {
+      filter.classList.toggle('selected', filter === button);
+      filter.setAttribute('aria-pressed', String(filter === button));
+    });
+    renderLogList();
+    return;
+  }
   switch (button.dataset.action) {
     case 'app-filter-open':
       state.appFilterOpen = !state.appFilterOpen; renderAppFilter();
@@ -1748,7 +1788,7 @@ document.addEventListener('click', async event => {
     case 'ai-clear-selection': state.aiSelected = []; renderAI(); break;
     case 'ai-import': importAIResults().catch(e => toast(e.message)); break;
     case 'ai-submit': { const domains = selectedAIResults(); if (domains.length) confirm('准备共享候选草稿？', '所选域名将写入 GitHub 草稿链接。请仅选择愿意公开的域名；需你手动提交，审核通过后才会进入共享规则。', '复制草稿链接', async () => { try { await copyText(communityIssueUrl(domains)); toast('草稿链接已复制，请在浏览器检查并手动提交'); } catch (e) { toast(e.message); } }); break; }
-    case 'theme': state.theme = state.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('abp-theme', state.theme); applyTheme(); break;
+    case 'theme': setThemeMode(state.theme === 'dark' ? 'light' : 'dark'); break;
     case 'personal-rules-export': exportPersonalRules().catch(e => toast(e.message)); break;
     case 'personal-rules-apply': try { await applyPersonalRules(); } catch (e) { toast(e.message); } break;
     case 'personal-rules-import': $('#personal-rules-file')?.click(); break;
@@ -1900,6 +1940,7 @@ document.addEventListener('click', async event => {
 document.addEventListener('change', async event => {
   const input = event.target;
   if (input.matches('[data-accent-option]')) { if (input.checked) setAccent(input.value); return; }
+  if (input.matches('[data-theme-option]')) { if (input.checked) setThemeMode(input.value); return; }
   if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {
     const providers = {
@@ -2031,6 +2072,7 @@ document.addEventListener('close', event => {
   modal.replaceChildren();
 }, true);
 
+watchSystemTheme();
 async function init() {
   render();
   const aiPending = localStorage.getItem(AI_PENDING_KEY);
