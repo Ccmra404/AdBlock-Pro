@@ -82,7 +82,9 @@ test('checkModuleUpdate compares versionCode and handles up-to-date, update-avai
     stderr: '',
   }));
   await vm.runInContext('checkModuleUpdate()', same.context);
-  assert.match(vm.runInContext('managePage()', same.context), /当前已是最新版本（v0\.14\.8）/);
+  const htmlSame = vm.runInContext('managePage()', same.context);
+  assert.match(htmlSame, /已是最新 · v0\.14\.8/);
+  assert.doesNotMatch(htmlSame, /当前已是最新版本（/);
 });
 
 test('unsupported clipboard reports a useful error and removes the temporary field', async () => {

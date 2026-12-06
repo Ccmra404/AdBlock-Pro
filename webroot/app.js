@@ -640,10 +640,9 @@ function updateCheckSummary() {
 }
 function aboutUpdateMarkup() {
   const u = state.updateCheck;
-  if (!u) return '';
+  if (!u || u.upToDate) return '';
   if (u.error) return `<div class="notice warn">${esc(u.error)}<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">前往 Release 页面</button></div></div>`;
-  if (u.hasUpdate) return `<div class="notice"><strong>发现新版本 ${esc(u.remoteVersion)}</strong>（当前 ${esc(u.currentVersion)}）。建议直接在 KernelSU / Magisk 模块页更新，或前往 Release 页面查看。<div class="btn-row"><button type="button" class="btn btn-primary" data-action="open-release-link">在浏览器查看 Release</button></div></div>`;
-  return `<div class="notice">当前已是最新版本（${esc(u.currentVersion)}）。</div>`;
+  return `<div class="notice"><strong>发现新版本 ${esc(u.remoteVersion)}</strong>（当前 ${esc(u.currentVersion)}）。建议直接在 KernelSU / Magisk 模块页更新，或前往 Release 页面查看。<div class="btn-row"><button type="button" class="btn btn-primary" data-action="open-release-link">在浏览器查看 Release</button></div></div>`;
 }
 function managePage() {
   const s = state.status;
