@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const appSource = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8')
@@ -8,7 +8,6 @@ const appSource = readFileSync(new URL('../webroot/app.js', import.meta.url), 'u
 const jobSource = readFileSync(new URL('../webui-job.sh', import.meta.url), 'utf8');
 const installer = readFileSync(new URL('../customize.sh', import.meta.url), 'utf8');
 const debugScript = readFileSync(new URL('../scripts/adb-debug.sh', import.meta.url), 'utf8');
-const workflow = readFileSync(new URL('../.github/workflows/debug-release.yml', import.meta.url), 'utf8');
 const debugDocs = readFileSync(new URL('../docs/adb-debug.md', import.meta.url), 'utf8');
 
 function harness(debugBuild = false) {
@@ -94,31 +93,11 @@ test('debug storage is opt-in, validates a bounded TSV, and uses private atomic 
   assert.doesNotMatch(debugScript, /debug\.log|AdGuardHome\.yaml|admin\.auth|ip addr|iptables -t nat -L/);
 });
 
-test('Debug ZIP is published to dedicated repo as an immutable prerelease without modifying formal release', () => {
+test('Debug auto-release workflow is paused and formal release remains immutable with formal assets only', () => {
   const formalWorkflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /workflow_run:/);
-  assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'main'/);
-  assert.match(workflow, /github\.event\.workflow_run\.event == 'workflow_dispatch'/);
-  assert.match(workflow, /concurrency:\s*\r?\n\s*group:\s*debug-release-publish\s*\r?\n\s*cancel-in-progress:\s*false/);
-  assert.doesNotMatch(workflow, /contents:\s*write/);
-  assert.match(workflow, /DEBUG_REPO:\s*Ccmra404\/AdBlock-Pro-Debug/);
-  assert.match(workflow, /DEBUG_REPO_TOKEN:\s*\$\{\{\s*secrets\.DEBUG_REPO_TOKEN\s*\}\}/);
-  assert.match(workflow, /debug-build\.js/);
-  assert.match(workflow, /DEBUG_TAG="debug-\$\{TAG\}"/);
-  assert.match(workflow, /DEBUG_ZIP="AdBlock-Pro-debug-\$\{TAG\}-arm64\.zip"/);
-  assert.match(workflow, /DEBUG_SUM="\$\{DEBUG_ZIP\}\.sha256"/);
-  assert.match(workflow, /sha256sum "\$DEBUG_ZIP" > "\$DEBUG_SUM" && sha256sum -c "\$DEBUG_SUM"/);
-  assert.match(workflow, /gh api -i "repos\/\$\{DEBUG_REPO\}\/releases\/tags\/\$\{DEBUG_TAG\}"/);
-  assert.match(workflow, /"\$status_code" = "200"/);
-  assert.match(workflow, /"\$status_code" != "404"/);
-  assert.match(workflow, /GH_TOKEN="\$DEBUG_REPO_TOKEN" gh release create "\$DEBUG_TAG" "dist\/\$DEBUG_ZIP" "dist\/\$DEBUG_SUM"/);
-  assert.match(workflow, /--repo "\$DEBUG_REPO"/);
-  assert.match(workflow, /--prerelease/);
-  assert.match(workflow, /--latest=false/);
-  assert.doesNotMatch(workflow, /gh release upload|--clobber|^\s+push:/im);
-  assert.doesNotMatch(formalWorkflow, /AdBlock-Pro-Debug|debug-build/);
-  assert.match(debugDocs, /Ccmra404\/AdBlock-Pro-Debug/);
-  assert.match(debugDocs, /debug-<version>/);
+  assert.equal(existsSync(new URL('../.github/workflows/debug-release.yml', import.meta.url)), false);
+  assert.doesNotMatch(formalWorkflow, /gh release upload|--clobber|debug-build|AdBlock-Pro-Debug/);
+  assert.match(debugDocs, /自动发布流程已暂缓/);
 });
 
 test('KernelSU module.yaml assetPattern selects only the formal release ZIP and excludes Debug ZIPs', () => {
