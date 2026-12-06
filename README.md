@@ -8,13 +8,16 @@
 
 基于 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) 的 Android Root DNS 广告过滤、应用级控制与域名分析模块。
 
-Android ARM64 · KernelSU / Magisk / APatch
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Ccmra404/AdBlock-Pro/total?style=flat-square&color=6750A4&label=Downloads)](https://github.com/Ccmra404/AdBlock-Pro/releases)
-[![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
-[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 [![Stars](https://img.shields.io/github/stars/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4)](https://github.com/Ccmra404/AdBlock-Pro/stargazers)
+[![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
+
+[![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-6750A4?style=flat-square&logo=android&logoColor=white)](#安装与校验)
+[![Root: Required](https://img.shields.io/badge/Root-Required-6750A4?style=flat-square)](#安装与校验)
+[![Root managers: KernelSU, Magisk, APatch](https://img.shields.io/badge/Managers-KernelSU%20%7C%20Magisk%20%7C%20APatch-6750A4?style=flat-square)](#安装与校验)
+[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 
 <a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
 
