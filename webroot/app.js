@@ -644,9 +644,9 @@ function updateCheckSummary() {
 function aboutUpdateMarkup() {
   const u = state.updateCheck;
   if (!u || u.upToDate || u.localNewer) return '';
-  if (u.error) return `<div class="notice warn">${esc(u.error)}<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">${icon('download')} 前往 GitHub Releases</button></div></div>`;
-  if (u.unknownCurrent) return `<div class="notice warn">无法确认本地版本编号，请核对官方 Releases（最新官方版本 ${esc(u.remoteVersion)}）。<div class="btn-row"><button type="button" class="btn" data-action="open-release-link">${icon('download')} 前往 GitHub Releases</button></div></div>`;
-  return `<div class="notice"><strong>发现新版本 ${esc(u.remoteVersion)}</strong>（当前 ${esc(u.currentVersion)}）。点击下方按钮前往 GitHub Releases 下载安装包，再通过 KernelSU / Magisk / APatch 管理器手动安装。<div class="btn-row"><button type="button" class="btn btn-primary" data-action="open-release-link">${icon('download')} 前往 GitHub 下载更新</button></div></div>`;
+  if (u.error) return `<div class="notice warn module-update-notice"><div class="module-update-copy"><p>${esc(u.error)}</p></div><div class="btn-row module-update-actions"><button type="button" class="btn" data-action="open-release-link">${icon('download')} 前往 GitHub Releases</button></div></div>`;
+  if (u.unknownCurrent) return `<div class="notice warn module-update-notice"><div class="module-update-copy"><p>无法确认本地版本编号，请核对官方 Releases（最新官方版本 ${esc(u.remoteVersion)}）。</p></div><div class="btn-row module-update-actions"><button type="button" class="btn" data-action="open-release-link">${icon('download')} 前往 GitHub Releases</button></div></div>`;
+  return `<div class="notice module-update-notice"><div class="module-update-copy"><strong class="module-update-title">发现新版本 ${esc(u.remoteVersion)}</strong><p>当前 ${esc(u.currentVersion)}。点击下方按钮前往 GitHub Releases 下载安装包，再通过 KernelSU / Magisk / APatch 管理器手动安装。</p></div><div class="btn-row module-update-actions"><button type="button" class="btn btn-primary" data-action="open-release-link">${icon('download')} 前往 GitHub 下载更新</button></div></div>`;
 }
 function syncUpdateCheckView() {
   if (state.page !== 'manage') return;

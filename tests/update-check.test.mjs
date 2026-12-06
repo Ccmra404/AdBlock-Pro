@@ -77,3 +77,18 @@ test('check-update fails cleanly when private directory cannot be created', t =>
   });
   assert.notEqual(res.status, 0);
 });
+
+test('aboutUpdateMarkup stacks copy and action button vertically across all states', () => {
+  const app = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
+  const fnMatch = app.match(/function aboutUpdateMarkup\(\) \{[\s\S]*?\n\}/);
+  assert.ok(fnMatch);
+  const block = fnMatch[0];
+  assert.equal((block.match(/class="notice[^"]*module-update-notice"/g) || []).length, 3);
+  assert.equal((block.match(/class="module-update-copy"/g) || []).length, 3);
+  assert.equal((block.match(/class="btn-row module-update-actions"/g) || []).length, 3);
+  assert.match(css, /\.module-update-notice\{[^}]*flex-direction:column;align-items:stretch/);
+  assert.match(css, /\.module-update-actions \.btn svg\{color:currentColor\}/);
+  assert.match(css, /@media\(max-width:420px\)\{\.module-update-actions \.btn\{width:100%\}\}/);
+  assert.match(css, /@media\(max-width:360px\)\{\.mobile-item span\{white-space:nowrap\}\}/);
+});
