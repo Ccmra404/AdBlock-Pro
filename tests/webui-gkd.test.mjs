@@ -45,7 +45,7 @@ test('managePage shows project, Star prompt, and update-check entries without na
   assert.doesNotMatch(html, /GKD|copy-gkd-link/);
   assert.match(html, /data-action="open-project-link"/);
   assert.match(html, /data-action="check-module-update"/);
-  assert.match(html, /Ccmra/);
+  assert.match(html, /作者 Ccmra404/);
   assert.match(html, /喜欢这个项目？/);
   assert.match(html, /去 GitHub 点个 Star/);
   assert.doesNotMatch(html, /href="https:\/\/github\.com\/Ccmra404\/AdBlock-Pro-next"/);
