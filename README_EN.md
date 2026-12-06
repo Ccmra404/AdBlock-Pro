@@ -37,7 +37,7 @@ Also includes subscriptions, daily updates, personal allow/block list import and
 
 ## WebUI preview
 
-Material 3-inspired WebUI with light, dark, system themes and selectable accents. Existing local demonstration screenshots use example data and Chinese labels, not physical-device captures. Click an image to enlarge it.
+Material 3-inspired WebUI with light, dark, system themes and selectable accents. Screenshots below are real-device captures on KernelSU v0.14.9 (Chinese UI). Click an image to enlarge it.
 
 <table><tr><td width="50%" valign="top" align="center"><strong>VPN / TUN compatibility</strong><br><sub>Manage automatic bypass</sub><br><br><a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" alt="VPN automatic bypass status demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Per-app filtering</strong><br><sub>Choose apps to exclude</sub><br><br><a href="docs/assets/screenshots/app-filter-demo.png"><img src="docs/assets/screenshots/app-filter-demo.png" alt="Per-app filtering demo" width="280"></a></td></tr><tr><td width="50%" valign="top" align="center"><strong>Domain observation</strong><br><sub>Search and inspect matching rules</sub><br><br><a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" alt="Domain observation demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Optional AI analysis</strong><br><sub>Review classifications manually</sub><br><br><a href="docs/assets/screenshots/ai-analysis-demo.png"><img src="docs/assets/screenshots/ai-analysis-demo.png" alt="AI classification demo" width="280"></a></td></tr></table>
 
