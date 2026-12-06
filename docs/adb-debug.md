@@ -2,7 +2,7 @@
 
 Debug 版在观察完成后会把本轮域名摘要保存在设备本地 24 小时，方便电脑通过 ADB 一次性读取，不再逐屏截图。
 
-Debug ZIP 作为单独附件加入对应的 GitHub Release，文件名带 `-debug`；OpenList 是否同步由现有镜像流程决定。它不会进入正式版更新清单。
+Debug 版作为独立的 GitHub Prerelease（tag 为 `debug-<version>`，例如 `debug-v0.14.9`）单独发布，包含 `AdBlock-Pro-debug-<version>-arm64.zip` 与 `.sha256` 校验文件；它不向正式版 Release 上传附件、不同步到 OpenList，也不会进入 `update.json` 或 KernelSU 官方目录正式更新渠道，正式版与 Debug 版均可保持不可变。
 
 摘要只包含模块/核心运行状态、观察窗口内域名及请求次数、最近时间、AdGuard Home 返回的拦截原因和过滤器 ID，并标明记录是否达到查询上限。最多输出 200 个域名，同时报告总数和导出数。它不包含原始 DNS 查询记录、客户端 IP、应用名称、账号或 AI 密钥，也不会上传到网络。普通正式版不会保存这份摘要。
 

@@ -94,17 +94,21 @@ test('debug storage is opt-in, validates a bounded TSV, and uses private atomic 
   assert.doesNotMatch(debugScript, /debug\.log|AdGuardHome\.yaml|admin\.auth|ip addr|iptables -t nat -L/);
 });
 
-test('Debug ZIP is attached only after a successful main release and cannot overwrite assets', () => {
+test('Debug ZIP is published as an independent immutable prerelease without modifying formal release', () => {
   assert.match(workflow, /workflow_run:/);
   assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'main'/);
   assert.match(workflow, /github\.event\.workflow_run\.event == 'workflow_dispatch'/);
   assert.match(workflow, /debug-build\.js/);
-  assert.match(workflow, /AdBlock-Pro-debug-\$\{TAG\}-arm64\.zip/);
-  assert.match(workflow, /gh release upload "\$TAG"/);
-  assert.match(workflow, /release assets are immutable/);
-  assert.doesNotMatch(workflow, /gh release create|--clobber|^\s+push:/im);
-  assert.match(debugDocs, /作为单独附件加入对应的 GitHub Release/);
-  assert.match(debugDocs, /文件名带 `-debug`/);
+  assert.match(workflow, /DEBUG_TAG="debug-\$\{TAG\}"/);
+  assert.match(workflow, /DEBUG_ZIP="AdBlock-Pro-debug-\$\{TAG\}-arm64\.zip"/);
+  assert.match(workflow, /gh release view "\$DEBUG_TAG"/);
+  assert.match(workflow, /releases are immutable/);
+  assert.match(workflow, /gh release create "\$DEBUG_TAG"/);
+  assert.match(workflow, /--prerelease/);
+  assert.match(workflow, /--latest=false/);
+  assert.doesNotMatch(workflow, /gh release upload|--clobber|^\s+push:/im);
+  assert.match(debugDocs, /独立的 GitHub Prerelease/);
+  assert.match(debugDocs, /debug-<version>/);
 });
 
 test('KernelSU module.yaml assetPattern selects only the formal release ZIP and excludes Debug ZIPs', () => {
@@ -115,6 +119,6 @@ test('KernelSU module.yaml assetPattern selects only the formal release ZIP and 
   const m = manifest.match(/assetPattern:\s*"([^"]+)"/);
   assert.ok(m);
   const re = new RegExp('^' + m[1].replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
-  assert.equal(re.test('AdBlock-Pro-v0.14.8-arm64.zip'), true);
-  assert.equal(re.test('AdBlock-Pro-debug-v0.14.8-arm64.zip'), false);
+  assert.equal(re.test('AdBlock-Pro-v0.14.9-arm64.zip'), true);
+  assert.equal(re.test('AdBlock-Pro-debug-v0.14.9-arm64.zip'), false);
 });

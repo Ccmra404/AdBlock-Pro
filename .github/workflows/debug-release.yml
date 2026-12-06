@@ -77,14 +77,11 @@ jobs:
           fi
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
           [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]
+          DEBUG_TAG="debug-${TAG}"
           DEBUG_ZIP="AdBlock-Pro-debug-${TAG}-arm64.zip"
           DEBUG_SUM="${DEBUG_ZIP}.sha256"
-          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$DEBUG_ZIP"; then
-            echo "Debug asset already exists for $TAG; release assets are immutable." >&2
-            exit 1
-          fi
-          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$DEBUG_SUM"; then
-            echo "Debug checksum already exists for $TAG; release assets are immutable." >&2
+          if gh release view "$DEBUG_TAG" >/dev/null 2>&1; then
+            echo "Debug release $DEBUG_TAG already exists; releases are immutable." >&2
             exit 1
           fi
           mkdir -p dist
@@ -124,4 +121,9 @@ jobs:
           grep -Fxq 'webroot/debug-build.js' <<< "$debug_entries"
           python3 tools/validate_module_zip.py "dist/$DEBUG_ZIP" --version "${TAG}-debug" --version-code "$VERSION_CODE"
           (cd dist && sha256sum "$DEBUG_ZIP" > "$DEBUG_SUM" && sha256sum -c "$DEBUG_SUM")
-          gh release upload "$TAG" "dist/$DEBUG_ZIP" "dist/$DEBUG_SUM"
+          gh release create "$DEBUG_TAG" "dist/$DEBUG_ZIP" "dist/$DEBUG_SUM" \
+            --target "$(git rev-parse HEAD)" \
+            --title "AdBlock Pro ${TAG} Debug" \
+            --notes "Debug variant derived from formal release ${TAG}. Not for production updates." \
+            --prerelease \
+            --latest=false
