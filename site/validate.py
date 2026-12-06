@@ -50,6 +50,6 @@ for filename, lang, canonical in [("index.html", "zh-CN", base), ("en/index.html
 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 assert {x.text for x in ET.parse(root/"sitemap.xml").findall("s:url/s:loc", ns)} == {base, base+"en/"}
 assert (root/"assets/social-preview.png").stat().st_size > 1000
-expected = {"index.html","en/index.html","404.html","sitemap.xml",".nojekyll","assets/style.css","assets/main.js","assets/logo.svg","assets/social-preview.svg","assets/social-preview.png"} | {"assets/screenshots/"+x for x in ["home-overview.png","rules-dark.png","settings-vpn-app-filter.png","app-filter-demo.png","home-observation.png","ai-analysis-demo.png"]}
+expected = {"index.html","en/index.html","404.html","sitemap.xml",".nojekyll","googleaed750363f94e8f2.html","assets/style.css","assets/main.js","assets/logo.svg","assets/social-preview.svg","assets/social-preview.png"} | {"assets/screenshots/"+x for x in ["home-overview.png","rules-dark.png","settings-vpn-app-filter.png","app-filter-demo.png","home-observation.png","ai-analysis-demo.png"]}
 assert {str(x.relative_to(root)) for x in root.rglob("*") if x.is_file()} == expected
 print("Pages asset allowlist, local links, bilingual SEO and sitemap OK")
