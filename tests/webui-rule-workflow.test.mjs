@@ -456,6 +456,7 @@ test('selected observed domains are imported only after explicit confirmation an
  h.state.observationDomains=[{domain:'ads.example',count:2},{domain:'allowed.example',count:1}];
  h.state.selectedObservationDomains=['ads.example','allowed.example'];
  h.state.lists.whitelist=['allowed.example'];
+ vm.runInContext('listCacheTime.whitelist = listCacheTime.blacklist = Date.now();', h.context);
  h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;
  h.context.setTimeout=()=>1;
  vm.runInContext('render=()=>{}',h.context);
@@ -481,7 +482,9 @@ test('observed-domain import skips existing parent and child rules without chang
  h.state.observationDomains=selected.map(domain=>({domain,count:1}));
  h.state.selectedObservationDomains=selected;
  h.state.lists.whitelist=['allowed.example'];
+ vm.runInContext('listCacheTime.whitelist = listCacheTime.blacklist = Date.now();', h.context);
  h.state.lists.blacklist=['blocked.example','deep.tracker.example'];
+ vm.runInContext('listCacheTime.whitelist = listCacheTime.blacklist = Date.now();', h.context);
  h.context.document.querySelector=s=>s==='#modal'?modal:null;
  const button={dataset:{action:'observe-import-personal'}};
  await h.handlers.click({target:{closest:s=>s.includes('[data-action]')?button:null}});
@@ -492,6 +495,7 @@ test('observed-domain import skips existing parent and child rules without chang
 
 test('AI or manual TXT import previews additions and skips existing or overlapping entries until confirmed',async()=>{
  const h=harness(),modal={showModal(){}},toast={};h.state.lists.blacklist=['ads.example'];h.state.lists.whitelist=['login.example'];
+ vm.runInContext('listCacheTime.whitelist = listCacheTime.blacklist = Date.now();', h.context);
  h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;h.context.setTimeout=()=>1;vm.runInContext('render=()=>{}',h.context);
  await h.importPersonalFile({size:100,text:async()=> '[拦截名单]\nads.example\nnew.example\n[放行名单]\nlogin.example\napi.login.example\nallow.example'});
  assert.equal(h.pending.length,0);assert.match(modal.innerHTML,/新增拦截 1 个、放行 1 个；跳过现有名单重复或冲突项 3 个/);
@@ -502,6 +506,37 @@ test('AI or manual TXT import previews additions and skips existing or overlappi
  h.pending.shift().resolve({errno:0,stdout:'login.example\nallow.example\n'});await new Promise(setImmediate);
  assert.match(h.pending[0].command,/start \d+ --apply-personal$/);h.pending.shift().resolve({errno:0,stdout:'started'});await importing;
  assert.match(toast.textContent,/已导入 2 个个人规则/);
+});
+
+test('personal file and observation imports wait for unloaded lists and block on list read failure', async () => {
+  const h = harness(), modal = { showModal() {} }, toast = {};
+  h.context.document.querySelector = s => s === '#modal' ? modal : s === '#toast' ? toast : null;
+  h.context.setTimeout = () => 1;
+  vm.runInContext('render = () => {};', h.context);
+
+  // 1) Delayed list read: whitelist already contains example.com, so ads.example.com must be skipped.
+  const importing = h.importPersonalFile({ size: 64, text: async () => '[拦截名单]\nads.example.com\n' });
+  await new Promise(setImmediate);
+  const reads = h.pending.splice(0);
+  assert.equal(reads.length, 2);
+  for (const r of reads) r.resolve({ errno: 0, stdout: r.command.includes('list-whitelist') ? 'example.com\n' : '' });
+  await assert.rejects(importing, /没有新域名可导入/);
+
+  // 2) Failed list read on observe-import-personal: must report error and must not open confirm modal.
+  h.state.observationDomains = [{ domain: 'ads.example.com', count: 1 }];
+  h.state.selectedObservationDomains = ['ads.example.com'];
+  vm.runInContext('listCacheTime.whitelist = listCacheTime.blacklist = 0;', h.context);
+  modal.innerHTML = '';
+  const button = { dataset: { action: 'observe-import-personal' } };
+  const clicking = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? button : null } });
+  await new Promise(setImmediate);
+  const failReads = h.pending.splice(0);
+  assert.equal(failReads.length, 2);
+  failReads[0].resolve({ errno: 1, stderr: 'read failed' });
+  failReads[1].resolve({ errno: 0, stdout: '' });
+  await clicking;
+  assert.equal(modal.innerHTML, '');
+  assert.match(toast.textContent, /请先刷新本机名单/);
 });
 
 test('allowing an observed domain confirms first, then saves the whitelist and refreshes its count',async()=>{

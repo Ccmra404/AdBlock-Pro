@@ -1050,8 +1050,7 @@ function requestAIAnalysis() {
 }
 async function importAIResults() {
   const domains = selectedAIResults(); if (!domains.length) return;
-  await Promise.all([loadList('whitelist', true), loadList('blacklist', true)]);
-  if (state.listErrors.whitelist || state.listErrors.blacklist) throw new Error('请先刷新本机名单，避免覆盖已有规则');
+  await ensurePersonalListsReady(true);
   const preview = preparePersonalImport({ blacklist: domains, whitelist: [] });
   const count = preview.lists.blacklist.length;
   if (!count) {
@@ -1348,11 +1347,19 @@ async function loadList(kind, force = false) {
     } catch (error) {
       if (requestId !== listRequestIds[kind]) return await listPending[kind];
       state.listErrors[kind] = error.message || '无法连接设备后端';
+    } finally {
+      if (listRequestIds[kind] === requestId) delete listPending[kind];
     }
     syncListsView();
   })();
   listPending[kind] = pending;
   return await pending;
+}
+async function ensurePersonalListsReady(force = false) {
+  await Promise.all([loadList('whitelist', force), loadList('blacklist', force)]);
+  if (state.listErrors.whitelist || state.listErrors.blacklist) {
+    throw new Error('请先刷新本机名单，避免覆盖已有规则');
+  }
 }
 let logsGeneration = 0;
 let logsRequestGeneration = 0;
@@ -1869,7 +1876,9 @@ async function importPersonalLists(lists, message = '个人名单已合并保存
 async function importPersonalFile(file) {
   if (!file) return;
   if (file.size > 65536) throw new Error('文件不能超过 64 KB，请拆分后导入');
-  const preview = preparePersonalImport(parsePersonalImport(await file.text()));
+  const parsed = parsePersonalImport(await file.text());
+  await ensurePersonalListsReady();
+  const preview = preparePersonalImport(parsed);
   const additions = preview.lists.blacklist.length + preview.lists.whitelist.length;
   if (!additions) throw new Error('没有新域名可导入；现有名单中的重复或冲突项已跳过');
   confirm('确认导入个人名单？', `预览：新增拦截 ${preview.lists.blacklist.length} 个、放行 ${preview.lists.whitelist.length} 个；跳过现有名单重复或冲突项 ${preview.skipped} 个。无效域名会在预览前拒绝。`, '确认导入', async () => {
@@ -2152,6 +2161,7 @@ document.addEventListener('click', async event => {
       break;
     case 'observe-import-personal': {
       const chosen = selectedObservationDomains();
+      try { await ensurePersonalListsReady(); } catch (error) { toast(error.message); break; }
       const preview = preparePersonalImport({ blacklist: chosen, whitelist: [] });
       const domains = preview.lists.blacklist, skipped = preview.skipped;
       if (!domains.length) { toast('所选域名已存在于个人名单或与现有规则重叠，无需重复导入'); break; }
