@@ -94,20 +94,30 @@ test('debug storage is opt-in, validates a bounded TSV, and uses private atomic 
   assert.doesNotMatch(debugScript, /debug\.log|AdGuardHome\.yaml|admin\.auth|ip addr|iptables -t nat -L/);
 });
 
-test('Debug ZIP is published as an independent immutable prerelease without modifying formal release', () => {
+test('Debug ZIP is published to dedicated repo as an immutable prerelease without modifying formal release', () => {
+  const formalWorkflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
   assert.match(workflow, /workflow_run:/);
   assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'main'/);
   assert.match(workflow, /github\.event\.workflow_run\.event == 'workflow_dispatch'/);
+  assert.match(workflow, /concurrency:\s*\r?\n\s*group:\s*debug-release-publish\s*\r?\n\s*cancel-in-progress:\s*false/);
+  assert.doesNotMatch(workflow, /contents:\s*write/);
+  assert.match(workflow, /DEBUG_REPO:\s*Ccmra404\/AdBlock-Pro-Debug/);
+  assert.match(workflow, /DEBUG_REPO_TOKEN:\s*\$\{\{\s*secrets\.DEBUG_REPO_TOKEN\s*\}\}/);
   assert.match(workflow, /debug-build\.js/);
   assert.match(workflow, /DEBUG_TAG="debug-\$\{TAG\}"/);
   assert.match(workflow, /DEBUG_ZIP="AdBlock-Pro-debug-\$\{TAG\}-arm64\.zip"/);
-  assert.match(workflow, /gh release view "\$DEBUG_TAG"/);
-  assert.match(workflow, /releases are immutable/);
-  assert.match(workflow, /gh release create "\$DEBUG_TAG"/);
+  assert.match(workflow, /DEBUG_SUM="\$\{DEBUG_ZIP\}\.sha256"/);
+  assert.match(workflow, /sha256sum "\$DEBUG_ZIP" > "\$DEBUG_SUM" && sha256sum -c "\$DEBUG_SUM"/);
+  assert.match(workflow, /gh api -i "repos\/\$\{DEBUG_REPO\}\/releases\/tags\/\$\{DEBUG_TAG\}"/);
+  assert.match(workflow, /"\$status_code" = "200"/);
+  assert.match(workflow, /"\$status_code" != "404"/);
+  assert.match(workflow, /GH_TOKEN="\$DEBUG_REPO_TOKEN" gh release create "\$DEBUG_TAG" "dist\/\$DEBUG_ZIP" "dist\/\$DEBUG_SUM"/);
+  assert.match(workflow, /--repo "\$DEBUG_REPO"/);
   assert.match(workflow, /--prerelease/);
   assert.match(workflow, /--latest=false/);
   assert.doesNotMatch(workflow, /gh release upload|--clobber|^\s+push:/im);
-  assert.match(debugDocs, /独立的 GitHub Prerelease/);
+  assert.doesNotMatch(formalWorkflow, /AdBlock-Pro-Debug|debug-build/);
+  assert.match(debugDocs, /Ccmra404\/AdBlock-Pro-Debug/);
   assert.match(debugDocs, /debug-<version>/);
 });
 

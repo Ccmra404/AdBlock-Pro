@@ -51,11 +51,16 @@ jobs:
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.repository.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    concurrency:
+      group: debug-release-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     env:
       GH_TOKEN: ${{ github.token }}
+      DEBUG_REPO: Ccmra404/AdBlock-Pro-Debug
+      DEBUG_REPO_TOKEN: ${{ secrets.DEBUG_REPO_TOKEN }}
       REQUESTED_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v4
@@ -65,10 +70,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq 7zip
-      - name: Validate the existing release and package Debug variant
+      - name: Validate the existing release and publish Debug variant to dedicated repo
         shell: bash
         run: |
           set -euo pipefail
+          if [ -z "${DEBUG_REPO_TOKEN:-}" ]; then
+            echo "DEBUG_REPO_TOKEN secret is required to publish Debug releases to ${DEBUG_REPO}." >&2
+            exit 1
+          fi
           TAG="$(sed -n 's/^version=//p' module.prop | head -n 1)"
           VERSION_CODE="$(sed -n 's/^versionCode=//p' module.prop | head -n 1)"
           if [ -n "$REQUESTED_TAG" ] && [ "$REQUESTED_TAG" != "$TAG" ]; then
@@ -80,12 +89,17 @@ jobs:
           DEBUG_TAG="debug-${TAG}"
           DEBUG_ZIP="AdBlock-Pro-debug-${TAG}-arm64.zip"
           DEBUG_SUM="${DEBUG_ZIP}.sha256"
-          if gh release view "$DEBUG_TAG" >/dev/null 2>&1; then
-            echo "Debug release $DEBUG_TAG already exists; releases are immutable." >&2
+          check_output="$(GH_TOKEN="$DEBUG_REPO_TOKEN" gh api -i "repos/${DEBUG_REPO}/releases/tags/${DEBUG_TAG}" 2>&1 || true)"
+          status_code="$(printf '%s\n' "$check_output" | sed -n 's/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' | head -n 1)"
+          if [ "$status_code" = "200" ]; then
+            echo "Debug release $DEBUG_TAG already exists in $DEBUG_REPO; releases are immutable." >&2
+            exit 1
+          elif [ "$status_code" != "404" ]; then
+            echo "Failed to check existing debug release in $DEBUG_REPO (HTTP ${status_code:-unknown})." >&2
             exit 1
           fi
           mkdir -p dist
-          gh release download "$TAG" --pattern "AdBlock-Pro-${TAG}-arm64.zip" --dir dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "AdBlock-Pro-${TAG}-arm64.zip" --dir dist
           BASE_ZIP="dist/AdBlock-Pro-${TAG}-arm64.zip"
           unzip -t "$BASE_ZIP" >/dev/null
           base_entries=$(unzip -Z1 "$BASE_ZIP")
@@ -121,9 +135,9 @@ jobs:
           grep -Fxq 'webroot/debug-build.js' <<< "$debug_entries"
           python3 tools/validate_module_zip.py "dist/$DEBUG_ZIP" --version "${TAG}-debug" --version-code "$VERSION_CODE"
           (cd dist && sha256sum "$DEBUG_ZIP" > "$DEBUG_SUM" && sha256sum -c "$DEBUG_SUM")
-          gh release create "$DEBUG_TAG" "dist/$DEBUG_ZIP" "dist/$DEBUG_SUM" \
-            --target "$(git rev-parse HEAD)" \
+          GH_TOKEN="$DEBUG_REPO_TOKEN" gh release create "$DEBUG_TAG" "dist/$DEBUG_ZIP" "dist/$DEBUG_SUM" \
+            --repo "$DEBUG_REPO" \
             --title "AdBlock Pro ${TAG} Debug" \
-            --notes "Debug variant derived from formal release ${TAG}. Not for production updates." \
+            --notes "Debug variant derived from ${GITHUB_REPOSITORY} formal release ${TAG} (commit $(git rev-parse HEAD)). Not for production updates." \
             --prerelease \
             --latest=false
