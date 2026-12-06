@@ -47,7 +47,7 @@
 
 ## 功能与界面预览
 
-以下截图来自新版 Material 3 WebUI（`main` 分支预览）。真机截图仅在 KernelSU 环境拍摄，演示截图使用本地示例数据，无真实设备隐私信息。
+以下截图来自新版 Material 3 WebUI（`main` 分支预览），均使用本地示例数据渲染，无真实设备隐私信息。
 
 <table>
   <tr>
@@ -66,14 +66,14 @@
       <p><strong>域名观察搜索与筛选</strong>（演示数据 · <code>main</code>）<br>筛选已拦截或全部域名，查看命中规则后导入个人名单或交由 AI 辅助。</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" width="100%" alt="设置页：VPN/TUN 自动兼容（KernelSU 真机实拍）"></a>
-      <p><strong>VPN / TUN 自动兼容</strong>（KernelSU 真机实拍 · <code>main</code>）<br>在设置页启用代理自动避让并进入应用过滤管理。</p>
+      <a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" width="100%" alt="设置页：DNS 接管与 VPN/TUN 自动兼容（演示数据）"></a>
+      <p><strong>VPN / TUN 自动兼容</strong>（演示数据 · <code>main</code>）<br>在设置页开启 DNS 接管与代理自动避让，并进入应用过滤管理。</p>
     </td>
   </tr>
 </table>
 
 <details>
-<summary>查看更多界面：Material 3 总览（演示数据）与深色主题（KernelSU 真机实拍）</summary>
+<summary>查看更多界面：Material 3 总览与深色主题（演示数据）</summary>
 <table>
   <tr>
     <td width="50%" valign="top">
@@ -81,8 +81,8 @@
       <p><sub>总览页展示 DNS 核心、接管状态与快捷入口（演示数据 · <code>main</code>）。</sub></p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/assets/screenshots/rules-dark.png"><img src="docs/assets/screenshots/rules-dark.png" width="100%" alt="规则管理深色主题（KernelSU 真机实拍）"></a>
-      <p><sub>Material 3 深色模式与订阅管理（KernelSU 真机实拍 · <code>main</code>）。</sub></p>
+      <a href="docs/assets/screenshots/rules-dark.png"><img src="docs/assets/screenshots/rules-dark.png" width="100%" alt="规则管理深色主题（演示数据）"></a>
+      <p><sub>Material 3 深色模式与已启用订阅（演示数据 · <code>main</code>）。</sub></p>
     </td>
   </tr>
 </table>
@@ -92,7 +92,7 @@
 
 - **预置与共享规则**：内置 [10007](https://github.com/lingeringsound/10007_auto) 与 [秋风 AdGuard 全规则](https://github.com/TG-Twilight/AWAvenue-Ads-Rule)，并附带维护者审核的共享抓包规则库快照，支持在 WebUI 浏览与同步；本机白名单可覆盖放行。详见 [共享应用广告规则](docs/shared-app-rules.md)。
 - **订阅、个人名单与备份**：支持离线加载随包规则、每日自动更新、TXT/JSON 个人黑白名单校验导入（最多 64 KB / 5,000 条），以及导出完整配置到 `Download/AdBlock Pro`（含账号与 AI 密钥，请妥善保管）。
-- **上游 DNS 与主题**：支持在模块内查看和调整上游 DNS（[DNS 上游设置](docs/dns-upstreams.md)），Material 3 浅/深色跟随系统。
+- **上游 DNS 与主题**：支持在模块内查看和调整上游 DNS（[DNS 上游设置](docs/dns-upstreams.md)），Material 3 浅/深色默认跟随系统，也支持手动切换。
 
 ## 安装与校验
 
