@@ -3,7 +3,7 @@
 模块通过 `module.prop` 中的 `updateJson` 接入管理器原生更新功能：
 
 ```text
-https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json
+https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json
 ```
 
 管理器读取最新正式版的版本号及整数 `versionCode`；当远端数值更大时，显示更新入口。用户可以查看中文更新日志、下载安装包并按管理器提示安装。模块不会自行下载、静默安装或为检查版本常驻后台进程。

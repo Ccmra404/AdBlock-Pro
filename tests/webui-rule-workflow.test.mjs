@@ -373,7 +373,7 @@ test('shared submission link includes only selected observed domains and require
  h.state.rulesView='shared';h.state.observation={appLabel:'Private Banking App',appPackage:'com.private.bank'};
  h.state.observationDomains=[{domain:'ads.example'},{domain:'api.example'}];h.state.selectedObservationDomains=['ads.example'];
  const url=new URL(h.communityIssueUrl());
- assert.equal(url.origin,'https://github.com');assert.equal(url.pathname,'/Ccmra404/AdBlock-Pro-next/issues/new');
+ assert.equal(url.origin,'https://github.com');assert.equal(url.pathname,'/Ccmra404/AdBlock-Pro/issues/new');
  assert.equal(url.searchParams.get('template'),'shared-rule-candidate.md');
  const body=url.searchParams.get('body');
  assert.match(body,/ads\.example/);assert.doesNotMatch(body,/api\.example|Private Banking App|com\.private\.bank/);

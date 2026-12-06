@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-REPO = 'Ccmra404/AdBlock-Pro-next'
+REPO = 'Ccmra404/AdBlock-Pro'
 UPDATE_URL = 'https://github.com/' + REPO + '/releases/latest/download/update.json'
 
 

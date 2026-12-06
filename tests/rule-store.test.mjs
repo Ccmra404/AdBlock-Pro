@@ -96,18 +96,18 @@ test('shared revision ordering remains correct above Android mksh signed integer
 
 test('shared sync retries the official CDN mirror when GitHub Raw is unavailable', t=>{
   const f=fixture(t); assert.equal(f.run('init').status,0);
-  f.env.FAIL_URL='https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/shared-app-domains.txt';
+  f.env.FAIL_URL='https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt';
   const result=f.run('sync');
   assert.equal(result.status,0,result.stderr+result.stdout);
   assert.deepEqual(readFileSync(f.curlUrls,'utf8').trim().split('\n'),[
-    'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/shared-app-domains.txt',
-    'https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@main/rules/shared-app-domains.txt',
+    'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt',
+    'https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt',
   ]);
   assert.match(result.stdout,/共享规则已从 HTTPS 镜像获取/);
 });
 
 test('shared sync uses the updated registry without changing personal lists', t=>{
-  const original = 'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/shared-app-domains.txt';
+  const original = 'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt';
   const mirror = 'https://rules.example.org/shared.txt';
   const registry = readFileSync(new URL('../rules/source-registry.tsv', import.meta.url), 'utf8')
     .replace('revision: 2026102801', 'revision: 2026102802').replace(original, mirror);
@@ -119,7 +119,7 @@ test('shared sync uses the updated registry without changing personal lists', t=
 });
 
 test('a test build uses commit-scoped shared mirrors instead of the production registry', t=>{
-  const original = 'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/shared-app-domains.txt';
+  const original = 'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt';
   const registry = readFileSync(new URL('../rules/source-registry.tsv', import.meta.url), 'utf8')
     .replace('revision: 2026102801', 'revision: 2026102802').replace(original, 'https://rules.example.org/shared.txt');
   const f = fixture(t, { registry }); const commitUrl=original.replace('/main/', '/' + 'a'.repeat(40) + '/');
@@ -128,7 +128,7 @@ test('a test build uses commit-scoped shared mirrors instead of the production r
   assert.equal(f.run('init').status,0);
   const result=f.run('sync'); assert.equal(result.status,0,result.stderr+result.stdout);
   assert.deepEqual(readFileSync(f.curlUrls,'utf8').trim().split('\n'), [commitUrl,
-    'https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@' + 'a'.repeat(40) + '/rules/shared-app-domains.txt']);
+    'https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@' + 'a'.repeat(40) + '/rules/shared-app-domains.txt']);
 });
 
 test('shared sync distinguishes DNS, timeout, TLS connection and certificate failures while retaining snapshots', t=>{
@@ -141,9 +141,9 @@ test('shared sync distinguishes DNS, timeout, TLS connection and certificate fai
   assert.match(dns.stderr,/域名解析失败/);
   assert.match(dns.stderr,/现有共享规则快照和个人名单均已保留/);
   assert.deepEqual(readFileSync(f.curlUrls,'utf8').trim().split('\n'),[
-    'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/shared-app-domains.txt',
-    'https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@main/rules/shared-app-domains.txt',
-    'https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@main/rules/shared-app-domains.txt',
+    'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt',
+    'https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt',
+    'https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt',
   ]);
   assert.equal(readFileSync(f.file,'utf8'),before); assert.equal(readFileSync(f.filter,'utf8'),original); assert.deepEqual(f.privateSnapshot(),lists);
   f.env.FAIL_CURL_CODE='28';

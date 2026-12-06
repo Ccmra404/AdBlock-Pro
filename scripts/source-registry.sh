@@ -4,9 +4,9 @@ STATE=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
 MODULE=${ABP_MODULE_DIR:-/data/adb/modules/bindhosts_personal}
 . "${0%/*}/compat.sh" || exit 1
-SOURCE=https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/source-registry.tsv
+SOURCE=https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/source-registry.tsv
 BUNDLE=$MODULE/rules/source-registry.tsv
-source_ref=${SOURCE#https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/}
+source_ref=${SOURCE#https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/}
 source_ref=${source_ref%%/*}
 case "$source_ref" in
   main) CACHE=$STATE/source-registry.tsv ;;
@@ -79,7 +79,7 @@ case "$1" in
       case "$source_ref" in *[!0-9a-f]*) ;; *) ref_allowed=1 ;; esac
     fi
     if [ "$ref_allowed" = 1 ]; then
-      registry_urls="$registry_urls https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@$source_ref/rules/source-registry.tsv https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@$source_ref/rules/source-registry.tsv https://ghfast.top/raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/$source_ref/rules/source-registry.tsv"
+      registry_urls="$registry_urls https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@$source_ref/rules/source-registry.tsv https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@$source_ref/rules/source-registry.tsv https://ghfast.top/raw.githubusercontent.com/Ccmra404/AdBlock-Pro/$source_ref/rules/source-registry.tsv"
     fi
     for registry_url in $registry_urls; do
       if "$CURL" --cacert "$AGH/certs/cacert.pem" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 3 --max-time 6 --max-filesize 16384 "$registry_url" -o "$temp" && valid_registry "$temp"; then

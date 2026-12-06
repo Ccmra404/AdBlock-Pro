@@ -12,13 +12,13 @@
 
 **Android ARM64 · KernelSU / Magisk / APatch**
 
-[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro-next?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Ccmra404/AdBlock-Pro-next/total?style=flat-square&color=6750A4&label=Downloads)](https://github.com/Ccmra404/AdBlock-Pro-next/releases)
+[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Ccmra404/AdBlock-Pro/total?style=flat-square&color=6750A4&label=Downloads)](https://github.com/Ccmra404/AdBlock-Pro/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
 [![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
-[![Stars](https://img.shields.io/github/stars/Ccmra404/AdBlock-Pro-next?style=flat-square&color=6750A4)](https://github.com/Ccmra404/AdBlock-Pro-next/stargazers)
+[![Stars](https://img.shields.io/github/stars/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4)](https://github.com/Ccmra404/AdBlock-Pro/stargazers)
 
-[**下载正式版**](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest)　·　[安装与校验](#安装与校验)　·　[使用指南](docs/guide.md)　·　[更新日志](https://github.com/Ccmra404/AdBlock-Pro-next/releases)　·　[问题反馈](https://github.com/Ccmra404/AdBlock-Pro-next/issues)
+[**下载正式版**](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)　·　[安装与校验](#安装与校验)　·　[使用指南](docs/guide.md)　·　[更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases)　·　[问题反馈](https://github.com/Ccmra404/AdBlock-Pro/issues)
 
 </div>
 
@@ -97,7 +97,7 @@
 
 ## 安装与校验
 
-> **安装包说明**：请在 [GitHub Releases](https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest) 下载 `AdBlock-Pro-<版本>-arm64.zip`（附 `.sha256` 校验文件），或使用维护者提供的 [OpenList 镜像](https://pan.112589.xyz/本地文件/AdBlock-Pro)。
+> **安装包说明**：请在 [GitHub Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest) 下载 `AdBlock-Pro-<版本>-arm64.zip`（附 `.sha256` 校验文件），或使用维护者提供的 [OpenList 镜像](https://pan.112589.xyz/本地文件/AdBlock-Pro)。
 > **不要**刷入 GitHub 自动生成的 `Source code.zip`（缺少运行配置与初始化工具）；带 `debug` 标记的构建仅用于诊断，不建议日常使用。
 
 1. 确认设备为 **Android ARM64**，已安装 **KernelSU**、**Magisk** 或 **APatch**（具备完整 BusyBox 与 IPv4 `iptables`，未对所有机型与 ROM 完成全量适配）。
@@ -125,11 +125,11 @@
 | 安装、WebUI 与常见问题 | [完整使用指南](docs/guide.md) · [常见问题](docs/guide.md#常见问题) · [配置备份与恢复](docs/guide.md#导出与恢复默认设置) |
 | 四大特色专项说明 | [VPN 与代理兼容](docs/vpn-compatibility.md) · [应用过滤范围](docs/application-filtering.md) · [共享规则与观察](docs/shared-app-rules.md) · [AI 域名分析](docs/ai-domain-analysis.md) |
 | 进阶设置与故障排查 | [DNS 上游设置](docs/dns-upstreams.md) · [Debug 版诊断](docs/adb-debug.md) · [网络诊断说明](docs/network-diagnostics.md) |
-| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro-next/releases) · [规则来源维护](docs/rule-source-maintenance.md) · [回退指南](docs/guide.md#从-adguard-home-10-回退) |
+| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [规则来源维护](docs/rule-source-maintenance.md) · [回退指南](docs/guide.md#从-adguard-home-10-回退) |
 
 ## 参与共建与支持
 
-- **反馈与贡献**：提交 [GitHub Issue](https://github.com/Ccmra404/AdBlock-Pro-next/issues) 时请附模块版本、Root 管理器、设备/Android 版本、复现步骤与脱敏日志；规则贡献见[共享规则贡献说明](docs/shared-app-rules.md#社区贡献)，代码/文档 PR 请见 [贡献指南](CONTRIBUTING.md)。
+- **反馈与贡献**：提交 [GitHub Issue](https://github.com/Ccmra404/AdBlock-Pro/issues) 时请附模块版本、Root 管理器、设备/Android 版本、复现步骤与脱敏日志；规则贡献见[共享规则贡献说明](docs/shared-app-rules.md#社区贡献)，代码/文档 PR 请见 [贡献指南](CONTRIBUTING.md)。
 - **支持项目**：如果 AdBlock Pro 对你有帮助，欢迎在仓库右上角点亮一颗 **Star**。
 
 <details>

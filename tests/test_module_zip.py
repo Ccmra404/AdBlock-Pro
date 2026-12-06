@@ -14,7 +14,7 @@ VERSION = 'v0.13.0-rc.3-dev.abcdef0'
 
 class ModuleZipTests(unittest.TestCase):
     def fixture(self, extra=None, missing='', arm=True, version=VERSION, corrupt_ca=False, corrupt_dex=False,
-                update_url='https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json'):
+                update_url='https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json'):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         target = Path(folder.name) / 'candidate.zip'

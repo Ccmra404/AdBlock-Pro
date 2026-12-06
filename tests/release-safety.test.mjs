@@ -83,7 +83,7 @@ function publication(t, channel, tag = 'v0.13.0') {
   mkdirSync(path.join(dir, 'dist'));
   writeFileSync(path.join(dir, 'docs', `release-${tag}.md`), '中文更新日志。\n');
   writeFileSync(path.join(dir, 'tools/module_update.py'), readFileSync(new URL('../tools/module_update.py', import.meta.url)));
-  writeFileSync(path.join(dir, 'module.prop'), `id=bindhosts_personal\nversion=${tag}\nversionCode=48\nupdateJson=https://github.com/Ccmra404/AdBlock-Pro-next/releases/latest/download/update.json\n`);
+  writeFileSync(path.join(dir, 'module.prop'), `id=bindhosts_personal\nversion=${tag}\nversionCode=48\nupdateJson=https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json\n`);
   writeFileSync(path.join(dir, 'dist', `AdBlock-Pro-${tag}-arm64.zip`), 'fixture');
   const args = path.join(dir, 'args');
   const result = spawnSync('bash', ['-c', `gh() { printf '%s\\n' "$@" > "$RELEASE_ARGS"; }
@@ -113,8 +113,8 @@ for (const channel of ['prerelease', 'stable']) {
     if (channel === 'stable') {
       assert.deepEqual(result.manifest, {
         version: 'v0.13.0', versionCode: 48,
-        zipUrl: 'https://github.com/Ccmra404/AdBlock-Pro-next/releases/download/v0.13.0/AdBlock-Pro-v0.13.0-arm64.zip',
-        changelog: 'https://github.com/Ccmra404/AdBlock-Pro-next/releases/download/v0.13.0/changelog.md',
+        zipUrl: 'https://github.com/Ccmra404/AdBlock-Pro/releases/download/v0.13.0/AdBlock-Pro-v0.13.0-arm64.zip',
+        changelog: 'https://github.com/Ccmra404/AdBlock-Pro/releases/download/v0.13.0/changelog.md',
       });
       assert.equal(result.notes, '中文更新日志。\n');
       assert.match(result.args, /dist\/update.json/);

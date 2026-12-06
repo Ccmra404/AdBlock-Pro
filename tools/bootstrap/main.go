@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/Ccmra404/AdBlock-Pro-next/tools/bootstrap/internal/ai"
+	"github.com/Ccmra404/AdBlock-Pro/tools/bootstrap/internal/ai"
 	"errors"
 	"fmt"
 	"os"

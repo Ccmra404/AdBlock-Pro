@@ -20,7 +20,7 @@ class ModuleUpdateTests(unittest.TestCase):
         self.assertEqual(result['version'], 'v0.13.2')
         self.assertIs(type(result['versionCode']), int)
         self.assertEqual(result['versionCode'], 48)
-        base = 'https://github.com/Ccmra404/AdBlock-Pro-next/releases/download/v0.13.2/'
+        base = 'https://github.com/Ccmra404/AdBlock-Pro/releases/download/v0.13.2/'
         self.assertEqual(result['zipUrl'], base + 'AdBlock-Pro-v0.13.2-arm64.zip')
         self.assertEqual(result['changelog'], base + 'changelog.md')
 

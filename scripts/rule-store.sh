@@ -4,7 +4,7 @@ STATE=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
 MODULE=${ABP_MODULE_DIR:-/data/adb/modules/bindhosts_personal}
 . "${0%/*}/compat.sh" || exit 1
-SOURCE=${ABP_SHARED_RULES_URL:-https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/main/rules/shared-app-domains.txt}
+SOURCE=${ABP_SHARED_RULES_URL:-https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt}
 SHARED=$STATE/shared-app-domains.txt
 FILTER=$AGH/bin/userfilters/adblock-pro-shared-app-rules.txt
 umask 077
@@ -115,24 +115,24 @@ case "$1" in
     "$BB" awk '!/^#/ && NF { print "domain\t" $0 }' "$work/current"
     ;;
   sync)
-    case "$SOURCE" in https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/*/rules/shared-app-domains.txt) ;; *) echo '[!] Invalid shared repository URL.' >&2; exit 1 ;; esac
+    case "$SOURCE" in https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/*/rules/shared-app-domains.txt) ;; *) echo '[!] Invalid shared repository URL.' >&2; exit 1 ;; esac
     CURL=${CURL:-$(abp_find_curl)}
     [ -s "$AGH/certs/cacert.pem" ] || { echo '[!] 模块 CA 证书包缺失，无法安全同步共享规则。' >&2; exit 1; }
     candidate_urls=$SOURCE
-    if [ "${SOURCE#https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/}" = 'main/rules/shared-app-domains.txt' ]; then
+    if [ "${SOURCE#https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/}" = 'main/rules/shared-app-domains.txt' ]; then
       registry_helper=${0%/*}/source-registry.sh
       registry_urls=''
       if [ -f "$registry_helper" ]; then
         registry_urls=$(ABP_STATE_DIR="$STATE" ABP_AGH_DIR="$AGH" ABP_MODULE_DIR="$MODULE" "$BB" sh "$registry_helper" urls shared 2>/dev/null) || registry_urls=''
       fi
       if [ -n "$registry_urls" ]; then candidate_urls=$registry_urls;
-      else candidate_urls="$candidate_urls https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@main/rules/shared-app-domains.txt https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@main/rules/shared-app-domains.txt"; fi
+      else candidate_urls="$candidate_urls https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt"; fi
     else
-      shared_ref=${SOURCE#https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro-next/}
+      shared_ref=${SOURCE#https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/}
       shared_ref=${shared_ref%%/*}
       if [ ${#shared_ref} -eq 40 ]; then
         case "$shared_ref" in *[!0-9a-f]*) ;; *)
-          candidate_urls="$candidate_urls https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@$shared_ref/rules/shared-app-domains.txt https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro-next@$shared_ref/rules/shared-app-domains.txt" ;;
+          candidate_urls="$candidate_urls https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@$shared_ref/rules/shared-app-domains.txt https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@$shared_ref/rules/shared-app-domains.txt" ;;
         esac
       fi
     fi
