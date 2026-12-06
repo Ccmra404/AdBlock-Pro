@@ -277,6 +277,36 @@ test('home hero always labels the filtering switch visibly across protection com
   }
 });
 
+test('syncStatusView preserves topbar status dot across wait, connected, error, and recovery', () => {
+  const h = harness();
+  const dot = { className: 'dot warn' };
+  const label = { textContent: '等待设备' };
+  const classes = new Set(['tag', 'device-tag']);
+  const tagEl = {
+    classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) },
+    querySelector: sel => sel === '.dot' ? dot : sel === '.device-tag-label' ? label : null,
+  };
+  const prevDoc = h.context.document.querySelector;
+  h.context.document.querySelector = sel => sel === '#app .app' ? {} : sel === '.top-actions .tag' ? tagEl : prevDoc(sel);
+  h.state.status = { state: 'active' };
+  h.state.error = '';
+  h.syncStatusView();
+  assert.equal(dot.className, 'dot on');
+  assert.equal(label.textContent, '设备已连接');
+  assert.equal(classes.has('connected'), true);
+
+  h.state.error = 'disconnected';
+  h.syncStatusView();
+  assert.equal(dot.className, 'dot warn');
+  assert.equal(label.textContent, '连接异常');
+  assert.equal(classes.has('connected'), false);
+
+  h.state.error = '';
+  h.syncStatusView();
+  assert.equal(dot.className, 'dot on');
+  assert.equal(label.textContent, '设备已连接');
+});
+
 test('home service status rows refresh after the initial unknown render', () => {
   const h = harness();
   h.state.status = { state: 'active', dns_core_running: '1', dns_listener: '1', dns_health: 'active', dns_takeover: 'on', dns_redirect: '1' };

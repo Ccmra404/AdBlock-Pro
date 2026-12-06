@@ -10,7 +10,7 @@ function harness() {
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},window:{},
     exec:command=>new Promise(resolve=>pending.push({command,resolve})),setTimeout,clearTimeout,setInterval(){return 1;},requestAnimationFrame(){},cancelAnimationFrame(){} });
   vm.runInContext(source,context);
-  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,externalSubscriptionsMarkup,sharedResultsMarkup,startObservation,savePersonalDomain})',context)};
+  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,externalSubscriptionsMarkup,updateExternalSubscriptionsView,sharedResultsMarkup,startObservation,savePersonalDomain})',context)};
 }
 
 test('the optional paired source explains its scope and uses the module directory controls', () => {
@@ -561,4 +561,26 @@ test('personal rules use flat grouped lists, icon delete buttons, and circular a
  assert.match(html,/class="btn btn-primary btn-icon-round"[^>]*aria-label="添加到拦截名单"/);
  assert.match(html,/class="btn btn-icon-danger"[^>]*data-action="list-delete"[^>]*aria-label="删除 ads\.example\.com"/);
  assert.match(html,/class="search-field"/);
+});
+
+test('external subscriptions keep open menu and rename draft when periodic status refresh has unchanged data',()=>{
+ const h=harness();
+ h.state.status={module_source_map:'',dns_filter_json:{filters:[{name:'SubA',url:'https://sub.example/a.txt',enabled:true,rules_count:12}],whitelist_filters:[]}};
+ const sig=h.externalSubscriptionsMarkup().match(/data-sub-sig="([^"]+)"/)?.[1];
+ assert.ok(sig);
+ let replaced=0;
+ const panel={
+  dataset:{subSig:sig},
+  querySelector(){return null;},
+  querySelectorAll(){return [];},
+  get outerHTML(){return '<section id="external-subscriptions" data-sub-sig="'+sig+'"></section>';},
+  set outerHTML(_){replaced+=1;},
+ };
+ const prevDoc=h.context.document.querySelector;
+ h.context.document.querySelector=sel=>sel==='#external-subscriptions'?panel:prevDoc.call(h.context.document,sel);
+ h.updateExternalSubscriptionsView();
+ assert.equal(replaced,0,'unchanged signature must not replace subscription DOM');
+ h.state.status={module_source_map:'',dns_filter_json:{filters:[{name:'SubA',url:'https://sub.example/a.txt',enabled:false,rules_count:12}],whitelist_filters:[]}};
+ h.updateExternalSubscriptionsView();
+ assert.equal(replaced,1,'changed subscription data must update DOM');
 });

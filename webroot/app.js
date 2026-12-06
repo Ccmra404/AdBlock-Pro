@@ -135,6 +135,20 @@ function setAccent(value) {
   localStorage.setItem('abp-accent', state.accent);
   applyTheme();
 }
+function syncDeviceTag(tag) {
+  if (!tag) return;
+  const connected = Boolean(state.status) && !state.error;
+  const label = state.error ? '连接异常' : connected ? '设备已连接' : '等待设备';
+  tag.classList.toggle('connected', connected);
+  const dot = $('.dot', tag);
+  if (dot) dot.className = 'dot ' + (connected ? 'on' : 'warn');
+  const text = $('.device-tag-label', tag);
+  if (text) {
+    if (text.textContent !== label) text.textContent = label;
+  } else if (tag.textContent !== label) {
+    tag.textContent = label;
+  }
+}
 function layout(content) {
   applyTheme();
   const sideState = state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
@@ -150,12 +164,12 @@ function layout(content) {
     const sideLabel = $('.side-footer strong');
     sideLabel.innerHTML = `<span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}`;
     $('.side-footer p').textContent = state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。';
-    const connectionTag = $('.top-actions .tag');
-    connectionTag.classList.toggle('connected', Boolean(state.status));
-    connectionTag.textContent = state.status ? '设备已连接' : '等待设备';
+    syncDeviceTag($('.top-actions .tag'));
     return;
   }
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${state.status ? 'connected' : ''}"><i class="dot ${state.status ? 'on' : 'warn'}" aria-hidden="true"></i>${state.status ? '设备已连接' : '等待设备'}</span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  const connected = Boolean(state.status) && !state.error;
+  const deviceLabel = state.error ? '连接异常' : connected ? '设备已连接' : '等待设备';
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${connected ? 'connected' : ''}"><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="device-tag-label">${deviceLabel}</span></span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function summaryText() {
   const s = state.status;
@@ -261,14 +275,28 @@ function sourceRows() {
   }).join('');
   return rows;
 }
+function sigHash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+}
+function externalSubscriptionsSignature() {
+  return sigHash(JSON.stringify([
+    Boolean(state.status),
+    state.status?.module_source_map || '',
+    state.status?.dns_filter_json || null,
+    state.subscriptionRenameKey || '',
+  ]));
+}
 function externalSubscriptionsMarkup() {
+  const sig = externalSubscriptionsSignature();
   const status = state.status?.dns_filter_json;
   const hasFilterLists = status && Object.prototype.hasOwnProperty.call(status, 'filters') && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters');
   const filters = status?.filters === null ? [] : status?.filters;
   const whitelistFilters = status?.whitelist_filters === null ? [] : status?.whitelist_filters;
   const heading = `<h2 class="section-title group-title">当前订阅</h2>`;
   if (!hasFilterLists || !Array.isArray(filters) || !Array.isArray(whitelistFilters)) {
-    return `<section id="external-subscriptions">${heading}<div class="empty-state">${state.status ? '暂时无法读取完整订阅状态；为避免显示错误数据，请检查 DNS 核心和管理接口。' : '尚未读取 AdGuard Home 订阅。'}</div></section>`;
+    return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}<div class="empty-state">${state.status ? '暂时无法读取完整订阅状态；为避免显示错误数据，请检查 DNS 核心和管理接口。' : '尚未读取 AdGuard Home 订阅。'}</div></section>`;
   }
   const moduleMap = new Map(String(state.status.module_source_map || '').split('|').filter(Boolean).map(pair => {
     const split = pair.indexOf('\t');
@@ -292,7 +320,7 @@ function externalSubscriptionsMarkup() {
     return `<div class="source-row" data-subscription-key="${esc(key)}"><div class="source-copy"><strong>${esc(filter.name || url)}</strong><small>${esc(type)}${sourceUrl ? ' · 模块镜像来源' : ' · AdGuard Home 管理'}${esc(count)} · ${esc(hostOf(rawAddress))}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已启用' : '已停用'}</span>${actions}${rename}</div>`;
   }).join('');
   const content = rows || '<div class="empty-state">AdGuard Home 当前没有普通订阅。个人名单和共享抓包规则仍由模块单独管理。</div>';
-  return `<section id="external-subscriptions">${heading}<div class="source-list m3-group">${content}</div><details class="more-help"><summary>订阅操作说明</summary><p>停用、改名或移除会立即同步至 AdGuard Home。模块更新不会恢复已移除的订阅。</p></details></section>`;
+  return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}<div class="source-list m3-group">${content}</div><details class="more-help"><summary>订阅操作说明</summary><p>停用、改名或移除会立即同步至 AdGuard Home。模块更新不会恢复已移除的订阅。</p></details></section>`;
 }
 function ruleList(kind) {
   const items = state.lists[kind] || [];
@@ -1003,13 +1031,7 @@ function updateChromeStatus() {
     if (sideLabel.lastChild?.nodeType === 3) sideLabel.lastChild.textContent = ' ' + sideState;
   }
   setText('.side-footer p', state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdGuard Home 后端实时查询。');
-  const tag = $('.top-actions .tag');
-  if (tag) {
-    const connected = Boolean(state.status) && !state.error;
-    const label = state.error ? '连接异常' : connected ? '设备已连接' : '等待设备';
-    tag.classList.toggle('connected', connected);
-    if (tag.textContent !== label) tag.textContent = label;
-  }
+  syncDeviceTag($('.top-actions .tag'));
 }
 function updateTag(el, value, good) {
   if (!el) return;
@@ -1088,8 +1110,31 @@ function updateSourcesView() {
 }
 function updateExternalSubscriptionsView() {
   const panel = $('#external-subscriptions');
+  if (!panel) return;
+  const sig = externalSubscriptionsSignature();
+  if (panel.dataset?.subSig === sig) return;
+  const openKeys = new Set($$('.source-row', panel).filter(row => $('details.source-more[open]', row)).map(row => row.dataset?.subscriptionKey).filter(Boolean));
+  const activeRename = $('.subscription-rename-form input[name="name"]', panel);
+  const renameDraft = activeRename ? { key: activeRename.closest?.('.source-row')?.dataset?.subscriptionKey || '', value: activeRename.value, focused: document.activeElement === activeRename } : null;
   const markup = externalSubscriptionsMarkup();
-  if (panel && panel.outerHTML !== markup) panel.outerHTML = markup;
+  if (panel.outerHTML === markup) return;
+  panel.outerHTML = markup;
+  const next = $('#external-subscriptions');
+  if (!next) return;
+  for (const row of $$('.source-row', next)) {
+    if (openKeys.has(row.dataset?.subscriptionKey)) {
+      const details = $('details.source-more', row);
+      if (details) details.open = true;
+    }
+  }
+  if (renameDraft?.key) {
+    const targetRow = $$('.source-row', next).find(row => row.dataset?.subscriptionKey === renameDraft.key);
+    const input = targetRow ? $('.subscription-rename-form input[name="name"]', targetRow) : null;
+    if (input) {
+      input.value = renameDraft.value;
+      if (renameDraft.focused) input.focus();
+    }
+  }
 }
 function syncListsView() {
   if (state.page !== 'lists') return;
