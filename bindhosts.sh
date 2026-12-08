@@ -481,7 +481,7 @@ save_snapshot() {
   cp "$AGH/bin/AdGuardHome.yaml" "$stage/bin/AdGuardHome.yaml" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/data/filters" ] || cp -R "$AGH/bin/data/filters" "$stage/bin/data/filters" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/userfilters" ] || cp -R "$AGH/bin/userfilters" "$stage/bin/userfilters" || { rm -rf "$stage"; return 1; }
-  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
+  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     [ ! -f "$STATE/$file" ] || cp "$STATE/$file" "$stage/state/$file" || { rm -rf "$stage"; return 1; }
   done
   [ ! -f "$STATE/profiles-initialized" ] || cp "$STATE/profiles-initialized" "$stage/state/profiles-initialized" || { rm -rf "$stage"; return 1; }
@@ -507,7 +507,7 @@ restore_snapshot() {
   rm -rf "$AGH/bin/data/filters" "$AGH/bin/userfilters"
   [ ! -d "$restore/bin/data/filters" ] || cp -R "$restore/bin/data/filters" "$AGH/bin/data/filters" || { rm -rf "$restore"; return 1; }
   [ ! -d "$restore/bin/userfilters" ] || cp -R "$restore/bin/userfilters" "$AGH/bin/userfilters" || { rm -rf "$restore"; return 1; }
-  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
+  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     rm -f "$STATE/$file"
     [ ! -f "$restore/state/$file" ] || cp "$restore/state/$file" "$STATE/$file" || { rm -rf "$restore"; return 1; }
   done
@@ -848,8 +848,21 @@ sync_sources() {
   status_file="$work/filter-status.json"
   fresh_status="$work/filter-status-current.json"
   marker="$STATE/sources-local-v2"
+  if [ -s "$STATE/sources-pending-remove.txt" ]; then
+    while IFS= read -r pending_rm_url; do
+      [ -n "$pending_rm_url" ] || continue
+      "$BB" sh "$config" remove-source "$pending_rm_url" >/dev/null 2>&1 || true
+    done < "$STATE/sources-pending-remove.txt"
+  fi
   "$BB" sh "$config" list-sources > "$raw" || { rm -f "$raw" "$desired"; return 1; }
-  "$BB" awk -F '\t' '$1=="source" && $5=="enabled" && $4!="shared" { print $4 "\t" $3 }' "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
+  if [ -s "$STATE/sources-pending-remove.txt" ]; then
+    "$BB" awk -F '\t' '
+      FILENAME == ARGV[1] { if ($0 != "") blocked[$0] = 1; next }
+      $1 == "source" && $5 == "enabled" && $4 != "shared" && !($4 in blocked) { print $4 "\t" $3 }
+    ' "$STATE/sources-pending-remove.txt" "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
+  else
+    "$BB" awk -F '\t' '$1=="source" && $5=="enabled" && $4!="shared" { print $4 "\t" $3 }' "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
+  fi
   rm -f "$raw"
   abp_mkdir_p "$work" "$AGH/bin/userfilters" || { rm -f "$desired"; return 1; }
   api GET /filtering/status 8 > "$status_file" || { rm -rf "$work"; rm -f "$desired"; return 1; }

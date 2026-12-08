@@ -290,10 +290,40 @@ test('native subscription panel distinguishes unavailable status from an empty l
  assert.match(h.externalSubscriptionsMarkup(),/尚未读取 AdGuard Home 订阅/);
  h.state.status={dns_health:'api_failed',dns_filter_json:{}};
  assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
+ h.state.status={dns_filter_json:{filters:null,whitelist_filters:null}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
+ h.state.status={dns_filter_json:{filters:[],whitelist_filters:null}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
+ h.state.status={dns_filter_json:{filters:{},whitelist_filters:[]}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
  h.state.status={dns_filter_json:{filters:[],whitelist_filters:[]}};
  assert.match(h.externalSubscriptionsMarkup(),/暂无已添加的规则订阅/);
- h.state.status={dns_filter_json:{filters:null,whitelist_filters:null}};
- assert.match(h.externalSubscriptionsMarkup(),/暂无已添加的规则订阅/);
+});
+
+test('pending_remove tombstone suppresses pending_add and offers retry cleanup', async () => {
+ const h = harness(), toast = { textContent: '', hidden: true };
+ const url = 'https://deleted.example/rules.txt';
+ h.state.sources = [{ id: 'custom', label: '已删订阅', url, enabled: 'enabled' }];
+ h.state.pendingSourceAdds = [url];
+ h.state.pendingSourceRemoves = [url];
+ h.state.status = { dns_filter_json: { filters: [], whitelist_filters: [] } };
+ const markup = h.externalSubscriptionsMarkup();
+ assert.match(markup, /待清理删除/);
+ assert.match(markup, /data-action="pending-remove-retry"/);
+ assert.doesNotMatch(markup, /待更新应用/);
+
+ h.context.document.querySelector = s => s === '#toast' ? toast : null;
+ h.context.setTimeout = () => 1;
+ const retryBtn = { dataset: { action: 'pending-remove-retry', url } };
+ const retryPromise = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryBtn : null } });
+ assert.match(h.pending[0].command, /config remove-source 'https:\/\/deleted\.example\/rules\.txt'/);
+ h.pending.shift().resolve({ errno: 0, stdout: 'removed' });
+ await new Promise(setImmediate);
+ assert.match(h.pending[0].command, /config list-sources/);
+ h.pending.shift().resolve({ errno: 0, stdout: 'mode\tbalanced\n' });
+ await retryPromise;
+ assert.deepEqual(Array.from(h.state.pendingSourceRemoves), []);
+ assert.match(toast.textContent, /已清理残留订阅记录/);
 });
 
 test('removing a module subscription uses a single atomic backend call while external removal omits sourceUrl',async()=>{

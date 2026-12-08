@@ -33,6 +33,8 @@ func TestValidateCatalogRejectsInvalidPayloads(t *testing.T) {
 		{"local host", `{"schemaVersion":1,"revision":1,"items":[{"id":"a","name":"A","category":"c","description":"d","url":"https://router.local/a.txt","listType":"block","format":"adblock-dns","source":"s"}]}`},
 		{"duplicate id", `{"schemaVersion":1,"revision":1,"items":[{"id":"a","name":"A","category":"c","description":"d","url":"https://example.com/a.txt","listType":"block","format":"adblock-dns","source":"s"},{"id":"a","name":"B","category":"c","description":"d","url":"https://example.com/b.txt","listType":"block","format":"adblock-dns","source":"s"}]}`},
 		{"bad format", `{"schemaVersion":1,"revision":1,"items":[{"id":"a","name":"A","category":"c","description":"d","url":"https://example.com/a.txt","listType":"block","format":"script","source":"s"}]}`},
+		{"duplicate top key", `{"schemaVersion":1,"schemaVersion":1,"revision":1,"items":[{"id":"a","name":"A","category":"c","description":"d","url":"https://example.com/a.txt","listType":"block","format":"adblock-dns","source":"s"}]}`},
+		{"duplicate item key", `{"schemaVersion":1,"revision":1,"items":[{"id":"a","id":"b","name":"A","category":"c","description":"d","url":"https://example.com/a.txt","listType":"block","format":"adblock-dns","source":"s"}]}`},
 	}
 	for _, tc := range cases {
 		if _, err := validateCatalogBytes([]byte(tc.body)); err == nil {

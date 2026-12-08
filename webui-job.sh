@@ -125,21 +125,36 @@ case "$1" in
     if [ "$?" -eq 0 ] && [ "$5" = name ]; then
       case "$7" in https://*)
         rename_out=$(sh "$CONFIG" rename-source "$7" "$6" 2>&1) || {
-          result=$(printf '%s\n[!] AdGuard Home 已改名，但模块目录名称同步失败：%s' "$result" "$rename_out")
+          result=$(printf '%s\n[!] AdGuard Home 已改名为「%s」，但模块目录名称同步失败（可重试改名以完成同步）：%s' "$result" "$6" "$rename_out")
           false
         } ;;
       esac
     fi
     event_id='' ;;
    subscription-remove)
-    result=$(sh "$MODDIR/bindhosts.sh" --subscription-remove "$3" "$4" 2>&1)
-    if [ "$?" -eq 0 ]; then
-      case "$5" in https://*)
-        rm_out=$(sh "$CONFIG" remove-source "$5" 2>&1) || {
-          result=$(printf '%s\n[!] AdGuard Home 已移除，但模块目录清理失败：%s' "$result" "$rm_out")
-          false
-        } ;;
-      esac
+    tombstone_ready=1
+    case "$5" in https://*)
+      abp_mkdir_p "$DIR" || tombstone_ready=0
+      if [ "$tombstone_ready" = 1 ]; then
+        "$BB" touch "$DIR/sources-pending-remove.txt" 2>/dev/null || tombstone_ready=0
+      fi
+      if [ "$tombstone_ready" = 1 ] && ! "$BB" grep -Fxq "$5" "$DIR/sources-pending-remove.txt" 2>/dev/null; then
+        printf '%s\n' "$5" >> "$DIR/sources-pending-remove.txt" 2>/dev/null || tombstone_ready=0
+      fi ;;
+    esac
+    if [ "$tombstone_ready" != 1 ]; then
+      result='[!] 无法记录删除意图，未修改 AdGuard Home 订阅；请重试。'
+      false
+    else
+      result=$(sh "$MODDIR/bindhosts.sh" --subscription-remove "$3" "$4" 2>&1)
+      if [ "$?" -eq 0 ]; then
+        case "$5" in https://*)
+          rm_out=$(sh "$CONFIG" remove-source "$5" 2>&1) || {
+            result=$(printf '%s\n[!] AdGuard Home 已移除，但模块目录清理失败（已记录待清理，可在规则页重试或下次更新自动补偿）：%s' "$result" "$rm_out")
+            false
+          } ;;
+        esac
+      fi
     fi
     event_id='' ;;
     set-source)

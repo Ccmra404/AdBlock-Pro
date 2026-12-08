@@ -594,3 +594,14 @@ test('explicit removal verifies the exact URL and leaves a similarly prefixed su
   assert.deepEqual(JSON.parse(removeCall.split('\t').slice(2).join('\t')), { url: feed, whitelist: false });
   assert.match(calls, /GET\t\/filtering\/status/);
 });
+
+test('sync_sources skips and compensates sources marked in sources-pending-remove.txt', t => {
+  const f = fixture(t, {
+    sources: `mode\tbalanced\nsource\tcustom\tDeleted\t${feed}\tenabled\tconfigured\tremovable\n`,
+    pendingAdd: `${feed}\n`,
+  });
+  writeFileSync(path.join(f.state, 'sources-pending-remove.txt'), `${feed}\n`);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.doesNotMatch(readFileSync(f.calls, 'utf8'), /POST\t\/filtering\/add_url/);
+});

@@ -25,6 +25,7 @@ SOURCE_NAMES=$DIR/source-names.tsv
 REMOVED_SOURCES=$DIR/removed-sources.txt
 PENDING_SOURCE_ADDS=$DIR/sources-pending-add.txt
 PENDING_SOURCE_REPLACES=$DIR/sources-pending-replace.tsv
+PENDING_SOURCE_REMOVES=$DIR/sources-pending-remove.txt
 SOURCE_MIGRATION=$DIR/source-url-migration-v1
 SHARED_SOURCE=shared
 umask 077
@@ -186,6 +187,7 @@ init_sources() {
   migrate_source_state || return 1
   [ -f "$PENDING_SOURCE_ADDS" ] || : > "$PENDING_SOURCE_ADDS"
   [ -f "$PENDING_SOURCE_REPLACES" ] || : > "$PENDING_SOURCE_REPLACES"
+  [ -f "$PENDING_SOURCE_REMOVES" ] || : > "$PENDING_SOURCE_REMOVES"
   if [ -f "$SOURCES_V2" ]; then
     [ -f "$SOURCE_MIGRATION" ] || : > "$SOURCE_MIGRATION"
     return $?
@@ -313,6 +315,7 @@ case "$1" in
       if [ "$2" != "$SHARED_SOURCE" ] && ! is_builtin "$2"; then append_line "$DIR/custom-sources.txt" "$2" || exit 1; fi
       append_line "$SOURCES_V2" "$2" || exit 1
       remove_line "$REMOVED_SOURCES" "$2" || exit 1
+      remove_line "$PENDING_SOURCE_REMOVES" "$2" || exit 1
       append_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
     fi
     echo "[+] $(source_label "$2") source state saved; run a rule update to apply it."
@@ -334,6 +337,7 @@ case "$1" in
     save_source_names "$2" "$name" || exit 1
     append_line "$SOURCES_V2" "$2" || exit 1
     remove_line "$REMOVED_SOURCES" "$2" || exit 1
+    remove_line "$PENDING_SOURCE_REMOVES" "$2" || exit 1
     append_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
     echo "[+] $(source_label "$2") imported; run a rule update to apply it."
     ;;
@@ -353,6 +357,7 @@ case "$1" in
         if [ ! -f "$DIR/sources-applied.txt" ] || ! "$BB" grep -Fxq "$target_url" "$DIR/sources-applied.txt" 2>/dev/null; then
           remove_line "$SOURCES_V2" "$target_url" || exit 1
           remove_line "$PENDING_SOURCE_ADDS" "$target_url" || exit 1
+          remove_line "$PENDING_SOURCE_REMOVES" "$target_url" || exit 1
           if [ "$target_url" != "$SHARED_SOURCE" ] && ! is_builtin "$target_url"; then
             remove_line "$DIR/custom-sources.txt" "$target_url" || exit 1
             if [ -f "$SOURCE_NAMES" ]; then "$BB" awk -F '\t' -v url="$target_url" '$1 != url { print }' "$SOURCE_NAMES" > "$SOURCE_NAMES.tmp.$$" && chmod 600 "$SOURCE_NAMES.tmp.$$" && mv "$SOURCE_NAMES.tmp.$$" "$SOURCE_NAMES" || exit 1; fi
@@ -361,6 +366,7 @@ case "$1" in
       done
       "$BB" awk -F '\t' -v url="$2" '$1 != url && $2 != url' "$PENDING_SOURCE_REPLACES" > "$PENDING_SOURCE_REPLACES.tmp.$$" && chmod 600 "$PENDING_SOURCE_REPLACES.tmp.$$" && mv "$PENDING_SOURCE_REPLACES.tmp.$$" "$PENDING_SOURCE_REPLACES" || exit 1
     fi
+    remove_line "$PENDING_SOURCE_REMOVES" "$2" || exit 1
     echo '[+] Source removed; current DNS rules will change after the next update.'
     ;;
   rename-source)
@@ -412,6 +418,7 @@ case "$1" in
     chmod 600 "$custom_tmp" "$sources_tmp" "$names_tmp" "$replace_tmp" && mv "$custom_tmp" "$DIR/custom-sources.txt" && mv "$sources_tmp" "$SOURCES_V2" && mv "$names_tmp" "$SOURCE_NAMES" && mv "$replace_tmp" "$PENDING_SOURCE_REPLACES" || { rm -f "$custom_tmp" "$sources_tmp" "$names_tmp" "$replace_tmp"; echo '[!] Could not save the updated source.' >&2; exit 1; }
     if is_builtin "$2"; then append_line "$REMOVED_SOURCES" "$2" || exit 1; fi
     remove_line "$REMOVED_SOURCES" "$3" || exit 1
+    remove_line "$PENDING_SOURCE_REMOVES" "$3" || exit 1
     if [ "$was_selected" = 1 ]; then
       remove_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
       append_line "$PENDING_SOURCE_ADDS" "$3" || exit 1
@@ -484,6 +491,9 @@ case "$1" in
     fi
     if [ -f "$PENDING_SOURCE_REPLACES" ]; then
       "$BB" awk -F '\t' 'NF >= 2 && $1 != "" && $2 != "" { printf "pending_replace\t%s\t%s\n", $1, $2 }' "$PENDING_SOURCE_REPLACES"
+    fi
+    if [ -f "$PENDING_SOURCE_REMOVES" ]; then
+      "$BB" awk 'NF { printf "pending_remove\t%s\n", $0 }' "$PENDING_SOURCE_REMOVES"
     fi
     ;;
   check-update)

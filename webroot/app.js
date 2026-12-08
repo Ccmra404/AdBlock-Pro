@@ -21,7 +21,7 @@ Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiB
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
-Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
+Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
 let domainCheckRequestId = 0;
 let appFilterRequestId = 0;
 const AI_PENDING_KEY = 'abp-ai-job';
@@ -298,9 +298,11 @@ function parseCatalogJson(raw) {
 }
 function buildUnifiedSubscriptions() {
   const status = state.status?.dns_filter_json;
-  const hasFilterLists = status && Object.prototype.hasOwnProperty.call(status, 'filters') && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters');
-  const filters = status?.filters === null ? [] : status?.filters;
-  const whitelistFilters = status?.whitelist_filters === null ? [] : status?.whitelist_filters;
+  const hasFilterLists = Boolean(status && typeof status === 'object' && !Array.isArray(status)
+    && Object.prototype.hasOwnProperty.call(status, 'filters')
+    && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters'));
+  const filters = status?.filters;
+  const whitelistFilters = status?.whitelist_filters;
   const listReadable = Boolean(hasFilterLists && Array.isArray(filters) && Array.isArray(whitelistFilters));
   const moduleMap = new Map(String(state.status?.module_source_map || '').split('|').filter(Boolean).map(pair => {
     const split = pair.indexOf('\t');
@@ -309,6 +311,7 @@ function buildUnifiedSubscriptions() {
   const originalByFilter = new Map([...moduleMap].map(([source, target]) => [target, source]));
   const sourceByUrl = new Map((state.sources || []).map(source => [source.url, source]));
   const pendingAddSet = new Set(state.pendingSourceAdds || []);
+  const pendingRemoveSet = new Set(state.pendingSourceRemoves || []);
   const pendingReplaceByOld = new Map((state.pendingSourceReplaces || []).map(item => [item.oldUrl, item.newUrl]));
   const items = [];
   const knownUrls = new Set();
@@ -351,7 +354,7 @@ function buildUnifiedSubscriptions() {
     }
   }
   for (const url of pendingAddSet) {
-    if (!url || url === 'shared' || matchedSourceUrls.has(url)) continue;
+    if (!url || url === 'shared' || matchedSourceUrls.has(url) || pendingRemoveSet.has(url)) continue;
     const sourceMeta = sourceByUrl.get(url);
     knownUrls.add(url);
     items.push({
@@ -363,6 +366,27 @@ function buildUnifiedSubscriptions() {
       registered: false,
       enabled: true,
       status: 'pending_add',
+      list: 'block',
+      name: sourceMeta?.label || url,
+      rulesCount: null,
+      lastUpdated: '',
+      origin: 'module',
+      pendingReplaceTo: '',
+    });
+  }
+  for (const url of pendingRemoveSet) {
+    if (!url || url === 'shared' || matchedSourceUrls.has(url)) continue;
+    const sourceMeta = sourceByUrl.get(url);
+    knownUrls.add(url);
+    items.push({
+      key: `pending-remove:${url}`,
+      url,
+      sourceUrl: url,
+      rawAddress: url,
+      sourceId: sourceMeta?.id || 'custom',
+      registered: false,
+      enabled: false,
+      status: 'pending_remove',
       list: 'block',
       name: sourceMeta?.label || url,
       rulesCount: null,
@@ -393,6 +417,7 @@ function externalSubscriptionsSignature() {
     state.sources || [],
     state.pendingSourceAdds || [],
     state.pendingSourceReplaces || [],
+    state.pendingSourceRemoves || [],
     state.sourcesLoaded,
     state.sourceError || '',
     state.subscriptionManageKey || '',
@@ -410,13 +435,14 @@ function externalSubscriptionsMarkup() {
     return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}${sourceWarning}<div class="empty-state">${state.status ? '暂时无法读取完整订阅状态；为避免显示错误数据，请检查 DNS 核心和管理接口。' : '尚未读取 AdGuard Home 订阅。'}</div></section>`;
   }
   const rows = items.map(item => {
-    const statusLabel = item.status === 'pending_add' ? '待更新应用' : item.enabled ? '已启用' : '已停用';
-    const statusClass = item.status === 'pending_add' ? 'yellow' : item.enabled ? 'accent' : '';
+    const statusLabel = item.status === 'pending_remove' ? '待清理删除' : item.status === 'pending_add' ? '待更新应用' : item.enabled ? '已启用' : '已停用';
+    const statusClass = (item.status === 'pending_add' || item.status === 'pending_remove') ? 'yellow' : item.enabled ? 'accent' : '';
     const typeLabel = item.list === 'allow' ? '放行订阅' : '拦截订阅';
     const metaParts = [typeLabel];
     if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} 条规则`);
     const updatedText = formatSubscriptionTime(item.lastUpdated);
     if (updatedText) metaParts.push(`更新于 ${updatedText}`);
+    else if (item.status === 'pending_remove') metaParts.push('AdGuard Home 已移除，待完成模块目录清理');
     else if (item.status === 'pending_add') metaParts.push('待点击「全部更新」应用');
     else metaParts.push(item.origin === 'module' ? '模块托管' : 'AdGuard Home 管理');
     const note = subscriptionCompanionNote(item);
@@ -425,14 +451,16 @@ function externalSubscriptionsMarkup() {
     const detailOpen = state.subscriptionDetailKey === item.key;
     const renaming = state.subscriptionRenameKey === item.key;
     const editing = state.subscriptionEditKey === item.key;
-    const editBtn = item.sourceUrl ? `<button class="btn" type="button" data-action="subscription-edit-open" data-sub-key="${esc(item.key)}">修改链接</button>` : '';
+    const editBtn = item.sourceUrl && item.status !== 'pending_remove' ? `<button class="btn" type="button" data-action="subscription-edit-open" data-sub-key="${esc(item.key)}">修改链接</button>` : '';
     const manageMenu = manageOpen ? `<div class="source-menu sub-manage-menu"><button class="btn" type="button" data-action="sub-detail-toggle" data-sub-key="${esc(item.key)}">${detailOpen ? '收起详情' : '详情'}</button><button class="btn" type="button" data-action="subscription-rename-open" data-sub-key="${esc(item.key)}">改名</button>${editBtn}<button class="btn" type="button" data-action="sub-copy-url" data-url="${esc(item.rawAddress)}">复制原始地址</button><button class="btn btn-danger" type="button" data-action="subscription-remove" data-sub-key="${esc(item.key)}">删除</button></div>` : '';
     const detailBox = detailOpen ? `<div class="sub-detail-box"><div class="sub-full-url-wrap"><small>原始地址</small><code class="sub-full-url">${esc(item.rawAddress)}</code></div>${item.pendingReplaceTo ? `<div class="sub-full-url-wrap"><small>待更新替换为</small><code class="sub-full-url">${esc(item.pendingReplaceTo)}</code></div>` : ''}<p class="field-help">来源：${item.origin === 'module' ? '模块订阅管理' : 'AdGuard Home 外部订阅'} · 类型：${typeLabel}${item.rulesCount !== null ? ` · 已加载 ${fmt(item.rulesCount)} 条` : ''}${updatedText ? ` · 最近更新 ${updatedText}` : ''}${note ? ` · ${note}` : ''}</p></div>` : '';
     const rename = renaming ? `<form class="subscription-rename-form btn-row" data-sub-key="${esc(item.key)}"><input class="field" name="name" maxlength="64" value="${esc(item.name)}" aria-label="订阅名称" required><button class="btn btn-primary" type="submit">保存</button><button class="btn" type="button" data-action="subscription-rename-cancel">取消</button></form>` : '';
     const edit = editing ? `<form class="subscription-edit-form btn-row" data-sub-key="${esc(item.key)}"><input class="field" name="url" type="url" value="${esc(item.pendingReplaceTo || item.rawAddress)}" aria-label="订阅 HTTPS 地址" autocapitalize="none" required><button class="btn btn-primary" type="submit">保存链接</button><button class="btn" type="button" data-action="subscription-edit-cancel">取消</button></form>` : '';
     const primaryControl = item.registered
       ? `<label class="switch" aria-label="${esc(`${item.name} 启停开关`)}"><input type="checkbox" data-sub-toggle="${esc(item.key)}" ${item.enabled ? 'checked' : ''}><span class="track"></span></label>`
-      : `<button class="btn sub-cancel-btn" type="button" data-action="pending-cancel" data-url="${esc(item.sourceUrl)}">取消添加</button>`;
+      : item.status === 'pending_remove'
+        ? `<button class="btn sub-cancel-btn" type="button" data-action="pending-remove-retry" data-url="${esc(item.sourceUrl)}">重试清理</button>`
+        : `<button class="btn sub-cancel-btn" type="button" data-action="pending-cancel" data-url="${esc(item.sourceUrl)}">取消添加</button>`;
     return `<div class="source-row sub-row" data-subscription-key="${esc(item.key)}">
       <div class="source-copy sub-copy" data-sub-key="${esc(item.key)}"><strong>${esc(item.name)}</strong><small>${esc(metaParts.join(' · '))}</small></div>
       <div class="sub-row-controls"><span class="tag ${statusClass}">${statusLabel}</span>${primaryControl}<button class="btn btn-plain sub-manage-btn" type="button" data-action="sub-manage-toggle" data-sub-key="${esc(item.key)}" aria-expanded="${manageOpen}">管理</button></div>
@@ -1463,6 +1491,8 @@ async function loadSources() {
     state.sources = [...cached.sources];
     state.pendingSourceAdds = [...cached.pendingAdds];
     state.pendingSourceReplaces = [...cached.pendingReplaces];
+    state.pendingSourceRemoves = [...cached.pendingRemoves];
+    state.sourcesLoaded = true;
     state.sourceError = '';
     sourcesDisplayed = true;
     updateSourcesView();
@@ -1477,10 +1507,12 @@ async function loadSources() {
     state.sources = [...cached.sources];
     state.pendingSourceAdds = [...cached.pendingAdds];
     state.pendingSourceReplaces = [...cached.pendingReplaces];
+    state.pendingSourceRemoves = [...cached.pendingRemoves];
   } else if (!keepVisible) {
     state.sources = [];
     state.pendingSourceAdds = [];
     state.pendingSourceReplaces = [];
+    state.pendingSourceRemoves = [];
   }
   state.sourceError = cached || keepVisible ? '' : '正在读取规则来源…';
   if (!keepVisible) updateSourcesView();
@@ -1495,11 +1527,13 @@ async function loadSources() {
       const sources = rows.filter(row => row[0] === 'source').map(row => ({ id: row[1], label: row[2], url: row[3], enabled: row[4], configured: row[5], removable: row[6] }));
       const pendingAdds = rows.filter(row => row[0] === 'pending_add' && row[1]).map(row => row[1]);
       const pendingReplaces = rows.filter(row => row[0] === 'pending_replace' && row[1] && row[2]).map(row => ({ oldUrl: row[1], newUrl: row[2] }));
-      sourceCache.set(key, { sources, pendingAdds, pendingReplaces });
+      const pendingRemoves = rows.filter(row => row[0] === 'pending_remove' && row[1]).map(row => row[1]);
+      sourceCache.set(key, { sources, pendingAdds, pendingReplaces, pendingRemoves });
       sourceCacheTime.set(key, Date.now());
       state.sources = sources;
       state.pendingSourceAdds = pendingAdds;
       state.pendingSourceReplaces = pendingReplaces;
+      state.pendingSourceRemoves = pendingRemoves;
       state.sourcesLoaded = true;
       state.sourceError = '';
       sourcesDisplayed = true;
@@ -1509,6 +1543,7 @@ async function loadSources() {
         state.sources = [...cached.sources];
         state.pendingSourceAdds = [...cached.pendingAdds];
         state.pendingSourceReplaces = [...cached.pendingReplaces];
+        state.pendingSourceRemoves = [...cached.pendingRemoves];
       }
       state.sourceError = error.message || '无法连接设备后端';
     }
@@ -1713,7 +1748,7 @@ async function monitorJob(id, action) {
         resetAppFilter();
         if (state.appFilterOpen) await loadAppFilter();
         invalidateSources();
-        state.sources = []; state.pendingSourceAdds = []; state.pendingSourceReplaces = []; state.sourcesLoaded = false; state.sourceError = ''; sourcesDisplayed = false;
+        state.sources = []; state.pendingSourceAdds = []; state.pendingSourceReplaces = []; state.pendingSourceRemoves = []; state.sourcesLoaded = false; state.sourceError = ''; sourcesDisplayed = false;
         state.subscriptionManageKey = ''; state.subscriptionDetailKey = ''; state.subscriptionRenameKey = ''; state.subscriptionEditKey = ''; state.subscriptionAddMode = ''; state.rulesMoreTool = '';
         state.catalog = null; state.catalogError = '';
         state.lists = { whitelist: [], blacklist: [] };
@@ -2473,6 +2508,19 @@ document.addEventListener('click', async event => {
       });
       break;
     }
+    case 'pending-remove-retry': {
+      const url = button.dataset.url || '';
+      if (!url) break;
+      await withButtonPending(button, async () => {
+        try {
+          await runConfig('remove-source', url);
+          invalidateSources();
+          await loadSources();
+          toast('已清理残留订阅记录');
+        } catch (e) { toast(e.message); }
+      });
+      break;
+    }
     case 'rules-tool-open': {
       const tool = button.dataset.tool || '';
       state.rulesMoreTool = state.rulesMoreTool === tool ? '' : tool;
@@ -2552,7 +2600,11 @@ document.addEventListener('click', async event => {
           invalidateSources();
           await loadSources();
           toast('订阅已删除');
-        } catch (e) { toast(e.message); }
+        } catch (e) {
+          invalidateSources();
+          await Promise.allSettled([refreshStatus(true, true), loadSources()]);
+          toast(e.message);
+        }
       });
       break;
     }

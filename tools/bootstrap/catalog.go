@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,9 +83,67 @@ func validCatalogField(value string) bool {
 	return trimmed != "" && len(value) <= 256
 }
 
+func checkNoDuplicateJSONKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var walk func() error
+	walk = func() error {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := tok.(json.Delim)
+		if !ok {
+			return nil
+		}
+		if delim == '{' {
+			seen := make(map[string]struct{})
+			for dec.More() {
+				keyTok, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := keyTok.(string)
+				if !ok {
+					return errors.New("expected string key")
+				}
+				if _, dup := seen[key]; dup {
+					return fmt.Errorf("duplicate json key: %q", key)
+				}
+				seen[key] = struct{}{}
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := dec.Token() // consume '}'
+			return err
+		}
+		if delim == '[' {
+			for dec.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := dec.Token() // consume ']'
+			return err
+		}
+		return nil
+	}
+	if err := walk(); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("trailing json content")
+	}
+	return nil
+}
+
 func validateCatalogBytes(raw []byte) (int64, error) {
 	if len(raw) == 0 || len(raw) > maxCatalogBytes {
 		return 0, errors.New("catalog size out of bounds")
+	}
+	if err := checkNoDuplicateJSONKeys(raw); err != nil {
+		return 0, fmt.Errorf("invalid catalog json: %w", err)
 	}
 	var cat ruleCatalog
 	if err := json.Unmarshal(raw, &cat); err != nil {
