@@ -1,5 +1,5 @@
 #!/system/bin/sh
-DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
+DIR=/data/adb/bindhosts_personal
 AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
 MODDIR=${0%/*}
 BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}
