@@ -595,13 +595,25 @@ test('explicit removal verifies the exact URL and leaves a similarly prefixed su
   assert.match(calls, /GET\t\/filtering\/status/);
 });
 
-test('sync_sources skips and compensates sources marked in sources-pending-remove.txt', t => {
+test('sync_sources retries AGH removal for sources-pending-remove.txt and preserves tombstone until both layers succeed', t => {
   const f = fixture(t, {
     sources: `mode\tbalanced\nsource\tcustom\tDeleted\t${feed}\tenabled\tconfigured\tremovable\n`,
     pendingAdd: `${feed}\n`,
+    failRemove: true,
   });
+  const localFilter = path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(feed).digest('hex').slice(0, 16)}.txt`);
+  f.env.STATUS_URL = localFilter.replace(/\\/g, '/');
   writeFileSync(path.join(f.state, 'sources-pending-remove.txt'), `${feed}\n`);
-  const result = f.run();
-  assert.equal(result.status, 0, result.stderr + result.stdout);
-  assert.doesNotMatch(readFileSync(f.calls, 'utf8'), /POST\t\/filtering\/add_url/);
+  const first = f.run();
+  assert.equal(first.status, 0, first.stderr + first.stdout);
+  const firstCalls = readFileSync(f.calls, 'utf8');
+  assert.match(firstCalls, /POST\t\/filtering\/remove_url/);
+  assert.doesNotMatch(firstCalls, /POST\t\/filtering\/add_url/);
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-remove.txt'), 'utf8'), `${feed}\n`);
+
+  f.env.FAIL_REMOVE = '0';
+  const second = f.run();
+  assert.equal(second.status, 0, second.stderr + second.stdout);
+  // Mock webui-config.sh rejects remove-source, so tombstone still remains until module cleanup succeeds.
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-remove.txt'), 'utf8'), `${feed}\n`);
 });

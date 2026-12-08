@@ -848,12 +848,6 @@ sync_sources() {
   status_file="$work/filter-status.json"
   fresh_status="$work/filter-status-current.json"
   marker="$STATE/sources-local-v2"
-  if [ -s "$STATE/sources-pending-remove.txt" ]; then
-    while IFS= read -r pending_rm_url; do
-      [ -n "$pending_rm_url" ] || continue
-      "$BB" sh "$config" remove-source "$pending_rm_url" >/dev/null 2>&1 || true
-    done < "$STATE/sources-pending-remove.txt"
-  fi
   "$BB" sh "$config" list-sources > "$raw" || { rm -f "$raw" "$desired"; return 1; }
   if [ -s "$STATE/sources-pending-remove.txt" ]; then
     "$BB" awk -F '\t' '
@@ -877,6 +871,36 @@ sync_sources() {
   else : > "$pending_next"; fi
   if [ -f "$replace_pending" ]; then cp "$replace_pending" "$replace_pending_next" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
   else : > "$replace_pending_next"; fi
+  if [ -s "$STATE/sources-pending-remove.txt" ]; then
+    cp "$STATE/sources-pending-remove.txt" "$work/pending-remove.rows" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+    while IFS= read -r pending_rm_url; do
+      [ -n "$pending_rm_url" ] || continue
+      rm_filter=$(source_file "$pending_rm_url")
+      rm_present=0
+      filtering_is_enabled "$status_file" "$rm_filter" block >/dev/null 2>&1
+      rm_rc=$?
+      if [ "$rm_rc" -eq 0 ]; then
+        rm_present=1
+        if post_remove_source "$rm_filter" block; then
+          rm_present=0
+        else
+          echo "[!] 订阅删除补偿失败（仍保留删除记录，将在后续更新继续重试）：$pending_rm_url" >&2
+        fi
+      elif [ "$rm_rc" -ne 3 ]; then
+        rm_present=1
+        echo "[!] 无法确认 AdGuard Home 是否已移除订阅（保留删除记录）：$pending_rm_url" >&2
+      fi
+      if [ "$rm_present" = 0 ]; then
+        if "$BB" sh "$config" remove-source "$pending_rm_url" >/dev/null 2>&1; then
+          remove_line "$applied_next" "$pending_rm_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+          remove_line "$pending_next" "$pending_rm_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+        else
+          echo "[!] 模块目录清理失败（仍保留删除记录，将在后续更新继续重试）：$pending_rm_url" >&2
+        fi
+      fi
+    done < "$work/pending-remove.rows"
+    rm -f "$work/pending-remove.rows"
+  fi
   while IFS="$(printf '\t')" read -r url name; do
     [ -n "$url" ] || continue
     filter=$(source_file "$url")

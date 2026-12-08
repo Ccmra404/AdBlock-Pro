@@ -328,6 +328,7 @@ function buildUnifiedSubscriptions() {
       const rawAddress = sourceUrl || url;
       const sourceMeta = sourceUrl ? sourceByUrl.get(sourceUrl) : null;
       const enabled = filter.enabled === true;
+      const pendingRemove = Boolean(sourceUrl && pendingRemoveSet.has(sourceUrl));
       const rulesCount = filter.rules_count != null && Number.isFinite(Number(filter.rules_count)) ? Number(filter.rules_count) : null;
       const lastUpdated = typeof filter.last_updated === 'string' && filter.last_updated.trim() ? filter.last_updated.trim() : '';
       knownUrls.add(url);
@@ -343,7 +344,7 @@ function buildUnifiedSubscriptions() {
         sourceId: sourceMeta?.id || '',
         registered: true,
         enabled,
-        status: enabled ? 'enabled' : 'disabled',
+        status: pendingRemove ? 'pending_remove' : enabled ? 'enabled' : 'disabled',
         list: filter.list,
         name: filter.name || sourceMeta?.label || url,
         rulesCount,
@@ -442,7 +443,7 @@ function externalSubscriptionsMarkup() {
     if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} 条规则`);
     const updatedText = formatSubscriptionTime(item.lastUpdated);
     if (updatedText) metaParts.push(`更新于 ${updatedText}`);
-    else if (item.status === 'pending_remove') metaParts.push('AdGuard Home 已移除，待完成模块目录清理');
+    else if (item.status === 'pending_remove') metaParts.push(item.registered ? 'AdGuard Home 尚未移除，待完成删除' : 'AdGuard Home 已移除，待完成模块目录清理');
     else if (item.status === 'pending_add') metaParts.push('待点击「全部更新」应用');
     else metaParts.push(item.origin === 'module' ? '模块托管' : 'AdGuard Home 管理');
     const note = subscriptionCompanionNote(item);
@@ -456,10 +457,10 @@ function externalSubscriptionsMarkup() {
     const detailBox = detailOpen ? `<div class="sub-detail-box"><div class="sub-full-url-wrap"><small>原始地址</small><code class="sub-full-url">${esc(item.rawAddress)}</code></div>${item.pendingReplaceTo ? `<div class="sub-full-url-wrap"><small>待更新替换为</small><code class="sub-full-url">${esc(item.pendingReplaceTo)}</code></div>` : ''}<p class="field-help">来源：${item.origin === 'module' ? '模块订阅管理' : 'AdGuard Home 外部订阅'} · 类型：${typeLabel}${item.rulesCount !== null ? ` · 已加载 ${fmt(item.rulesCount)} 条` : ''}${updatedText ? ` · 最近更新 ${updatedText}` : ''}${note ? ` · ${note}` : ''}</p></div>` : '';
     const rename = renaming ? `<form class="subscription-rename-form btn-row" data-sub-key="${esc(item.key)}"><input class="field" name="name" maxlength="64" value="${esc(item.name)}" aria-label="订阅名称" required><button class="btn btn-primary" type="submit">保存</button><button class="btn" type="button" data-action="subscription-rename-cancel">取消</button></form>` : '';
     const edit = editing ? `<form class="subscription-edit-form btn-row" data-sub-key="${esc(item.key)}"><input class="field" name="url" type="url" value="${esc(item.pendingReplaceTo || item.rawAddress)}" aria-label="订阅 HTTPS 地址" autocapitalize="none" required><button class="btn btn-primary" type="submit">保存链接</button><button class="btn" type="button" data-action="subscription-edit-cancel">取消</button></form>` : '';
-    const primaryControl = item.registered
-      ? `<label class="switch" aria-label="${esc(`${item.name} 启停开关`)}"><input type="checkbox" data-sub-toggle="${esc(item.key)}" ${item.enabled ? 'checked' : ''}><span class="track"></span></label>`
-      : item.status === 'pending_remove'
-        ? `<button class="btn sub-cancel-btn" type="button" data-action="pending-remove-retry" data-url="${esc(item.sourceUrl)}">重试清理</button>`
+    const primaryControl = item.status === 'pending_remove'
+      ? `<button class="btn sub-cancel-btn" type="button" data-action="pending-remove-retry" data-sub-key="${esc(item.key)}">重试清理</button>`
+      : item.registered
+        ? `<label class="switch" aria-label="${esc(`${item.name} 启停开关`)}"><input type="checkbox" data-sub-toggle="${esc(item.key)}" ${item.enabled ? 'checked' : ''}><span class="track"></span></label>`
         : `<button class="btn sub-cancel-btn" type="button" data-action="pending-cancel" data-url="${esc(item.sourceUrl)}">取消添加</button>`;
     return `<div class="source-row sub-row" data-subscription-key="${esc(item.key)}">
       <div class="source-copy sub-copy" data-sub-key="${esc(item.key)}"><strong>${esc(item.name)}</strong><small>${esc(metaParts.join(' · '))}</small></div>
@@ -2509,15 +2510,20 @@ document.addEventListener('click', async event => {
       break;
     }
     case 'pending-remove-retry': {
-      const url = button.dataset.url || '';
-      if (!url) break;
+      const key = button.dataset.subKey || '';
+      const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
+      if (!item || !item.sourceUrl) break;
       await withButtonPending(button, async () => {
         try {
-          await runConfig('remove-source', url);
-          invalidateSources();
-          await loadSources();
+          if (item.registered) await runConfig('subscription-remove', item.url, item.list, item.sourceUrl);
+          else await runConfig('remove-source', item.sourceUrl);
+          await Promise.allSettled([refreshStatus(true, true), (invalidateSources(), loadSources())]);
           toast('已清理残留订阅记录');
-        } catch (e) { toast(e.message); }
+        } catch (e) {
+          invalidateSources();
+          await Promise.allSettled([refreshStatus(true, true), loadSources()]);
+          toast(e.message);
+        }
       });
       break;
     }
