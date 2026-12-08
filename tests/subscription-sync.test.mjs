@@ -601,7 +601,7 @@ test('sync_sources retries AGH removal for sources-pending-remove.txt and preser
     pendingAdd: `${feed}\n`,
     failRemove: true,
   });
-  const localFilter = path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(feed).digest('hex').slice(0, 16)}.txt`);
+  const localFilter = path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(feed).digest('hex')}.txt`);
   f.env.STATUS_URL = localFilter.replace(/\\/g, '/');
   writeFileSync(path.join(f.state, 'sources-pending-remove.txt'), `${feed}\n`);
   const first = f.run();
