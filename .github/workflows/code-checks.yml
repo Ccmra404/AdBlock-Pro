@@ -33,4 +33,6 @@ jobs:
           ABP_FIREWALL_TEST_SHELL=mksh node --test --test-name-pattern='application bypass precedes|valid UID remains valid on Android-style shell|invalid or unavailable app identities' tests/firewall.test.mjs
           ABP_AUTO_UPDATE_TEST_SHELL=mksh node --test tests/auto-update.test.mjs
       - name: Python policy and upstream safety tests
-        run: python3 -m unittest discover -s tests -p 'test_*.py'
+        run: |
+          python3 tools/check_rule_catalog.py
+          python3 -m unittest discover -s tests -p 'test_*.py'

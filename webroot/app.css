@@ -52,8 +52,8 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .sub-full-url-wrap{flex:1 1 100%;min-width:0}
 .sub-full-url-wrap small{display:block;color:var(--muted);font-size:.75rem;margin-bottom:2px}
 .sub-full-url{display:block;font-size:.75rem;color:var(--sub);overflow-wrap:anywhere;word-break:break-all}
-.source-rename-form,.source-edit-form,.subscription-rename-form{grid-column:1/-1;align-items:center;margin-top:2px}
-.source-rename-form .field,.source-edit-form .field,.subscription-rename-form .field{flex:1;min-width:120px}
+.source-rename-form,.source-edit-form,.subscription-rename-form,.subscription-edit-form{grid-column:1/-1;align-items:center;margin-top:2px}
+.source-rename-form .field,.source-edit-form .field,.subscription-rename-form .field,.subscription-edit-form .field{flex:1;min-width:120px}
 #rule-directory .source-list{margin-block:.75rem}
 #rule-directory .rule-history{margin-top:1rem}
 .domain-check-section .field,.search-field .field,.domain-form .field{border-radius:999px}
@@ -249,7 +249,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .sub-copy{cursor:pointer}
 .sub-row-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .sub-row-controls .tag{margin-inline-end:auto;justify-self:start}
-.sub-manage-btn{padding:7px 12px}
+.sub-manage-btn,.sub-cancel-btn{padding:7px 12px}
 .sub-manage-menu{margin-top:0}
 .sub-detail-box{padding:10px 12px;border-radius:var(--radius-small);background:var(--surface);display:grid;gap:6px;min-width:0}
 .sub-detail-box .field-help{margin:0}

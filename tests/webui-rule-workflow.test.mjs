@@ -22,16 +22,24 @@ test('unified subscription model separates user subscriptions from unadded catal
   ];
   h.state.pendingSourceAdds = ['https://pending.example/rules.txt'];
   h.state.status = {
-    module_source_map: `https://filters.example/dns.txt\t${local}`,
+    module_source_map: `https://filters.example/dns.txt\t${local}|https://direct.example/list.txt\t/data/adb/adblockpro/bin/userfilters/adblock-pro-source-unused.txt`,
     dns_filter_json: {
-      filters: [{ name: 'GOODBYEADS DNS', url: local, enabled: true, rules_count: 100 }],
+      filters: [
+        { name: 'GOODBYEADS DNS', url: local, enabled: true, rules_count: 100 },
+        { name: 'Direct AGH', url: 'https://direct.example/list.txt', enabled: true, rules_count: 50 },
+      ],
       whitelist_filters: [],
     },
   };
+  const unified = h.buildUnifiedSubscriptions();
+  const direct = unified.items.find(x => x.url === 'https://direct.example/list.txt');
+  assert.equal(direct?.origin, 'external');
+  assert.equal(direct?.sourceUrl, '');
   const markup = h.externalSubscriptionsMarkup();
   assert.match(markup, /含配套放行（拦截与放行成对更新）/);
   assert.match(markup, /pending\.example\/rules\.txt/);
   assert.match(markup, /待更新应用/);
+  assert.match(markup, /data-action="pending-cancel"/);
   assert.doesNotMatch(markup, /10007 基础广告规则/);
   const css = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.tag\.accent\{color:var\(--on-primary-container\);background:var\(--primary-container\)\}/);
@@ -190,7 +198,7 @@ test('shared rules page offers candidate submission instead of exporting the sha
  const h=harness();h.state.sharedRules=['published.example'];
  const page=h.sharedRulesPage();
  assert.match(page,/data-action="shared-submit-candidate"/);
- assert.match(page,/data-action="shared-source-add">加入规则来源/);
+ assert.match(page,/data-action="shared-source-add">启用共享规则/);
  assert.doesNotMatch(page,/data-action="shared-export"|导出规则/);
  assert.match(page,/手动提交/);assert.match(page,/维护者审核通过后才会进入共享规则/);
 });
@@ -207,7 +215,7 @@ test('restoring the shared source saves it and immediately refreshes the source 
  h.pending.shift().resolve({errno:0,stdout:'mode\tbalanced\nsource\tshared\t共享抓包规则\tshared\tenabled\tconfigured\tremovable\n'});
  await click;
  assert.equal(h.state.sources[0].url,'shared');
- assert.match(toast.textContent,/共享规则来源已加入/);
+ assert.match(toast.textContent,/共享规则来源已启用/);
 });
 
 test('observation failure shows its real cause rather than the generic worker-lock message',async()=>{
@@ -288,7 +296,7 @@ test('native subscription panel distinguishes unavailable status from an empty l
  assert.match(h.externalSubscriptionsMarkup(),/暂无已添加的规则订阅/);
 });
 
-test('removing a module subscription cleans both AdGuard Home and module catalog while external removal leaves catalog untouched',async()=>{
+test('removing a module subscription uses a single atomic backend call while external removal omits sourceUrl',async()=>{
  const h=harness(),modal={showModal(){}},toast={textContent:'',hidden:true};
  const local='/data/adb/adblockpro/bin/userfilters/adblock-pro-source-mod.txt';
  h.state.sources=[{id:'custom',label:'模块订阅',url:'https://mod.example/rules.txt',enabled:'enabled'}];
@@ -307,12 +315,8 @@ test('removing a module subscription cleans both AdGuard Home and module catalog
  await h.handlers.click({target:{closest:s=>s.includes('[data-action]')?modBtn:null}});
  assert.match(modal.innerHTML,/自动更新不会再恢复/);
  const removeMod=modal.callback();
- assert.match(h.pending[0].command,/config subscription-remove/);
+ assert.match(h.pending[0].command,/config subscription-remove '\/data\/adb\/adblockpro\/bin\/userfilters\/adblock-pro-source-mod\.txt' 'block' 'https:\/\/mod\.example\/rules\.txt'/);
  h.pending.shift().resolve({errno:0,stdout:'removed'});
- await new Promise(setImmediate);
- assert.match(h.pending[0].command,/config remove-source 'https:\/\/mod\.example\/rules\.txt'/);
- h.pending.shift().resolve({errno:0,stdout:'removed'});
- await new Promise(setImmediate);
  const afterModStatus = 'state=active\ndns_filter_json=' + JSON.stringify({
    filters:[{name:'外部订阅',url:'https://ext.example/rules.txt',enabled:true,rules_count:5}],
    whitelist_filters:[]
@@ -331,12 +335,39 @@ test('removing a module subscription cleans both AdGuard Home and module catalog
  const extBtn={dataset:{action:'subscription-remove',subKey:'agh:block:https://ext.example/rules.txt'}};
  await h.handlers.click({target:{closest:s=>s.includes('[data-action]')?extBtn:null}});
  const removeExt=modal.callback();
- assert.match(h.pending[0].command,/config subscription-remove 'https:\/\/ext\.example\/rules\.txt' 'block'/);
+ assert.match(h.pending[0].command,/config subscription-remove 'https:\/\/ext\.example\/rules\.txt' 'block' \d+$/);
  h.pending.shift().resolve({errno:0,stdout:'removed'});
- await new Promise(setImmediate);
- assert.ok(!h.pending.some(x=>x.command.includes('remove-source')));
  await drainPending('state=active\ndns_filter_json={"filters":[],"whitelist_filters":[]}\n');
  await removeExt;
+});
+
+test('failed subscription toggle restores switch state and shared rules page preserves disable/remove controls', async () => {
+ const h = harness(), toast = { textContent: '', hidden: true };
+ h.state.sources = [{ id: 'shared', label: '共享抓包规则', url: 'shared', enabled: 'enabled' }];
+ assert.match(h.sharedRulesPage(), /data-action="shared-source-disable"/);
+ assert.match(h.sharedRulesPage(), /data-action="shared-source-remove"/);
+ h.state.sources = [{ id: 'shared', label: '共享抓包规则', url: 'shared', enabled: 'disabled' }];
+ assert.match(h.sharedRulesPage(), /data-action="shared-source-add"/);
+
+ const url = 'https://ext.example/rules.txt';
+ h.state.status = { dns_filter_json: { filters: [{ name: 'Ext', url, enabled: true }], whitelist_filters: [] } };
+ h.context.document.querySelector = s => s === '#toast' ? toast : null;
+ h.context.setTimeout = () => 1;
+ const input = {
+   checked: false,
+   disabled: false,
+   dataset: { subToggle: `agh:block:${url}` },
+   matches: sel => sel === '[data-sub-toggle]',
+   closest: () => null,
+ };
+ const togglePromise = h.handlers.change({ target: input });
+ assert.match(h.pending[0].command, /config subscription-set 'https:\/\/ext\.example\/rules\.txt' 'block' 'enabled' 'false'/);
+ h.pending.shift().resolve({ errno: 1, stderr: 'API failed' });
+ await new Promise(setImmediate);
+ h.pending.shift().resolve({ errno: 1, stderr: 'status failed' });
+ await togglePromise;
+ assert.equal(input.checked, true);
+ assert.match(toast.textContent, /API failed/);
 });
 
 test('operation log page can copy recent detailed task output',async()=>{

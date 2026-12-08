@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / 'rules' / 'catalog.json'
 ID_PATTERN = re.compile(r'^[a-z0-9][a-z0-9-]{0,31}\Z')
 ALLOWED_LIST_TYPES = {'block'}
+ALLOWED_FORMATS = {'adblock-dns', 'domain-list'}
 
 
 def validate_catalog(data):
@@ -41,6 +42,8 @@ def validate_catalog(data):
                 raise ValueError(f'invalid {field} on {item_id}')
         if item.get('listType') not in ALLOWED_LIST_TYPES:
             raise ValueError(f'invalid listType on {item_id}')
+        if item.get('format') not in ALLOWED_FORMATS:
+            raise ValueError(f'invalid format on {item_id}')
         url = item.get('url')
         if not isinstance(url, str):
             raise ValueError(f'invalid url on {item_id}')

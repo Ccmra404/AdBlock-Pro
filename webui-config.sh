@@ -1,6 +1,8 @@
 #!/system/bin/sh
-DIR=/data/adb/bindhosts_personal
+DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
+AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
 MODDIR=${0%/*}
+BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}
 . "$MODDIR/scripts/compat.sh" || exit 1
 REWARD=https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
 AWAVENUE=https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt
@@ -346,6 +348,17 @@ case "$1" in
     fi
     append_line "$REMOVED_SOURCES" "$2" || exit 1
     if [ -f "$PENDING_SOURCE_REPLACES" ]; then
+      pending_targets=$("$BB" awk -F '\t' -v url="$2" '$1 == url && $2 != "" { print $2 }' "$PENDING_SOURCE_REPLACES")
+      for target_url in $pending_targets; do
+        if [ ! -f "$DIR/sources-applied.txt" ] || ! "$BB" grep -Fxq "$target_url" "$DIR/sources-applied.txt" 2>/dev/null; then
+          remove_line "$SOURCES_V2" "$target_url" || exit 1
+          remove_line "$PENDING_SOURCE_ADDS" "$target_url" || exit 1
+          if [ "$target_url" != "$SHARED_SOURCE" ] && ! is_builtin "$target_url"; then
+            remove_line "$DIR/custom-sources.txt" "$target_url" || exit 1
+            if [ -f "$SOURCE_NAMES" ]; then "$BB" awk -F '\t' -v url="$target_url" '$1 != url { print }' "$SOURCE_NAMES" > "$SOURCE_NAMES.tmp.$$" && chmod 600 "$SOURCE_NAMES.tmp.$$" && mv "$SOURCE_NAMES.tmp.$$" "$SOURCE_NAMES" || exit 1; fi
+          fi
+        fi
+      done
       "$BB" awk -F '\t' -v url="$2" '$1 != url && $2 != url' "$PENDING_SOURCE_REPLACES" > "$PENDING_SOURCE_REPLACES.tmp.$$" && chmod 600 "$PENDING_SOURCE_REPLACES.tmp.$$" && mv "$PENDING_SOURCE_REPLACES.tmp.$$" "$PENDING_SOURCE_REPLACES" || exit 1
     fi
     echo '[+] Source removed; current DNS rules will change after the next update.'
@@ -517,11 +530,16 @@ case "$1" in
   rule-catalog)
     catalog_bundle=$MODDIR/rules/catalog.json
     catalog_cache=$DIR/rule-catalog.json
-    valid_catalog_file() {
-      [ -s "$1" ] && [ "$(wc -c < "$1")" -le 65536 ] &&
-        "$BB" grep -q '"schemaVersion"' "$1" && "$BB" grep -q '"revision"' "$1" && "$BB" grep -q '"items"' "$1"
+    cacert=$AGH/certs/cacert.pem
+    [ -x "$BOOTSTRAP" ] || { echo '[!] 推荐目录校验组件不可用。' >&2; exit 1; }
+    catalog_rev() {
+      [ -s "$1" ] && [ "$(wc -c < "$1")" -le 65536 ] || return 1
+      "$BOOTSTRAP" catalog-validate < "$1" 2>/dev/null
     }
+    rev_gt() { "$BB" awk -v a="$1" -v b="$2" 'BEGIN { exit !(a+0 > b+0) }'; }
+    rev_ge() { "$BB" awk -v a="$1" -v b="$2" 'BEGIN { exit !(a+0 >= b+0) }'; }
     if [ "$2" = refresh ]; then
+      [ -s "$cacert" ] || { echo '[!] 模块 CA 证书包缺失，无法安全刷新推荐目录。' >&2; exit 1; }
       CURL=$(abp_find_curl) || { echo '[!] 下载工具不可用，继续使用本地推荐目录。' >&2; exit 1; }
       abp_mkdir_one "$DIR" || { echo '[!] 模块私有目录不可用。' >&2; exit 1; }
       tmp=''
@@ -533,32 +551,60 @@ case "$1" in
       fi
       [ -n "$tmp" ] || { echo '[!] 无法创建临时目录文件。' >&2; exit 1; }
       trap 'rm -f "$tmp"' EXIT INT TERM HUP
-      cacert=''
-      [ -s /data/adb/adblockpro/certs/cacert.pem ] && cacert=/data/adb/adblockpro/certs/cacert.pem
       catalog_urls='https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json'
       fetched=0
+      next_rev=''
       for catalog_url in $catalog_urls; do
-        if [ -n "$cacert" ]; then
-          "$CURL" --cacert "$cacert" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 6 --max-time 12 --max-filesize 65536 "$catalog_url" -o "$tmp" 2>/dev/null
-        else
-          "$CURL" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 6 --max-time 12 --max-filesize 65536 "$catalog_url" -o "$tmp" 2>/dev/null
-        fi
-        if [ "$?" -eq 0 ] && valid_catalog_file "$tmp"; then
-          chmod 600 "$tmp" && mv -f "$tmp" "$catalog_cache" || exit 1
-          fetched=1
-          break
+        if "$CURL" --cacert "$cacert" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 6 --max-time 12 --max-filesize 65536 "$catalog_url" -o "$tmp" 2>/dev/null; then
+          next_rev=$(catalog_rev "$tmp") || next_rev=''
+          if [ -n "$next_rev" ]; then
+            fetched=1
+            break
+          fi
         fi
         rm -f "$tmp"
       done
-      trap - EXIT INT TERM HUP
-      if [ "$fetched" != 1 ]; then
+      if [ "$fetched" = 1 ]; then
+        commit_rc=0
+        (
+          "$BB" flock 9 || exit 1
+          cur_file=''
+          cur_rev=0
+          if b_rev=$(catalog_rev "$catalog_bundle"); then
+            cur_file=$catalog_bundle
+            cur_rev=$b_rev
+          fi
+          if c_rev=$(catalog_rev "$catalog_cache") && rev_ge "$c_rev" "$cur_rev"; then
+            cur_file=$catalog_cache
+            cur_rev=$c_rev
+          fi
+          if rev_gt "$next_rev" "$cur_rev"; then
+            chmod 600 "$tmp" && mv -f "$tmp" "$catalog_cache" || exit 1
+          elif [ "$next_rev" = "$cur_rev" ] && [ -n "$cur_file" ] && "$BB" cmp -s "$tmp" "$cur_file"; then
+            :
+          else
+            exit 2
+          fi
+        ) 9>"$DIR/catalog.lock"
+        commit_rc=$?
+        rm -f "$tmp"
+        trap - EXIT INT TERM HUP
+        if [ "$commit_rc" -ne 0 ]; then
+          [ "$commit_rc" -eq 2 ] && echo '[!] 远端推荐目录版本较旧或同版本内容冲突，已保留本地有效目录。' >&2 || echo '[!] 写入推荐目录缓存失败。' >&2
+          exit 1
+        fi
+      else
+        rm -f "$tmp"
+        trap - EXIT INT TERM HUP
         echo '[!] 在线推荐目录刷新失败，继续使用本地有效目录。' >&2
         exit 1
       fi
     fi
-    if valid_catalog_file "$catalog_cache"; then
+    bundle_rev=$(catalog_rev "$catalog_bundle") || bundle_rev=''
+    cache_rev=$(catalog_rev "$catalog_cache") || cache_rev=''
+    if [ -n "$cache_rev" ] && { [ -z "$bundle_rev" ] || rev_ge "$cache_rev" "$bundle_rev"; }; then
       cat "$catalog_cache"
-    elif valid_catalog_file "$catalog_bundle"; then
+    elif [ -n "$bundle_rev" ]; then
       cat "$catalog_bundle"
     else
       echo '[!] 推荐规则目录不可用。' >&2
