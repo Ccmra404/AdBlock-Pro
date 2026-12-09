@@ -123,51 +123,62 @@ case "$1" in
   esac
   case "$2" in
    subscription-set)
+    event_id=''
     result=$(sh "$MODDIR/bindhosts.sh" --subscription-set "$3" "$4" "$5" "$6" 2>&1)
-    if [ "$?" -eq 0 ] && [ "$5" = name ]; then
+    op_rc=$?
+    if [ "$op_rc" -eq 0 ] && [ "$5" = name ]; then
       case "$7" in https://*)
-        rename_out=$(sh "$CONFIG" rename-source "$7" "$6" 2>&1) || {
+        rename_out=$(sh "$CONFIG" rename-source "$7" "$6" 2>&1)
+        op_rc=$?
+        if [ "$op_rc" -ne 0 ]; then
           result=$(printf '%s\n[!] AdGuard Home 已改名为「%s」，但模块目录名称同步失败（可重试改名以完成同步）：%s' "$result" "$6" "$rename_out")
-          false
-        } ;;
+        fi ;;
       esac
     fi
-    event_id='' ;;
+    [ "$op_rc" -eq 0 ] ;;
    subscription-remove)
+    event_id=''
+    op_rc=0
     tombstone_ready=1
+    tombstone_dir=${DIR%/*}
     case "$5" in https://*)
-      abp_mkdir_p "$DIR" || tombstone_ready=0
+      abp_mkdir_p "$tombstone_dir" || tombstone_ready=0
       if [ "$tombstone_ready" = 1 ]; then
-        "$BB" touch "$DIR/sources-pending-remove.txt" 2>/dev/null || tombstone_ready=0
+        "$BB" touch "$tombstone_dir/sources-pending-remove.txt" 2>/dev/null || tombstone_ready=0
       fi
-      if [ "$tombstone_ready" = 1 ] && ! "$BB" grep -Fxq "$5" "$DIR/sources-pending-remove.txt" 2>/dev/null; then
-        printf '%s\n' "$5" >> "$DIR/sources-pending-remove.txt" 2>/dev/null || tombstone_ready=0
+      if [ "$tombstone_ready" = 1 ] && ! "$BB" grep -Fxq "$5" "$tombstone_dir/sources-pending-remove.txt" 2>/dev/null; then
+        printf '%s\n' "$5" >> "$tombstone_dir/sources-pending-remove.txt" 2>/dev/null || tombstone_ready=0
       fi ;;
     esac
     if [ "$tombstone_ready" != 1 ]; then
       result='[!] 无法记录删除意图，未修改 AdGuard Home 订阅；请重试。'
-      false
+      op_rc=1
     else
       result=$(sh "$MODDIR/bindhosts.sh" --subscription-remove "$3" "$4" 2>&1)
-      if [ "$?" -eq 0 ]; then
+      op_rc=$?
+      if [ "$op_rc" -eq 0 ]; then
         case "$5" in https://*)
-          rm_out=$(sh "$CONFIG" remove-source "$5" 2>&1) || {
+          rm_out=$(sh "$CONFIG" remove-source "$5" 2>&1)
+          op_rc=$?
+          if [ "$op_rc" -ne 0 ]; then
             result=$(printf '%s\n[!] AdGuard Home 已移除，但模块目录清理失败（已记录待清理，可在规则页重试或下次更新自动补偿）：%s' "$result" "$rm_out")
-            false
-          } ;;
+          fi ;;
         esac
       fi
     fi
-    event_id='' ;;
+    [ "$op_rc" -eq 0 ] ;;
    subscription-cleanup)
+    event_id=''
     result=$(sh "$MODDIR/bindhosts.sh" --subscription-cleanup "$3" 2>&1)
-    if [ "$?" -eq 0 ]; then
-      rm_out=$(sh "$CONFIG" remove-source "$3" 2>&1) || {
+    op_rc=$?
+    if [ "$op_rc" -eq 0 ]; then
+      rm_out=$(sh "$CONFIG" remove-source "$3" 2>&1)
+      op_rc=$?
+      if [ "$op_rc" -ne 0 ]; then
         result=$(printf '%s\n[!] AdGuard Home 已确认移除，但模块目录清理失败（仍保留待清理记录，可重试）：%s' "$result" "$rm_out")
-        false
-      }
+      fi
     fi
-    event_id='' ;;
+    [ "$op_rc" -eq 0 ] ;;
     set-source)
      case "$5" in ''|light|balanced|strict) result=$(sh "$CONFIG" "$2" "$3" "$4" "$5" 2>&1); event_id=$6 ;; *) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;; esac
      ;;
