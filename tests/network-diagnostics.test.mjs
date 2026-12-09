@@ -15,6 +15,11 @@ Network Requests:
 Network Logs:
   NetworkAgentInfo{nc{[ Transports: VPN Capabilities: INTERNET]}}
 `;
+const ipv4Snapshot = `diag_ipv4_iptables_backend=nf_tables
+diag_ipv4_output_position=first
+diag_ipv4_owner_bypass_pkts=4
+diag_ipv4_redirect_pkts=42
+`;
 const ipv6Snapshot = `diag_ipv6_mode=disabled
 diag_ipv6_nat_table=readable
 diag_ipv6_redirect=absent
@@ -38,9 +43,9 @@ function fixture(t) {
   mkdirSync(bin);
   const entry = path.join(f.dir, 'scripts/network-diagnostics.sh');
   writeFileSync(entry, source);
-  const vpnFile = path.join(f.dir, 'connectivity.txt'), ipv6File = path.join(f.dir, 'ipv6.txt');
+  const vpnFile = path.join(f.dir, 'connectivity.txt'), ipv4File = path.join(f.dir, 'ipv4.txt'), ipv6File = path.join(f.dir, 'ipv6.txt');
   const trace = path.join(f.dir, 'queries.txt');
-  writeFileSync(vpnFile, currentNetworks()); writeFileSync(ipv6File, ipv6Snapshot);
+  writeFileSync(vpnFile, currentNetworks()); writeFileSync(ipv4File, ipv4Snapshot); writeFileSync(ipv6File, ipv6Snapshot);
   function command(name, body) {
     const file = path.join(bin, name); writeFileSync(file, '#!/bin/sh\n' + body); chmodSync(file, 0o755);
   }
@@ -57,13 +62,21 @@ case "$3" in
 esac
 `);
   command('dumpsys', 'printf \'%s\\n\' "dumpsys $*" >> "$QUERY_TRACE"\n[ "$*" = "connectivity --short" ] || exit 77\n[ "$FAIL_VPN" != 1 ] || exit 1\ncat "$VPN_FILE"\n');
-  writeFileSync(path.join(runtime, 'scripts/iptables.sh'), '#!/bin/sh\n[ "$1" = diagnose-ipv6 ] || exit 77\n[ "$FAIL_IPV6" != 1 ] || exit 1\ncat "$IPV6_FILE"\n');
+  writeFileSync(path.join(runtime, 'scripts/iptables.sh'), [
+    '#!/bin/sh',
+    'case "$1" in',
+    '  diagnose-ipv4) [ "$FAIL_IPV4" != 1 ] || exit 1; cat "$IPV4_FILE" ;;',
+    '  diagnose-ipv6) [ "$FAIL_IPV6" != 1 ] || exit 1; cat "$IPV6_FILE" ;;',
+    '  *) exit 77 ;;',
+    'esac',
+    '',
+  ].join('\n'));
   return {
-    vpn: text => writeFileSync(vpnFile, text), ipv6: text => writeFileSync(ipv6File, text),
+    vpn: text => writeFileSync(vpnFile, text), ipv4: text => writeFileSync(ipv4File, text), ipv6: text => writeFileSync(ipv6File, text),
     run(extra = {}) {
       const r = spawnSync('bash', [shellPath(entry)], { timeout: 10000, encoding: 'utf8', env: {
         ...f.env('Magisk'), PATH: bin + path.delimiter + process.env.PATH,
-        ABP_AGH_DIR: shellPath(runtime), QUERY_TRACE: shellPath(trace), VPN_FILE: shellPath(vpnFile), IPV6_FILE: shellPath(ipv6File), ...extra,
+        ABP_AGH_DIR: shellPath(runtime), QUERY_TRACE: shellPath(trace), VPN_FILE: shellPath(vpnFile), IPV4_FILE: shellPath(ipv4File), IPV6_FILE: shellPath(ipv6File), ...extra,
       } });
       assert.equal(r.status, 0, r.stderr);
       const data = Object.fromEntries(r.stdout.split('\n').filter(x => x.startsWith('diag_')).map(x => x.split('=')));
@@ -152,4 +165,21 @@ test('missing, malformed or duplicated IPv6 results cannot become disabled/absen
 test('disabled IPv6 preference does not hide a residual module jump', t => {
   const f = fixture(t); f.ipv6(ipv6Snapshot.replace('diag_ipv6_redirect=absent', 'diag_ipv6_redirect=present'));
   assert.match(f.run().text, /未启用，但仍发现本模块 IPv6 跳转/);
+});
+
+test('IPv4 backend and hit counters flag zero-hit redirects and non-first OUTPUT jumps', t => {
+  const f = fixture(t);
+  const ok = f.run();
+  assert.equal(ok.diag_ipv4_iptables_backend, 'nf_tables');
+  assert.equal(ok.diag_ipv4_output_position, 'first');
+  assert.equal(ok.diag_ipv4_owner_bypass_pkts, '4');
+  assert.equal(ok.diag_ipv4_redirect_pkts, '42');
+  assert.doesNotMatch(ok.text, /命中计数为 0|位于本模块之前/);
+
+  f.ipv4(ipv4Snapshot.replace('diag_ipv4_output_position=first', 'diag_ipv4_output_position=not_first').replace('diag_ipv4_redirect_pkts=42', 'diag_ipv4_redirect_pkts=0'));
+  const zeroHit = f.run();
+  assert.match(zeroHit.text, /位于本模块之前/);
+  assert.match(zeroHit.text, /命中计数为 0/);
+
+  assert.equal(f.run({ FAIL_IPV4: '1' }).diag_ipv4_iptables_backend, 'unknown');
 });

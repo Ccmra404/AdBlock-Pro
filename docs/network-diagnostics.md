@@ -2,6 +2,14 @@
 
 在「设置 → 运行诊断」或「总览 → 环境诊断」提交检查，结果保存在「运行日志」。展开命令输出可看到中文说明及 `diag_` 字段。诊断只读取系统配置、监听和防火墙状态，不执行外网测速，不修改 DNS、VPN、私人 DNS 或代理设置。
 
+## IPv4 防火墙后端与命中计数
+
+| 字段 | 含义 |
+| --- | --- |
+| `diag_ipv4_iptables_backend` | `iptables --version` 识别到的后端：`legacy`、`nf_tables`、`unknown` |
+| `diag_ipv4_output_position` | `ADGUARD_REDIRECT_DNS` 在 `nat OUTPUT` 中的位置：`first` 首条、`not_first` 非首条、`absent` 未挂载、`unknown` 无法确认 |
+| `diag_ipv4_owner_bypass_pkts` / `diag_ipv4_redirect_pkts` | `ADGUARD_REDIRECT_DNS` 中 `owner RETURN` 与 53 端口 `REDIRECT` 的精确包计数（数字、`absent` 或 `unknown`）；若规则已挂载但重定向计数为 0，通常会提示排查 IPv6 DNS、私人 DNS、代理旁路或前序规则 |
+
 ## IPv6：配置和实际状态分别显示
 
 | 字段 | 含义 |
