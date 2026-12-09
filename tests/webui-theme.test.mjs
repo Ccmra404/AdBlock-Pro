@@ -201,6 +201,12 @@ test('index declares light and dark color schemes for WebView', () => {
 });
 
 test('global font scale defaults to standard, falls back on invalid values, persists changes, and exposes all 4 choices', async () => {
+  const unset = harness();
+  unset.applyTheme();
+  assert.equal(unset.state.fontScale, 'standard');
+  assert.equal(unset.document.documentElement.dataset.fontScale, 'standard');
+  assert.equal(unset.storage.has('abp-font-scale'), false);
+
   const h = harness({ storedFontScale: 'huge' });
   h.applyTheme();
   assert.equal(h.state.fontScale, 'standard');
@@ -212,13 +218,15 @@ test('global font scale defaults to standard, falls back on invalid values, pers
     assert.match(page, new RegExp(`data-font-scale-choice="${scale}"`));
   }
 
-  for (const handler of h.handlers.change || []) {
-    await handler({ target: { value: 'large', checked: true, matches: sel => sel === '[data-font-scale-option]' } });
+  for (const scale of ['compact', 'large', 'xlarge']) {
+    for (const handler of h.handlers.change || []) {
+      await handler({ target: { value: scale, checked: true, matches: sel => sel === '[data-font-scale-option]' } });
+    }
+    assert.equal(h.state.fontScale, scale);
+    assert.equal(h.storage.get('abp-font-scale'), scale);
+    assert.equal(h.document.documentElement.dataset.fontScale, scale);
+    assert.equal(h.fontScaleOptions.find(o => o.value === scale).checked, true);
   }
-  assert.equal(h.state.fontScale, 'large');
-  assert.equal(h.storage.get('abp-font-scale'), 'large');
-  assert.equal(h.document.documentElement.dataset.fontScale, 'large');
-  assert.equal(h.fontScaleOptions.find(o => o.value === 'large').checked, true);
 
   h.setFontScale('standard');
   assert.equal(h.state.fontScale, 'standard');
@@ -227,5 +235,8 @@ test('global font scale defaults to standard, falls back on invalid values, pers
 
   const css = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
   assert.doesNotMatch(css, /min-height:\s*31px/);
-  assert.doesNotMatch(css, /font-size:\s*1[01]px/);
+  assert.doesNotMatch(css, /font-size:\s*\d+(?:\.\d+)?px/);
+  assert.doesNotMatch(css, /font:\s*\d+(?:\.\d+)?px/);
+  assert.match(css, /\.font-scale-choices\{grid-template-columns:repeat\(4,minmax\(0,1fr\)\)\}/);
+  assert.match(css, /@media\(max-width:420px\)\{\.font-scale-choices\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
 });
