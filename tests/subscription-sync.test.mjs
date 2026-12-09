@@ -594,3 +594,44 @@ test('explicit removal verifies the exact URL and leaves a similarly prefixed su
   assert.deepEqual(JSON.parse(removeCall.split('\t').slice(2).join('\t')), { url: feed, whitelist: false });
   assert.match(calls, /GET\t\/filtering\/status/);
 });
+
+test('sync_sources retries AGH removal for sources-pending-remove.txt and clears tombstone under held update.lock once both layers succeed', t => {
+  const f = fixture(t, {
+    sources: `mode\tbalanced\nsource\tcustom\tDeleted\t${feed}\tenabled\tconfigured\tremovable\n`,
+    pendingAdd: `${feed}\n`,
+    failRemove: true,
+  });
+  const localFilter = path.join(f.agh, 'bin', 'userfilters', `adblock-pro-source-${createHash('sha256').update(feed).digest('hex')}.txt`);
+  f.env.STATUS_URL = localFilter.replace(/\\/g, '/');
+  writeFileSync(path.join(f.state, 'sources-pending-remove.txt'), `${feed}\n`);
+  const first = f.run();
+  assert.equal(first.status, 0, first.stderr + first.stdout);
+  const firstCalls = readFileSync(f.calls, 'utf8');
+  assert.match(firstCalls, /POST\t\/filtering\/remove_url/);
+  assert.doesNotMatch(firstCalls, /POST\t\/filtering\/add_url/);
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-remove.txt'), 'utf8'), `${feed}\n`);
+
+  // Second run: AGH removal succeeds, but mock webui-config.sh rejects remove-source -> tombstone must stay.
+  f.env.FAIL_REMOVE = '0';
+  const second = f.run();
+  assert.equal(second.status, 0, second.stderr + second.stdout);
+  assert.equal(readFileSync(path.join(f.state, 'sources-pending-remove.txt'), 'utf8'), `${feed}\n`);
+
+  // Third run: mock webui-config.sh enforces ABP_CONFIG_LOCKED=1 (simulating held update.lock) and clears tombstone.
+  const configPath = path.join(path.dirname(f.script), 'module', 'webui-config.sh');
+  const tombstonePath = path.join(f.state, 'sources-pending-remove.txt');
+  writeFileSync(configPath, [
+    '#!/bin/sh',
+    'if [ "$1" = list-sources ]; then cat "$SOURCE_LIST"; exit 0; fi',
+    'if [ "$1" = remove-source ]; then',
+    '  [ "${ABP_CONFIG_LOCKED:-0}" = 1 ] || { echo "lock conflict" >&2; exit 1; }',
+    `  : > '${tombstonePath.replace(/\\/g, '/')}'`,
+    '  exit 0',
+    'fi',
+    'exit 1',
+  ].join('\n'));
+  chmodSync(configPath, 0o755);
+  const third = f.run();
+  assert.equal(third.status, 0, third.stderr + third.stdout);
+  assert.equal(readFileSync(tombstonePath, 'utf8'), '');
+});

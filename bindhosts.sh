@@ -481,7 +481,7 @@ save_snapshot() {
   cp "$AGH/bin/AdGuardHome.yaml" "$stage/bin/AdGuardHome.yaml" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/data/filters" ] || cp -R "$AGH/bin/data/filters" "$stage/bin/data/filters" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/userfilters" ] || cp -R "$AGH/bin/userfilters" "$stage/bin/userfilters" || { rm -rf "$stage"; return 1; }
-  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
+  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     [ ! -f "$STATE/$file" ] || cp "$STATE/$file" "$stage/state/$file" || { rm -rf "$stage"; return 1; }
   done
   [ ! -f "$STATE/profiles-initialized" ] || cp "$STATE/profiles-initialized" "$stage/state/profiles-initialized" || { rm -rf "$stage"; return 1; }
@@ -507,7 +507,7 @@ restore_snapshot() {
   rm -rf "$AGH/bin/data/filters" "$AGH/bin/userfilters"
   [ ! -d "$restore/bin/data/filters" ] || cp -R "$restore/bin/data/filters" "$AGH/bin/data/filters" || { rm -rf "$restore"; return 1; }
   [ ! -d "$restore/bin/userfilters" ] || cp -R "$restore/bin/userfilters" "$AGH/bin/userfilters" || { rm -rf "$restore"; return 1; }
-  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
+  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     rm -f "$STATE/$file"
     [ ! -f "$restore/state/$file" ] || cp "$restore/state/$file" "$STATE/$file" || { rm -rf "$restore"; return 1; }
   done
@@ -733,6 +733,13 @@ subscription_remove_action() {
   post_remove_source "$url" "$list" || return 1
   echo '[+] AdGuard Home subscription removed; updates will not restore it automatically.'
 }
+subscription_cleanup_action() {
+  local source_url=$1 rm_filter
+  case "$source_url" in https://*) [ ${#source_url} -le 2048 ] || { echo '[!] Invalid source URL.' >&2; return 1; } ;; *) echo '[!] Invalid source URL.' >&2; return 1 ;; esac
+  rm_filter=$(source_file "$source_url")
+  post_remove_source "$rm_filter" block || return 1
+  echo '[+] Verified AdGuard Home subscription is removed.'
+}
 download_candidate() {
   candidate_url=$1; candidate_output=$2
   if [ ! -s "$AGH/certs/cacert.pem" ]; then echo '[!] 模块 CA 证书包缺失，无法安全下载 HTTPS 规则。' >&2; return 1; fi
@@ -849,7 +856,14 @@ sync_sources() {
   fresh_status="$work/filter-status-current.json"
   marker="$STATE/sources-local-v2"
   "$BB" sh "$config" list-sources > "$raw" || { rm -f "$raw" "$desired"; return 1; }
-  "$BB" awk -F '\t' '$1=="source" && $5=="enabled" && $4!="shared" { print $4 "\t" $3 }' "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
+  if [ -s "$STATE/sources-pending-remove.txt" ]; then
+    "$BB" awk -F '\t' '
+      FILENAME == ARGV[1] { if ($0 != "") blocked[$0] = 1; next }
+      $1 == "source" && $5 == "enabled" && $4 != "shared" && !($4 in blocked) { print $4 "\t" $3 }
+    ' "$STATE/sources-pending-remove.txt" "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
+  else
+    "$BB" awk -F '\t' '$1=="source" && $5=="enabled" && $4!="shared" { print $4 "\t" $3 }' "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
+  fi
   rm -f "$raw"
   abp_mkdir_p "$work" "$AGH/bin/userfilters" || { rm -f "$desired"; return 1; }
   api GET /filtering/status 8 > "$status_file" || { rm -rf "$work"; rm -f "$desired"; return 1; }
@@ -864,6 +878,36 @@ sync_sources() {
   else : > "$pending_next"; fi
   if [ -f "$replace_pending" ]; then cp "$replace_pending" "$replace_pending_next" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
   else : > "$replace_pending_next"; fi
+  if [ -s "$STATE/sources-pending-remove.txt" ]; then
+    cp "$STATE/sources-pending-remove.txt" "$work/pending-remove.rows" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+    while IFS= read -r pending_rm_url; do
+      [ -n "$pending_rm_url" ] || continue
+      rm_filter=$(source_file "$pending_rm_url")
+      rm_present=0
+      filtering_is_enabled "$status_file" "$rm_filter" block >/dev/null 2>&1
+      rm_rc=$?
+      if [ "$rm_rc" -eq 0 ]; then
+        rm_present=1
+        if post_remove_source "$rm_filter" block; then
+          rm_present=0
+        else
+          echo "[!] 订阅删除补偿失败（仍保留删除记录，将在后续更新继续重试）：$pending_rm_url" >&2
+        fi
+      elif [ "$rm_rc" -ne 3 ]; then
+        rm_present=1
+        echo "[!] 无法确认 AdGuard Home 是否已移除订阅（保留删除记录）：$pending_rm_url" >&2
+      fi
+      if [ "$rm_present" = 0 ]; then
+        if ABP_CONFIG_LOCKED=1 "$BB" sh "$config" remove-source "$pending_rm_url" >/dev/null 2>&1; then
+          remove_line "$applied_next" "$pending_rm_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+          remove_line "$pending_next" "$pending_rm_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+        else
+          echo "[!] 模块目录清理失败（仍保留删除记录，将在后续更新继续重试）：$pending_rm_url" >&2
+        fi
+      fi
+    done < "$work/pending-remove.rows"
+    rm -f "$work/pending-remove.rows"
+  fi
   while IFS="$(printf '\t')" read -r url name; do
     [ -n "$url" ] || continue
     filter=$(source_file "$url")
@@ -1355,6 +1399,7 @@ case "$1" in
   --status) status ;;
   --subscription-set) subscription_set_action "$2" "$3" "$4" "$5" ;;
   --subscription-remove) subscription_remove_action "$2" "$3" ;;
+  --subscription-cleanup) subscription_cleanup_action "$2" ;;
   --pause) "$AGH/scripts/tool.sh" stop ;;
   --dns-save|--dns-restore)
     if [ "${ABP_UPDATE_LOCKED:-0}" != 1 ]; then

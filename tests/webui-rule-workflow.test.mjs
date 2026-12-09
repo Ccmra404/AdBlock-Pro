@@ -10,22 +10,37 @@ function harness() {
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},window:{},
     exec:command=>new Promise(resolve=>pending.push({command,resolve})),setTimeout,clearTimeout,setInterval(){return 1;},requestAnimationFrame(){},cancelAnimationFrame(){} });
   vm.runInContext(source,context);
-  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,externalSubscriptionsMarkup,updateExternalSubscriptionsView,sharedResultsMarkup,startObservation,savePersonalDomain})',context)};
+  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,buildUnifiedSubscriptions,parseCatalogJson,externalSubscriptionsMarkup,updateExternalSubscriptionsView,sharedResultsMarkup,startObservation,savePersonalDomain})',context)};
 }
 
-test('the optional paired source explains its scope and uses the module directory controls', () => {
+test('unified subscription model separates user subscriptions from unadded catalog entries and explains paired rules', () => {
   const h = harness();
+  const local = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-good.txt';
   h.state.sources = [
-    {id:'goodbyeads', label:'GOODBYEADS DNS（含配套放行）', url:'https://filters.example/dns.txt', enabled:'disabled'},
-    {id:'custom', label:'已启用来源', url:'https://enabled.example/dns.txt', enabled:'enabled'},
+    {id:'goodbyeads', label:'GOODBYEADS DNS（含配套放行）', url:'https://filters.example/dns.txt', enabled:'enabled'},
+    {id:'10007', label:'10007 基础广告规则', url:'https://unadded.example/reward', enabled:'disabled'},
   ];
-  const markup = h.sourceRows();
-  assert.match(markup, /拦截与放行成对更新/);
-  assert.match(markup, /与秋风部分重复，按需选择/);
-  assert.match(markup, /data-action="source-toggle"[^>]*>加入目录/);
-  assert.match(markup, /data-action="source-delete"/);
-  assert.match(markup, /目录外/);
-  assert.match(markup, /class="tag accent">已加入模块目录/);
+  h.state.pendingSourceAdds = ['https://pending.example/rules.txt'];
+  h.state.status = {
+    module_source_map: `https://filters.example/dns.txt\t${local}|https://direct.example/list.txt\t/data/adb/adblockpro/bin/userfilters/adblock-pro-source-unused.txt`,
+    dns_filter_json: {
+      filters: [
+        { name: 'GOODBYEADS DNS', url: local, enabled: true, rules_count: 100 },
+        { name: 'Direct AGH', url: 'https://direct.example/list.txt', enabled: true, rules_count: 50 },
+      ],
+      whitelist_filters: [],
+    },
+  };
+  const unified = h.buildUnifiedSubscriptions();
+  const direct = unified.items.find(x => x.url === 'https://direct.example/list.txt');
+  assert.equal(direct?.origin, 'external');
+  assert.equal(direct?.sourceUrl, '');
+  const markup = h.externalSubscriptionsMarkup();
+  assert.match(markup, /含配套放行（拦截与放行成对更新）/);
+  assert.match(markup, /pending\.example\/rules\.txt/);
+  assert.match(markup, /待更新应用/);
+  assert.match(markup, /data-action="pending-cancel"/);
+  assert.doesNotMatch(markup, /10007 基础广告规则/);
   const css = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.tag\.accent\{color:var\(--on-primary-container\);background:var\(--primary-container\)\}/);
 });
@@ -183,7 +198,7 @@ test('shared rules page offers candidate submission instead of exporting the sha
  const h=harness();h.state.sharedRules=['published.example'];
  const page=h.sharedRulesPage();
  assert.match(page,/data-action="shared-submit-candidate"/);
- assert.match(page,/data-action="shared-source-add">加入规则来源/);
+ assert.match(page,/data-action="shared-source-add">启用共享规则/);
  assert.doesNotMatch(page,/data-action="shared-export"|导出规则/);
  assert.match(page,/手动提交/);assert.match(page,/维护者审核通过后才会进入共享规则/);
 });
@@ -200,7 +215,7 @@ test('restoring the shared source saves it and immediately refreshes the source 
  h.pending.shift().resolve({errno:0,stdout:'mode\tbalanced\nsource\tshared\t共享抓包规则\tshared\tenabled\tconfigured\tremovable\n'});
  await click;
  assert.equal(h.state.sources[0].url,'shared');
- assert.match(toast.textContent,/共享规则来源已加入/);
+ assert.match(toast.textContent,/共享规则来源已启用/);
 });
 
 test('observation failure shows its real cause rather than the generic worker-lock message',async()=>{
@@ -226,7 +241,7 @@ test('domain observation leads personal lists and is absent from the operation l
  assert.doesNotMatch(logs,/id="observe-app"|id="observe-duration"|data-action="observe-start"/);
 });
 
-test('rule source page has no tiers and makes every bundled or custom source manageable',()=>{
+test('rule page has no tiers, hides unadded catalog entries, and provides add/update/more actions',()=>{
  const h=harness();h.state.sources=[
   {id:'10007',label:'10007',url:'https://rules.example/base.txt',enabled:'enabled',removable:'removable'},
   {id:'shared',label:'共享抓包规则',url:'shared',enabled:'disabled',removable:'removable'},
@@ -234,14 +249,14 @@ test('rule source page has no tiers and makes every bundled or custom source man
  ];
  const page=h.rulesPage();
  assert.doesNotMatch(page,/轻量|均衡|严格|档位/);
- assert.match(page,/10007/);assert.match(page,/data-action="source-toggle"[^>]*>移出目录/);
- assert.match(page,/data-action="source-toggle"[^>]*>加入目录/);
- assert.match(page,/data-action="source-delete"/);assert.match(page,/data-action="source-rename-open"/);
- assert.match(page,/data-action="source-url-open"/);
- assert.match(page,/name="name" maxlength="64"/);assert.match(page,/name="url"/);
+ assert.doesNotMatch(page,/模块规则源目录/);
+ assert.match(page,/data-action="sub-add-menu-toggle"/);
+ assert.match(page,/data-action="update"/);
+ assert.match(page,/data-action="rules-tool-open" data-tool="history"/);
+ assert.match(page,/data-action="rules-tool-open" data-tool="domain-check"/);
 });
 
-test('rule page shows module and native AdGuard Home subscriptions in one actionable list',()=>{
+test('rule page shows module and native AdGuard Home subscriptions in one unified list with manage menu',()=>{
  const h=harness();
  h.state.sources=[{id:'custom',label:'Module source',url:'https://module.example/list.txt',enabled:'enabled'}];
  const local='/data/adb/adblockpro/bin/userfilters/adblock-pro-source-abc.txt';
@@ -251,19 +266,21 @@ test('rule page shows module and native AdGuard Home subscriptions in one action
   {name:'Module source',url:local,enabled:true,rules_count:20},
   {name:'Personal rules',url:'/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt',enabled:true,rules_count:4},
  ],whitelist_filters:[{name:'Manual allow list',url:'https://allow.example/list.txt',enabled:true,rules_count:3}]}};
+ h.state.subscriptionManageKey = `agh:block:${local}`;
+ h.state.subscriptionDetailKey = `agh:block:${local}`;
  const external=h.externalSubscriptionsMarkup();
- assert.match(external,/当前订阅/);
- assert.match(external,/manual\.example\/list\.txt\?token=fixture/);
+ assert.match(external,/我的订阅/);
  assert.match(external,/Manual subscription &lt;test&gt;/);
- assert.match(external,/42 条/);
- assert.match(external,/· module\.example<\/small>/);
+ assert.match(external,/42 条规则/);
+ assert.match(external,/放行订阅/);
  assert.match(external,/<code class="sub-full-url">https:\/\/module\.example\/list\.txt<\/code>/);
- assert.match(external,/allow\.example\/list\.txt/);
  assert.match(external,/已停用/);
  assert.doesNotMatch(external,/adblock-pro-user-rules|adblock-pro-shared-app-rules/);
  assert.doesNotMatch(external,/<small>[^<]*adblock-pro-source-/,'module cache paths are not shown as the subscription address');
- assert.match(external,/data-action="subscription-toggle"/);
+ assert.match(external,/data-sub-toggle=/);
+ assert.match(external,/data-action="sub-manage-toggle"/);
  assert.match(external,/data-action="subscription-rename-open"/);
+ assert.match(external,/data-action="sub-copy-url"/);
  assert.match(external,/data-action="subscription-remove"/);
  assert.match(h.rulesPage(),/id="external-subscriptions"/);
 });
@@ -273,28 +290,144 @@ test('native subscription panel distinguishes unavailable status from an empty l
  assert.match(h.externalSubscriptionsMarkup(),/尚未读取 AdGuard Home 订阅/);
  h.state.status={dns_health:'api_failed',dns_filter_json:{}};
  assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
- h.state.status={dns_filter_json:{filters:[],whitelist_filters:[]}};
- assert.match(h.externalSubscriptionsMarkup(),/AdGuard Home 当前没有普通订阅/);
  h.state.status={dns_filter_json:{filters:null,whitelist_filters:null}};
- assert.match(h.externalSubscriptionsMarkup(),/AdGuard Home 当前没有普通订阅/);
+ assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
+ h.state.status={dns_filter_json:{filters:[],whitelist_filters:null}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
+ h.state.status={dns_filter_json:{filters:{},whitelist_filters:[]}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
+ h.state.status={dns_filter_json:{filters:[],whitelist_filters:[]}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂无已添加的规则订阅/);
 });
 
-test('removing a module directory entry leaves current AdGuard Home subscriptions untouched',async()=>{
- const h=harness(),modal={showModal(){}},toast={textContent:'',hidden:true};
- h.state.sources=[{id:'shared',label:'共享抓包规则',url:'shared',enabled:'enabled',removable:'removable'}];
- h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;h.context.setTimeout=()=>1;
- const button={dataset:{action:'source-delete',url:'shared'}};
- await h.handlers.click({target:{closest:s=>s.includes('[data-action]')?button:null}});
- assert.match(modal.innerHTML,/不会删除或停用 AdGuard Home 当前订阅/);
- const remove=modal.callback();
- assert.match(h.pending[0].command,/config remove-source 'shared'/);
- h.pending.shift().resolve({errno:0,stdout:'removed'});
+test('pending_remove retry always verifies via backend subscription-cleanup across unreadable, absent, present, and failure states', async () => {
+ const h = harness(), toast = { textContent: '', hidden: true };
+ const url = 'https://deleted.example/rules.txt';
+ h.context.document.querySelector = s => s === '#toast' ? toast : null;
+ h.context.setTimeout = () => 1;
+
+ // 1. AGH status unreadable + pending_remove present: retry must call subscription-cleanup, never remove-source.
+ h.state.sources = [{ id: 'custom', label: '已删订阅', url, enabled: 'enabled' }];
+ h.state.pendingSourceAdds = [url];
+ h.state.pendingSourceRemoves = [url];
+ h.state.status = { dns_filter_json: {} };
+ const unreadableMarkup = h.externalSubscriptionsMarkup();
+ assert.match(unreadableMarkup, /待清理删除/);
+ assert.match(unreadableMarkup, /data-action="pending-remove-retry"/);
+ assert.doesNotMatch(unreadableMarkup, /待更新应用/);
+
+ const retryUnreadable = { dataset: { action: 'pending-remove-retry', subKey: `pending-remove:${url}` } };
+ const p1 = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryUnreadable : null } });
+ assert.match(h.pending[0].command, /config subscription-cleanup 'https:\/\/deleted\.example\/rules\.txt'/);
+ h.pending.shift().resolve({ errno: 1, stderr: 'AdGuard Home API is unavailable.' });
  await new Promise(setImmediate);
- assert.match(h.pending[0].command,/config list-sources/);
- h.pending.shift().resolve({errno:0,stdout:'mode\tbalanced\n'});
- await remove;
- assert.deepEqual(Array.from(h.state.sources),[]);
- assert.match(toast.textContent,/当前订阅状态未更改/);
+ for (const cmd of h.pending.splice(0)) cmd.resolve({ errno: 0, stdout: cmd.command.includes('list-sources') ? `mode\tbalanced\npending_remove\t${url}\n` : 'state=active\ndns_filter_json={}\n' });
+ await p1;
+ assert.deepEqual(Array.from(h.state.pendingSourceRemoves), [url]);
+ assert.match(toast.textContent, /AdGuard Home API is unavailable/);
+
+ // 2. AGH already absent: retry still calls subscription-cleanup and clears tombstone on success.
+ h.state.status = { dns_filter_json: { filters: [], whitelist_filters: [] } };
+ const retryAbsent = { dataset: { action: 'pending-remove-retry', subKey: `pending-remove:${url}` } };
+ const p2 = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryAbsent : null } });
+ assert.match(h.pending[0].command, /config subscription-cleanup 'https:\/\/deleted\.example\/rules\.txt'/);
+ h.pending.shift().resolve({ errno: 0, stdout: 'cleaned' });
+ await new Promise(setImmediate);
+ for (const cmd of h.pending.splice(0)) cmd.resolve({ errno: 0, stdout: cmd.command.includes('list-sources') ? 'mode\tbalanced\n' : 'state=active\ndns_filter_json={"filters":[],"whitelist_filters":[]}\n' });
+ await p2;
+ assert.deepEqual(Array.from(h.state.pendingSourceRemoves), []);
+ assert.match(toast.textContent, /已清理残留订阅记录/);
+
+ // 3. AGH filter still present: retry calls subscription-cleanup too.
+ const local = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-del.txt';
+ h.state.sources = [{ id: 'custom', label: '残留订阅', url, enabled: 'enabled' }];
+ h.state.pendingSourceRemoves = [url];
+ h.state.status = {
+   module_source_map: `${url}\t${local}`,
+   dns_filter_json: { filters: [{ name: '残留订阅', url: local, enabled: true, rules_count: 5 }], whitelist_filters: [] },
+ };
+ assert.match(h.externalSubscriptionsMarkup(), /待清理删除/);
+ const retryPresent = { dataset: { action: 'pending-remove-retry', subKey: `agh:block:${local}` } };
+ const p3 = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryPresent : null } });
+ assert.match(h.pending[0].command, /config subscription-cleanup 'https:\/\/deleted\.example\/rules\.txt'/);
+ h.pending.shift().resolve({ errno: 0, stdout: 'cleaned' });
+ await new Promise(setImmediate);
+ for (const cmd of h.pending.splice(0)) cmd.resolve({ errno: 0, stdout: cmd.command.includes('list-sources') ? 'mode\tbalanced\n' : 'state=active\ndns_filter_json={"filters":[],"whitelist_filters":[]}\n' });
+ await p3;
+});
+
+test('removing a module subscription uses a single atomic backend call while external removal omits sourceUrl',async()=>{
+ const h=harness(),modal={showModal(){}},toast={textContent:'',hidden:true};
+ const local='/data/adb/adblockpro/bin/userfilters/adblock-pro-source-mod.txt';
+ h.state.sources=[{id:'custom',label:'模块订阅',url:'https://mod.example/rules.txt',enabled:'enabled'}];
+ h.state.status={
+   module_source_map:`https://mod.example/rules.txt\t${local}`,
+   dns_filter_json:{
+     filters:[
+       {name:'模块订阅',url:local,enabled:true,rules_count:10},
+       {name:'外部订阅',url:'https://ext.example/rules.txt',enabled:true,rules_count:5}
+     ],
+     whitelist_filters:[]
+   }
+ };
+ h.context.document.querySelector=s=>s==='#modal'?modal:s==='#toast'?toast:null;h.context.setTimeout=()=>1;
+ const modBtn={dataset:{action:'subscription-remove',subKey:`agh:block:${local}`}};
+ await h.handlers.click({target:{closest:s=>s.includes('[data-action]')?modBtn:null}});
+ assert.match(modal.innerHTML,/自动更新不会再恢复/);
+ const removeMod=modal.callback();
+ assert.match(h.pending[0].command,/config subscription-remove '\/data\/adb\/adblockpro\/bin\/userfilters\/adblock-pro-source-mod\.txt' 'block' 'https:\/\/mod\.example\/rules\.txt'/);
+ h.pending.shift().resolve({errno:0,stdout:'removed'});
+ const afterModStatus = 'state=active\ndns_filter_json=' + JSON.stringify({
+   filters:[{name:'外部订阅',url:'https://ext.example/rules.txt',enabled:true,rules_count:5}],
+   whitelist_filters:[]
+ }) + '\n';
+ const drainPending = async (statusStdout) => {
+   for (let i = 0; i < 6; i++) {
+     await new Promise(setImmediate);
+     for (const cmd of h.pending.splice(0)) {
+       cmd.resolve({errno:0,stdout:cmd.command.includes('list-sources')?'mode\tbalanced\n':statusStdout});
+     }
+   }
+ };
+ await drainPending(afterModStatus);
+ await removeMod;
+
+ const extBtn={dataset:{action:'subscription-remove',subKey:'agh:block:https://ext.example/rules.txt'}};
+ await h.handlers.click({target:{closest:s=>s.includes('[data-action]')?extBtn:null}});
+ const removeExt=modal.callback();
+ assert.match(h.pending[0].command,/config subscription-remove 'https:\/\/ext\.example\/rules\.txt' 'block' \d+$/);
+ h.pending.shift().resolve({errno:0,stdout:'removed'});
+ await drainPending('state=active\ndns_filter_json={"filters":[],"whitelist_filters":[]}\n');
+ await removeExt;
+});
+
+test('failed subscription toggle restores switch state and shared rules page preserves disable/remove controls', async () => {
+ const h = harness(), toast = { textContent: '', hidden: true };
+ h.state.sources = [{ id: 'shared', label: '共享抓包规则', url: 'shared', enabled: 'enabled' }];
+ assert.match(h.sharedRulesPage(), /data-action="shared-source-disable"/);
+ assert.match(h.sharedRulesPage(), /data-action="shared-source-remove"/);
+ h.state.sources = [{ id: 'shared', label: '共享抓包规则', url: 'shared', enabled: 'disabled' }];
+ assert.match(h.sharedRulesPage(), /data-action="shared-source-add"/);
+
+ const url = 'https://ext.example/rules.txt';
+ h.state.status = { dns_filter_json: { filters: [{ name: 'Ext', url, enabled: true }], whitelist_filters: [] } };
+ h.context.document.querySelector = s => s === '#toast' ? toast : null;
+ h.context.setTimeout = () => 1;
+ const input = {
+   checked: false,
+   disabled: false,
+   dataset: { subToggle: `agh:block:${url}` },
+   matches: sel => sel === '[data-sub-toggle]',
+   closest: () => null,
+ };
+ const togglePromise = h.handlers.change({ target: input });
+ assert.match(h.pending[0].command, /config subscription-set 'https:\/\/ext\.example\/rules\.txt' 'block' 'enabled' 'false'/);
+ h.pending.shift().resolve({ errno: 1, stderr: 'API failed' });
+ await new Promise(setImmediate);
+ h.pending.shift().resolve({ errno: 1, stderr: 'status failed' });
+ await togglePromise;
+ assert.equal(input.checked, true);
+ assert.match(toast.textContent, /API failed/);
 });
 
 test('operation log page can copy recent detailed task output',async()=>{
@@ -562,7 +695,21 @@ test('updated rules overview distinguishes missing data from a real zero count',
  assert.match(h.rulesPage(), /data-rule-count>—</);
  h.state.status={blocked:'0'};
  assert.match(h.rulesPage(), /data-rule-count>0</);
- assert.match(h.rulesPage(), /<details id="rule-directory"/);
+ assert.match(h.rulesPage(), /id="external-subscriptions"/);
+});
+
+test('parseCatalogJson validates bundled rules/catalog.json and rejects invalid payloads', () => {
+ const h = harness();
+ const raw = readFileSync(new URL('../rules/catalog.json', import.meta.url), 'utf8');
+ const catalog = h.parseCatalogJson(raw);
+ assert.equal(catalog.schemaVersion, 1);
+ assert.ok(catalog.items.length >= 7);
+ assert.throws(() => h.parseCatalogJson('{"schemaVersion":2,"revision":1,"items":[]}'));
+ assert.throws(() => h.parseCatalogJson(JSON.stringify({
+   schemaVersion: 1,
+   revision: 1,
+   items: [{ id: 'bad', name: 'Bad', category: 'test', description: 'desc', url: 'http://insecure.example/a.txt', listType: 'block', format: 'adblock-dns', source: 'x' }]
+ })));
 });
 
 test('operation logs use recorded dates and handle unknown dates without fabricating a time', () => {

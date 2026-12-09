@@ -21,6 +21,7 @@ Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiB
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
+Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
 let domainCheckRequestId = 0;
 let appFilterRequestId = 0;
 const AI_PENDING_KEY = 'abp-ai-job';
@@ -261,67 +262,242 @@ function homePage() {
     </div>`;
 }
 function sourceRows() {
-  if (!state.sources.length) return `<div class="empty-state">${esc(state.sourceError || '正在读取规则来源…')}</div>`;
-  const rows = state.sources.map(source => {
-    const enabled = source.enabled === 'enabled';
-    const renaming = state.sourceRenameUrl === source.url;
-    const editing = state.sourceEditUrl === source.url;
-    const detail = source.url === 'shared' ? '维护者审核的共享抓包规则' : source.id === 'goodbyeads' ? `${source.url} · 拦截与放行成对更新；与秋风部分重复，按需选择` : ['hagezi-light', 'hagezi-pro-mini'].includes(source.id) ? `${source.url} · 两个 HaGeZi 版本择一使用，可能与其他规则重复` : source.url;
-    const shared = source.url === 'shared' ? state.status?.dns_filter_json?.filters?.find(x => x.url?.endsWith('/adblock-pro-shared-app-rules.txt')) : null;
-    const actions = `<div class="source-actions"><button class="btn" data-action="source-toggle" data-url="${esc(source.url)}" data-enabled="${source.enabled}">${enabled ? '移出目录' : '加入目录'}</button><details class="source-more"><summary aria-label="${esc(`管理 ${source.label}`)}">管理</summary><div class="source-menu">${source.url === 'shared' ? '' : `<button class="btn" data-action="source-url-open" data-url="${esc(source.url)}">修改链接</button>`}<button class="btn" data-action="source-rename-open" data-url="${esc(source.url)}">编辑来源名称</button><button class="btn btn-danger" data-action="source-delete" data-url="${esc(source.url)}">移除目录项</button></div></details></div>`;
-    const rename = renaming ? `<form class="source-rename-form btn-row" data-url="${esc(source.url)}"><input class="field" name="name" maxlength="64" value="${esc(source.label)}" aria-label="规则来源名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="source-rename-cancel">取消</button></form>` : '';
-    const edit = editing ? `<form class="source-edit-form btn-row" data-url="${esc(source.url)}"><input class="field" name="url" type="url" value="${esc(source.url)}" aria-label="规则订阅链接" autocapitalize="none" required><button class="btn btn-primary" type="submit">保存链接</button><button class="btn" type="button" data-action="source-url-cancel">取消</button></form>` : '';
-    const subtitle = source.url === 'shared' ? `${detail} · ${shared ? fmt(shared.rules_count) + ' 条已加载' : '随模块预置'}` : detail;
-    return `<div class="source-row" data-source-url="${esc(source.url)}"><div class="source-copy"><strong>${esc(source.label)}</strong><small>${esc(subtitle)}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已加入模块目录' : '目录外'}</span>${actions}${rename}${edit}</div>`;
-  }).join('');
-  return rows;
+  return '';
 }
 function sigHash(text) {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return (h >>> 0).toString(36);
 }
+function parseCatalogJson(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch { throw new Error('推荐目录格式无效'); }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.schemaVersion !== 1 || !Number.isInteger(data.revision) || data.revision <= 0 || !Array.isArray(data.items) || !data.items.length || data.items.length > 64) {
+    throw new Error('推荐目录版本或结构无效');
+  }
+  const seenIds = new Set();
+  const seenUrls = new Set();
+  for (const item of data.items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('推荐目录条目无效');
+    if (typeof item.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id) || seenIds.has(item.id)) throw new Error('推荐目录存在无效或重复 ID');
+    seenIds.add(item.id);
+    for (const field of ['name', 'category', 'description', 'format', 'source']) {
+      if (typeof item[field] !== 'string' || !item[field].trim() || item[field].length > 256) throw new Error('推荐目录字段无效');
+    }
+    if (item.listType !== 'block') throw new Error('推荐目录类型不受支持');
+    if (item.format !== 'adblock-dns' && item.format !== 'domain-list') throw new Error('推荐目录格式不受支持');
+    if (typeof item.url !== 'string' || seenUrls.has(item.url)) throw new Error('推荐目录存在重复地址');
+    seenUrls.add(item.url);
+    if (item.special === 'shared') {
+      if (item.url !== 'shared') throw new Error('共享规则条目地址无效');
+    } else if (item.special || !/^https:\/\/[^\s|"'`$]+$/.test(item.url) || item.url.length > 1200) {
+      throw new Error('推荐目录包含非法链接');
+    }
+  }
+  return data;
+}
+function buildUnifiedSubscriptions() {
+  const status = state.status?.dns_filter_json;
+  const hasFilterLists = Boolean(status && typeof status === 'object' && !Array.isArray(status)
+    && Object.prototype.hasOwnProperty.call(status, 'filters')
+    && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters'));
+  const filters = status?.filters;
+  const whitelistFilters = status?.whitelist_filters;
+  const listReadable = Boolean(hasFilterLists && Array.isArray(filters) && Array.isArray(whitelistFilters));
+  const moduleMap = new Map(String(state.status?.module_source_map || '').split('|').filter(Boolean).map(pair => {
+    const split = pair.indexOf('\t');
+    return split < 0 ? ['', ''] : [pair.slice(0, split), pair.slice(split + 1)];
+  }).filter(([source, target]) => source && target));
+  const originalByFilter = new Map([...moduleMap].map(([source, target]) => [target, source]));
+  const sourceByUrl = new Map((state.sources || []).map(source => [source.url, source]));
+  const pendingAddSet = new Set(state.pendingSourceAdds || []);
+  const pendingRemoveSet = new Set(state.pendingSourceRemoves || []);
+  const pendingReplaceByOld = new Map((state.pendingSourceReplaces || []).map(item => [item.oldUrl, item.newUrl]));
+  const items = [];
+  const knownUrls = new Set();
+  const matchedSourceUrls = new Set();
+  if (listReadable) {
+    const rawFilters = [...filters.map(filter => ({ ...filter, list: 'block' })), ...whitelistFilters.map(filter => ({ ...filter, list: 'allow' }))].filter(filter => {
+      const url = String(filter?.url || '');
+      return url && !url.endsWith('/adblock-pro-user-rules.txt') && !url.endsWith('/adblock-pro-shared-app-rules.txt');
+    });
+    for (const filter of rawFilters) {
+      const url = String(filter.url);
+      const isLocalMirror = filter.list === 'block' && originalByFilter.has(url);
+      const sourceUrl = isLocalMirror ? originalByFilter.get(url) : '';
+      const rawAddress = sourceUrl || url;
+      const sourceMeta = sourceUrl ? sourceByUrl.get(sourceUrl) : null;
+      const enabled = filter.enabled === true;
+      const pendingRemove = Boolean(sourceUrl && pendingRemoveSet.has(sourceUrl));
+      const rulesCount = filter.rules_count != null && Number.isFinite(Number(filter.rules_count)) ? Number(filter.rules_count) : null;
+      const lastUpdated = typeof filter.last_updated === 'string' && filter.last_updated.trim() ? filter.last_updated.trim() : '';
+      knownUrls.add(url);
+      if (sourceUrl) {
+        knownUrls.add(sourceUrl);
+        matchedSourceUrls.add(sourceUrl);
+      }
+      items.push({
+        key: `agh:${filter.list}:${url}`,
+        url,
+        sourceUrl,
+        rawAddress,
+        sourceId: sourceMeta?.id || '',
+        registered: true,
+        enabled,
+        status: pendingRemove ? 'pending_remove' : enabled ? 'enabled' : 'disabled',
+        list: filter.list,
+        name: filter.name || sourceMeta?.label || url,
+        rulesCount,
+        lastUpdated,
+        origin: isLocalMirror ? 'module' : 'external',
+        pendingReplaceTo: sourceUrl ? (pendingReplaceByOld.get(sourceUrl) || '') : '',
+      });
+    }
+  }
+  for (const url of pendingAddSet) {
+    if (!url || url === 'shared' || matchedSourceUrls.has(url) || pendingRemoveSet.has(url)) continue;
+    const sourceMeta = sourceByUrl.get(url);
+    knownUrls.add(url);
+    items.push({
+      key: `pending:${url}`,
+      url,
+      sourceUrl: url,
+      rawAddress: url,
+      sourceId: sourceMeta?.id || 'custom',
+      registered: false,
+      enabled: true,
+      status: 'pending_add',
+      list: 'block',
+      name: sourceMeta?.label || url,
+      rulesCount: null,
+      lastUpdated: '',
+      origin: 'module',
+      pendingReplaceTo: '',
+    });
+  }
+  for (const url of pendingRemoveSet) {
+    if (!url || url === 'shared' || matchedSourceUrls.has(url)) continue;
+    const sourceMeta = sourceByUrl.get(url);
+    knownUrls.add(url);
+    items.push({
+      key: `pending-remove:${url}`,
+      url,
+      sourceUrl: url,
+      rawAddress: url,
+      sourceId: sourceMeta?.id || 'custom',
+      registered: false,
+      enabled: false,
+      status: 'pending_remove',
+      list: 'block',
+      name: sourceMeta?.label || url,
+      rulesCount: null,
+      lastUpdated: '',
+      origin: 'module',
+      pendingReplaceTo: '',
+    });
+  }
+  const sharedMeta = sourceByUrl.get('shared');
+  if (sharedMeta?.enabled === 'enabled') knownUrls.add('shared');
+  return { listReadable, items, knownUrls };
+}
+function formatSubscriptionTime(value) {
+  if (!value) return '';
+  const ts = Date.parse(value);
+  return Number.isFinite(ts) ? new Date(ts).toLocaleString() : value;
+}
+function subscriptionCompanionNote(item) {
+  if (item.sourceId === 'goodbyeads') return '含配套放行（拦截与放行成对更新）';
+  if (item.pendingReplaceTo) return `待更新替换为 ${hostOf(item.pendingReplaceTo)}`;
+  return '';
+}
 function externalSubscriptionsSignature() {
   return sigHash(JSON.stringify([
     Boolean(state.status),
     state.status?.module_source_map || '',
     state.status?.dns_filter_json || null,
+    state.sources || [],
+    state.pendingSourceAdds || [],
+    state.pendingSourceReplaces || [],
+    state.pendingSourceRemoves || [],
+    state.sourcesLoaded,
+    state.sourceError || '',
+    state.subscriptionManageKey || '',
+    state.subscriptionDetailKey || '',
     state.subscriptionRenameKey || '',
+    state.subscriptionEditKey || '',
   ]));
 }
 function externalSubscriptionsMarkup() {
   const sig = externalSubscriptionsSignature();
-  const status = state.status?.dns_filter_json;
-  const hasFilterLists = status && Object.prototype.hasOwnProperty.call(status, 'filters') && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters');
-  const filters = status?.filters === null ? [] : status?.filters;
-  const whitelistFilters = status?.whitelist_filters === null ? [] : status?.whitelist_filters;
-  const heading = `<h2 class="section-title group-title">当前订阅</h2>`;
-  if (!hasFilterLists || !Array.isArray(filters) || !Array.isArray(whitelistFilters)) {
-    return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}<div class="empty-state">${state.status ? '暂时无法读取完整订阅状态；为避免显示错误数据，请检查 DNS 核心和管理接口。' : '尚未读取 AdGuard Home 订阅。'}</div></section>`;
+  const { listReadable, items } = buildUnifiedSubscriptions();
+  const heading = `<div class="sub-list-head"><h2 class="section-title group-title">我的订阅</h2><span class="list-count" data-sub-count>${items.length} 项</span></div>`;
+  const sourceWarning = state.sourceError ? `<p class="notice warn">模块来源状态读取失败：${esc(state.sourceError)}；部分待更新或映射状态可能未完整显示。</p>` : '';
+  if (!listReadable && !items.length) {
+    return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}${sourceWarning}<div class="empty-state">${state.status ? '暂时无法读取完整订阅状态；为避免显示错误数据，请检查 DNS 核心和管理接口。' : '尚未读取 AdGuard Home 订阅。'}</div></section>`;
   }
-  const moduleMap = new Map(String(state.status.module_source_map || '').split('|').filter(Boolean).map(pair => {
-    const split = pair.indexOf('\t');
-    return split < 0 ? ['', ''] : [pair.slice(0, split), pair.slice(split + 1)];
-  }).filter(([source, target]) => source && target));
-  const originalByFilter = new Map([...moduleMap].map(([source, target]) => [target, source]));
-  const subscriptions = [...filters.map(filter => ({ ...filter, list: 'block' })), ...whitelistFilters.map(filter => ({ ...filter, list: 'allow' }))].filter(filter => {
-    const url = String(filter?.url || '');
-    return url && !url.endsWith('/adblock-pro-user-rules.txt') && !url.endsWith('/adblock-pro-shared-app-rules.txt');
-  });
-  const rows = subscriptions.map(filter => {
-    const url = String(filter.url);
-    const sourceUrl = originalByFilter.get(url) || (moduleMap.has(url) ? url : '');
-    const key = `${filter.list}:${url}`;
-    const enabled = filter.enabled === true;
-    const type = filter.list === 'allow' ? '放行订阅' : '拦截订阅';
-    const count = filter.rules_count != null && Number.isFinite(Number(filter.rules_count)) ? ` · ${fmt(filter.rules_count)} 条规则` : '';
-    const rawAddress = sourceUrl || url;
-    const actions = `<div class="source-actions"><button class="btn" data-action="subscription-toggle" data-url="${esc(url)}" data-list="${filter.list}" data-enabled="${enabled}">${enabled ? '停用' : '启用'}</button><details class="source-more"><summary aria-label="${esc(`管理 ${filter.name || url}`)}">管理订阅</summary><div class="source-menu"><div class="sub-full-url-wrap"><small>完整地址</small><code class="sub-full-url">${esc(rawAddress)}</code></div><button class="btn" data-action="subscription-rename-open" data-url="${esc(url)}" data-list="${filter.list}">改名</button><button class="btn btn-danger" data-action="subscription-remove" data-url="${esc(url)}" data-list="${filter.list}">移除</button></div></details></div>`;
-    const rename = state.subscriptionRenameKey === key ? `<form class="subscription-rename-form btn-row" data-url="${esc(url)}" data-list="${filter.list}"><input class="field" name="name" maxlength="64" value="${esc(filter.name || '')}" aria-label="订阅名称" required><button class="btn btn-primary" type="submit">保存名称</button><button class="btn" type="button" data-action="subscription-rename-cancel">取消</button></form>` : '';
-    return `<div class="source-row" data-subscription-key="${esc(key)}"><div class="source-copy"><strong>${esc(filter.name || url)}</strong><small>${esc(type)}${sourceUrl ? ' · 模块镜像来源' : ' · AdGuard Home 管理'}${esc(count)} · ${esc(hostOf(rawAddress))}</small></div><span class="tag ${enabled ? 'accent' : ''}">${enabled ? '已启用' : '已停用'}</span>${actions}${rename}</div>`;
+  const rows = items.map(item => {
+    const statusLabel = item.status === 'pending_remove' ? '待清理删除' : item.status === 'pending_add' ? '待更新应用' : item.enabled ? '已启用' : '已停用';
+    const statusClass = (item.status === 'pending_add' || item.status === 'pending_remove') ? 'yellow' : item.enabled ? 'accent' : '';
+    const typeLabel = item.list === 'allow' ? '放行订阅' : '拦截订阅';
+    const metaParts = [typeLabel];
+    if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} 条规则`);
+    const updatedText = formatSubscriptionTime(item.lastUpdated);
+    if (updatedText) metaParts.push(`更新于 ${updatedText}`);
+    else if (item.status === 'pending_remove') metaParts.push(item.registered ? 'AdGuard Home 尚未移除，待完成删除' : 'AdGuard Home 已移除，待完成模块目录清理');
+    else if (item.status === 'pending_add') metaParts.push('待点击「全部更新」应用');
+    else metaParts.push(item.origin === 'module' ? '模块托管' : 'AdGuard Home 管理');
+    const note = subscriptionCompanionNote(item);
+    if (note) metaParts.push(note);
+    const manageOpen = state.subscriptionManageKey === item.key;
+    const detailOpen = state.subscriptionDetailKey === item.key;
+    const renaming = state.subscriptionRenameKey === item.key;
+    const editing = state.subscriptionEditKey === item.key;
+    const editBtn = item.sourceUrl && item.status !== 'pending_remove' ? `<button class="btn" type="button" data-action="subscription-edit-open" data-sub-key="${esc(item.key)}">修改链接</button>` : '';
+    const manageMenu = manageOpen ? `<div class="source-menu sub-manage-menu"><button class="btn" type="button" data-action="sub-detail-toggle" data-sub-key="${esc(item.key)}">${detailOpen ? '收起详情' : '详情'}</button><button class="btn" type="button" data-action="subscription-rename-open" data-sub-key="${esc(item.key)}">改名</button>${editBtn}<button class="btn" type="button" data-action="sub-copy-url" data-url="${esc(item.rawAddress)}">复制原始地址</button><button class="btn btn-danger" type="button" data-action="subscription-remove" data-sub-key="${esc(item.key)}">删除</button></div>` : '';
+    const detailBox = detailOpen ? `<div class="sub-detail-box"><div class="sub-full-url-wrap"><small>原始地址</small><code class="sub-full-url">${esc(item.rawAddress)}</code></div>${item.pendingReplaceTo ? `<div class="sub-full-url-wrap"><small>待更新替换为</small><code class="sub-full-url">${esc(item.pendingReplaceTo)}</code></div>` : ''}<p class="field-help">来源：${item.origin === 'module' ? '模块订阅管理' : 'AdGuard Home 外部订阅'} · 类型：${typeLabel}${item.rulesCount !== null ? ` · 已加载 ${fmt(item.rulesCount)} 条` : ''}${updatedText ? ` · 最近更新 ${updatedText}` : ''}${note ? ` · ${note}` : ''}</p></div>` : '';
+    const rename = renaming ? `<form class="subscription-rename-form btn-row" data-sub-key="${esc(item.key)}"><input class="field" name="name" maxlength="64" value="${esc(item.name)}" aria-label="订阅名称" required><button class="btn btn-primary" type="submit">保存</button><button class="btn" type="button" data-action="subscription-rename-cancel">取消</button></form>` : '';
+    const edit = editing ? `<form class="subscription-edit-form btn-row" data-sub-key="${esc(item.key)}"><input class="field" name="url" type="url" value="${esc(item.pendingReplaceTo || item.rawAddress)}" aria-label="订阅 HTTPS 地址" autocapitalize="none" required><button class="btn btn-primary" type="submit">保存链接</button><button class="btn" type="button" data-action="subscription-edit-cancel">取消</button></form>` : '';
+    const primaryControl = item.status === 'pending_remove'
+      ? `<button class="btn sub-cancel-btn" type="button" data-action="pending-remove-retry" data-sub-key="${esc(item.key)}">重试清理</button>`
+      : item.registered
+        ? `<label class="switch" aria-label="${esc(`${item.name} 启停开关`)}"><input type="checkbox" data-sub-toggle="${esc(item.key)}" ${item.enabled ? 'checked' : ''}><span class="track"></span></label>`
+        : `<button class="btn sub-cancel-btn" type="button" data-action="pending-cancel" data-url="${esc(item.sourceUrl)}">取消添加</button>`;
+    return `<div class="source-row sub-row" data-subscription-key="${esc(item.key)}">
+      <div class="source-copy sub-copy" data-sub-key="${esc(item.key)}"><strong>${esc(item.name)}</strong><small>${esc(metaParts.join(' · '))}</small></div>
+      <div class="sub-row-controls"><span class="tag ${statusClass}">${statusLabel}</span>${primaryControl}<button class="btn btn-plain sub-manage-btn" type="button" data-action="sub-manage-toggle" data-sub-key="${esc(item.key)}" aria-expanded="${manageOpen}">管理</button></div>
+      ${manageMenu}${detailBox}${rename}${edit}
+    </div>`;
   }).join('');
-  const content = rows || '<div class="empty-state">AdGuard Home 当前没有普通订阅。个人名单和共享抓包规则仍由模块单独管理。</div>';
-  return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}<div class="source-list m3-group">${content}</div><details class="more-help"><summary>订阅操作说明</summary><p>停用、改名或移除会立即同步至 AdGuard Home。模块更新不会恢复已移除的订阅。</p></details></section>`;
+  const content = rows || '<div class="empty-state">暂无已添加的规则订阅，可点击上方「添加」从推荐规则或自定义 HTTPS 链接加入。</div>';
+  return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}${sourceWarning}${!listReadable ? '<p class="notice warn">AdGuard Home 接口暂不可读，当前仅展示待应用的模块订阅。</p>' : ''}<div class="source-list m3-group">${content}</div><p class="field-help">长按订阅或点击「管理」可查看详情、改名、修改链接、复制原始地址或删除。个人名单与共享抓包规则在「名单」页单独管理。</p></section>`;
+}
+function subscriptionAddMarkup() {
+  if (!state.subscriptionAddMode) return '';
+  const { knownUrls } = buildUnifiedSubscriptions();
+  const tabs = `<div class="btn-row sub-add-tabs" role="tablist" aria-label="添加订阅方式"><button type="button" class="btn ${state.subscriptionAddMode === 'catalog' ? 'btn-primary' : ''}" data-action="sub-add-mode" data-mode="catalog">推荐规则</button><button type="button" class="btn ${state.subscriptionAddMode === 'custom' ? 'btn-primary' : ''}" data-action="sub-add-mode" data-mode="custom">自定义 HTTPS</button><button type="button" class="btn btn-plain" data-action="sub-add-mode" data-mode="">收起</button></div>`;
+  if (state.subscriptionAddMode === 'custom') {
+    return `<section id="subscription-add-panel" class="panel">${tabs}<p class="field-help">仅支持添加 HTTPS 拦截订阅；加入后需点击「全部更新」下载并生效。AdGuard Home 中已有的放行订阅仍可在下方统一管理。</p><form id="source-form" class="sub-custom-form"><input class="field" name="name" maxlength="64" placeholder="订阅名称（如：自定义广告规则）" aria-label="来源名称" required><input class="field" name="url" type="url" placeholder="https://example.com/rules.txt" aria-label="HTTPS 订阅地址" autocapitalize="none" required><button class="btn btn-primary" type="submit">添加到订阅列表</button></form></section>`;
+  }
+  const items = state.catalog?.items || [];
+  const rows = items.map(item => {
+    const added = knownUrls.has(item.url);
+    const isShared = item.special === 'shared';
+    const notes = [item.companionNote, item.overlapNote].filter(Boolean).join(' · ');
+    const actionBtn = isShared
+      ? `<button type="button" class="btn" data-action="catalog-open-shared">前往共享规则库</button>`
+      : `<button type="button" class="btn ${added ? '' : 'btn-primary'}" data-action="catalog-add" data-catalog-id="${esc(item.id)}" ${added ? 'disabled' : ''}>${added ? '已添加' : '添加'}</button>`;
+    return `<div class="catalog-row"><div class="source-copy"><strong>${esc(item.name)} <span class="tag">${esc(item.category)}</span></strong><small>${esc(item.description)}${notes ? ` · ${esc(notes)}` : ''}</small></div>${actionBtn}</div>`;
+  }).join('');
+  return `<section id="subscription-add-panel" class="panel">${tabs}<div class="sub-catalog-head"><p class="field-help">${state.catalog ? `推荐目录修订 ${esc(state.catalog.revision)} · 仅在打开或刷新时读取` : '正在加载推荐规则目录…'}</p><button type="button" class="btn" data-action="catalog-refresh" ${state.catalogLoading ? 'disabled' : ''}>${state.catalogLoading ? '刷新中…' : '刷新目录'}</button></div>${state.catalogError ? `<p class="notice warn">${esc(state.catalogError)}</p>` : ''}<div class="catalog-list">${rows || `<div class="empty-state">${state.catalogLoading ? '正在读取推荐规则…' : '暂无可用推荐规则'}</div>`}</div></section>`;
+}
+function rulesMoreToolMarkup() {
+  if (state.rulesMoreTool === 'history') {
+    return `<section id="rules-more-panel" class="panel"><div class="panel-head"><h2 class="section-title">历史回滚</h2><button type="button" class="btn" data-action="rules-tool-close">收起</button></div><p class="field-help">恢复历史快照会同时回滚规则来源、缓存与 AdGuard Home 订阅配置，并重启 DNS 核心。</p><div class="rule-history"><label for="history-select" class="field-label">历史版本</label><div class="btn-row"><select id="history-select" class="field" aria-label="选择要恢复的规则历史"><option value="">选择历史版本</option></select><button class="btn btn-danger" data-action="rollback">恢复</button></div></div></section>`;
+  }
+  if (state.rulesMoreTool === 'domain-check') {
+    return `<section id="rules-more-panel" class="panel domain-check-section"><div class="panel-head"><h2 class="section-title">域名检查</h2><button type="button" class="btn" data-action="rules-tool-close">收起</button></div><label class="field-label" for="check-domain">要检查的域名</label><form id="domain-form" class="btn-row"><input id="check-domain" class="field" name="domain" value="${esc(state.domainCheckInput)}" placeholder="例如 ads.example.com" autocapitalize="none" spellcheck="false" required><button class="btn" type="submit" ${state.domainCheck?.pending ? 'disabled' : ''}>${state.domainCheck?.pending ? '检查中…' : '检查'}</button></form><div id="domain-result" class="domain-check-result" role="status" aria-live="polite" aria-atomic="true" aria-busy="${Boolean(state.domainCheck?.pending)}">${domainCheckMarkup()}</div><details class="more-help"><summary>检查范围</summary><p>此检查不测试网络速度或网站可达性，也不能证明应用广告已消失。</p></details></section>`;
+  }
+  return '';
 }
 function ruleList(kind) {
   const items = state.lists[kind] || [];
@@ -423,32 +599,30 @@ async function checkDomain(value) {
   finally { if (requestId === domainCheckRequestId) { state.domainCheck.pending = false; syncDomainCheck(); } }
 }
 function rulesPage() {
-  const selectedCount = state.sources.filter(source => source.enabled === 'enabled').length;
-  const count = state.sourceError ? (state.sourceError === '正在读取规则来源…' ? '加载中' : '设备未连接') : `${selectedCount} 个已加入目录`;
+  const autoUpdateText = state.status?.auto_update !== 'off' ? '已开启' : '已关闭';
   return `${heading('规则管理')}
     <div class="stack">
       <section class="panel rules-summary" aria-labelledby="rule-count-title">
         <h2 id="rule-count-title" class="section-title">已加载规则条目</h2>
         <strong class="rule-count" data-rule-count>${loadedRuleCount(state.status)}</strong>
         <p class="section-sub">规则加载总量，不是广告命中次数</p>
-        <button class="btn btn-primary" data-action="update">${icon('refresh')} 立即检查并更新</button>
+        <div class="rules-toolbar">
+          <button type="button" class="btn" data-action="sub-add-menu-toggle">${icon('plus')} 添加</button>
+          <button type="button" class="btn btn-primary" data-action="update">${icon('refresh')} 全部更新</button>
+          <details class="source-more rules-more-menu">
+            <summary aria-label="更多规则工具">更多</summary>
+            <div class="source-menu">
+              <button type="button" class="btn" data-action="rules-tool-open" data-tool="history">历史回滚</button>
+              <button type="button" class="btn" data-action="rules-tool-open" data-tool="domain-check">域名检查</button>
+              <button type="button" class="btn" data-action="rules-open-autoupdate">自动更新：${autoUpdateText}</button>
+            </div>
+          </details>
+        </div>
       </section>
       <section id="update-progress" class="panel progress-card hidden" aria-live="polite"><div class="panel-head"><b class="section-title">规则更新</b><span id="update-elapsed" class="small muted"></span></div><div id="update-stage" class="small">等待任务</div><div class="progress-track"><span class="progress-bar"></span></div><p id="update-help" class="field-help">下载期间本页面仍可切换；不要重复启动更新。</p></section>
+      <div id="subscription-add-host">${subscriptionAddMarkup()}</div>
       ${externalSubscriptionsMarkup()}
-      <details id="rule-directory" class="group-disclosure"${state.sourceDirectoryOpen ? ' open' : ''}>
-        <summary class="action-row">${icon('rules')}<span class="action-text"><strong>模块规则源目录</strong><small data-source-count>${count}</small></span>${icon('chevron')}</summary>
-        <div class="disclosure-body">
-          <p class="field-help">管理下载、校验与镜像回退来源。加入目录后需要更新才会注册，启用状态以当前订阅为准。</p>
-          <div id="source-list" class="source-list m3-group">${sourceRows()}</div>
-          <form id="source-form" class="btn-row"><input class="field" name="name" maxlength="64" placeholder="来源名称" aria-label="来源名称" required><input class="field" name="url" type="url" placeholder="HTTPS 订阅地址" aria-label="HTTPS 订阅地址" autocapitalize="none" required><button class="btn" type="submit">加入模块目录</button></form>
-          <p id="rules-feedback" class="field-help" aria-live="polite">更新不会覆盖已有订阅的名称或开关。</p>
-          <div class="rule-history"><label for="history-select" class="field-label">历史回滚</label><div class="btn-row"><select id="history-select" class="field" aria-label="选择要恢复的规则历史"><option value="">选择历史版本</option></select><button class="btn btn-danger" data-action="rollback">恢复</button></div></div>
-        </div>
-      </details>
-      <section class="domain-check-section">
-        <h2 class="section-title group-title">域名检查</h2>
-        <div class="panel"><label class="field-label" for="check-domain">要检查的域名</label><form id="domain-form" class="btn-row"><input id="check-domain" class="field" name="domain" value="${esc(state.domainCheckInput)}" placeholder="例如 ads.example.com" autocapitalize="none" spellcheck="false" required><button class="btn" type="submit" ${state.domainCheck?.pending ? 'disabled' : ''}>${state.domainCheck?.pending ? '检查中…' : '检查'}</button></form><div id="domain-result" class="domain-check-result" role="status" aria-live="polite" aria-atomic="true" aria-busy="${Boolean(state.domainCheck?.pending)}">${domainCheckMarkup()}</div><details class="more-help"><summary>检查范围</summary><p>此检查不测试网络速度或网站可达性，也不能证明应用广告已消失。</p></details></div>
-      </section>
+      <div id="rules-more-host">${rulesMoreToolMarkup()}</div>
     </div>`;
 }
 function personalRulesPage() {
@@ -473,8 +647,14 @@ function renderSharedResults() {
 function sharedRulesPage() {
   const syncing = state.job?.action === '--sync-shared';
   const selectedCount = selectedObservationDomains().length;
+  const sharedSource = (state.sources || []).find(s => s.url === 'shared');
+  const sharedEnabled = sharedSource?.enabled === 'enabled';
+  const sharedToggleButtons = sharedEnabled
+    ? `<button class="btn" data-action="shared-source-disable">停用共享规则</button><button class="btn btn-danger" data-action="shared-source-remove">移除共享来源</button>`
+    : `<button class="btn" data-action="shared-source-add">启用共享规则</button>`;
+  const sharedStateText = sharedSource ? (sharedEnabled ? '已启用（更新时自动加载）' : '已停用') : '未读取来源状态';
   return `${heading('共享抓包规则库', '维护者确认后发布，各设备使用同一份公开名单', '<button class="btn" data-action="shared-back">返回个人规则</button>')}
-    <section class="panel"><div class="panel-head"><div><h2 class="section-title">共享规则</h2><p class="section-sub">10007、秋风 AdGuard 全规则和本规则库共同构成模块基础</p></div>${tag(`${state.sharedRules.length} 条`)}</div><p class="field-help">修订 ${esc(state.sharedRevision || '—')} · ${state.sharedUpdatedAt ? new Date(state.sharedUpdatedAt * 1000).toLocaleString('zh-CN') : '随模块预置'}。同步会读取 GitHub 上已确认的规则，保留本机个人黑白名单；放行名单可以覆盖共享规则。</p><div class="btn-row"><button class="btn btn-primary" data-action="shared-sync" ${syncing ? 'disabled' : ''}>${syncing ? '正在同步…' : '同步并应用'}</button><button class="btn" data-action="shared-source-add">加入规则来源</button><button class="btn" data-action="shared-submit-candidate">提交候选${selectedCount ? `（${fmt(selectedCount)}）` : ''}</button></div><p class="field-help">候选只包含你在域名观察中勾选的域名。按钮会复制 GitHub 草稿链接；检查内容后由你手动提交，维护者审核通过后才会进入共享规则。</p>${state.sharedError ? `<div class="notice warn">${esc(state.sharedError)}</div>` : ''}<input id="shared-search" class="field" type="search" value="${esc(state.sharedSearch)}" placeholder="搜索共享域名" aria-label="搜索共享域名"><div id="shared-results">${sharedResultsMarkup()}</div></section>`;
+    <section class="panel"><div class="panel-head"><div><h2 class="section-title">共享规则</h2><p class="section-sub">10007、秋风 AdGuard 全规则和本规则库共同构成模块基础</p></div>${tag(`${state.sharedRules.length} 条`)}</div><p class="field-help">来源状态：${esc(sharedStateText)} · 修订 ${esc(state.sharedRevision || '—')} · ${state.sharedUpdatedAt ? new Date(state.sharedUpdatedAt * 1000).toLocaleString('zh-CN') : '随模块预置'}。同步会读取 GitHub 上已确认的规则，保留本机个人黑白名单；放行名单可以覆盖共享规则。</p><div class="btn-row"><button class="btn btn-primary" data-action="shared-sync" ${syncing ? 'disabled' : ''}>${syncing ? '正在同步…' : '同步并应用'}</button>${sharedToggleButtons}<button class="btn" data-action="shared-submit-candidate">提交候选${selectedCount ? `（${fmt(selectedCount)}）` : ''}</button></div><p class="field-help">候选只包含你在域名观察中勾选的域名。按钮会复制 GitHub 草稿链接；检查内容后由你手动提交，维护者审核通过后才会进入共享规则。</p>${state.sharedError ? `<div class="notice warn">${esc(state.sharedError)}</div>` : ''}<input id="shared-search" class="field" type="search" value="${esc(state.sharedSearch)}" placeholder="搜索共享域名" aria-label="搜索共享域名"><div id="shared-results">${sharedResultsMarkup()}</div></section>`;
 }
 function dnsFeedbackMarkup() {
   return `${state.dnsBusy ? '<p class="field-help" role="status">正在读取或测试 DNS，请稍候…</p>' : ''}${state.dnsError ? `<p class="notice warn" role="alert">${esc(state.dnsError)}</p>` : ''}${state.dnsMessage ? `<p class="field-help" role="status">${esc(state.dnsMessage)}</p>` : ''}${state.dnsResults.length ? `<div class="dns-test-results">${state.dnsResults.map(row => `<div><code>${esc(row.server)}</code><strong class="${row.ok ? 'status-good' : 'status-bad'}">${row.ok ? '测试通过' : '测试失败'}</strong></div>`).join('')}</div><p class="field-help">这里只验证所填 DNS 的测试查询；通过不代表所有域名都能访问或广告一定消失。</p>` : ''}`;
@@ -1181,15 +1361,29 @@ function syncStatusView() {
 }
 function updateSourcesView() {
   if (state.page !== 'rules') return;
-  const list = $('#source-list');
-  if (list) {
-    const signature = JSON.stringify([state.sourceError, state.sources, state.sourceRenameUrl, state.sourceEditUrl]);
-    if (list.dataset.renderSignature !== signature) {
-      list.innerHTML = sourceRows();
-      list.dataset.renderSignature = signature;
+  updateExternalSubscriptionsView();
+  const addHost = $('#subscription-add-host');
+  if (addHost) {
+    const mode = state.subscriptionAddMode || '';
+    const catalogSig = mode === 'catalog' ? sigHash(JSON.stringify([state.catalog?.revision || 0, state.catalogLoading, state.catalogError, [...buildUnifiedSubscriptions().knownUrls]])) : '';
+    if (mode !== 'custom' || addHost.dataset?.addMode !== mode || !addHost.innerHTML) {
+      if (addHost.dataset?.addMode !== mode || (mode === 'catalog' && addHost.dataset?.catalogSig !== catalogSig)) {
+        addHost.innerHTML = subscriptionAddMarkup();
+        if (addHost.dataset) {
+          addHost.dataset.addMode = mode;
+          addHost.dataset.catalogSig = catalogSig;
+        }
+      }
     }
   }
-  setText('[data-source-count]', state.sourceError ? (state.sourceError === '正在读取规则来源…' ? '加载中' : '设备未连接') : state.sources.filter(source => source.enabled === 'enabled').length + ' 个已加入目录');
+  if (state.busy) setBusy(true);
+}
+function updateRulesMorePanel() {
+  if (state.page !== 'rules') return;
+  const host = $('#rules-more-host');
+  if (!host) return;
+  host.innerHTML = rulesMoreToolMarkup();
+  if (state.rulesMoreTool === 'history') syncStatusView();
   if (state.busy) setBusy(true);
 }
 function updateExternalSubscriptionsView() {
@@ -1197,26 +1391,29 @@ function updateExternalSubscriptionsView() {
   if (!panel) return;
   const sig = externalSubscriptionsSignature();
   if (panel.dataset?.subSig === sig) return;
-  const openKeys = new Set($$('.source-row', panel).filter(row => $('details.source-more[open]', row)).map(row => row.dataset?.subscriptionKey).filter(Boolean));
   const activeRename = $('.subscription-rename-form input[name="name"]', panel);
   const renameDraft = activeRename ? { key: activeRename.closest?.('.source-row')?.dataset?.subscriptionKey || '', value: activeRename.value, focused: document.activeElement === activeRename } : null;
+  const activeEdit = $('.subscription-edit-form input[name="url"]', panel);
+  const editDraft = activeEdit ? { key: activeEdit.closest?.('.source-row')?.dataset?.subscriptionKey || '', value: activeEdit.value, focused: document.activeElement === activeEdit } : null;
   const markup = externalSubscriptionsMarkup();
   if (panel.outerHTML === markup) return;
   panel.outerHTML = markup;
   const next = $('#external-subscriptions');
   if (!next) return;
-  for (const row of $$('.source-row', next)) {
-    if (openKeys.has(row.dataset?.subscriptionKey)) {
-      const details = $('details.source-more', row);
-      if (details) details.open = true;
-    }
-  }
   if (renameDraft?.key) {
     const targetRow = $$('.source-row', next).find(row => row.dataset?.subscriptionKey === renameDraft.key);
     const input = targetRow ? $('.subscription-rename-form input[name="name"]', targetRow) : null;
     if (input) {
       input.value = renameDraft.value;
       if (renameDraft.focused) input.focus();
+    }
+  }
+  if (editDraft?.key) {
+    const targetRow = $$('.source-row', next).find(row => row.dataset?.subscriptionKey === editDraft.key);
+    const input = targetRow ? $('.subscription-edit-form input[name="url"]', targetRow) : null;
+    if (input) {
+      input.value = editDraft.value;
+      if (editDraft.focused) input.focus();
     }
   }
 }
@@ -1290,9 +1487,13 @@ function invalidateSources() {
 async function loadSources() {
   const key = 'all';
   const cached = sourceCache.get(key);
-  if (cached && Date.now() - (sourceCacheTime.get(key) || 0) < SOURCE_CACHE_MS) {
+    if (cached && Date.now() - (sourceCacheTime.get(key) || 0) < SOURCE_CACHE_MS) {
     ++sourceRequestId;
-    state.sources = [...cached];
+    state.sources = [...cached.sources];
+    state.pendingSourceAdds = [...cached.pendingAdds];
+    state.pendingSourceReplaces = [...cached.pendingReplaces];
+    state.pendingSourceRemoves = [...cached.pendingRemoves];
+    state.sourcesLoaded = true;
     state.sourceError = '';
     sourcesDisplayed = true;
     updateSourcesView();
@@ -1303,8 +1504,17 @@ async function loadSources() {
   }
   const requestId = ++sourceRequestId;
   const keepVisible = sourcesDisplayed && state.sources.length > 0;
-  if (cached) state.sources = [...cached];
-  else if (!keepVisible) state.sources = [];
+  if (cached) {
+    state.sources = [...cached.sources];
+    state.pendingSourceAdds = [...cached.pendingAdds];
+    state.pendingSourceReplaces = [...cached.pendingReplaces];
+    state.pendingSourceRemoves = [...cached.pendingRemoves];
+  } else if (!keepVisible) {
+    state.sources = [];
+    state.pendingSourceAdds = [];
+    state.pendingSourceReplaces = [];
+    state.pendingSourceRemoves = [];
+  }
   state.sourceError = cached || keepVisible ? '' : '正在读取规则来源…';
   if (!keepVisible) updateSourcesView();
 
@@ -1314,15 +1524,28 @@ async function loadSources() {
       if (requestId !== sourceRequestId) return;
       if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取来源失败');
       const lines = (result.stdout || '').split(/\r?\n/).filter(Boolean);
-      const sources = lines.map(line => line.split('\t')).filter(row => row[0] === 'source').map(row => ({ id: row[1], label: row[2], url: row[3], enabled: row[4], configured: row[5], removable: row[6] }));
-      sourceCache.set(key, sources);
+      const rows = lines.map(line => line.split('\t'));
+      const sources = rows.filter(row => row[0] === 'source').map(row => ({ id: row[1], label: row[2], url: row[3], enabled: row[4], configured: row[5], removable: row[6] }));
+      const pendingAdds = rows.filter(row => row[0] === 'pending_add' && row[1]).map(row => row[1]);
+      const pendingReplaces = rows.filter(row => row[0] === 'pending_replace' && row[1] && row[2]).map(row => ({ oldUrl: row[1], newUrl: row[2] }));
+      const pendingRemoves = rows.filter(row => row[0] === 'pending_remove' && row[1]).map(row => row[1]);
+      sourceCache.set(key, { sources, pendingAdds, pendingReplaces, pendingRemoves });
       sourceCacheTime.set(key, Date.now());
       state.sources = sources;
+      state.pendingSourceAdds = pendingAdds;
+      state.pendingSourceReplaces = pendingReplaces;
+      state.pendingSourceRemoves = pendingRemoves;
+      state.sourcesLoaded = true;
       state.sourceError = '';
       sourcesDisplayed = true;
     } catch (error) {
       if (requestId !== sourceRequestId) return;
-      if (cached) state.sources = [...cached];
+      if (cached) {
+        state.sources = [...cached.sources];
+        state.pendingSourceAdds = [...cached.pendingAdds];
+        state.pendingSourceReplaces = [...cached.pendingReplaces];
+        state.pendingSourceRemoves = [...cached.pendingRemoves];
+      }
       state.sourceError = error.message || '无法连接设备后端';
     }
     updateSourcesView();
@@ -1330,6 +1553,27 @@ async function loadSources() {
   sourcePending = { requestId, promise: pending };
   try { return await pending; }
   finally { if (sourcePending?.requestId === requestId) sourcePending = null; }
+}
+let catalogRequestId = 0;
+async function loadRuleCatalog(refresh = false) {
+  const requestId = ++catalogRequestId;
+  state.catalogLoading = true;
+  state.catalogError = '';
+  updateSourcesView();
+  try {
+    const result = await exec(refresh ? `${JOB} config rule-catalog refresh` : `${JOB} config rule-catalog`);
+    if (requestId !== catalogRequestId) return;
+    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取推荐规则目录失败');
+    state.catalog = parseCatalogJson(result.stdout || '');
+  } catch (error) {
+    if (requestId !== catalogRequestId) return;
+    state.catalogError = error.message || '读取推荐规则目录失败';
+  } finally {
+    if (requestId === catalogRequestId) {
+      state.catalogLoading = false;
+      updateSourcesView();
+    }
+  }
 }
 
 const listPending = {};
@@ -1440,7 +1684,7 @@ async function withButtonPending(button, action) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  const controls = $$('.btn, .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-app-filter], form input, form textarea, form select, form button');
+  const controls = $$('.btn, .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-sub-toggle], [data-app-filter], form input, form textarea, form select, form button');
   for (const control of controls) {
     if (busy) {
       if (!control.disabled) {
@@ -1491,7 +1735,9 @@ async function monitorJob(id, action) {
       if (action !== '--observe') localStorage.removeItem('abp-pending-job');
       logsGeneration += 1;
       state.logsLoadedAt = 0;
-      await Promise.allSettled([refreshStatus(true, true), loadLogs(true)]);
+      const needsSourceReload = action === '--update' || action === '--rollback' || action === '--rollback-history';
+      if (needsSourceReload) invalidateSources();
+      await Promise.allSettled([refreshStatus(true, true), loadLogs(true), ...(needsSourceReload ? [loadSources()] : [])]);
       const code = Number(done[1]);
       const configurationReplaced = code === 0 && (action === '--factory-reset' || action === '--backup-restore');
       if (action === '--update' || action === '--sync-shared') {
@@ -1503,7 +1749,9 @@ async function monitorJob(id, action) {
         resetAppFilter();
         if (state.appFilterOpen) await loadAppFilter();
         invalidateSources();
-        state.sources = []; state.sourceError = ''; sourcesDisplayed = false;
+        state.sources = []; state.pendingSourceAdds = []; state.pendingSourceReplaces = []; state.pendingSourceRemoves = []; state.sourcesLoaded = false; state.sourceError = ''; sourcesDisplayed = false;
+        state.subscriptionManageKey = ''; state.subscriptionDetailKey = ''; state.subscriptionRenameKey = ''; state.subscriptionEditKey = ''; state.subscriptionAddMode = ''; state.rulesMoreTool = '';
+        state.catalog = null; state.catalogError = '';
         state.lists = { whitelist: [], blacklist: [] };
         state.listErrors = {}; listCacheTime.whitelist = 0; listCacheTime.blacklist = 0;
         resetListView('blacklist'); resetListView('whitelist');
@@ -2008,6 +2256,7 @@ function schedulePageLoad(page) {
 }
 
 function navigate(next) {
+  if (typeof clearSubLongPress === 'function') clearSubLongPress();
   if (!pages[next] || next === state.page) return;
   const host = $('#page-content');
   if (host) {
@@ -2104,12 +2353,24 @@ document.addEventListener('click', async event => {
     case 'personal-rules-export': exportPersonalRules().catch(e => toast(e.message)); break;
     case 'personal-rules-apply': try { await applyPersonalRules(); } catch (e) { toast(e.message); } break;
     case 'personal-rules-import': $('#personal-rules-file')?.click(); break;
-    case 'shared-open': state.rulesView = 'shared'; pageFragments.delete('lists'); if (state.page !== 'lists') navigate('lists'); else render(true); void loadSharedRules(); break;
+    case 'shared-open': state.rulesView = 'shared'; pageFragments.delete('lists'); if (state.page !== 'lists') navigate('lists'); else render(true); void loadSharedRules(); void loadSources(); break;
     case 'shared-back': state.rulesView = 'local'; render(true); schedulePageLoad('lists'); break;
     case 'shared-sync': perform('--sync-shared'); break;
     case 'shared-source-add': {
-      try { await runConfig('set-source', 'shared', 'on', 'balanced'); invalidateSources(); await loadSources(); toast('共享规则来源已加入；执行更新后生效'); }
+      try { await runConfig('set-source', 'shared', 'on', 'balanced'); invalidateSources(); await loadSources(); if (state.page === 'lists' && state.rulesView === 'shared') render(true); toast('共享规则来源已启用；执行更新后生效'); }
       catch (e) { toast(e.message); }
+      break;
+    }
+    case 'shared-source-disable': {
+      try { await runConfig('set-source', 'shared', 'off'); invalidateSources(); await loadSources(); if (state.page === 'lists' && state.rulesView === 'shared') render(true); toast('共享规则已停用；执行更新后生效'); }
+      catch (e) { toast(e.message); }
+      break;
+    }
+    case 'shared-source-remove': {
+      confirm('移除共享规则来源？', '移除后下次更新将不再自动加载共享抓包规则，不会删除个人黑白名单。', '移除来源', async () => {
+        try { await runConfig('remove-source', 'shared'); invalidateSources(); await loadSources(); if (state.page === 'lists' && state.rulesView === 'shared') render(true); toast('已移除共享规则来源；执行更新后生效'); }
+        catch (e) { toast(e.message); }
+      });
       break;
     }
     case 'shared-submit-candidate': {
@@ -2200,38 +2461,158 @@ document.addEventListener('click', async event => {
     case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdGuard Home 账号与设置（后台恢复为 admin/password）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。请先手动导出备份；此操作不会自动备份。恢复完成后会重启 DNS 核心。', '恢复默认设置', () => perform('--factory-reset')); break;
     case 'disable-takeover': confirm('紧急解除 DNS 接管', '只会移除本模块创建的 DNS 重定向规则，AdGuard Home 服务会继续运行。', '解除接管', () => perform('--takeover', 'off')); break;
     case 'rollback': { const key = $('#history-select')?.value; if (!key) { toast('请先选择一个历史版本'); break; } confirm('恢复历史规则', '将替换当前规则来源和缓存。恢复后会重启 DNS 核心。', '恢复', () => perform('--rollback-history', key)); break; }
-    case 'source-toggle': {
-      const url = button.dataset.url; const next = button.dataset.enabled === 'enabled' ? 'off' : 'on';
+    case 'sub-add-menu-toggle': {
+      state.subscriptionAddMode = state.subscriptionAddMode ? '' : 'catalog';
+      updateSourcesView();
+      if (state.subscriptionAddMode === 'catalog' && !state.catalog && !state.catalogLoading) loadRuleCatalog(false);
+      break;
+    }
+    case 'sub-add-mode': {
+      state.subscriptionAddMode = button.dataset.mode || '';
+      updateSourcesView();
+      if (state.subscriptionAddMode === 'catalog' && !state.catalog && !state.catalogLoading) loadRuleCatalog(false);
+      break;
+    }
+    case 'catalog-refresh': await loadRuleCatalog(true); break;
+    case 'catalog-open-shared': {
+      state.rulesView = 'shared';
+      state.subscriptionAddMode = '';
+      navigate('lists');
+      loadSharedRules();
+      break;
+    }
+    case 'catalog-add': {
+      const id = button.dataset.catalogId;
+      const item = (state.catalog?.items || []).find(entry => entry.id === id);
+      if (!item || item.special === 'shared') break;
+      if (buildUnifiedSubscriptions().knownUrls.has(item.url)) { toast('该订阅已在列表中'); break; }
       await withButtonPending(button, async () => {
-        try { await runConfig('set-source', url, next); invalidateSources(); await loadSources(); toast(next === 'on' ? '已加入模块目录；点“立即检查并更新”后生效' : '已移出模块目录；AdGuard Home 当前订阅不会被改动'); } catch (e) { toast(e.message); }
+        try {
+          await runConfig('add-source', item.url, item.name);
+          invalidateSources();
+          await loadSources();
+          toast('已添加到订阅列表；点击「全部更新」后生效');
+        } catch (e) { toast(e.message); }
       });
       break;
     }
-    case 'source-delete': {
-      const url = button.dataset.url; confirm('移除模块目录项？', '这只会移除模块的下载来源元数据，不会删除或停用 AdGuard Home 当前订阅。', '移除目录项', async () => { try { await runConfig('remove-source', url); state.sourceRenameUrl = ''; state.sourceEditUrl = ''; invalidateSources(); await loadSources(); toast('已从模块目录移除；当前订阅状态未更改'); } catch (e) { toast(e.message); } }); break;
-    }
-    case 'subscription-toggle': {
-      const url = button.dataset.url, list = button.dataset.list, next = button.dataset.enabled === 'true' ? 'false' : 'true';
+    case 'pending-cancel': {
+      const url = button.dataset.url || '';
+      if (!url) break;
       await withButtonPending(button, async () => {
-        try { await runConfig('subscription-set', url, list, 'enabled', next); await refreshStatus(true, true); toast(next === 'true' ? 'AdGuard Home 订阅已启用' : 'AdGuard Home 订阅已停用'); }
-        catch (e) { await refreshStatus(true, true); toast(e.message); }
+        try {
+          await runConfig('set-source', url, 'off');
+          invalidateSources();
+          await loadSources();
+          toast('已取消待添加订阅');
+        } catch (e) { toast(e.message); }
       });
       break;
     }
-    case 'subscription-rename-open': state.subscriptionRenameKey = `${button.dataset.list}:${button.dataset.url}`; updateExternalSubscriptionsView(); break;
+    case 'pending-remove-retry': {
+      const key = button.dataset.subKey || '';
+      const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
+      if (!item || !item.sourceUrl) break;
+      await withButtonPending(button, async () => {
+        try {
+          await runConfig('subscription-cleanup', item.sourceUrl);
+          await Promise.allSettled([refreshStatus(true, true), (invalidateSources(), loadSources())]);
+          toast('已清理残留订阅记录');
+        } catch (e) {
+          invalidateSources();
+          await Promise.allSettled([refreshStatus(true, true), loadSources()]);
+          toast(e.message);
+        }
+      });
+      break;
+    }
+    case 'rules-tool-open': {
+      const tool = button.dataset.tool || '';
+      state.rulesMoreTool = state.rulesMoreTool === tool ? '' : tool;
+      const more = button.closest('details.rules-more-menu');
+      if (more) more.open = false;
+      updateRulesMorePanel();
+      break;
+    }
+    case 'rules-tool-close': state.rulesMoreTool = ''; updateRulesMorePanel(); break;
+    case 'rules-open-autoupdate': {
+      const more = button.closest('details.rules-more-menu');
+      if (more) more.open = false;
+      navigate('manage');
+      break;
+    }
+    case 'sub-manage-toggle': {
+      const key = button.dataset.subKey || '';
+      if (!key) break;
+      state.subscriptionManageKey = state.subscriptionManageKey === key ? '' : key;
+      if (state.subscriptionManageKey !== key) {
+        state.subscriptionDetailKey = '';
+        state.subscriptionRenameKey = '';
+        state.subscriptionEditKey = '';
+      }
+      updateExternalSubscriptionsView();
+      break;
+    }
+    case 'sub-detail-toggle': {
+      const key = button.dataset.subKey || '';
+      state.subscriptionDetailKey = state.subscriptionDetailKey === key ? '' : key;
+      updateExternalSubscriptionsView();
+      break;
+    }
+    case 'sub-copy-url': {
+      try { await copyText(button.dataset.url || ''); toast('原始地址已复制'); }
+      catch (e) { toast(e.message || '复制失败'); }
+      break;
+    }
+    case 'subscription-rename-open': {
+      const key = button.dataset.subKey || `${button.dataset.list}:${button.dataset.url}`;
+      state.subscriptionRenameKey = key;
+      state.subscriptionEditKey = '';
+      state.subscriptionManageKey = key;
+      updateExternalSubscriptionsView();
+      break;
+    }
     case 'subscription-rename-cancel': state.subscriptionRenameKey = ''; updateExternalSubscriptionsView(); break;
+    case 'subscription-edit-open': {
+      const key = button.dataset.subKey || '';
+      state.subscriptionEditKey = key;
+      state.subscriptionRenameKey = '';
+      state.subscriptionManageKey = key;
+      updateExternalSubscriptionsView();
+      break;
+    }
+    case 'subscription-edit-cancel': state.subscriptionEditKey = ''; updateExternalSubscriptionsView(); break;
     case 'subscription-remove': {
-      const url = button.dataset.url, list = button.dataset.list;
-      confirm('从 AdGuard Home 移除订阅？', '会立即移除当前订阅。之后模块更新不会自动恢复；需要时可从模块规则源目录重新加入。', '移除订阅', async () => {
-        try { await runConfig('subscription-remove', url, list); state.subscriptionRenameKey = ''; await refreshStatus(true, true); invalidateSources(); await loadSources(); toast('订阅已从 AdGuard Home 移除'); }
-        catch (e) { await refreshStatus(true, true); toast(e.message); }
+      const key = button.dataset.subKey || `agh:${button.dataset.list}:${button.dataset.url}`;
+      const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
+      if (!item) break;
+      const detail = item.registered
+        ? (item.sourceUrl ? '会立即从 AdGuard Home 和模块订阅列表中删除，自动更新不会再恢复。' : '会立即从 AdGuard Home 移除该外部订阅。')
+        : '将取消该待更新订阅并从模块目录移除。';
+      confirm(`删除订阅「${item.name}」？`, detail, '删除订阅', async () => {
+        try {
+          if (item.registered) {
+            if (item.sourceUrl) await runConfig('subscription-remove', item.url, item.list, item.sourceUrl);
+            else await runConfig('subscription-remove', item.url, item.list);
+          } else if (item.sourceUrl) {
+            await runConfig('remove-source', item.sourceUrl);
+          }
+          if (state.subscriptionManageKey === key) state.subscriptionManageKey = '';
+          if (state.subscriptionDetailKey === key) state.subscriptionDetailKey = '';
+          if (state.subscriptionRenameKey === key) state.subscriptionRenameKey = '';
+          if (state.subscriptionEditKey === key) state.subscriptionEditKey = '';
+          await refreshStatus(true, true);
+          invalidateSources();
+          await loadSources();
+          toast('订阅已删除');
+        } catch (e) {
+          invalidateSources();
+          await Promise.allSettled([refreshStatus(true, true), loadSources()]);
+          toast(e.message);
+        }
       });
       break;
     }
-    case 'source-rename-open': state.sourceRenameUrl = button.dataset.url; state.sourceEditUrl = ''; updateSourcesView(); break;
-    case 'source-rename-cancel': state.sourceRenameUrl = ''; updateSourcesView(); break;
-    case 'source-url-open': state.sourceEditUrl = button.dataset.url; state.sourceRenameUrl = ''; updateSourcesView(); break;
-    case 'source-url-cancel': state.sourceEditUrl = ''; updateSourcesView(); break;
     case 'list-delete': { const kind = button.dataset.kind, domain = button.dataset.domain; try { await savePersonalDomain(`remove-${kind}`, domain, kind); } catch (e) { toast(e.message); } break; }
     case 'logs-copy-output': {
       const details = button.closest('.log-command-details');
@@ -2292,6 +2673,28 @@ document.addEventListener('change', async event => {
     finally { input.value = ''; }
     return;
   }
+  if (input.matches('[data-sub-toggle]')) {
+    const key = input.dataset.subToggle;
+    const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
+    if (!item || !item.registered || state.busy) { input.checked = Boolean(item?.enabled); return; }
+    const nextEnabled = input.checked;
+    input.disabled = true;
+    input.closest('.switch')?.classList.add('is-pending');
+    try {
+      await runConfig('subscription-set', item.url, item.list, 'enabled', nextEnabled ? 'true' : 'false');
+      await refreshStatus(true, true);
+      toast(nextEnabled ? '订阅已启用' : '订阅已停用');
+    } catch (e) {
+      input.checked = !nextEnabled;
+      await refreshStatus(true, true);
+      toast(e.message);
+    } finally {
+      input.closest('.switch')?.classList.remove('is-pending');
+      if (state.busy) input.dataset.jobDisabled = '1';
+      else input.disabled = false;
+    }
+    return;
+  }
   if (input.matches('#observe-duration')) { state.observeDuration = input.value; return; }
   if (!input.matches('[data-toggle]') || state.busy) return;
   const key = input.dataset.toggle;
@@ -2325,17 +2728,36 @@ document.addEventListener('submit', async event => {
     event.preventDefault(); if (!state.aiBusy) { try { await saveAIConfig(form); } catch (e) { toast(e.message); } }
   } else if (form.id === 'source-form') {
     event.preventDefault(); const data = new FormData(form); const name = data.get('name')?.toString().trim(); const url = data.get('url')?.toString().trim();
-    try { await runConfig('add-source', url, name); invalidateSources(); await loadSources(); form.reset(); toast('规则来源已导入；更新后生效'); } catch (e) { toast(e.message); }
-  } else if (form.matches('.source-rename-form')) {
-    event.preventDefault(); const url = form.dataset.url; const name = new FormData(form).get('name')?.toString().trim();
-    try { await runConfig('rename-source', url, name); state.sourceRenameUrl = ''; invalidateSources(); await loadSources(); toast('规则来源名称已保存'); } catch (e) { toast(e.message); }
-  } else if (form.matches('.source-edit-form')) {
-    event.preventDefault(); const oldUrl = form.dataset.url; const newUrl = new FormData(form).get('url')?.toString().trim();
-    try { await runConfig('edit-source', oldUrl, newUrl); state.sourceEditUrl = ''; invalidateSources(); await loadSources(); toast('规则订阅链接已保存；执行规则更新后生效'); } catch (e) { toast(e.message); }
+    if (buildUnifiedSubscriptions().knownUrls.has(url)) { toast('该订阅地址已在列表中，请勿重复添加'); return; }
+    try { await runConfig('add-source', url, name); invalidateSources(); await loadSources(); form.reset(); state.subscriptionAddMode = ''; updateSourcesView(); toast('已添加到订阅列表；点击「全部更新」后生效'); } catch (e) { toast(e.message); }
   } else if (form.matches('.subscription-rename-form')) {
-    event.preventDefault(); const url = form.dataset.url, list = form.dataset.list, name = new FormData(form).get('name')?.toString().trim();
-    try { await runConfig('subscription-set', url, list, 'name', name); state.subscriptionRenameKey = ''; await refreshStatus(true, true); toast('订阅名称已同步到 AdGuard Home'); }
-    catch (e) { await refreshStatus(true, true); toast(e.message); }
+    event.preventDefault(); const key = form.dataset.subKey || `${form.dataset.list}:${form.dataset.url}`; const name = new FormData(form).get('name')?.toString().trim();
+    const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
+    if (!item) return;
+    try {
+      if (item.registered) {
+        if (item.sourceUrl) await runConfig('subscription-set', item.url, item.list, 'name', name, item.sourceUrl);
+        else await runConfig('subscription-set', item.url, item.list, 'name', name);
+      } else if (item.sourceUrl) {
+        await runConfig('rename-source', item.sourceUrl, name);
+      }
+      state.subscriptionRenameKey = '';
+      await refreshStatus(true, true);
+      invalidateSources();
+      await loadSources();
+      toast('订阅名称已保存');
+    } catch (e) { await refreshStatus(true, true); toast(e.message); }
+  } else if (form.matches('.subscription-edit-form')) {
+    event.preventDefault(); const key = form.dataset.subKey || ''; const newUrl = new FormData(form).get('url')?.toString().trim();
+    const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
+    if (!item || !item.sourceUrl) return;
+    try {
+      await runConfig('edit-source', item.sourceUrl, newUrl);
+      state.subscriptionEditKey = '';
+      invalidateSources();
+      await loadSources();
+      toast('订阅链接已保存；点击「全部更新」后生效');
+    } catch (e) { toast(e.message); }
   } else if (form.matches('.domain-form')) {
     event.preventDefault(); const kind = form.dataset.kind, domain = new FormData(form).get('domain')?.toString().trim();
     try { await savePersonalDomain(`add-${kind}`, domain, kind); form.reset(); } catch (e) { toast(e.message); }
@@ -2419,3 +2841,27 @@ document.addEventListener('visibilitychange', () => {
   void refreshStatus(true);
   if (state.page === 'lists' && state.rulesView === 'local' && (state.appsLoaded || state.appQuery.trim())) void loadApplications(true);
 });
+let subLongPressTimer = 0;
+let subLongPressStart = null;
+const clearSubLongPress = () => { clearTimeout(subLongPressTimer); subLongPressTimer = 0; subLongPressStart = null; };
+document.addEventListener('pointerdown', event => {
+  if (state.busy || state.page !== 'rules') return;
+  const copy = event.target?.closest?.('.sub-copy');
+  if (!copy || event.button > 0) return;
+  const key = copy.dataset?.subKey;
+  if (!key) return;
+  clearSubLongPress();
+  subLongPressStart = { x: event.clientX || 0, y: event.clientY || 0 };
+  subLongPressTimer = setTimeout(() => {
+    subLongPressTimer = 0;
+    state.subscriptionManageKey = state.subscriptionManageKey === key ? '' : key;
+    if (state.subscriptionManageKey !== key) { state.subscriptionDetailKey = ''; state.subscriptionRenameKey = ''; }
+    updateExternalSubscriptionsView();
+  }, 450);
+});
+document.addEventListener('pointermove', event => {
+  if (!subLongPressTimer || !subLongPressStart) return;
+  if (Math.hypot((event.clientX || 0) - subLongPressStart.x, (event.clientY || 0) - subLongPressStart.y) > 10) clearSubLongPress();
+});
+document.addEventListener('pointerup', clearSubLongPress);
+document.addEventListener('pointercancel', clearSubLongPress);

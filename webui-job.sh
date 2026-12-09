@@ -83,6 +83,7 @@ case "$1" in
    export-rules) case "$3" in local|shared) ;; *) exit 1 ;; esac ;;
    export-file) case "$3" in operation-logs|observed-domains) ;; *) exit 1 ;; esac; case "$4" in ''|*[!0-9]*) exit 1 ;; esac; [ ${#4} -le 20 ] || exit 1; case "$5" in ''|*[!A-Za-z0-9+/=]*) exit 1 ;; esac; [ ${#5} -le 90000 ] || exit 1 ;;
    list-sources) case "$3" in ''|light|balanced|strict) ;; *) exit 1;; esac ;;
+   rule-catalog) case "$3" in ''|refresh) ;; *) exit 1;; esac ;;
    add-whitelist|add-blacklist|remove-whitelist|remove-blacklist) echo "$3" | "$BB" grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || exit 1 ;;
    auto-update|autostart|vpn-compat) case "$3" in on|off) ;; *) exit 1;; esac ;;
    set-mode) case "$3" in light|balanced|strict) ;; *) exit 1;; esac ;;
@@ -94,10 +95,14 @@ case "$1" in
      enabled) case "$6" in true|false) ;; *) exit 1 ;; esac ;;
      name) name_bytes=$(printf '%s' "$6" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$6" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$6" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1 ;;
      *) exit 1 ;;
-    esac ;;
+    esac
+    case "$7" in ''|*[!0-9]*) case "$7" in https://*) [ ${#7} -le 2048 ] || exit 1 ;; *) exit 1 ;; esac ;; *) [ ${#7} -le 20 ] || exit 1 ;; esac ;;
    subscription-remove)
     case "$3" in https://*|http://*) [ ${#3} -le 2048 ] || exit 1 ;; /data/adb/adblockpro/bin/userfilters/adblock-pro-source-*.txt) ;; *) exit 1 ;; esac
-    case "$4" in block|allow) ;; *) exit 1 ;; esac ;;
+    case "$4" in block|allow) ;; *) exit 1 ;; esac
+    case "$5" in ''|*[!0-9]*) case "$5" in https://*) [ ${#5} -le 2048 ] || exit 1 ;; *) exit 1 ;; esac ;; *) [ ${#5} -le 20 ] || exit 1 ;; esac ;;
+   subscription-cleanup)
+    case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1 ;; esac ;;
    add-source) case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; name_bytes=$(printf '%s' "$4" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$4" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$4" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1 ;;
    rename-source) case "$3" in shared) ;; https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; name_bytes=$(printf '%s' "$4" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$4" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$4" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1 ;;
    edit-source) case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; case "$4" in https://*) [ ${#4} -le 2048 ] || exit 1 ;; *) exit 1;; esac; case "$5" in ''|*[!0-9]*) exit 1;; esac; [ ${#5} -le 20 ] || exit 1 ;;
@@ -107,7 +112,7 @@ case "$1" in
   # Serialize configuration writes with DNS worker operations across WebUI
   # sessions. Reads intentionally remain non-blocking.
   case "$2" in
-   list-whitelist|list-blacklist|list-sources|shared-rules|export-file|app-filter-list) ;;
+   list-whitelist|list-blacklist|list-sources|shared-rules|export-file|app-filter-list|rule-catalog) ;;
    *)
     if [ "${ABP_JOB_CONFIG_LOCKED:-0}" != 1 ]; then
      abp_mkdir_p "$DIR" || exit 1
@@ -117,15 +122,70 @@ case "$1" in
     ;;
   esac
   case "$2" in
-   subscription-set) result=$(sh "$MODDIR/bindhosts.sh" --subscription-set "$3" "$4" "$5" "$6" 2>&1); event_id='' ;;
-   subscription-remove) result=$(sh "$MODDIR/bindhosts.sh" --subscription-remove "$3" "$4" 2>&1); event_id='' ;;
+   subscription-set)
+    event_id=''
+    result=$(sh "$MODDIR/bindhosts.sh" --subscription-set "$3" "$4" "$5" "$6" 2>&1)
+    op_rc=$?
+    if [ "$op_rc" -eq 0 ] && [ "$5" = name ]; then
+      case "$7" in https://*)
+        rename_out=$(sh "$CONFIG" rename-source "$7" "$6" 2>&1)
+        op_rc=$?
+        if [ "$op_rc" -ne 0 ]; then
+          result=$(printf '%s\n[!] AdGuard Home 已改名为「%s」，但模块目录名称同步失败（可重试改名以完成同步）：%s' "$result" "$6" "$rename_out")
+        fi ;;
+      esac
+    fi
+    [ "$op_rc" -eq 0 ] ;;
+   subscription-remove)
+    event_id=''
+    op_rc=0
+    tombstone_ready=1
+    tombstone_dir=${DIR%/*}
+    case "$5" in https://*)
+      abp_mkdir_p "$tombstone_dir" || tombstone_ready=0
+      if [ "$tombstone_ready" = 1 ]; then
+        "$BB" touch "$tombstone_dir/sources-pending-remove.txt" 2>/dev/null || tombstone_ready=0
+      fi
+      if [ "$tombstone_ready" = 1 ] && ! "$BB" grep -Fxq "$5" "$tombstone_dir/sources-pending-remove.txt" 2>/dev/null; then
+        printf '%s\n' "$5" >> "$tombstone_dir/sources-pending-remove.txt" 2>/dev/null || tombstone_ready=0
+      fi ;;
+    esac
+    if [ "$tombstone_ready" != 1 ]; then
+      result='[!] 无法记录删除意图，未修改 AdGuard Home 订阅；请重试。'
+      op_rc=1
+    else
+      result=$(sh "$MODDIR/bindhosts.sh" --subscription-remove "$3" "$4" 2>&1)
+      op_rc=$?
+      if [ "$op_rc" -eq 0 ]; then
+        case "$5" in https://*)
+          rm_out=$(sh "$CONFIG" remove-source "$5" 2>&1)
+          op_rc=$?
+          if [ "$op_rc" -ne 0 ]; then
+            result=$(printf '%s\n[!] AdGuard Home 已移除，但模块目录清理失败（已记录待清理，可在规则页重试或下次更新自动补偿）：%s' "$result" "$rm_out")
+          fi ;;
+        esac
+      fi
+    fi
+    [ "$op_rc" -eq 0 ] ;;
+   subscription-cleanup)
+    event_id=''
+    result=$(sh "$MODDIR/bindhosts.sh" --subscription-cleanup "$3" 2>&1)
+    op_rc=$?
+    if [ "$op_rc" -eq 0 ]; then
+      rm_out=$(sh "$CONFIG" remove-source "$3" 2>&1)
+      op_rc=$?
+      if [ "$op_rc" -ne 0 ]; then
+        result=$(printf '%s\n[!] AdGuard Home 已确认移除，但模块目录清理失败（仍保留待清理记录，可重试）：%s' "$result" "$rm_out")
+      fi
+    fi
+    [ "$op_rc" -eq 0 ] ;;
     set-source)
      case "$5" in ''|light|balanced|strict) result=$(sh "$CONFIG" "$2" "$3" "$4" "$5" 2>&1); event_id=$6 ;; *) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;; esac
      ;;
    add-source|app-filter-set) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    rename-source) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    edit-source) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
-   list-sources) result=$(sh "$CONFIG" "$2" "$3" 2>&1); event_id='' ;;
+   list-sources|rule-catalog) result=$(sh "$CONFIG" "$2" "$3" 2>&1); event_id='' ;;
    shared-rules|app-filter-list) result=$(sh "$CONFIG" "$2" 2>&1); event_id='' ;;
    export-rules) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$4 ;;
    export-file) result=$(sh "$CONFIG" "$2" "$3" "$4" "$5" 2>&1); event_id='' ;;

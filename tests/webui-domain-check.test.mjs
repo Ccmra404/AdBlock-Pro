@@ -150,6 +150,7 @@ test('unrelated diagnostic jobs preserve the rule snapshot and busy state preven
 
 test('the rules card preserves the domain input and result with an accessible label and status', () => {
   const h = harness();
+  h.state.rulesMoreTool = 'domain-check';
   h.state.domainCheckInput = 'test.example';
   h.state.domainCheck = { domain: 'test.example', data: { reason: 'NotFilteredNotFound' } };
   const html = h.rulesPage();

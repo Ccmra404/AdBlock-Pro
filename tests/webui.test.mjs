@@ -594,9 +594,11 @@ for (const [code, page] of [[0, 'logs'], [1, 'rules']]) {
     assert.equal(logReads.length, 1, 'completion bypasses TTL using exactly one fresh log query');
     const shared = h.loadLogs(true);
     assert.equal(h.pending.filter(x => x.command.endsWith(' recent')).length, 1, 'concurrent refresh shares the in-flight query');
-    logReads[0].resolve({ errno: 0, stdout: 'new completed task' });
-    h.pending.find(x => x !== logReads[0]).resolve(status('active'));
-    h.pending.length = 0;
+    for (const req of h.pending.splice(0)) {
+      if (req.command.endsWith(' recent')) req.resolve({ errno: 0, stdout: 'new completed task' });
+      else if (req.command.includes('list-sources')) req.resolve({ errno: 0, stdout: 'mode\tbalanced\n' });
+      else req.resolve(status('active'));
+    }
     assert.equal(await completed, code);
     await shared;
     assert.deepEqual(Array.from(h.state.logs), ['new completed task']);
