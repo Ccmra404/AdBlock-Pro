@@ -300,30 +300,45 @@ test('native subscription panel distinguishes unavailable status from an empty l
  assert.match(h.externalSubscriptionsMarkup(),/暂无已添加的规则订阅/);
 });
 
-test('pending_remove tombstone suppresses pending_add and offers retry cleanup', async () => {
+test('pending_remove retry always verifies via backend subscription-cleanup across unreadable, absent, present, and failure states', async () => {
  const h = harness(), toast = { textContent: '', hidden: true };
  const url = 'https://deleted.example/rules.txt';
+ h.context.document.querySelector = s => s === '#toast' ? toast : null;
+ h.context.setTimeout = () => 1;
+
+ // 1. AGH status unreadable + pending_remove present: retry must call subscription-cleanup, never remove-source.
  h.state.sources = [{ id: 'custom', label: '已删订阅', url, enabled: 'enabled' }];
  h.state.pendingSourceAdds = [url];
  h.state.pendingSourceRemoves = [url];
- h.state.status = { dns_filter_json: { filters: [], whitelist_filters: [] } };
- const markup = h.externalSubscriptionsMarkup();
- assert.match(markup, /待清理删除/);
- assert.match(markup, /data-action="pending-remove-retry"/);
- assert.doesNotMatch(markup, /待更新应用/);
+ h.state.status = { dns_filter_json: {} };
+ const unreadableMarkup = h.externalSubscriptionsMarkup();
+ assert.match(unreadableMarkup, /待清理删除/);
+ assert.match(unreadableMarkup, /data-action="pending-remove-retry"/);
+ assert.doesNotMatch(unreadableMarkup, /待更新应用/);
 
- h.context.document.querySelector = s => s === '#toast' ? toast : null;
- h.context.setTimeout = () => 1;
- const retryBtn = { dataset: { action: 'pending-remove-retry', subKey: `pending-remove:${url}` } };
- const retryPromise = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryBtn : null } });
- assert.match(h.pending[0].command, /config remove-source 'https:\/\/deleted\.example\/rules\.txt'/);
- h.pending.shift().resolve({ errno: 0, stdout: 'removed' });
+ const retryUnreadable = { dataset: { action: 'pending-remove-retry', subKey: `pending-remove:${url}` } };
+ const p1 = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryUnreadable : null } });
+ assert.match(h.pending[0].command, /config subscription-cleanup 'https:\/\/deleted\.example\/rules\.txt'/);
+ h.pending.shift().resolve({ errno: 1, stderr: 'AdGuard Home API is unavailable.' });
+ await new Promise(setImmediate);
+ for (const cmd of h.pending.splice(0)) cmd.resolve({ errno: 0, stdout: cmd.command.includes('list-sources') ? `mode\tbalanced\npending_remove\t${url}\n` : 'state=active\ndns_filter_json={}\n' });
+ await p1;
+ assert.deepEqual(Array.from(h.state.pendingSourceRemoves), [url]);
+ assert.match(toast.textContent, /AdGuard Home API is unavailable/);
+
+ // 2. AGH already absent: retry still calls subscription-cleanup and clears tombstone on success.
+ h.state.status = { dns_filter_json: { filters: [], whitelist_filters: [] } };
+ const retryAbsent = { dataset: { action: 'pending-remove-retry', subKey: `pending-remove:${url}` } };
+ const p2 = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryAbsent : null } });
+ assert.match(h.pending[0].command, /config subscription-cleanup 'https:\/\/deleted\.example\/rules\.txt'/);
+ h.pending.shift().resolve({ errno: 0, stdout: 'cleaned' });
  await new Promise(setImmediate);
  for (const cmd of h.pending.splice(0)) cmd.resolve({ errno: 0, stdout: cmd.command.includes('list-sources') ? 'mode\tbalanced\n' : 'state=active\ndns_filter_json={"filters":[],"whitelist_filters":[]}\n' });
- await retryPromise;
+ await p2;
  assert.deepEqual(Array.from(h.state.pendingSourceRemoves), []);
  assert.match(toast.textContent, /已清理残留订阅记录/);
 
+ // 3. AGH filter still present: retry calls subscription-cleanup too.
  const local = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-del.txt';
  h.state.sources = [{ id: 'custom', label: '残留订阅', url, enabled: 'enabled' }];
  h.state.pendingSourceRemoves = [url];
@@ -332,13 +347,13 @@ test('pending_remove tombstone suppresses pending_add and offers retry cleanup',
    dns_filter_json: { filters: [{ name: '残留订阅', url: local, enabled: true, rules_count: 5 }], whitelist_filters: [] },
  };
  assert.match(h.externalSubscriptionsMarkup(), /待清理删除/);
- const retryAghBtn = { dataset: { action: 'pending-remove-retry', subKey: `agh:block:${local}` } };
- const retryAghPromise = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryAghBtn : null } });
- assert.match(h.pending[0].command, /config subscription-remove '\/data\/adb\/adblockpro\/bin\/userfilters\/adblock-pro-source-del\.txt' 'block' 'https:\/\/deleted\.example\/rules\.txt'/);
- h.pending.shift().resolve({ errno: 0, stdout: 'removed' });
+ const retryPresent = { dataset: { action: 'pending-remove-retry', subKey: `agh:block:${local}` } };
+ const p3 = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryPresent : null } });
+ assert.match(h.pending[0].command, /config subscription-cleanup 'https:\/\/deleted\.example\/rules\.txt'/);
+ h.pending.shift().resolve({ errno: 0, stdout: 'cleaned' });
  await new Promise(setImmediate);
  for (const cmd of h.pending.splice(0)) cmd.resolve({ errno: 0, stdout: cmd.command.includes('list-sources') ? 'mode\tbalanced\n' : 'state=active\ndns_filter_json={"filters":[],"whitelist_filters":[]}\n' });
- await retryAghPromise;
+ await p3;
 });
 
 test('removing a module subscription uses a single atomic backend call while external removal omits sourceUrl',async()=>{

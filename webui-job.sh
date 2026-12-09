@@ -101,6 +101,8 @@ case "$1" in
     case "$3" in https://*|http://*) [ ${#3} -le 2048 ] || exit 1 ;; /data/adb/adblockpro/bin/userfilters/adblock-pro-source-*.txt) ;; *) exit 1 ;; esac
     case "$4" in block|allow) ;; *) exit 1 ;; esac
     case "$5" in ''|*[!0-9]*) case "$5" in https://*) [ ${#5} -le 2048 ] || exit 1 ;; *) exit 1 ;; esac ;; *) [ ${#5} -le 20 ] || exit 1 ;; esac ;;
+   subscription-cleanup)
+    case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1 ;; esac ;;
    add-source) case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; name_bytes=$(printf '%s' "$4" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$4" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$4" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1 ;;
    rename-source) case "$3" in shared) ;; https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; name_bytes=$(printf '%s' "$4" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$4" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$4" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1 ;;
    edit-source) case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; case "$4" in https://*) [ ${#4} -le 2048 ] || exit 1 ;; *) exit 1;; esac; case "$5" in ''|*[!0-9]*) exit 1;; esac; [ ${#5} -le 20 ] || exit 1 ;;
@@ -155,6 +157,15 @@ case "$1" in
           } ;;
         esac
       fi
+    fi
+    event_id='' ;;
+   subscription-cleanup)
+    result=$(sh "$MODDIR/bindhosts.sh" --subscription-cleanup "$3" 2>&1)
+    if [ "$?" -eq 0 ]; then
+      rm_out=$(sh "$CONFIG" remove-source "$3" 2>&1) || {
+        result=$(printf '%s\n[!] AdGuard Home 已确认移除，但模块目录清理失败（仍保留待清理记录，可重试）：%s' "$result" "$rm_out")
+        false
+      }
     fi
     event_id='' ;;
     set-source)

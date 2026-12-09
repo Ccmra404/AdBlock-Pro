@@ -2515,8 +2515,7 @@ document.addEventListener('click', async event => {
       if (!item || !item.sourceUrl) break;
       await withButtonPending(button, async () => {
         try {
-          if (item.registered) await runConfig('subscription-remove', item.url, item.list, item.sourceUrl);
-          else await runConfig('remove-source', item.sourceUrl);
+          await runConfig('subscription-cleanup', item.sourceUrl);
           await Promise.allSettled([refreshStatus(true, true), (invalidateSources(), loadSources())]);
           toast('已清理残留订阅记录');
         } catch (e) {

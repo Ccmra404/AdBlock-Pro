@@ -733,6 +733,13 @@ subscription_remove_action() {
   post_remove_source "$url" "$list" || return 1
   echo '[+] AdGuard Home subscription removed; updates will not restore it automatically.'
 }
+subscription_cleanup_action() {
+  local source_url=$1 rm_filter
+  case "$source_url" in https://*) [ ${#source_url} -le 2048 ] || { echo '[!] Invalid source URL.' >&2; return 1; } ;; *) echo '[!] Invalid source URL.' >&2; return 1 ;; esac
+  rm_filter=$(source_file "$source_url")
+  post_remove_source "$rm_filter" block || return 1
+  echo '[+] Verified AdGuard Home subscription is removed.'
+}
 download_candidate() {
   candidate_url=$1; candidate_output=$2
   if [ ! -s "$AGH/certs/cacert.pem" ]; then echo '[!] 模块 CA 证书包缺失，无法安全下载 HTTPS 规则。' >&2; return 1; fi
@@ -891,7 +898,7 @@ sync_sources() {
         echo "[!] 无法确认 AdGuard Home 是否已移除订阅（保留删除记录）：$pending_rm_url" >&2
       fi
       if [ "$rm_present" = 0 ]; then
-        if "$BB" sh "$config" remove-source "$pending_rm_url" >/dev/null 2>&1; then
+        if ABP_CONFIG_LOCKED=1 "$BB" sh "$config" remove-source "$pending_rm_url" >/dev/null 2>&1; then
           remove_line "$applied_next" "$pending_rm_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
           remove_line "$pending_next" "$pending_rm_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
         else
@@ -1392,6 +1399,7 @@ case "$1" in
   --status) status ;;
   --subscription-set) subscription_set_action "$2" "$3" "$4" "$5" ;;
   --subscription-remove) subscription_remove_action "$2" "$3" ;;
+  --subscription-cleanup) subscription_cleanup_action "$2" ;;
   --pause) "$AGH/scripts/tool.sh" stop ;;
   --dns-save|--dns-restore)
     if [ "${ABP_UPDATE_LOCKED:-0}" != 1 ]; then
