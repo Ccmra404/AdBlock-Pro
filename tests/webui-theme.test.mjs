@@ -19,13 +19,15 @@ function createMedia(initialDark) {
   };
 }
 
-function harness({ storedTheme, storedAccent, media, withMatchMedia = true } = {}) {
+function harness({ storedTheme, storedAccent, storedFontScale, media, withMatchMedia = true } = {}) {
   const storage = new Map();
   if (storedTheme !== undefined) storage.set('abp-theme', storedTheme);
   if (storedAccent !== undefined) storage.set('abp-accent', storedAccent);
+  if (storedFontScale !== undefined) storage.set('abp-font-scale', storedFontScale);
   const handlers = {};
   const themeOptions = ['light', 'dark', 'system'].map(value => ({ value, checked: false }));
   const accentOptions = ['purple', 'blue', 'green'].map(value => ({ value, checked: false }));
+  const fontScaleOptions = ['compact', 'standard', 'large', 'xlarge'].map(value => ({ value, checked: false }));
   const meta = {
     content: '',
     setAttribute(name, value) { if (name === 'content') this.content = value; },
@@ -48,6 +50,7 @@ function harness({ storedTheme, storedAccent, media, withMatchMedia = true } = {
     querySelectorAll(selector) {
       if (selector === '[data-theme-option]') return themeOptions;
       if (selector === '[data-accent-option]') return accentOptions;
+      if (selector === '[data-font-scale-option]') return fontScaleOptions;
       return [];
     },
   };
@@ -68,8 +71,8 @@ function harness({ storedTheme, storedAccent, media, withMatchMedia = true } = {
     setInterval() {},
   });
   vm.runInContext(source, context);
-  const api = vm.runInContext('({ state, applyTheme, setThemeMode, watchSystemTheme, managePage, themeShortcutLabel })', context);
-  return { ...api, context, document, meta, shortcut, storage, themeOptions, accentOptions, handlers, media };
+  const api = vm.runInContext('({ state, applyTheme, setThemeMode, setFontScale, watchSystemTheme, managePage, themeShortcutLabel })', context);
+  return { ...api, context, document, meta, shortcut, storage, themeOptions, accentOptions, fontScaleOptions, handlers, media };
 }
 
 function triggerClick(h, action) {
@@ -195,4 +198,45 @@ test('manual override can be reverted to system from the settings radio group', 
 test('index declares light and dark color schemes for WebView', () => {
   const html = readFileSync(new URL('../webroot/index.html', import.meta.url), 'utf8');
   assert.match(html, /<meta name="color-scheme" content="light dark">/);
+});
+
+test('global font scale defaults to standard, falls back on invalid values, persists changes, and exposes all 4 choices', async () => {
+  const unset = harness();
+  unset.applyTheme();
+  assert.equal(unset.state.fontScale, 'standard');
+  assert.equal(unset.document.documentElement.dataset.fontScale, 'standard');
+  assert.equal(unset.storage.has('abp-font-scale'), false);
+
+  const h = harness({ storedFontScale: 'huge' });
+  h.applyTheme();
+  assert.equal(h.state.fontScale, 'standard');
+  assert.equal(h.document.documentElement.dataset.fontScale, 'standard');
+  assert.equal(h.fontScaleOptions.find(o => o.value === 'standard').checked, true);
+
+  const page = h.managePage();
+  for (const scale of ['compact', 'standard', 'large', 'xlarge']) {
+    assert.match(page, new RegExp(`data-font-scale-choice="${scale}"`));
+  }
+
+  for (const scale of ['compact', 'large', 'xlarge']) {
+    for (const handler of h.handlers.change || []) {
+      await handler({ target: { value: scale, checked: true, matches: sel => sel === '[data-font-scale-option]' } });
+    }
+    assert.equal(h.state.fontScale, scale);
+    assert.equal(h.storage.get('abp-font-scale'), scale);
+    assert.equal(h.document.documentElement.dataset.fontScale, scale);
+    assert.equal(h.fontScaleOptions.find(o => o.value === scale).checked, true);
+  }
+
+  h.setFontScale('standard');
+  assert.equal(h.state.fontScale, 'standard');
+  assert.equal(h.storage.has('abp-font-scale'), false);
+  assert.equal(h.document.documentElement.dataset.fontScale, 'standard');
+
+  const css = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /min-height:\s*31px/);
+  assert.doesNotMatch(css, /font-size:\s*\d+(?:\.\d+)?px/);
+  assert.doesNotMatch(css, /font:\s*\d+(?:\.\d+)?px/);
+  assert.match(css, /\.font-scale-choices\{grid-template-columns:repeat\(4,minmax\(0,1fr\)\)\}/);
+  assert.match(css, /@media\(max-width:420px\)\{\.font-scale-choices\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
 });

@@ -73,6 +73,10 @@
   --switch-thumb-off:16px;
   --switch-thumb-on:24px;
 }
+:root[data-font-scale="compact"]{font-size:93.75%}
+:root[data-font-scale="standard"]{font-size:100%}
+:root[data-font-scale="large"]{font-size:112.5%}
+:root[data-font-scale="xlarge"]{font-size:125%}
 :root[data-accent="blue"]{
   --primary:#3F5F90;
   --primary-container:#D6E3FF;
