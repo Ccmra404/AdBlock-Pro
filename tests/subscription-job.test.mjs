@@ -66,3 +66,15 @@ test('webui-job.sh subscription-remove propagates non-zero exit code on AGH or c
   const ok = fixture(t, { bindhostsRc: 0, configRc: 0 }).run('config', 'subscription-remove', localFilter, 'block', feed);
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
 });
+
+test('webui-job.sh subscription-set rename propagates non-zero exit code on AGH or config failure and exits 0 on success', t => {
+  const aghFail = fixture(t, { bindhostsRc: 1, configRc: 0 }).run('config', 'subscription-set', localFilter, 'block', 'name', '新规则名', feed);
+  assert.notEqual(aghFail.status, 0);
+
+  const cfgFail = fixture(t, { bindhostsRc: 0, configRc: 1 }).run('config', 'subscription-set', localFilter, 'block', 'name', '新规则名', feed);
+  assert.notEqual(cfgFail.status, 0);
+  assert.match(cfgFail.stdout + cfgFail.stderr, /模块目录名称同步失败/);
+
+  const ok = fixture(t, { bindhostsRc: 0, configRc: 0 }).run('config', 'subscription-set', localFilter, 'block', 'name', '新规则名', feed);
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+});

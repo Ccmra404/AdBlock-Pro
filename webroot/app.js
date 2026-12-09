@@ -312,9 +312,11 @@ function buildUnifiedSubscriptions() {
   const hasFilterLists = Boolean(status && typeof status === 'object' && !Array.isArray(status)
     && Object.prototype.hasOwnProperty.call(status, 'filters')
     && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters'));
-  const filters = status?.filters;
-  const whitelistFilters = status?.whitelist_filters;
-  const listReadable = Boolean(hasFilterLists && Array.isArray(filters) && Array.isArray(whitelistFilters));
+  // AdGuard Home (Go) serializes empty nil filter slices as JSON null.
+  const isFilterList = value => Array.isArray(value) || value === null;
+  const listReadable = Boolean(hasFilterLists && isFilterList(status.filters) && isFilterList(status.whitelist_filters));
+  const filters = Array.isArray(status?.filters) ? status.filters : [];
+  const whitelistFilters = Array.isArray(status?.whitelist_filters) ? status.whitelist_filters : [];
   const moduleMap = new Map(String(state.status?.module_source_map || '').split('|').filter(Boolean).map(pair => {
     const split = pair.indexOf('\t');
     return split < 0 ? ['', ''] : [pair.slice(0, split), pair.slice(split + 1)];

@@ -285,17 +285,25 @@ test('rule page shows module and native AdGuard Home subscriptions in one unifie
  assert.match(h.rulesPage(),/id="external-subscriptions"/);
 });
 
-test('native subscription panel distinguishes unavailable status from an empty list',()=>{
+test('native subscription panel distinguishes unavailable status from empty or Go-null lists',()=>{
  const h=harness();
  assert.match(h.externalSubscriptionsMarkup(),/尚未读取 AdGuard Home 订阅/);
  h.state.status={dns_health:'api_failed',dns_filter_json:{}};
  assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
- h.state.status={dns_filter_json:{filters:null,whitelist_filters:null}};
- assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
- h.state.status={dns_filter_json:{filters:[],whitelist_filters:null}};
+ h.state.status={dns_filter_json:{filters:[]}};
  assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
  h.state.status={dns_filter_json:{filters:{},whitelist_filters:[]}};
  assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
+ h.state.status={dns_filter_json:{filters:'bad',whitelist_filters:null}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
+ h.state.status={dns_filter_json:{filters:null,whitelist_filters:null}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂无已添加的规则订阅/);
+ h.state.status={dns_filter_json:{filters:[],whitelist_filters:null}};
+ assert.match(h.externalSubscriptionsMarkup(),/暂无已添加的规则订阅/);
+ h.state.status={dns_filter_json:{filters:[{name:'10007 基础广告规则',url:'https://filters.example/10007.txt',enabled:true,rules_count:12929}],whitelist_filters:null}};
+ const liveNullAllow=h.externalSubscriptionsMarkup();
+ assert.match(liveNullAllow,/10007 基础广告规则/);
+ assert.doesNotMatch(liveNullAllow,/暂时无法读取/);
  h.state.status={dns_filter_json:{filters:[],whitelist_filters:[]}};
  assert.match(h.externalSubscriptionsMarkup(),/暂无已添加的规则订阅/);
 });
