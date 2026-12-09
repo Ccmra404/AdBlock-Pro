@@ -99,6 +99,20 @@
   --selection:var(--primary-container);
   --on-selection:var(--on-primary-container);
 }
+:root[data-accent="mono"]{
+  --bg:#FFFFFF;
+  --surface:#F5F5F7;
+  --surface-high:#EFEFF2;
+  --primary:#202124;
+  --primary-container:#E8EAED;
+  --on-primary-container:#141518;
+  --on-primary:#FFFFFF;
+  --primary-hover:#36383D;
+  --secondary-container:#ECEEF1;
+  --selection:var(--primary-container);
+  --on-selection:var(--on-primary-container);
+  --icon-well:#F2F2F5;
+}
 :root[data-theme="dark"]{
   color-scheme:dark;
   --bg:#141318;
@@ -152,6 +166,17 @@
   --on-primary:#002111;
   --primary-hover:#B9E8C7;
   --secondary-container:#273C2F;
+}
+:root[data-theme="dark"][data-accent="mono"]{
+  --bg:#0E0E10;
+  --surface:#1A1A1E;
+  --surface-high:#242429;
+  --primary:#E8EAED;
+  --primary-container:#33353B;
+  --on-primary-container:#F4F5F7;
+  --on-primary:#141518;
+  --primary-hover:#FFFFFF;
+  --secondary-container:#282A30;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;background:var(--bg)}
@@ -510,4 +535,11 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 :root[data-ui-style="miuix"] .m3-group-title,
 :root[data-ui-style="miuix"] .group-title,
 :root[data-ui-style="miuix"] .home-shortcuts>h2{color:var(--muted);font-weight:500}
-:root[data-ui-style="miuix"] .appearance-body{padding-top:.75rem;border-top:1px solid var(--outline-variant)}
+:root[data-ui-style="miuix"] .settings-appearance .dropdown-row{grid-template-columns:28px minmax(0,1fr) auto}
+:root[data-ui-style="miuix"] .dropdown-val{padding:0;background:transparent;color:var(--muted);font-weight:400}
+:root[data-ui-style="miuix"] .dropdown-menu{background:var(--surface);border:1px solid var(--card-border);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.14);padding:6px}
+:root[data-ui-style="miuix"] .dropdown-option{border-radius:10px;background:transparent;color:var(--ink)}
+:root[data-ui-style="miuix"] .dropdown-option:is(:hover,:focus-visible){background:var(--surface-high);color:var(--ink)}
+:root[data-ui-style="miuix"] .dropdown-option.selected{background:transparent;color:var(--primary);font-weight:500}
+:root[data-ui-style="miuix"] .dropdown-option.selected .dropdown-check{color:var(--primary)}
+:root[data-ui-style="miuix"][data-theme="dark"] .dropdown-menu{box-shadow:0 10px 30px rgba(0,0,0,.4)}

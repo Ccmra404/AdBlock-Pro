@@ -7,7 +7,7 @@ const DEBUG_BUILD = window.ABP_DEBUG_BUILD === true;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const ACCENT_OPTIONS = [['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色']];
+const ACCENT_OPTIONS = [['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色'], ['mono', '极简白']];
 const THEME_OPTIONS = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']];
 const UI_STYLE_OPTIONS = [['material', 'Material'], ['miuix', 'Miuix']];
 const FONT_SCALE_OPTIONS = [['13', '13'], ['14', '14'], ['16', '16'], ['18', '18']];
@@ -24,7 +24,7 @@ const initialUiStyle = normalizeUiStyle(localStorage.getItem('abp-ui-style'));
 const initialFontScale = normalizeFontScale(localStorage.getItem('abp-font-scale'));
 const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
-const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', appearanceDisclosureOpen: false };
+const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, updateCheckBusy: false, updateCheck: null });
@@ -83,8 +83,12 @@ const icons = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   chevronLeft: '<path d="m15 18-6-6 6-6"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
+  chevrons: '<path d="m8 9 4-4 4 4"/><path d="m16 15-4 4-4-4"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.6-3.2 1.7 1.7 0 0 1 1.4-2.8H19a2 2 0 0 0 2-2A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>',
+  layout: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M7 9h4M15 9h2M7 13h2M13 13h4"/>',
+  type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -116,7 +120,12 @@ function hostOf(address) {
 }
 const themeShortcutLabel = () => `切换为${state.theme === 'dark' ? '浅色' : '深色'}主题`;
 const optionLabel = (options, value) => (options.find(([key]) => key === value) || options[0])[1];
-const appearanceSummary = () => `${optionLabel(UI_STYLE_OPTIONS, state.uiStyle)} · ${optionLabel(THEME_OPTIONS, state.themeMode)} · ${optionLabel(ACCENT_OPTIONS, state.accent)} · ${optionLabel(FONT_SCALE_OPTIONS, state.fontScale)}`;
+const APPEARANCE_MENUS = {
+  uiStyle: { title: '界面风格', options: UI_STYLE_OPTIONS, get: () => state.uiStyle, set: setUiStyle },
+  themeMode: { title: '外观模式', options: THEME_OPTIONS, get: () => state.themeMode, set: setThemeMode },
+  accent: { title: '主题色', options: ACCENT_OPTIONS, get: () => state.accent, set: setAccent, swatch: true },
+  fontScale: { title: '字号大小', options: FONT_SCALE_OPTIONS, get: () => state.fontScale, set: setFontScale },
+};
 function applyTheme() {
   state.theme = resolveTheme(state.themeMode);
   const root = document.documentElement;
@@ -124,15 +133,26 @@ function applyTheme() {
   root.dataset.uiStyle = state.uiStyle;
   root.dataset.accent = state.accent;
   root.dataset.fontScale = state.fontScale;
-  const appearance = $('[data-appearance-summary]');
-  if (appearance && appearance.textContent !== appearanceSummary()) appearance.textContent = appearanceSummary();
-  $$('[data-accent-option]').forEach(option => { option.checked = option.value === state.accent; });
-  $$('[data-theme-option]').forEach(option => { option.checked = option.value === state.themeMode; });
-  $$('[data-ui-style-option]').forEach(option => { option.checked = option.value === state.uiStyle; });
-  $$('[data-font-scale-option]').forEach(option => { option.checked = option.value === state.fontScale; });
-  const themeColor = state.uiStyle === 'miuix'
-    ? (state.theme === 'dark' ? '#000000' : '#f7f7f7')
-    : (state.theme === 'dark' ? '#141318' : '#f9f7fc');
+  $$('[data-appearance-value]').forEach(node => {
+    const config = APPEARANCE_MENUS[node.dataset.appearanceValue];
+    if (!config) return;
+    const label = optionLabel(config.options, config.get());
+    if (node.textContent !== label) node.textContent = label;
+  });
+  const accentDot = $('[data-appearance-trigger="accent"] .dropdown-dot');
+  if (accentDot) accentDot.dataset.swatch = state.accent;
+  $$('[data-appearance-option]').forEach(option => {
+    const config = APPEARANCE_MENUS[option.dataset.appearanceOption];
+    if (!config) return;
+    const selected = option.dataset.value === config.get();
+    option.setAttribute?.('aria-selected', String(selected));
+    option.classList?.toggle('selected', selected);
+  });
+  const themeColor = state.accent === 'mono'
+    ? (state.theme === 'dark' ? '#0e0e10' : '#ffffff')
+    : state.uiStyle === 'miuix'
+      ? (state.theme === 'dark' ? '#000000' : '#f7f7f7')
+      : (state.theme === 'dark' ? '#141318' : '#f9f7fc');
   $('meta[name="theme-color"]')?.setAttribute('content', themeColor);
   const shortcut = $('.theme-btn');
   if (shortcut && shortcut.title !== themeShortcutLabel()) {
@@ -140,6 +160,72 @@ function applyTheme() {
     shortcut.setAttribute('aria-label', shortcut.title);
     shortcut.innerHTML = icon(state.theme === 'dark' ? 'sun' : 'moon');
   }
+}
+function appearanceRow(key, iconName, title, subtitle) {
+  const config = APPEARANCE_MENUS[key];
+  const label = optionLabel(config.options, config.get());
+  const swatch = config.swatch ? `<span class="dropdown-dot" data-swatch="${esc(state.accent)}"></span>` : '';
+  return `<button type="button" class="action-row dropdown-row" data-appearance-trigger="${key}" aria-haspopup="listbox" aria-expanded="false">${icon(iconName)}<span class="action-text"><strong>${esc(title)}</strong><small>${esc(subtitle)}</small></span><span class="dropdown-end">${swatch}<span class="dropdown-val" data-appearance-value="${key}">${esc(label)}</span>${icon('chevrons')}</span></button>`;
+}
+function appearanceMenuMarkup() {
+  const key = state.openAppearanceMenu;
+  const config = APPEARANCE_MENUS[key];
+  if (!config) return '';
+  const current = config.get();
+  const options = config.options.map(([value, label]) => {
+    const selected = value === current;
+    const dot = config.swatch ? `<span class="dropdown-dot" data-swatch="${value}"></span>` : '';
+    return `<button type="button" class="dropdown-option${selected ? ' selected' : ''}" role="option" aria-selected="${selected}" data-appearance-option="${key}" data-value="${value}">${dot}<span class="dropdown-option-label">${esc(label)}</span><span class="dropdown-check">${icon('check')}</span></button>`;
+  }).join('');
+  return `<div class="dropdown-scrim" data-appearance-scrim></div><div class="dropdown-menu" role="listbox" aria-label="${esc(config.title)}" data-appearance-menu="${key}">${options}</div>`;
+}
+function positionAppearanceMenu() {
+  const key = state.openAppearanceMenu;
+  if (!key) return;
+  const trigger = $(`[data-appearance-trigger="${key}"]`);
+  const menu = $('[data-appearance-menu]');
+  if (!trigger?.getBoundingClientRect || !menu?.getBoundingClientRect) return;
+  const rect = trigger.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const viewport = window.innerHeight || 0;
+  const margin = 8;
+  const spaceBelow = viewport - rect.bottom;
+  const openUp = spaceBelow < menuRect.height + margin && rect.top > spaceBelow;
+  menu.classList?.toggle('dropdown-menu-up', openUp);
+  const top = openUp ? rect.top - menuRect.height - margin : rect.bottom + margin;
+  menu.style.top = `${Math.max(margin, Math.min(top, Math.max(margin, viewport - menuRect.height - margin)))}px`;
+  menu.style.left = `${Math.max(margin, rect.right - menuRect.width)}px`;
+}
+function syncAppearanceMenu() {
+  $$('[data-appearance-trigger]').forEach(trigger => {
+    const open = trigger.dataset.appearanceTrigger === state.openAppearanceMenu;
+    trigger.setAttribute?.('aria-expanded', String(open));
+  });
+  const host = $('[data-appearance-overlay]');
+  if (host) host.innerHTML = appearanceMenuMarkup();
+  positionAppearanceMenu();
+}
+function openAppearanceMenu(key) {
+  if (!APPEARANCE_MENUS[key]) return;
+  state.openAppearanceMenu = key;
+  syncAppearanceMenu();
+}
+function closeAppearanceMenu() {
+  if (!state.openAppearanceMenu) return;
+  state.openAppearanceMenu = '';
+  syncAppearanceMenu();
+}
+function toggleAppearanceMenu(key) {
+  if (!APPEARANCE_MENUS[key]) return;
+  if (state.openAppearanceMenu === key) closeAppearanceMenu();
+  else openAppearanceMenu(key);
+}
+function selectAppearanceOption(key, value) {
+  const config = APPEARANCE_MENUS[key];
+  if (!config) return;
+  config.set(value);
+  state.openAppearanceMenu = '';
+  syncAppearanceMenu();
 }
 function setThemeMode(value) {
   state.themeMode = normalizeThemeMode(value);
@@ -191,6 +277,7 @@ function layout(content) {
   const app = $('#app .app');
   if (app) {
     $('#page-content').innerHTML = content;
+    syncAppearanceMenu();
     $$('[data-nav]').forEach(button => {
       const selected = button.dataset.nav === state.page;
       button.classList.toggle('selected', selected);
@@ -899,25 +986,14 @@ function managePage() {
       </div></section>
       <div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
       <section class="settings-appearance">
+        <h2 class="section-title group-title">外观与个性化</h2>
         <div class="action-list m3-group">
-          <details id="appearance-disclosure" class="m3-row group-disclosure"${state.appearanceDisclosureOpen ? ' open' : ''}>
-            <summary class="action-row">${icon('palette')}<span class="action-text"><strong>外观与个性化</strong><small data-appearance-summary>${esc(appearanceSummary())}</small></span>${icon('chevron')}</summary>
-            <div class="disclosure-body appearance-body">
-              <fieldset class="accent-picker" data-ui-style-group><legend class="section-title group-title">界面风格</legend><div class="accent-choices ui-style-choices">
-                ${UI_STYLE_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-ui-style-choice="${value}"><input type="radio" name="ui-style" value="${value}" class="visually-hidden" data-ui-style-option${state.uiStyle === value ? ' checked' : ''}><span class="accent-chip">${label}</span></label>`).join('')}
-              </div></fieldset>
-              <fieldset class="accent-picker" data-theme-group><legend class="section-title group-title">外观模式</legend><div class="accent-choices theme-choices">
-                ${THEME_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-theme-choice="${value}"><input type="radio" name="theme-mode" value="${value}" class="visually-hidden" data-theme-option${state.themeMode === value ? ' checked' : ''}><span class="accent-chip">${icon(({ light: 'sun', dark: 'moon', system: 'system' })[value])}${label}</span></label>`).join('')}
-              </div></fieldset>
-              <fieldset class="accent-picker"><legend class="section-title group-title">主题色</legend><div class="accent-choices swatch-choices">
-                ${ACCENT_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-swatch="${value}"><input type="radio" name="theme-accent" value="${value}" class="visually-hidden" data-accent-option${state.accent === value ? ' checked' : ''}><span class="swatch-option"><span class="accent-dot" aria-hidden="true"></span>${label}</span></label>`).join('')}
-              </div></fieldset>
-              <fieldset class="accent-picker" data-font-scale-group><legend class="section-title group-title">字号大小</legend><div class="accent-choices font-scale-choices">
-                ${FONT_SCALE_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-font-scale-choice="${value}"><input type="radio" name="font-scale" value="${value}" class="visually-hidden" data-font-scale-option${state.fontScale === value ? ' checked' : ''}><span class="accent-chip">${label}</span></label>`).join('')}
-              </div></fieldset>
-            </div>
-          </details>
+          ${appearanceRow('uiStyle', 'layout', '界面风格', '选择应用的界面风格')}
+          ${appearanceRow('themeMode', 'sun', '外观模式', '浅色、深色或跟随系统')}
+          ${appearanceRow('accent', 'palette', '主题色', '自定义界面强调色')}
+          ${appearanceRow('fontScale', 'type', '字号大小', '调整界面文字显示尺寸')}
         </div>
+        <div data-appearance-overlay>${appearanceMenuMarkup()}</div>
       </section>
       <section>
         <h2 class="section-title group-title">配置备份与恢复</h2>
@@ -2306,6 +2382,7 @@ function schedulePageLoad(page) {
 function navigate(next) {
   if (typeof clearSubLongPress === 'function') clearSubLongPress();
   if (!pages[next] || next === state.page) return;
+  state.openAppearanceMenu = '';
   const host = $('#page-content');
   if (host) {
     // Preserve actual DOM and form state rather than reparsing page HTML.
@@ -2354,6 +2431,11 @@ function openObservationFromHome() {
 document.addEventListener('click', async event => {
   const navButton = event.target.closest('[data-nav]');
   if (navButton) { navigate(navButton.dataset.nav); return; }
+  const appearanceTrigger = event.target.closest('[data-appearance-trigger]');
+  if (appearanceTrigger) { toggleAppearanceMenu(appearanceTrigger.dataset.appearanceTrigger); return; }
+  if (event.target.closest('[data-appearance-scrim]')) { closeAppearanceMenu(); return; }
+  const appearanceOption = event.target.closest('[data-appearance-option]');
+  if (appearanceOption) { selectAppearanceOption(appearanceOption.dataset.appearanceOption, appearanceOption.dataset.value); return; }
   const modalButton = event.target.closest('[data-modal]');
   if (modalButton) {
     const modal = $('#modal');
@@ -2683,10 +2765,6 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('change', async event => {
   const input = event.target;
-  if (input.matches('[data-accent-option]')) { if (input.checked) setAccent(input.value); return; }
-  if (input.matches('[data-theme-option]')) { if (input.checked) setThemeMode(input.value); return; }
-  if (input.matches('[data-ui-style-option]')) { if (input.checked) setUiStyle(input.value); return; }
-  if (input.matches('[data-font-scale-option]')) { if (input.checked) setFontScale(input.value); return; }
   if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {
     const providers = {
@@ -2834,7 +2912,6 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('toggle', async event => {
   const details = event.target;
-  if (details.matches('#appearance-disclosure')) { state.appearanceDisclosureOpen = details.open; return; }
   if (details.matches('#backup-disclosure')) { state.backupDisclosureOpen = details.open; return; }
   if (details.matches('#rule-directory')) { state.sourceDirectoryOpen = details.open; return; }
   if (details.matches('#observe-results')) { state.observationResultsOpen = details.open; return; }
@@ -2854,6 +2931,13 @@ document.addEventListener('toggle', async event => {
     delete details.dataset.loading;
   }
 }, true);
+
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !state.openAppearanceMenu) return;
+  const trigger = $(`[data-appearance-trigger="${state.openAppearanceMenu}"]`);
+  closeAppearanceMenu();
+  trigger?.focus?.();
+});
 
 document.addEventListener('close', event => {
   const modal = event.target;
