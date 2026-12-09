@@ -1263,7 +1263,7 @@ function aiPanelMarkup() {
   const total = state.aiResults.length, pages = Math.max(1, Math.ceil(total / 10));
   state.aiPage = Math.max(0, Math.min(state.aiPage, pages - 1));
   const labels = { ad: '疑似广告/跟踪', essential: '疑似正常服务', unknown: '无法判断' };
-  const results = total ? `<p class="field-help">仅凭域名无法确定广告来源，默认不勾选。正常服务不提供批量拦截。</p><div class="observe-selection-head"><b>${selected.length} 个已选</b><button class="btn" data-action="ai-select-all" ${state.aiResults.some(r => r.verdict !== 'essential' && validObservedDomain(r.domain)) ? '' : 'disabled'}>全选可选项</button><button class="btn" data-action="ai-clear-selection" ${selected.length ? '' : 'disabled'}>取消全选</button></div><div class="ai-results">${state.aiResults.slice(state.aiPage * 10, state.aiPage * 10 + 10).map(r => `<label class="observe-row"><input type="checkbox" data-ai-domain="${esc(r.domain)}" aria-label="选择 ${esc(r.domain)}" ${r.verdict === 'essential' ? 'disabled' : ''} ${selected.includes(r.domain) ? 'checked' : ''}><span class="observe-copy"><strong>${esc(r.domain)}</strong><small>${esc(r.reason)}${domainInList(r.domain, state.lists.blacklist) ? ' · 已保存到个人名单' : ''}</small></span>${tag(labels[r.verdict], r.verdict === 'ad' ? 'yellow' : '')}</label>`).join('')}</div><nav class="logs-pagination" aria-label="AI 结果分页"><button class="btn" data-action="ai-page" data-page="${state.aiPage - 1}" ${state.aiPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.aiPage + 1} / ${pages} 页 · 共 ${total} 条</span><button class="btn" data-action="ai-page" data-page="${state.aiPage + 1}" ${state.aiPage >= pages - 1 ? 'disabled' : ''}>下一页</button></nav><div class="btn-row"><button class="btn" data-action="ai-import" ${selected.length ? '' : 'disabled'}>加入个人拦截（${selected.length}）</button><button class="btn" data-action="ai-submit" ${selected.length ? '' : 'disabled'}>提交共享候选</button></div>` : '';
+  const results = total ? `<p class="field-help">仅凭域名无法确定广告来源，默认不勾选。正常服务不提供批量拦截。</p><div class="observe-selection-head"><b>${selected.length} 个已选</b><button class="btn" data-action="ai-select-all" ${state.aiResults.some(r => r.verdict !== 'essential' && validObservedDomain(r.domain)) ? '' : 'disabled'}>全选可选项</button><button class="btn" data-action="ai-clear-selection" ${selected.length ? '' : 'disabled'}>取消全选</button></div><div class="ai-results">${state.aiResults.slice(state.aiPage * 10, state.aiPage * 10 + 10).map(r => `<label class="observe-row"><input type="checkbox" data-ai-domain="${esc(r.domain)}" aria-label="选择 ${esc(r.domain)}" ${r.verdict === 'essential' ? 'disabled' : ''} ${selected.includes(r.domain) ? 'checked' : ''}><span class="observe-copy"><strong>${esc(r.domain)}</strong><small>${esc(r.reason)}${domainInList(r.domain, state.lists.blacklist) ? ' · 已保存到个人名单' : ''}</small></span>${tag(labels[r.verdict], r.verdict === 'ad' ? 'yellow' : '')}</label>`).join('')}</div><nav class="observe-pagination logs-pagination" aria-label="AI 结果分页"><button class="btn" data-action="ai-page" data-page="${state.aiPage - 1}" ${state.aiPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.aiPage + 1} / ${pages} 页 · 共 ${total} 条</span><button class="btn" data-action="ai-page" data-page="${state.aiPage + 1}" ${state.aiPage >= pages - 1 ? 'disabled' : ''}>下一页</button></nav><div class="btn-row"><button class="btn" data-action="ai-import" ${selected.length ? '' : 'disabled'}>加入个人拦截（${selected.length}）</button><button class="btn" data-action="ai-submit" ${selected.length ? '' : 'disabled'}>提交共享候选</button></div>` : '';
   return `<div class="ai-panel" aria-live="polite"><div class="panel-head"><div><h3>AI 分析结果</h3><p class="section-sub">${state.aiBusy ? '正在分析所选域名…' : `本轮 ${total} 个域名 · 结果仅供核对`}</p></div><div class="btn-row"><button class="btn" data-action="ai-back-observation" ${state.aiBusy ? 'disabled' : ''}>返回观察结果</button><button class="btn" data-action="ai-settings" ${state.aiBusy ? 'disabled' : ''}>接口设置</button></div></div><p class="field-help" role="status">${state.aiBusy ? '后台任务运行中，可切换页面，返回后查看结果。' : '加入个人名单后自动应用，无需更新订阅；仍有广告需继续观察实际来源。'}</p>${state.aiError ? `<div class="notice warn" role="alert">${esc(state.aiError)}</div>` : ''}${results}</div>`;
 }
 function renderAI() {
@@ -1681,6 +1681,7 @@ async function loadSources() {
 let catalogRequestId = 0;
 async function loadRuleCatalog(refresh = false) {
   const requestId = ++catalogRequestId;
+  const prevRev = state.catalog?.revision || 0;
   state.catalogLoading = true;
   state.catalogError = '';
   updateSourcesView();
@@ -1688,7 +1689,9 @@ async function loadRuleCatalog(refresh = false) {
     const result = await exec(refresh ? `${JOB} config rule-catalog refresh` : `${JOB} config rule-catalog`);
     if (requestId !== catalogRequestId) return;
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取推荐规则目录失败');
-    state.catalog = parseCatalogJson(result.stdout || '');
+    const next = parseCatalogJson(result.stdout || '');
+    state.catalog = next;
+    if (refresh) toast(next.revision > prevRev && prevRev > 0 ? `推荐目录已更新至修订 ${next.revision}` : `推荐目录已是最新（修订 ${next.revision}）`);
   } catch (error) {
     if (requestId !== catalogRequestId) return;
     state.catalogError = error.message || '读取推荐规则目录失败';

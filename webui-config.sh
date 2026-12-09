@@ -561,11 +561,11 @@ case "$1" in
       fi
       [ -n "$tmp" ] || { echo '[!] 无法创建临时目录文件。' >&2; exit 1; }
       trap 'rm -f "$tmp"' EXIT INT TERM HUP
-      catalog_urls='https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json'
+      catalog_urls='https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://ghfast.top/raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json'
       fetched=0
       next_rev=''
       for catalog_url in $catalog_urls; do
-        if "$CURL" --cacert "$cacert" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 6 --max-time 12 --max-filesize 65536 "$catalog_url" -o "$tmp" 2>/dev/null; then
+        if "$CURL" --cacert "$cacert" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time 8 --max-filesize 65536 "$catalog_url" -o "$tmp" 2>/dev/null; then
           next_rev=$(catalog_rev "$tmp") || next_rev=''
           if [ -n "$next_rev" ]; then
             fetched=1
