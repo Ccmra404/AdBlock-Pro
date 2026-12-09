@@ -9,15 +9,22 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const ACCENT_OPTIONS = [['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色']];
 const THEME_OPTIONS = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']];
-const FONT_SCALE_OPTIONS = [['compact', '紧凑'], ['standard', '标准'], ['large', '大号'], ['xlarge', '特大']];
+const UI_STYLE_OPTIONS = [['material', 'Material'], ['miuix', 'Miuix']];
+const FONT_SCALE_OPTIONS = [['13', '13'], ['14', '14'], ['16', '16'], ['18', '18']];
+const LEGACY_FONT_SCALE_MAP = { compact: '14', standard: '16', large: '18', xlarge: '18' };
 const normalizeAccent = value => ACCENT_OPTIONS.some(([accent]) => accent === value) ? value : 'purple';
 const normalizeThemeMode = value => THEME_OPTIONS.some(([mode]) => mode === value) ? value : 'system';
-const normalizeFontScale = value => FONT_SCALE_OPTIONS.some(([scale]) => scale === value) ? value : 'standard';
+const normalizeUiStyle = value => UI_STYLE_OPTIONS.some(([style]) => style === value) ? value : 'material';
+const normalizeFontScale = value => {
+  const mapped = LEGACY_FONT_SCALE_MAP[value] || value;
+  return FONT_SCALE_OPTIONS.some(([scale]) => scale === mapped) ? mapped : '14';
+};
 const initialThemeMode = normalizeThemeMode(localStorage.getItem('abp-theme'));
+const initialUiStyle = normalizeUiStyle(localStorage.getItem('abp-ui-style'));
 const initialFontScale = normalizeFontScale(localStorage.getItem('abp-font-scale'));
 const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
-const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
+const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, updateCheckBusy: false, updateCheck: null });
@@ -111,12 +118,17 @@ function applyTheme() {
   state.theme = resolveTheme(state.themeMode);
   const root = document.documentElement;
   root.dataset.theme = state.theme;
+  root.dataset.uiStyle = state.uiStyle;
   root.dataset.accent = state.accent;
   root.dataset.fontScale = state.fontScale;
   $$('[data-accent-option]').forEach(option => { option.checked = option.value === state.accent; });
   $$('[data-theme-option]').forEach(option => { option.checked = option.value === state.themeMode; });
+  $$('[data-ui-style-option]').forEach(option => { option.checked = option.value === state.uiStyle; });
   $$('[data-font-scale-option]').forEach(option => { option.checked = option.value === state.fontScale; });
-  $('meta[name="theme-color"]')?.setAttribute('content', state.theme === 'dark' ? '#141318' : '#f9f7fc');
+  const themeColor = state.uiStyle === 'miuix'
+    ? (state.theme === 'dark' ? '#000000' : '#f7f7f7')
+    : (state.theme === 'dark' ? '#141318' : '#f9f7fc');
+  $('meta[name="theme-color"]')?.setAttribute('content', themeColor);
   const shortcut = $('.theme-btn');
   if (shortcut && shortcut.title !== themeShortcutLabel()) {
     shortcut.title = themeShortcutLabel();
@@ -142,9 +154,15 @@ function setAccent(value) {
   localStorage.setItem('abp-accent', state.accent);
   applyTheme();
 }
+function setUiStyle(value) {
+  state.uiStyle = normalizeUiStyle(value);
+  if (state.uiStyle === 'material') localStorage.removeItem('abp-ui-style');
+  else localStorage.setItem('abp-ui-style', state.uiStyle);
+  applyTheme();
+}
 function setFontScale(value) {
   state.fontScale = normalizeFontScale(value);
-  if (state.fontScale === 'standard') localStorage.removeItem('abp-font-scale');
+  if (state.fontScale === '14') localStorage.removeItem('abp-font-scale');
   else localStorage.setItem('abp-font-scale', state.fontScale);
   applyTheme();
 }
@@ -877,6 +895,9 @@ function managePage() {
       <div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
       <section class="settings-appearance">
         <h2 class="section-title group-title">外观与个性化</h2>
+        <fieldset class="accent-picker" data-ui-style-group><legend class="section-title group-title">界面风格</legend><div class="accent-choices ui-style-choices">
+          ${UI_STYLE_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-ui-style-choice="${value}"><input type="radio" name="ui-style" value="${value}" class="visually-hidden" data-ui-style-option${state.uiStyle === value ? ' checked' : ''}><span class="accent-chip">${label}</span></label>`).join('')}
+        </div></fieldset>
         <fieldset class="accent-picker" data-theme-group><legend class="section-title visually-hidden">外观模式</legend><div class="accent-choices theme-choices">
           ${THEME_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-theme-choice="${value}"><input type="radio" name="theme-mode" value="${value}" class="visually-hidden" data-theme-option${state.themeMode === value ? ' checked' : ''}><span class="accent-chip">${icon(({ light: 'sun', dark: 'moon', system: 'system' })[value])}${label}</span></label>`).join('')}
         </div></fieldset>
@@ -2653,6 +2674,7 @@ document.addEventListener('change', async event => {
   const input = event.target;
   if (input.matches('[data-accent-option]')) { if (input.checked) setAccent(input.value); return; }
   if (input.matches('[data-theme-option]')) { if (input.checked) setThemeMode(input.value); return; }
+  if (input.matches('[data-ui-style-option]')) { if (input.checked) setUiStyle(input.value); return; }
   if (input.matches('[data-font-scale-option]')) { if (input.checked) setFontScale(input.value); return; }
   if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {

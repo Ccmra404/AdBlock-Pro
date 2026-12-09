@@ -19,15 +19,17 @@ function createMedia(initialDark) {
   };
 }
 
-function harness({ storedTheme, storedAccent, storedFontScale, media, withMatchMedia = true } = {}) {
+function harness({ storedTheme, storedUiStyle, storedAccent, storedFontScale, media, withMatchMedia = true } = {}) {
   const storage = new Map();
   if (storedTheme !== undefined) storage.set('abp-theme', storedTheme);
+  if (storedUiStyle !== undefined) storage.set('abp-ui-style', storedUiStyle);
   if (storedAccent !== undefined) storage.set('abp-accent', storedAccent);
   if (storedFontScale !== undefined) storage.set('abp-font-scale', storedFontScale);
   const handlers = {};
   const themeOptions = ['light', 'dark', 'system'].map(value => ({ value, checked: false }));
+  const uiStyleOptions = ['material', 'miuix'].map(value => ({ value, checked: false }));
   const accentOptions = ['purple', 'blue', 'green'].map(value => ({ value, checked: false }));
-  const fontScaleOptions = ['compact', 'standard', 'large', 'xlarge'].map(value => ({ value, checked: false }));
+  const fontScaleOptions = ['13', '14', '16', '18'].map(value => ({ value, checked: false }));
   const meta = {
     content: '',
     setAttribute(name, value) { if (name === 'content') this.content = value; },
@@ -49,6 +51,7 @@ function harness({ storedTheme, storedAccent, storedFontScale, media, withMatchM
     },
     querySelectorAll(selector) {
       if (selector === '[data-theme-option]') return themeOptions;
+      if (selector === '[data-ui-style-option]') return uiStyleOptions;
       if (selector === '[data-accent-option]') return accentOptions;
       if (selector === '[data-font-scale-option]') return fontScaleOptions;
       return [];
@@ -71,8 +74,8 @@ function harness({ storedTheme, storedAccent, storedFontScale, media, withMatchM
     setInterval() {},
   });
   vm.runInContext(source, context);
-  const api = vm.runInContext('({ state, applyTheme, setThemeMode, setFontScale, watchSystemTheme, managePage, themeShortcutLabel })', context);
-  return { ...api, context, document, meta, shortcut, storage, themeOptions, accentOptions, fontScaleOptions, handlers, media };
+  const api = vm.runInContext('({ state, applyTheme, setThemeMode, setUiStyle, setFontScale, watchSystemTheme, managePage, themeShortcutLabel })', context);
+  return { ...api, context, document, meta, shortcut, storage, themeOptions, uiStyleOptions, accentOptions, fontScaleOptions, handlers, media };
 }
 
 function triggerClick(h, action) {
@@ -200,25 +203,35 @@ test('index declares light and dark color schemes for WebView', () => {
   assert.match(html, /<meta name="color-scheme" content="light dark">/);
 });
 
-test('global font scale defaults to standard, falls back on invalid values, persists changes, and exposes all 4 choices', async () => {
+test('global font scale defaults to 14, migrates legacy values, persists changes, and exposes Material/Miuix UI style switcher', async () => {
   const unset = harness();
   unset.applyTheme();
-  assert.equal(unset.state.fontScale, 'standard');
-  assert.equal(unset.document.documentElement.dataset.fontScale, 'standard');
+  assert.equal(unset.state.fontScale, '14');
+  assert.equal(unset.document.documentElement.dataset.fontScale, '14');
   assert.equal(unset.storage.has('abp-font-scale'), false);
+  assert.equal(unset.state.uiStyle, 'material');
+  assert.equal(unset.document.documentElement.dataset.uiStyle, 'material');
 
-  const h = harness({ storedFontScale: 'huge' });
+  assert.equal(harness({ storedFontScale: 'compact' }).state.fontScale, '14');
+  assert.equal(harness({ storedFontScale: 'standard' }).state.fontScale, '16');
+  assert.equal(harness({ storedFontScale: 'large' }).state.fontScale, '18');
+  assert.equal(harness({ storedFontScale: 'xlarge' }).state.fontScale, '18');
+
+  const h = harness({ storedFontScale: 'huge', storedUiStyle: 'unknown', media: createMedia(true) });
   h.applyTheme();
-  assert.equal(h.state.fontScale, 'standard');
-  assert.equal(h.document.documentElement.dataset.fontScale, 'standard');
-  assert.equal(h.fontScaleOptions.find(o => o.value === 'standard').checked, true);
+  assert.equal(h.state.fontScale, '14');
+  assert.equal(h.state.uiStyle, 'material');
+  assert.equal(h.fontScaleOptions.find(o => o.value === '14').checked, true);
 
   const page = h.managePage();
-  for (const scale of ['compact', 'standard', 'large', 'xlarge']) {
+  for (const scale of ['13', '14', '16', '18']) {
     assert.match(page, new RegExp(`data-font-scale-choice="${scale}"`));
   }
+  for (const style of ['material', 'miuix']) {
+    assert.match(page, new RegExp(`data-ui-style-choice="${style}"`));
+  }
 
-  for (const scale of ['compact', 'large', 'xlarge']) {
+  for (const scale of ['13', '16', '18']) {
     for (const handler of h.handlers.change || []) {
       await handler({ target: { value: scale, checked: true, matches: sel => sel === '[data-font-scale-option]' } });
     }
@@ -228,10 +241,22 @@ test('global font scale defaults to standard, falls back on invalid values, pers
     assert.equal(h.fontScaleOptions.find(o => o.value === scale).checked, true);
   }
 
-  h.setFontScale('standard');
-  assert.equal(h.state.fontScale, 'standard');
+  h.setFontScale('14');
+  assert.equal(h.state.fontScale, '14');
   assert.equal(h.storage.has('abp-font-scale'), false);
-  assert.equal(h.document.documentElement.dataset.fontScale, 'standard');
+
+  for (const handler of h.handlers.change || []) {
+    await handler({ target: { value: 'miuix', checked: true, matches: sel => sel === '[data-ui-style-option]' } });
+  }
+  assert.equal(h.state.uiStyle, 'miuix');
+  assert.equal(h.storage.get('abp-ui-style'), 'miuix');
+  assert.equal(h.document.documentElement.dataset.uiStyle, 'miuix');
+  assert.equal(h.meta.content, '#000000');
+
+  h.setUiStyle('material');
+  assert.equal(h.state.uiStyle, 'material');
+  assert.equal(h.storage.has('abp-ui-style'), false);
+  assert.equal(h.meta.content, '#141318');
 
   const css = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
   assert.doesNotMatch(css, /min-height:\s*31px/);
