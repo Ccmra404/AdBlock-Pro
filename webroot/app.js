@@ -24,7 +24,7 @@ const initialUiStyle = normalizeUiStyle(localStorage.getItem('abp-ui-style'));
 const initialFontScale = normalizeFontScale(localStorage.getItem('abp-font-scale'));
 const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
-const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all' };
+const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', appearanceDisclosureOpen: false };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, updateCheckBusy: false, updateCheck: null });
@@ -84,6 +84,7 @@ const icons = {
   chevronLeft: '<path d="m15 18-6-6 6-6"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.6-3.2 1.7 1.7 0 0 1 1.4-2.8H19a2 2 0 0 0 2-2A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -114,6 +115,8 @@ function hostOf(address) {
   return match ? match[1] : address;
 }
 const themeShortcutLabel = () => `切换为${state.theme === 'dark' ? '浅色' : '深色'}主题`;
+const optionLabel = (options, value) => (options.find(([key]) => key === value) || options[0])[1];
+const appearanceSummary = () => `${optionLabel(UI_STYLE_OPTIONS, state.uiStyle)} · ${optionLabel(THEME_OPTIONS, state.themeMode)} · ${optionLabel(ACCENT_OPTIONS, state.accent)} · ${optionLabel(FONT_SCALE_OPTIONS, state.fontScale)}`;
 function applyTheme() {
   state.theme = resolveTheme(state.themeMode);
   const root = document.documentElement;
@@ -121,6 +124,8 @@ function applyTheme() {
   root.dataset.uiStyle = state.uiStyle;
   root.dataset.accent = state.accent;
   root.dataset.fontScale = state.fontScale;
+  const appearance = $('[data-appearance-summary]');
+  if (appearance && appearance.textContent !== appearanceSummary()) appearance.textContent = appearanceSummary();
   $$('[data-accent-option]').forEach(option => { option.checked = option.value === state.accent; });
   $$('[data-theme-option]').forEach(option => { option.checked = option.value === state.themeMode; });
   $$('[data-ui-style-option]').forEach(option => { option.checked = option.value === state.uiStyle; });
@@ -894,19 +899,25 @@ function managePage() {
       </div></section>
       <div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
       <section class="settings-appearance">
-        <h2 class="section-title group-title">外观与个性化</h2>
-        <fieldset class="accent-picker" data-ui-style-group><legend class="section-title group-title">界面风格</legend><div class="accent-choices ui-style-choices">
-          ${UI_STYLE_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-ui-style-choice="${value}"><input type="radio" name="ui-style" value="${value}" class="visually-hidden" data-ui-style-option${state.uiStyle === value ? ' checked' : ''}><span class="accent-chip">${label}</span></label>`).join('')}
-        </div></fieldset>
-        <fieldset class="accent-picker" data-theme-group><legend class="section-title visually-hidden">外观模式</legend><div class="accent-choices theme-choices">
-          ${THEME_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-theme-choice="${value}"><input type="radio" name="theme-mode" value="${value}" class="visually-hidden" data-theme-option${state.themeMode === value ? ' checked' : ''}><span class="accent-chip">${icon(({ light: 'sun', dark: 'moon', system: 'system' })[value])}${label}</span></label>`).join('')}
-        </div></fieldset>
-        <fieldset class="accent-picker"><legend class="section-title group-title">主题色</legend><div class="accent-choices swatch-choices">
-          ${ACCENT_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-swatch="${value}"><input type="radio" name="theme-accent" value="${value}" class="visually-hidden" data-accent-option${state.accent === value ? ' checked' : ''}><span class="swatch-option"><span class="accent-dot" aria-hidden="true"></span>${label}</span></label>`).join('')}
-        </div></fieldset>
-        <fieldset class="accent-picker" data-font-scale-group><legend class="section-title group-title">字号大小</legend><div class="accent-choices font-scale-choices">
-          ${FONT_SCALE_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-font-scale-choice="${value}"><input type="radio" name="font-scale" value="${value}" class="visually-hidden" data-font-scale-option${state.fontScale === value ? ' checked' : ''}><span class="accent-chip">${label}</span></label>`).join('')}
-        </div></fieldset>
+        <div class="action-list m3-group">
+          <details id="appearance-disclosure" class="m3-row group-disclosure"${state.appearanceDisclosureOpen ? ' open' : ''}>
+            <summary class="action-row">${icon('palette')}<span class="action-text"><strong>外观与个性化</strong><small data-appearance-summary>${esc(appearanceSummary())}</small></span>${icon('chevron')}</summary>
+            <div class="disclosure-body appearance-body">
+              <fieldset class="accent-picker" data-ui-style-group><legend class="section-title group-title">界面风格</legend><div class="accent-choices ui-style-choices">
+                ${UI_STYLE_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-ui-style-choice="${value}"><input type="radio" name="ui-style" value="${value}" class="visually-hidden" data-ui-style-option${state.uiStyle === value ? ' checked' : ''}><span class="accent-chip">${label}</span></label>`).join('')}
+              </div></fieldset>
+              <fieldset class="accent-picker" data-theme-group><legend class="section-title group-title">外观模式</legend><div class="accent-choices theme-choices">
+                ${THEME_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-theme-choice="${value}"><input type="radio" name="theme-mode" value="${value}" class="visually-hidden" data-theme-option${state.themeMode === value ? ' checked' : ''}><span class="accent-chip">${icon(({ light: 'sun', dark: 'moon', system: 'system' })[value])}${label}</span></label>`).join('')}
+              </div></fieldset>
+              <fieldset class="accent-picker"><legend class="section-title group-title">主题色</legend><div class="accent-choices swatch-choices">
+                ${ACCENT_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-swatch="${value}"><input type="radio" name="theme-accent" value="${value}" class="visually-hidden" data-accent-option${state.accent === value ? ' checked' : ''}><span class="swatch-option"><span class="accent-dot" aria-hidden="true"></span>${label}</span></label>`).join('')}
+              </div></fieldset>
+              <fieldset class="accent-picker" data-font-scale-group><legend class="section-title group-title">字号大小</legend><div class="accent-choices font-scale-choices">
+                ${FONT_SCALE_OPTIONS.map(([value, label]) => `<label class="accent-choice" data-font-scale-choice="${value}"><input type="radio" name="font-scale" value="${value}" class="visually-hidden" data-font-scale-option${state.fontScale === value ? ' checked' : ''}><span class="accent-chip">${label}</span></label>`).join('')}
+              </div></fieldset>
+            </div>
+          </details>
+        </div>
       </section>
       <section>
         <h2 class="section-title group-title">配置备份与恢复</h2>
@@ -2823,6 +2834,7 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('toggle', async event => {
   const details = event.target;
+  if (details.matches('#appearance-disclosure')) { state.appearanceDisclosureOpen = details.open; return; }
   if (details.matches('#backup-disclosure')) { state.backupDisclosureOpen = details.open; return; }
   if (details.matches('#rule-directory')) { state.sourceDirectoryOpen = details.open; return; }
   if (details.matches('#observe-results')) { state.observationResultsOpen = details.open; return; }

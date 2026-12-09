@@ -39,6 +39,7 @@ function harness({ storedTheme, storedUiStyle, storedAccent, storedFontScale, me
     title: '',
     setAttribute(name, value) { this.attributes[name] = value; },
   };
+  const appearanceSummaryEl = { textContent: '' };
   const document = {
     documentElement: { dataset: {} },
     body: {},
@@ -47,6 +48,7 @@ function harness({ storedTheme, storedUiStyle, storedAccent, storedFontScale, me
     querySelector(selector) {
       if (selector === 'meta[name="theme-color"]') return meta;
       if (selector === '.theme-btn') return shortcut;
+      if (selector === '[data-appearance-summary]') return appearanceSummaryEl;
       return null;
     },
     querySelectorAll(selector) {
@@ -74,8 +76,8 @@ function harness({ storedTheme, storedUiStyle, storedAccent, storedFontScale, me
     setInterval() {},
   });
   vm.runInContext(source, context);
-  const api = vm.runInContext('({ state, applyTheme, setThemeMode, setUiStyle, setFontScale, watchSystemTheme, managePage, themeShortcutLabel })', context);
-  return { ...api, context, document, meta, shortcut, storage, themeOptions, uiStyleOptions, accentOptions, fontScaleOptions, handlers, media };
+  const api = vm.runInContext('({ state, applyTheme, setThemeMode, setUiStyle, setAccent, setFontScale, watchSystemTheme, managePage, themeShortcutLabel })', context);
+  return { ...api, context, document, meta, shortcut, appearanceSummaryEl, storage, themeOptions, uiStyleOptions, accentOptions, fontScaleOptions, handlers, media };
 }
 
 function triggerClick(h, action) {
@@ -224,6 +226,8 @@ test('global font scale defaults to 14, migrates legacy values, persists changes
   assert.equal(h.fontScaleOptions.find(o => o.value === '14').checked, true);
 
   const page = h.managePage();
+  assert.match(page, /<details id="appearance-disclosure"[^>]*>/);
+  assert.match(page, /data-appearance-summary>Material · 跟随系统 · 紫色 · 14</);
   for (const scale of ['13', '14', '16', '18']) {
     assert.match(page, new RegExp(`data-font-scale-choice="${scale}"`));
   }
@@ -240,14 +244,17 @@ test('global font scale defaults to 14, migrates legacy values, persists changes
     assert.equal(h.document.documentElement.dataset.fontScale, scale);
     assert.equal(h.fontScaleOptions.find(o => o.value === scale).checked, true);
   }
+  assert.equal(h.appearanceSummaryEl.textContent, 'Material · 跟随系统 · 紫色 · 18');
 
   h.setFontScale('14');
   assert.equal(h.state.fontScale, '14');
   assert.equal(h.storage.has('abp-font-scale'), false);
-
+  h.setAccent('blue');
+  h.setThemeMode('dark');
   for (const handler of h.handlers.change || []) {
     await handler({ target: { value: 'miuix', checked: true, matches: sel => sel === '[data-ui-style-option]' } });
   }
+  assert.equal(h.appearanceSummaryEl.textContent, 'Miuix · 深色 · 蓝色 · 14');
   assert.equal(h.state.uiStyle, 'miuix');
   assert.equal(h.storage.get('abp-ui-style'), 'miuix');
   assert.equal(h.document.documentElement.dataset.uiStyle, 'miuix');

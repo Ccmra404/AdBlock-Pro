@@ -510,3 +510,4 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 :root[data-ui-style="miuix"] .m3-group-title,
 :root[data-ui-style="miuix"] .group-title,
 :root[data-ui-style="miuix"] .home-shortcuts>h2{color:var(--muted);font-weight:500}
+:root[data-ui-style="miuix"] .appearance-body{padding-top:.75rem;border-top:1px solid var(--outline-variant)}
