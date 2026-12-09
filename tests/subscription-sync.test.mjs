@@ -618,7 +618,7 @@ test('sync_sources retries AGH removal for sources-pending-remove.txt and clears
   assert.equal(readFileSync(path.join(f.state, 'sources-pending-remove.txt'), 'utf8'), `${feed}\n`);
 
   // Third run: mock webui-config.sh enforces ABP_CONFIG_LOCKED=1 (simulating held update.lock) and clears tombstone.
-  const configPath = path.join(path.dirname(f.script), 'mod', 'webui-config.sh');
+  const configPath = path.join(path.dirname(f.script), 'module', 'webui-config.sh');
   const tombstonePath = path.join(f.state, 'sources-pending-remove.txt');
   writeFileSync(configPath, [
     '#!/bin/sh',
