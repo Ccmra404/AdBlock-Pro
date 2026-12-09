@@ -239,4 +239,7 @@ test('global font scale defaults to standard, falls back on invalid values, pers
   assert.doesNotMatch(css, /font:\s*\d+(?:\.\d+)?px/);
   assert.match(css, /\.font-scale-choices\{grid-template-columns:repeat\(4,minmax\(0,1fr\)\)\}/);
   assert.match(css, /@media\(max-width:420px\)\{\.font-scale-choices\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
+  assert.match(css, /\.font-scale-choices\s+\.accent-chip\{min-height:var\(--touch\)/);
+  assert.match(css, /\.rules-toolbar>\.btn\{[^}]*width:auto/);
+  assert.match(css, /\.logs-pagination>:last-child\{justify-self:end\}/);
 });
