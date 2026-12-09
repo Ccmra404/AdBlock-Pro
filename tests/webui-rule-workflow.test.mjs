@@ -436,6 +436,31 @@ test('failed subscription toggle restores switch state and shared rules page pre
  await togglePromise;
  assert.equal(input.checked, true);
  assert.match(toast.textContent, /API failed/);
+
+ // Module-managed subscription toggle must pass original sourceUrl so set-source stays in sync for future updates.
+ const local = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-1234.txt';
+ const sourceUrl = 'https://module.example/awa.txt';
+ h.state.status = {
+   module_source_map: `${sourceUrl}\t${local}`,
+   dns_filter_json: { filters: [{ name: '秋风规则', url: local, enabled: false }], whitelist_filters: [] },
+ };
+ const modInput = {
+   checked: true,
+   disabled: false,
+   dataset: { subToggle: `agh:block:${local}` },
+   matches: sel => sel === '[data-sub-toggle]',
+   closest: () => null,
+ };
+ const modToggle = h.handlers.change({ target: modInput });
+ assert.match(h.pending[0].command, /config subscription-set '\/data\/adb\/adblockpro\/bin\/userfilters\/adblock-pro-source-1234\.txt' 'block' 'enabled' 'true' 'https:\/\/module\.example\/awa\.txt'/);
+ h.pending.shift().resolve({ errno: 0, stdout: '[+] ok' });
+ await new Promise(setImmediate);
+ h.pending.shift().resolve({ errno: 0, stdout: `state=active\nmodule_source_map=${sourceUrl}\t${local}\ndns_filter_json={"filters":[{"name":"秋风规则","url":"${local}","enabled":true}],"whitelist_filters":[]}\n` });
+ await new Promise(setImmediate);
+ assert.match(h.pending[0].command, /list-sources/);
+ h.pending.shift().resolve({ errno: 0, stdout: `mode\tbalanced\nsource\tawa-full\t秋风规则\t${sourceUrl}\tenabled\tcatalog\tremovable\n` });
+ await modToggle;
+ assert.equal(toast.textContent, '订阅已启用');
 });
 
 test('operation log page can copy recent detailed task output',async()=>{

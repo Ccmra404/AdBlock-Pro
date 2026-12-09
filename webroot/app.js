@@ -2698,12 +2698,15 @@ document.addEventListener('change', async event => {
     input.disabled = true;
     input.closest('.switch')?.classList.add('is-pending');
     try {
-      await runConfig('subscription-set', item.url, item.list, 'enabled', nextEnabled ? 'true' : 'false');
+      if (item.sourceUrl) await runConfig('subscription-set', item.url, item.list, 'enabled', nextEnabled ? 'true' : 'false', item.sourceUrl);
+      else await runConfig('subscription-set', item.url, item.list, 'enabled', nextEnabled ? 'true' : 'false');
       await refreshStatus(true, true);
+      if (item.sourceUrl) { invalidateSources(); await loadSources(); }
       toast(nextEnabled ? '订阅已启用' : '订阅已停用');
     } catch (e) {
       input.checked = !nextEnabled;
       await refreshStatus(true, true);
+      if (item.sourceUrl) invalidateSources();
       toast(e.message);
     } finally {
       input.closest('.switch')?.classList.remove('is-pending');
