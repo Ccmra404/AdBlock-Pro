@@ -15,6 +15,7 @@ const mock = [
   "const ipv6 = /[\\\\/]ip6tables$/.test(process.argv[1]);",
   "if (process.env.FAIL_IP6_BACKEND === '1' && ipv6) { console.error(\"ip6tables: can't initialize ip6tables table `nat': Table does not exist (do you need to insmod?)\"); process.exit(3); }",
   "let args = process.argv.slice(2);",
+  "if (args[0] === '--version') { if (process.env.FAIL_VERSION === '1') process.exit(1); console.log(process.env.IPTABLES_VERSION || 'iptables v1.8.10 (nf_tables)'); process.exit(0); }",
   "if (args[0] === '-w') args = args.slice(2);",
   "let table = 'filter';",
   "if (args[0] === '-t') { table = args[1]; args = args.slice(2); }",
@@ -29,7 +30,11 @@ const mock = [
   "const fail = () => process.exit(1);",
   "if (action === '-L' && !chain) ok();",
   "if (action === '-N') { if (data[key]) fail(); data[key] = []; ok(); }",
-  "if (action === '-L') { if (!data[key]) fail(); ok(); }",
+  "if (action === '-L') {",
+  "  if (!data[key]) fail();",
+  "  if (args.includes('-v') && process.env.CHAIN_VERBOSE_OUT !== undefined) { console.log(process.env.CHAIN_VERBOSE_OUT); ok(); }",
+  "  ok();",
+  "}",
   "if (action === '-S') {",
   "  if (!data[key]) fail();",
   "  if (process.env.INVALID_SNAPSHOT === '1') { console.log('unparseable response'); ok(); }",
@@ -416,3 +421,37 @@ for (const residual of ['-p udp -j ADGUARD_REDIRECT_DNS', '-g ADGUARD_REDIRECT_D
     assert(f.read()['nat:ADGUARD_REDIRECT_DNS'].length > 0);
   });
 }
+
+test('diagnose-ipv4 reports backend, OUTPUT order, and exact chain packet counters', t => {
+  const f = fixture(t);
+  assert.equal(f.run('enable').status, 0);
+  const verbose = [
+    'Chain ADGUARD_REDIRECT_DNS (1 references)',
+    '    pkts      bytes target     prot opt in     out     source               destination',
+    '      12        960 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0            owner UID match 0 owner GID match 3004',
+    '     120       8400 REDIRECT   udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:53 redir ports 5591',
+    '       5        300 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:53 redir ports 5591',
+  ].join('\n');
+  const first = f.run('diagnose-ipv4', { IPTABLES_VERSION: 'iptables v1.8.10 (nf_tables)', CHAIN_VERBOSE_OUT: verbose });
+  assert.equal(first.status, 0);
+  assert.match(first.stdout, /diag_ipv4_iptables_backend=nf_tables\n/);
+  assert.match(first.stdout, /diag_ipv4_output_position=first\n/);
+  assert.match(first.stdout, /diag_ipv4_owner_bypass_pkts=12\n/);
+  assert.match(first.stdout, /diag_ipv4_redirect_pkts=125\n/);
+
+  const s = f.read();
+  s['nat:OUTPUT'].unshift('-j OEM_DNS_CHAIN');
+  f.write(s);
+  const notFirst = f.run('diagnose-ipv4', { IPTABLES_VERSION: 'iptables v1.8.7 (legacy)', CHAIN_VERBOSE_OUT: verbose });
+  assert.equal(notFirst.status, 0);
+  assert.match(notFirst.stdout, /diag_ipv4_iptables_backend=legacy\n/);
+  assert.match(notFirst.stdout, /diag_ipv4_output_position=not_first\n/);
+
+  assert.equal(f.run('disable').status, 0);
+  const absent = f.run('diagnose-ipv4', { FAIL_VERSION: '1' });
+  assert.equal(absent.status, 0);
+  assert.match(absent.stdout, /diag_ipv4_iptables_backend=unknown\n/);
+  assert.match(absent.stdout, /diag_ipv4_output_position=absent\n/);
+  assert.match(absent.stdout, /diag_ipv4_owner_bypass_pkts=absent\n/);
+  assert.match(absent.stdout, /diag_ipv4_redirect_pkts=absent\n/);
+});

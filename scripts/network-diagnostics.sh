@@ -35,9 +35,9 @@ done
 [ "$proxy" = configured ] || [ "$proxy_unknown" = 0 ] || proxy=unknown
 printf 'diag_global_http_proxy=%s\n' "$proxy"
 
-vpn=unknown
-if snapshot=$("$BB" timeout 3 dumpsys connectivity --short 2>/dev/null); then
-  vpn=$(printf '%s\n' "$snapshot" | "$BB" awk '
+vpn=$(
+  ("$BB" timeout 3 dumpsys connectivity --short 2>/dev/null && printf '\n__ABP_DUMPSYS_OK__\n') | "$BB" awk '
+    $0 == "__ABP_DUMPSYS_OK__" { ok=1; next }
     /^[[:space:]]*Current Networks:[[:space:]]*$/ {
       if (started) bad=1
       started=1; inside=1; next
@@ -57,11 +57,11 @@ if snapshot=$("$BB" timeout 3 dumpsys connectivity --short 2>/dev/null); then
     inside && /^[[:space:]]*NetworkAgentInfo/ { bad=1 }
     inside && !entries && /[^[:space:]]/ { bad=1 }
     END {
-      if (!started || !closed || bad) print "unknown"
+      if (!ok || !started || !closed || bad) print "unknown"
       else print found ? "detected" : "not_detected"
-    }') || vpn=unknown
-fi
-unset snapshot value
+    }'
+) || vpn=unknown
+unset value
 printf 'diag_vpn=%s\n' "$vpn"
 
 netproxy=$("$BB" sh "$AGH_DIR/scripts/vpn-compat.sh" netproxy-status 2>/dev/null) || netproxy=unknown
@@ -74,6 +74,37 @@ case "$netproxy" in
   *) netproxy=unknown; text='暂时无法确认' ;;
 esac
 printf 'diag_netproxy=%s\n[网络] NetProxy：%s。\n' "$netproxy" "$text"
+
+ipv4=$("$BB" timeout 4 "$BB" sh "$AGH_DIR/scripts/iptables.sh" diagnose-ipv4 2>/dev/null) || ipv4=''
+printf '%s\n' "$ipv4" | "$BB" awk -F= '
+  { count[$1]++; if (NF==2) data[$1]=$2 }
+  function value(key, pattern) { return count[key]==1 && data[key] ~ pattern ? data[key] : "unknown" }
+  function pos_label(state) {
+    if (state=="first") return "首条"
+    if (state=="not_first") return "非首条"
+    if (state=="absent") return "未挂载"
+    return "无法确认"
+  }
+  function count_label(state) {
+    if (state=="absent") return "未挂载"
+    if (state ~ /^[0-9]+$/) return state
+    return "无法确认"
+  }
+  END {
+    backend=value("diag_ipv4_iptables_backend", "^(legacy|nf_tables|unknown)$")
+    pos=value("diag_ipv4_output_position", "^(first|not_first|absent|unknown)$")
+    owner=value("diag_ipv4_owner_bypass_pkts", "^([0-9]+|absent|unknown)$")
+    redir=value("diag_ipv4_redirect_pkts", "^([0-9]+|absent|unknown)$")
+    print "diag_ipv4_iptables_backend=" backend
+    print "diag_ipv4_output_position=" pos
+    print "diag_ipv4_owner_bypass_pkts=" owner
+    print "diag_ipv4_redirect_pkts=" redir
+    print "[IPv4] iptables 后端：" (backend=="unknown" ? "无法确认" : backend) "；nat OUTPUT 位置：" pos_label(pos) "；owner 放行计数：" count_label(owner) "；53 端口重定向计数：" count_label(redir) "。"
+    if (pos=="not_first")
+      print "[提醒] nat OUTPUT 中存在位于本模块之前的规则，系统 DNS 可能在进入本模块前已被放行或接管。"
+    if ((pos=="first" || pos=="not_first") && redir=="0")
+      print "[提醒] IPv4 重定向规则已挂载但命中计数为 0，系统查询可能正走 IPv6 DNS、私人 DNS（DoT/DoH）、代理旁路或后端不匹配。"
+  }'
 
 ipv6=$("$BB" timeout 6 "$BB" sh "$AGH_DIR/scripts/iptables.sh" diagnose-ipv6 2>/dev/null) || ipv6=''
 printf '%s\n' "$ipv6" | "$BB" awk -F= '

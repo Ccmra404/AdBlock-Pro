@@ -96,6 +96,74 @@ ipv4_redirect_status() {
   return 1
 }
 
+ipv4_backend_diagnostic() {
+  local version
+  version=$(iptables --version 2>&1) || { printf 'unknown\n'; return 0; }
+  case "$version" in
+    *nf_tables*) printf 'nf_tables\n' ;;
+    *legacy*) printf 'legacy\n' ;;
+    *'iptables v'*) printf 'legacy\n' ;;
+    *) printf 'unknown\n' ;;
+  esac
+}
+
+ipv4_output_position_diagnostic() {
+  local snapshot rule policy=0 index=0 pos=absent
+  snapshot=$($iptables_w -t nat -S OUTPUT 2>/dev/null) || { printf 'unknown\n'; return 0; }
+  while IFS= read -r rule; do
+    case "$rule" in
+      '-P OUTPUT ACCEPT'|'-P OUTPUT DROP')
+        [ "$policy" = 0 ] || { printf 'unknown\n'; return 0; }
+        policy=1 ;;
+      '-A OUTPUT '*)
+        index=$((index + 1))
+        case "$rule" in
+          *' -j ADGUARD_REDIRECT_DNS'|*' --jump ADGUARD_REDIRECT_DNS'|*' -g ADGUARD_REDIRECT_DNS'|*' --goto ADGUARD_REDIRECT_DNS')
+            if [ "$pos" = absent ]; then
+              [ "$index" -eq 1 ] && pos=first || pos=not_first
+            fi ;;
+        esac ;;
+      '') ;;
+      *) printf 'unknown\n'; return 0 ;;
+    esac
+  done <<EOF
+$snapshot
+EOF
+  [ "$policy" = 1 ] || { printf 'unknown\n'; return 0; }
+  printf '%s\n' "$pos"
+}
+
+ipv4_chain_counters_diagnostic() {
+  local pos=$1 listing
+  listing=$($iptables_w -t nat -L ADGUARD_REDIRECT_DNS -v -n -x 2>/dev/null) || {
+    if [ "$pos" = absent ]; then
+      printf 'diag_ipv4_owner_bypass_pkts=absent\ndiag_ipv4_redirect_pkts=absent\n'
+    else
+      printf 'diag_ipv4_owner_bypass_pkts=unknown\ndiag_ipv4_redirect_pkts=unknown\n'
+    fi
+    return 0
+  }
+  printf '%s\n' "$listing" | "$BB" awk '
+    /^Chain ADGUARD_REDIRECT_DNS([[:space:]]|\(|$)/ { header=1; next }
+    header && $1 ~ /^[0-9]+$/ {
+      pkts = $1 + 0
+      if ($3 == "RETURN" && ($0 ~ /owner (UID|GID) match/ || $0 ~ /--uid-owner/)) {
+        owner_pkts += pkts; owner_seen = 1
+      } else if ($3 == "REDIRECT" && ($0 ~ /dpt:53([[:space:]]|$)/ || $0 ~ /--dport 53([[:space:]]|$)/)) {
+        redir_pkts += pkts; redir_seen = 1
+      }
+    }
+    END {
+      if (!header) {
+        print "diag_ipv4_owner_bypass_pkts=unknown"
+        print "diag_ipv4_redirect_pkts=unknown"
+      } else {
+        printf "diag_ipv4_owner_bypass_pkts=%s\n", owner_seen ? sprintf("%.0f", owner_pkts) : "unknown"
+        printf "diag_ipv4_redirect_pkts=%s\n", redir_seen ? sprintf("%.0f", redir_pkts) : "unknown"
+      }
+    }'
+}
+
 ipv6_table_diagnostic() {
   local table=$1 chain=$2 field=$3 count table_state=unknown jump_state=unknown
   check_ipv6_table_support "$table"
@@ -258,6 +326,14 @@ rollback_failed_enable() {
 }
 
 case "$1" in
+diagnose-ipv4)
+  # Read-only and bounded; surfaces iptables backend, OUTPUT order, and exact hit counts.
+  iptables_w="iptables -w 1"
+  backend=$(ipv4_backend_diagnostic)
+  pos=$(ipv4_output_position_diagnostic)
+  printf 'diag_ipv4_iptables_backend=%s\ndiag_ipv4_output_position=%s\n' "$backend" "$pos"
+  ipv4_chain_counters_diagnostic "$pos"
+  ;;
 diagnose-ipv6)
   # Read-only and bounded; a readable table does not prove REDIRECT can be installed.
   ip6tables_w="ip6tables -w 1"
@@ -318,7 +394,7 @@ disable)
   disable_ipv6_iptables || exit 1
   ;;
 *)
-  echo "Usage: $0 {enable|disable|status|status-ipv4|diagnose-ipv6}"
+  echo "Usage: $0 {enable|disable|status|status-ipv4|diagnose-ipv4|diagnose-ipv6}"
   exit 1
   ;;
 esac
