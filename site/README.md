@@ -18,11 +18,11 @@ python3 -m http.server 8000 --directory _pages
 1. 审核 Draft PR，CI 全部通过后由维护者合并。
 2. Settings → Pages → Build and deployment → Source 选择 GitHub Actions。
 3. Actions → AdBlock Pro website → Run workflow，选择 main。只有 main 手动触发才有部署权限；PR 只生成预览 artifact，不部署。
-4. 验证 https://ccmra404.github.io/AdBlock-Pro/ 和 /en/、分享图片与 sitemap.xml。通过后再在仓库 About / README 添加官网链接。更新站点或截图后重新手动触发即可。
+4. 验证 https://adblockpro.ccmra.top/ 和 /en/、分享图片与 sitemap.xml。通过后再在仓库 About / README 添加官网链接。更新站点或截图后重新手动触发即可。
 
 ## 搜索收录
 
-中英文 URL 各自 canonical，互相 hreflang，包含 SoftwareApplication JSON-LD 与 OG/Twitter 卡片。没有虚构评分、版本统计或分析追踪。使用 Google Search Console URL 前缀属性和 Bing Webmaster Tools，取得验证 meta 后填入两份 HTML 的注释位置，或按平台要求增加验证文件及部署白名单。提交 https://ccmra404.github.io/AdBlock-Pro/sitemap.xml。项目站点处于子路径，robots.txt 只有域名根路径有效，因此不放误导性的子目录 robots.txt。不承诺排名或收录时间。
+中英文 URL 各自 canonical，互相 hreflang，包含 SoftwareApplication JSON-LD 与 OG/Twitter 卡片。没有虚构评分、版本统计或分析追踪。使用 Google Search Console URL 前缀属性和 Bing Webmaster Tools，取得验证 meta 后填入两份 HTML 的注释位置，或按平台要求增加验证文件及部署白名单。提交 https://adblockpro.ccmra.top/sitemap.xml。项目站点处于子路径，robots.txt 只有域名根路径有效，因此不放误导性的子目录 robots.txt。不承诺排名或收录时间。
 
 ## 边界
 
