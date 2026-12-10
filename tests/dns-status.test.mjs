@@ -153,3 +153,36 @@ for (const [title, options, health, state] of [
     }
   });
 }
+
+test('status never inflates blocked count from cached filter files when core is stopped or API fails', t => {
+  for (const options of [{ running: false }, { api: false }]) {
+    const root = rootFixture(t); root.addBusybox('Magisk');
+    const runtime = path.join(root.dir, 'runtime'), state = path.join(root.dir, 'state'), proc = path.join(root.dir, 'proc');
+    for (const dir of [path.join(runtime, 'bin/data/filters'), path.join(runtime, 'scripts'), state, path.join(proc, 'net'), path.join(proc, '1234')]) mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(runtime, 'bin/data/filters/stale.txt'), '||a.example^\n||b.example^\n||c.example^\n');
+    writeFileSync(path.join(runtime, 'bin/agh.pid'), '1234\n');
+    writeFileSync(path.join(runtime, 'admin.auth'), 'fixture-only\n');
+    writeFileSync(path.join(proc, '1234/cmdline'), shellPath(runtime) + '/bin/AdGuardHome\0');
+    writeFileSync(path.join(proc, '1234/stat'), '1234 (AdGuardHome) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
+    writeFileSync(path.join(proc, '1234/status'), 'VmRSS: 0 kB\n');
+    writeFileSync(path.join(proc, 'net/udp'), 'header\n0: 0100007F:15D7 00000000:0000 07\n');
+    writeFileSync(path.join(proc, 'net/tcp'), 'header\n0: 0100007F:15D7 00000000:0000 0A\n');
+    writeFileSync(path.join(state, 'dns-takeover'), 'on\n');
+    writeFileSync(path.join(state, 'engine-version'), 'fixture-engine\n');
+    writeFileSync(path.join(root.dir, 'module.prop'), 'version=v0.14.9\n');
+    for (const file of ['memory.sh', 'footprint.sh']) writeFileSync(path.join(runtime, 'scripts', file), readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8'));
+    writeFileSync(path.join(runtime, 'scripts/iptables.sh'), '#!/bin/sh\necho absent\nexit 1\n');
+    const curl = path.join(root.dir, 'curl');
+    writeFileSync(curl, '#!/bin/sh\nexit 1\n'); chmodSync(curl, 0o755);
+    const source = readFileSync(new URL('../bindhosts.sh', import.meta.url), 'utf8')
+      .replaceAll('/data/adb/adblockpro', shellPath(runtime)).replaceAll('/data/adb/bindhosts_personal', shellPath(state))
+      .replaceAll('/proc/', shellPath(proc) + '/');
+    const script = path.join(root.dir, 'bindhosts.sh');
+    writeFileSync(script, `kill() { return ${options.running === false ? 1 : 0}; }\n` + source);
+    const result = spawnSync('bash', [shellPath(script), '--status'], { timeout: 15000, encoding: 'utf8', env: {
+      ...root.env('Magisk'), PATH: root.dir + path.delimiter + process.env.PATH, CURL: shellPath(curl),
+    } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /blocked=0 /);
+  }
+});

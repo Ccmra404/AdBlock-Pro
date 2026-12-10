@@ -58,6 +58,10 @@ const LIST_CACHE_MS = 20000;
 let sourcePending = null;
 let statusRequestId = 0;
 let statusPending = null;
+let statusRetryTimer = 0;
+let statusRetryCount = 0;
+const STATUS_RETRY_MAX = 14;
+const STATUS_RETRY_MS = 2500;
 let jobStarting = false;
 
 const icons = {
@@ -390,7 +394,8 @@ function memoryView(s = state.status) {
   };
 }
 function loadedRuleCount(status) {
-  return /^\d+$/.test(String(status?.blocked ?? '')) ? fmt(status.blocked) : '—';
+  if (!status || status.dns_core_running === '0' || status.dns_health === 'api_failed') return '—';
+  return /^\d+$/.test(String(status.blocked ?? '')) ? fmt(status.blocked) : '—';
 }
 function homePage() {
   const s = state.status;
@@ -462,14 +467,36 @@ function parseCatalogJson(raw) {
   }
   return data;
 }
-function buildUnifiedSubscriptions() {
-  const status = state.status?.dns_filter_json;
-  const hasFilterLists = Boolean(status && typeof status === 'object' && !Array.isArray(status)
-    && Object.prototype.hasOwnProperty.call(status, 'filters')
-    && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters'));
+function isFilterStatusReadable(status) {
   // AdGuard Home (Go) serializes empty nil filter slices as JSON null.
   const isFilterList = value => Array.isArray(value) || value === null;
-  const listReadable = Boolean(hasFilterLists && isFilterList(status.filters) && isFilterList(status.whitelist_filters));
+  return Boolean(status && typeof status === 'object' && !Array.isArray(status)
+    && Object.prototype.hasOwnProperty.call(status, 'filters')
+    && Object.prototype.hasOwnProperty.call(status, 'whitelist_filters')
+    && isFilterList(status.filters) && isFilterList(status.whitelist_filters));
+}
+function needsStatusRecovery(s) {
+  if (!s) return false;
+  if (s.dns_core_running === '0') return s.autostart !== 'off';
+  return s.dns_health === 'api_failed' || s.dns_health === 'listener_failed';
+}
+function scheduleStatusRecovery() {
+  clearTimeout(statusRetryTimer);
+  statusRetryTimer = 0;
+  if (state.busy || document.hidden || !needsStatusRecovery(state.status)) {
+    if (state.status && !needsStatusRecovery(state.status)) statusRetryCount = 0;
+    return;
+  }
+  if (statusRetryCount >= STATUS_RETRY_MAX) return;
+  statusRetryCount += 1;
+  statusRetryTimer = setTimeout(() => {
+    statusRetryTimer = 0;
+    if (!state.busy && !document.hidden) void refreshStatus(true, true);
+  }, STATUS_RETRY_MS);
+}
+function buildUnifiedSubscriptions() {
+  const status = state.status?.dns_filter_json;
+  const listReadable = isFilterStatusReadable(status);
   const filters = Array.isArray(status?.filters) ? status.filters : [];
   const whitelistFilters = Array.isArray(status?.whitelist_filters) ? status.whitelist_filters : [];
   const moduleMap = new Map(String(state.status?.module_source_map || '').split('|').filter(Boolean).map(pair => {
@@ -1648,6 +1675,7 @@ async function refreshStatus(silent = false, fresh = false) {
       state.status = parseStatus(result.stdout || '');
       state.error = '';
       syncStatusView();
+      scheduleStatusRecovery();
       if (!silent) toast('设备状态已刷新');
     } catch (error) {
       if (requestId !== statusRequestId) return;
@@ -2452,7 +2480,13 @@ function schedulePageLoad(page) {
   requestAnimationFrame(() => {
     setTimeout(() => {
       if (epoch !== navigationEpoch || state.page !== page) return;
-      if (page === 'rules') void loadSources();
+      if (page === 'rules') {
+        void loadSources();
+        if (state.status && !isFilterStatusReadable(state.status.dns_filter_json) && !state.busy) {
+          statusRetryCount = 0;
+          void refreshStatus(true, true);
+        }
+      }
       else if (page === 'lists') { if (state.rulesView === 'shared') void loadSharedRules(); else void Promise.allSettled([loadList('whitelist'), loadList('blacklist')]); }
       else if (page === 'logs' && (!state.logsLoaded || Date.now() - state.logsLoadedAt >= LOG_CACHE_MS)) void loadLogs().catch(() => {});
     }, 0);
@@ -3056,6 +3090,7 @@ init();
 setInterval(() => { if (!state.busy && !document.hidden) void refreshStatus(true); }, 30000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || state.busy) return;
+  statusRetryCount = 0;
   void refreshStatus(true);
   if (state.page === 'lists' && state.rulesView === 'local' && (state.appsLoaded || state.appQuery.trim())) void loadApplications(true);
 });

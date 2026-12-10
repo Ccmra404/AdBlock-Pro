@@ -316,7 +316,11 @@ case "$1" in
       append_line "$SOURCES_V2" "$2" || exit 1
       remove_line "$REMOVED_SOURCES" "$2" || exit 1
       remove_line "$PENDING_SOURCE_REMOVES" "$2" || exit 1
-      append_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
+      if [ -f "$DIR/sources-applied.txt" ] && "$BB" grep -Fxq "$2" "$DIR/sources-applied.txt" 2>/dev/null; then
+        remove_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
+      else
+        append_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
+      fi
     fi
     echo "[+] $(source_label "$2") source state saved; run a rule update to apply it."
     ;;

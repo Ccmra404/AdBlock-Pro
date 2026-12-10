@@ -210,3 +210,32 @@ test('restoring cached manage or rules pages syncs updated status into their con
   h.go('rules');
   assert.equal(ruleCount.textContent, '25000', 'cached rules reflects updated rule count');
 });
+
+test('entering rules with unreadable filter status refreshes status immediately alongside list-sources', () => {
+  const h = setup();
+  h.state.page = 'home';
+  h.state.status = { dns_core_running: '0', dns_health: 'stopped', dns_filter_json: {} };
+  h.host.appendChild({ name: 'home' });
+  const rules = new Fragment(); rules.appendChild({ name: 'rules' });
+  h.setCached('rules', rules);
+  h.go('rules');
+  h.flushScheduled();
+  assert.ok(h.pending.some(x => x.command.includes('list-sources')));
+  assert.ok(h.pending.some(x => x.command.includes('--status')));
+});
+
+test('boot-time stopped status schedules bounded fast recovery and stops once core is readable', async () => {
+  const h = setup();
+  const first = vm.runInContext('refreshStatus(true)', h.context);
+  h.pending.shift().resolve({ errno: 0, stdout: 'state=paused blocked=0 mode=balanced\nautostart=on\ndns_core_running=0\ndns_health=stopped\ndns_filter_json={}\n' });
+  await first;
+  assert.equal(h.timers.length, 1, 'schedules one fast recovery retry while core is starting');
+  assert.equal(vm.runInContext('loadedRuleCount(state.status)', h.context), '—');
+
+  h.timers.shift()();
+  assert.equal(h.pending.length, 1);
+  h.pending.shift().resolve({ errno: 0, stdout: 'state=bypassed blocked=12968 mode=balanced\nautostart=on\ndns_core_running=1\ndns_health=takeover_off\ndns_filter_json={"filters":[],"whitelist_filters":null}\n' });
+  await new Promise(setImmediate);
+  assert.equal(h.timers.length, 0, 'stops fast recovery once core and API are readable');
+  assert.equal(vm.runInContext('loadedRuleCount(state.status)', h.context), '12,968');
+});
