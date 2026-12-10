@@ -56,7 +56,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .source-rename-form .field,.source-edit-form .field,.subscription-rename-form .field,.subscription-edit-form .field{flex:1;min-width:120px}
 #rule-directory .source-list{margin-block:.75rem}
 #rule-directory .rule-history{margin-top:1rem}
-.domain-check-section .field,.search-field .field,.domain-form .field{border-radius:999px}
+.search-field .field{border-radius:999px}
 .search-field{position:relative;display:flex;align-items:center;margin-top:.5rem;min-width:0}
 .search-field>svg{position:absolute;left:.875rem;width:18px;height:18px;color:var(--muted);pointer-events:none}
 .search-field>.field{width:100%;padding-left:2.5rem;background:var(--surface);border:0}
@@ -122,7 +122,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .more-help[open]>summary::before{transform:rotate(45deg)}
 .more-help summary:focus-visible{outline:2px solid var(--primary);outline-offset:3px;border-radius:6px}
 .more-help p{max-width:48em;margin:2px 0 8px;color:var(--muted);font-size:var(--support-size);line-height:var(--support-line)}
-.observation-card{background-color:var(--primary-container);background-image:var(--hero-sheen);color:var(--on-primary-container);border:1px solid color-mix(in srgb,var(--primary) 18%,transparent);border-radius:28px}
+.observation-card{background-color:var(--primary-container);background-image:var(--hero-sheen);color:var(--on-primary-container);border:1px solid color-mix(in srgb,var(--primary) 18%,transparent);border-radius:var(--radius-hero)}
 .observation-card .section-sub,.observation-card .field-help,.observation-card .observe-controls label,.observation-card .more-help>summary{color:var(--on-primary-container)}
 .observation-card .field{background:var(--surface);border:0}
 .observation-head{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:.5rem}
@@ -279,3 +279,10 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 :root[data-ui-style="miuix"] .log-day-rows>.log-event+.log-event{border-top:1px solid var(--outline-variant)}
 :root[data-ui-style="miuix"] .source-row{border:0;box-shadow:none;border-radius:0;background:transparent}
 :root[data-ui-style="miuix"] .source-list>.source-row+.source-row{border-top:1px solid var(--outline-variant)}
+:root[data-ui-style="miuix"] .search-field .field,
+:root[data-ui-style="miuix"] .btn-icon-round,
+:root[data-ui-style="miuix"] .source-more summary,
+:root[data-ui-style="miuix"] .log-filters{border-radius:12px}
+:root[data-ui-style="miuix"] .log-filter{border-radius:9px}
+:root[data-ui-style="miuix"] .observation-icon{border-radius:14px}
+:root[data-ui-style="miuix"] .observation-card .field{background:var(--surface)}
