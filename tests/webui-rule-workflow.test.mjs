@@ -898,3 +898,41 @@ test('subscription rename and edit link actions open full-width modal form dialo
  assert.match(modal.innerHTML, /class="subscription-rename-form dialog-form"/);
  assert.match(modal.innerHTML, /name="name" maxlength="64" value="示例订阅"/);
 });
+
+test('consecutive subscription URL edits chain from pendingReplaceTo and hide duplicate pending_add card', async () => {
+ const h = harness();
+ const local = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-a.txt';
+ const urlA = 'https://a.example/rules.txt';
+ const urlB = 'https://b.example/rules.txt';
+ const urlC = 'https://c.example/rules.txt';
+ h.state.sources = [{ id: 'custom', label: '示例订阅', url: urlB, enabled: 'enabled' }];
+ h.state.pendingSourceAdds = [urlB];
+ h.state.pendingSourceReplaces = [{ oldUrl: urlA, newUrl: urlB }];
+ h.state.status = {
+  module_source_map: `${urlA}\t${local}`,
+  dns_filter_json: { filters: [{ name: '示例订阅', url: local, enabled: true, rules_count: 10 }], whitelist_filters: [] },
+ };
+
+ const html = h.externalSubscriptionsMarkup();
+ assert.equal((html.match(/data-subscription-key=/g) || []).length, 1, 'replacement target must not render a duplicate pending card');
+ assert.doesNotMatch(html, /pending:https:\/\/b\.example\/rules\.txt/);
+
+ const toast = { textContent: '', hidden: true };
+ const modal = { open: true, close() { this.open = false; } };
+ h.context.document.querySelector = sel => (sel === '#modal' ? modal : sel === '#toast' ? toast : null);
+ h.context.setTimeout = () => 1;
+ h.context.FormData = class { get(k) { return k === 'url' ? urlC : ''; } };
+ const form = {
+  matches: sel => sel === '.subscription-edit-form',
+  dataset: { subKey: `agh:block:${local}` },
+  querySelector: () => null,
+ };
+ const submitPromise = h.handlers.submit({ target: form, preventDefault() {} });
+ assert.match(h.pending[0].command, /config edit-source 'https:\/\/b\.example\/rules\.txt' 'https:\/\/c\.example\/rules\.txt'/);
+ h.pending.shift().resolve({ errno: 0, stdout: 'ok' });
+ await new Promise(setImmediate);
+ for (const cmd of h.pending.splice(0)) cmd.resolve({ errno: 0, stdout: `mode\tbalanced\npending_add\t${urlC}\npending_replace\t${urlA}\t${urlC}\n` });
+ await submitPromise;
+ assert.equal(modal.open, false);
+ assert.match(toast.textContent, /订阅链接已保存/);
+});

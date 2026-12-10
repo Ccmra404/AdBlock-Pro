@@ -594,8 +594,13 @@ function buildUnifiedSubscriptions() {
       });
     }
   }
+  const hiddenPendingReplaceTargets = new Set(
+    [...pendingReplaceByOld.entries()]
+      .filter(([oldUrl]) => matchedSourceUrls.has(oldUrl))
+      .map(([, newUrl]) => newUrl)
+  );
   for (const url of pendingAddSet) {
-    if (!url || url === 'shared' || matchedSourceUrls.has(url) || pendingRemoveSet.has(url)) continue;
+    if (!url || url === 'shared' || matchedSourceUrls.has(url) || pendingRemoveSet.has(url) || hiddenPendingReplaceTargets.has(url)) continue;
     const sourceMeta = sourceByUrl.get(url);
     knownUrls.add(url);
     items.push({
@@ -2602,6 +2607,7 @@ document.addEventListener('click', async event => {
         select.dispatchEvent(new Event('input', { bubbles: true }));
       }
     }
+    select?.focus?.();
     return;
   }
   const fieldSelect = resolveFieldSelect(event.target);
@@ -2833,7 +2839,8 @@ document.addEventListener('click', async event => {
         } catch (e) {
           invalidateSources();
           await Promise.allSettled([refreshStatus(true, true), loadSources()]);
-          toast(e.message);
+          const queued = item.sourceUrl && state.pendingSourceRemoves.includes(item.sourceUrl);
+          toast(queued ? `${e.message || '移除失败'}（已登记为待清理，可点「重试清理」或下次更新自动移除）` : (e.message || '移除失败'));
         }
       });
       break;
@@ -2930,7 +2937,8 @@ document.addEventListener('click', async event => {
         } catch (e) {
           invalidateSources();
           await Promise.allSettled([refreshStatus(true, true), loadSources()]);
-          toast(e.message);
+          const queued = item.sourceUrl && state.pendingSourceRemoves.includes(item.sourceUrl);
+          toast(queued ? `${e.message || '移除失败'}（已登记为待清理，可点「重试清理」或下次更新自动移除）` : (e.message || '移除失败'));
         }
       });
       break;
@@ -3078,10 +3086,12 @@ document.addEventListener('submit', async event => {
     const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
     if (!item || !item.sourceUrl || !newUrl) return;
     if (!/^https:\/\/[^\s]+$/.test(newUrl)) { toast('请输入有效的 HTTPS 订阅地址（不含空格或换行）'); return; }
+    const currentTarget = item.pendingReplaceTo || item.sourceUrl;
+    if (currentTarget === newUrl) { $('#modal')?.close?.(); toast('订阅链接未变化'); return; }
     const submit = $('button[type="submit"]', form);
     if (submit) submit.disabled = true;
     try {
-      await runConfig('edit-source', item.sourceUrl, newUrl);
+      await runConfig('edit-source', currentTarget, newUrl);
       $('#modal')?.close?.();
       invalidateSources();
       await loadSources();
@@ -3208,6 +3218,10 @@ document.addEventListener('visibilitychange', () => {
   statusRetryCount = 0;
   void refreshStatus(true);
   if (state.page === 'lists' && state.rulesView === 'local' && (state.appsLoaded || state.appQuery.trim())) void loadApplications(true);
+});
+window.addEventListener?.('resize', () => {
+  if (activeSelect) closeSelectMenu();
+  if (state.openAppearanceMenu) closeAppearanceMenu();
 });
 let subLongPressTimer = 0;
 let subLongPressStart = null;

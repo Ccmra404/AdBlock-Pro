@@ -124,7 +124,7 @@ copy_config_state() {
   for state_item in "$STATE"/* "$STATE"/.[!.]* "$STATE"/..?*; do
     [ -e "$state_item" ] || [ -L "$state_item" ] || continue
     name=${state_item##*/}
-    case "$name" in webui-jobs|observations|debug|*.lock|runtime-request|root-family|backups|.restore-*|.config-backup-*) continue ;; esac
+    case "$name" in webui-jobs|observations|debug|*.lock|runtime-request|root-family|backups|.restore-*|.config-backup-*|.abp-status.*|.abp-catalog.*) continue ;; esac
     copy_state_tree "$state_item" "$1/$name" || return 1
   done
 }
