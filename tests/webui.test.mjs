@@ -15,6 +15,15 @@ function harness() {
   const heroDescription = { textContent: '', hidden: true };
   const heroSymbol = { innerHTML: '', dataset: {} };
   const hero = { dataset: {} };
+  const heroTitleClasses = new Set();
+  const heroTitle = { textContent: '', classList: {
+    toggle(name, enabled) { if (enabled) heroTitleClasses.add(name); else heroTitleClasses.delete(name); },
+    contains(name) { return heroTitleClasses.has(name); },
+  } };
+  const heroBadge = { textContent: '' };
+  const heroStatValue = { textContent: '' };
+  const heroStat = { hidden: true, querySelector(selector) { return selector === 'strong' ? heroStatValue : null; } };
+  const heroChips = { innerHTML: '', hidden: true };
   const serviceRows = ['未知', '未重定向'].map(text => {
     const tag = { textContent: text, classes: new Set(), classList: { toggle(name, enabled) {
       if (enabled) tag.classes.add(name); else tag.classes.delete(name);
@@ -32,6 +41,10 @@ function harness() {
       if (selector === '.hero-sub') return heroDescription;
       if (selector === '.hero') return hero;
       if (selector === '.hero-symbol') return heroSymbol;
+      if (selector === '.hero-title') return heroTitle;
+      if (selector === '[data-hero-badge]') return heroBadge;
+      if (selector === '[data-hero-stat]') return heroStat;
+      if (selector === '[data-hero-chips]') return heroChips;
       return null;
     },
     querySelectorAll(selector) {
@@ -56,7 +69,7 @@ function harness() {
   vm.runInContext(source, context);
   const methods = vm.runInContext(
     '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation })', context);
-  return { ...methods, pending, controls, timers, serviceRows, heroDescription, hero, heroSymbol, context };
+  return { ...methods, pending, controls, timers, serviceRows, heroDescription, hero, heroSymbol, heroTitle, heroBadge, heroStat, heroStatValue, heroChips, context };
 }
 const status = (state, mode = 'balanced') =>
   ({ errno: 0, stdout: 'state=' + state + ' blocked=25 mode=' + mode + '\nfiltering_enabled=true' });
