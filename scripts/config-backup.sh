@@ -148,7 +148,7 @@ clear_state() {
   local path
   for path in "$STATE"/* "$STATE"/.[!.]* "$STATE"/..?*; do
     [ -e "$path" ] || [ -L "$path" ] || continue
-    case "${path##*/}" in webui-jobs|observations|debug|*.lock|runtime-request|root-family|backups) continue ;; esac
+    case "${path##*/}" in webui-jobs|observations|debug|*.lock|runtime-request|root-family|backups|.abp-status.*|.abp-catalog.*) continue ;; esac
     remove_state_tree "$path" || return 1
   done
 }
