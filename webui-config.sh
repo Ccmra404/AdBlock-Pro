@@ -431,70 +431,92 @@ case "$1" in
     ;;
   list-sources)
     init_sources || exit 1
-    catalog="$DIR/.abp-catalog.$$"; selected="$DIR/.abp-selected.$$"; visible="$DIR/.abp-visible.$$"
-    printf '%s\n' "$REWARD" "$AWAVENUE" "$SHARED_SOURCE" "$GOODBYEADS" "$ANTIAD" "$ADGUARD" "$HAGEZI_LIGHT" "$HAGEZI_PRO_MINI" > "$catalog"
-    [ ! -f "$DIR/custom-sources.txt" ] || cat "$DIR/custom-sources.txt" >> "$catalog"
-    cat "$SOURCES_V2" >> "$catalog"
-    cp "$SOURCES_V2" "$selected" || { rm -f "$catalog" "$selected"; exit 1; }
-    "$BB" sort -u "$catalog" -o "$catalog" || { rm -f "$catalog" "$selected"; exit 1; }
-    "$BB" sort -u "$selected" -o "$selected" || { rm -f "$catalog" "$selected"; exit 1; }
-    if [ -f "$REMOVED_SOURCES" ]; then
-      "$BB" awk '
-        FILENAME == ARGV[1] { if ($0 != "") removed[$0] = 1; next }
-        FILENAME == ARGV[2] { if ($0 != "") selected[$0] = 1; next }
-        $0 != "" && (!($0 in removed) || ($0 in selected)) { print }
-      ' "$REMOVED_SOURCES" "$selected" "$catalog" > "$visible" || { rm -f "$catalog" "$selected" "$visible"; exit 1; }
-      mv "$visible" "$catalog" || { rm -f "$catalog" "$selected" "$visible"; exit 1; }
-    fi
     printf 'mode\tbalanced\n'
     "$BB" awk \
       -v reward="$REWARD" -v awavenue="$AWAVENUE" -v goodbye="$GOODBYEADS" \
-      -v antiad="$ANTIAD" -v adrules="$ADRULES" -v adguard="$ADGUARD" -v hagezi_light="$HAGEZI_LIGHT" -v hagezi_pro_mini="$HAGEZI_PRO_MINI" -v shared="$SHARED_SOURCE" '
-      FILENAME == ARGV[1] { if ($0 != "") selected[$0] = 1; next }
-      $0 != "" {
-        url = $0
-        enabled = (url in selected) ? "enabled" : "disabled"
-        configured = (url in selected) ? "configured" : "catalog"
-        if (url == reward) {
-          id="10007"
-        } else if (url == awavenue) {
-          id="awa-full"
-        } else if (url == goodbye) {
-          id="goodbyeads"
-        } else if (url == antiad) {
-          id="antiad"
-        } else if (url == adrules) {
-          id="adrules"
-        } else if (url == adguard) {
-          id="adguard"
-        } else if (url == hagezi_light) {
-          id="hagezi-light"
-        } else if (url == hagezi_pro_mini) {
-          id="hagezi-pro-mini"
-        } else if (url == shared) {
-          id="shared"
-        } else {
-          id="custom"
+      -v antiad="$ANTIAD" -v adrules="$ADRULES" -v adguard="$ADGUARD" \
+      -v hagezi_light="$HAGEZI_LIGHT" -v hagezi_pro_mini="$HAGEZI_PRO_MINI" -v shared="$SHARED_SOURCE" \
+      -v f_selected="$SOURCES_V2" -v f_custom="$DIR/custom-sources.txt" \
+      -v f_removed="$REMOVED_SOURCES" -v f_names="$SOURCE_NAMES" \
+      -v f_padd="$PENDING_SOURCE_ADDS" -v f_prep="$PENDING_SOURCE_REPLACES" -v f_prem="$PENDING_SOURCE_REMOVES" '
+      function load_set(file, arr,   line) {
+        while ((getline line < file) > 0) {
+          sub(/\r$/, "", line)
+          if (line != "") arr[line] = 1
         }
-        printf "source\t%s\t%s\t%s\t%s\t%s\n", id, url, enabled, configured, "removable"
+        close(file)
       }
-    ' "$selected" "$catalog" | while IFS="$(printf '\t')" read -r kind id url enabled configured removable; do
-      [ "$kind" = source ] || continue
-      label=$(source_label "$url")
-      printf 'source\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$label" "$url" "$enabled" "$configured" "$removable"
-    done
-    result=$?
-    rm -f "$catalog" "$selected" "$visible"
-    [ "$result" -eq 0 ] || exit "$result"
-    if [ -f "$PENDING_SOURCE_ADDS" ]; then
-      "$BB" awk 'NF { printf "pending_add\t%s\n", $0 }' "$PENDING_SOURCE_ADDS"
-    fi
-    if [ -f "$PENDING_SOURCE_REPLACES" ]; then
-      "$BB" awk -F '\t' 'NF >= 2 && $1 != "" && $2 != "" { printf "pending_replace\t%s\t%s\n", $1, $2 }' "$PENDING_SOURCE_REPLACES"
-    fi
-    if [ -f "$PENDING_SOURCE_REMOVES" ]; then
-      "$BB" awk 'NF { printf "pending_remove\t%s\n", $0 }' "$PENDING_SOURCE_REMOVES"
-    fi
+      function load_names(file, arr,   line, idx, key, val) {
+        while ((getline line < file) > 0) {
+          sub(/\r$/, "", line)
+          idx = index(line, "\t")
+          if (idx > 1) {
+            key = substr(line, 1, idx - 1)
+            if (!(key in arr)) arr[key] = substr(line, idx + 1)
+          }
+        }
+        close(file)
+      }
+      BEGIN {
+        defaults[reward] = "10007\t10007 基础广告规则"
+        defaults[awavenue] = "awa-full\t秋风 AdGuard 全规则"
+        defaults[goodbye] = "goodbyeads\tGOODBYEADS DNS（含配套放行）"
+        defaults[antiad] = "antiad\tanti-AD DNS（中文广告及隐私）"
+        defaults[adrules] = "adrules\tAdRules DNS（约 20 万条 · 高内存）"
+        defaults[adguard] = "adguard\tAdGuard DNS"
+        defaults[hagezi_light] = "hagezi-light\tHaGeZi Light（轻量）"
+        defaults[hagezi_pro_mini] = "hagezi-pro-mini\tHaGeZi Pro Mini（较严格）"
+        defaults[shared] = "shared\t共享抓包规则"
+
+        catalog[reward] = 1; catalog[awavenue] = 1; catalog[shared] = 1; catalog[goodbye] = 1
+        catalog[antiad] = 1; catalog[adguard] = 1; catalog[hagezi_light] = 1; catalog[hagezi_pro_mini] = 1
+        load_set(f_custom, catalog)
+        load_set(f_selected, selected)
+        for (u in selected) catalog[u] = 1
+        load_set(f_removed, removed)
+        load_names(f_names, names)
+
+        n = 0
+        for (u in catalog) {
+          if ((u in removed) && !(u in selected)) continue
+          n++; urls[n] = u
+        }
+        for (i = 2; i <= n; i++) {
+          key = urls[i]; j = i - 1
+          while (j >= 1 && urls[j] > key) { urls[j + 1] = urls[j]; j-- }
+          urls[j + 1] = key
+        }
+        for (i = 1; i <= n; i++) {
+          u = urls[i]
+          enabled = (u in selected) ? "enabled" : "disabled"
+          configured = (u in selected) ? "configured" : "catalog"
+          if (u in defaults) {
+            split(defaults[u], d, "\t")
+            id = d[1]; label = d[2]
+          } else {
+            id = "custom"; label = "自定义规则源"
+          }
+          if ((u in names) && names[u] != "") label = names[u]
+          printf "source\t%s\t%s\t%s\t%s\t%s\tremovable\n", id, label, u, enabled, configured
+        }
+        while ((getline line < f_padd) > 0) {
+          sub(/\r$/, "", line)
+          if (line ~ /[^[:space:]]/) printf "pending_add\t%s\n", line
+        }
+        close(f_padd)
+        while ((getline line < f_prep) > 0) {
+          sub(/\r$/, "", line)
+          m = split(line, p, "\t")
+          if (m >= 2 && p[1] != "" && p[2] != "") printf "pending_replace\t%s\t%s\n", p[1], p[2]
+        }
+        close(f_prep)
+        while ((getline line < f_prem) > 0) {
+          sub(/\r$/, "", line)
+          if (line ~ /[^[:space:]]/) printf "pending_remove\t%s\n", line
+        }
+        close(f_prem)
+      }
+    ' || exit 1
     ;;
   check-update)
     CURL=$(abp_find_curl) || exit 1

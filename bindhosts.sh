@@ -8,6 +8,10 @@ BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}
 HISTORY=$STATE/dns-history
 OBS_DIR=$STATE/observations
 . "$MODDIR/scripts/compat.sh" || exit 1
+if [ "${ABP_ASH_REEXEC:-0}" != 1 ] && [ -n "${KSH_VERSION:-}" ] && [ -x "${BB:-}" ]; then
+  export ABP_ASH_REEXEC=1
+  exec "$BB" sh "$0" "$@"
+fi
 USER_FILTER=$AGH/bin/userfilters/adblock-pro-user-rules.txt
 SHARED_FILTER=$AGH/bin/userfilters/adblock-pro-shared-app-rules.txt
 RULE_STORE=$AGH/scripts/rule-store.sh
@@ -400,17 +404,51 @@ classify_dns_health() {
 status() {
   filter_json='{}'; stats_json='{}'
   api_ok=1
+  mem_lines=''
+  status_tmp=''
+  pid_stats=''; pid_redir=''; pid_mem=''
   pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
   running=0
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/AdGuardHome"; then running=1; fi
   if [ "$running" = 1 ]; then
-    filter_json=$(api GET /filtering/status 4) && api_ok=0 || filter_json='{}'
-    stats_json=$(api GET /stats 3) || stats_json='{}'
+    [ -n "${CURL:-}" ] || CURL=$(abp_find_curl 2>/dev/null) || CURL=''
+    if [ -d "$STATE" ] && [ -w "$STATE" ] && mkdir "$STATE/.abp-status.$$" 2>/dev/null; then
+      status_tmp="$STATE/.abp-status.$$"
+      trap 'rm -rf "$status_tmp"' EXIT INT TERM HUP
+      ( api GET /stats 3 > "$status_tmp/stats" 2>/dev/null || printf '{}' > "$status_tmp/stats" ) &
+      pid_stats=$!
+      (
+        rs=$("$BB" sh "$AGH/scripts/iptables.sh" status-ipv4 2>/dev/null)
+        rc=$?
+        printf '%s:%s\n' "$rs" "$rc" > "$status_tmp/redir"
+      ) &
+      pid_redir=$!
+      ( "$BB" sh "$AGH/scripts/memory.sh" quick "$pid" | "$BB" sed 's/^mem_rss/dns_rss/;s/^mem_pss/dns_pss/;s/^mem_/dns_mem_/' > "$status_tmp/mem" 2>/dev/null ) &
+      pid_mem=$!
+      filter_json=$(api GET /filtering/status 4) && api_ok=0 || filter_json='{}'
+    else
+      filter_json=$(api GET /filtering/status 4) && api_ok=0 || filter_json='{}'
+      stats_json=$(api GET /stats 3) || stats_json='{}'
+    fi
   fi
   listening_udp=0; is_protocol_listening '/proc/net/udp /proc/net/udp6' 07 && listening_udp=1
   listening_tcp=0; is_protocol_listening '/proc/net/tcp /proc/net/tcp6' 0A && listening_tcp=1
   listening=0; [ "$listening_udp" = 1 ] && [ "$listening_tcp" = 1 ] && listening=1
-  read_redirect_state
+  if [ -n "$pid_redir" ]; then
+    wait "$pid_redir" 2>/dev/null || true
+    case "$(cat "$status_tmp/redir" 2>/dev/null)" in
+      present:0) redirected=1 ;;
+      absent:1) redirected=0 ;;
+      *) redirected=unknown ;;
+    esac
+  else
+    read_redirect_state
+  fi
+  if [ -n "$pid_stats" ]; then
+    wait "$pid_stats" 2>/dev/null || true
+    stats_json=$(cat "$status_tmp/stats" 2>/dev/null)
+    [ -n "$stats_json" ] || stats_json='{}'
+  fi
   takeover=$(cat "$STATE/dns-takeover" 2>/dev/null); case "$takeover" in on|off) ;; *) takeover=unknown ;; esac
   vpn_compat=$(cat "$STATE/vpn-compat" 2>/dev/null); case "$vpn_compat" in on|off) ;; *) vpn_compat=off ;; esac
   vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null); case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) ;; *) vpn_compat_state=none ;; esac
@@ -461,7 +499,16 @@ status() {
   printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nautostart=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$autostart"
   printf 'dns_core_running=%s\ndns_health=%s\n' "$running" "$health"
   [ "$running" = 1 ] || pid=''
-  "$BB" sh "$AGH/scripts/memory.sh" quick "$pid" | "$BB" sed 's/^mem_rss/dns_rss/;s/^mem_pss/dns_pss/;s/^mem_/dns_mem_/'
+  if [ -n "$pid_mem" ]; then
+    wait "$pid_mem" 2>/dev/null || true
+    cat "$status_tmp/mem" 2>/dev/null
+  else
+    "$BB" sh "$AGH/scripts/memory.sh" quick "$pid" | "$BB" sed 's/^mem_rss/dns_rss/;s/^mem_pss/dns_pss/;s/^mem_/dns_mem_/'
+  fi
+  if [ -n "$status_tmp" ]; then
+    rm -rf "$status_tmp"
+    trap - EXIT INT TERM HUP
+  fi
   printf 'module=version=%s / %s\nupdate_due=no\nauto_update=%s\nlast_update=%s\n' "$module_version" "$version" "$auto" "$last_update"
   printf 'history=%s\n' "$(history_text)"
   printf 'module_source_urls=%s\n' "$module_source_urls"

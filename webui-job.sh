@@ -5,6 +5,10 @@ AGH=/data/adb/adblockpro
 CONFIG=$MODDIR/webui-config.sh
 umask 077
 . "$MODDIR/scripts/compat.sh" || exit 1
+if [ "${ABP_ASH_REEXEC:-0}" != 1 ] && [ -n "${KSH_VERSION:-}" ] && [ -x "${BB:-}" ]; then
+  export ABP_ASH_REEXEC=1
+  exec "$BB" sh "$0" "$@"
+fi
 
 prepare_worker_cgroup() {
   local worker_groups
