@@ -336,6 +336,40 @@ function takeoverText(s) {
   if (s?.dns_health === 'vpn_compat_error') return '自动旁路状态异常';
   return s?.dns_redirect === '0' && s?.dns_takeover === 'off' ? '主动关闭' : `重定向${redirectText(s)}`;
 }
+function blockedTotal(stats) {
+  const raw = stats?.num_blocked_filtering;
+  if (typeof raw === 'number') return Number.isInteger(raw) && raw >= 0 ? raw : null;
+  return /^\d+$/.test(String(raw ?? '')) ? Number(raw) : null;
+}
+function avgLatencyMs(stats) {
+  const raw = Number(stats?.avg_processing_time);
+  if (!Number.isFinite(raw) || raw <= 0) return '';
+  return raw < 0.001 ? '< 1 ms' : `${Math.round(raw * 1000)} ms`;
+}
+function heroBadgeLabel(tone) {
+  return ({ active: '防护运行中', bypass: '旁路暂停中', off: '防护未开启', error: '状态异常', pending: '读取状态' })[tone] || '状态检查';
+}
+function heroCrest(kind) {
+  const path = icons[kind] || icons.info;
+  return `<svg class="hero-crest" aria-hidden="true" viewBox="0 0 220 180" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="110" cy="90" r="84" stroke-width="1.2" opacity=".18"/>
+      <circle cx="110" cy="90" r="84" stroke-width="1.4" stroke-dasharray="3 11" opacity=".32"/>
+      <circle cx="110" cy="90" r="62" stroke-width="1.6" opacity=".26"/>
+      <path d="M110 12a78 78 0 0 1 69 41" stroke-width="5" opacity=".2"/>
+      <path d="M110 168a78 78 0 0 1-69-41" stroke-width="5" opacity=".2"/>
+      <path d="M110 28a62 62 0 0 1 55 33" stroke-width="4" opacity=".28"/>
+      <g transform="translate(80 60) scale(2.5)" stroke-width="1.5" opacity=".9">${path}</g>
+    </svg>`;
+}
+function heroChipsMarkup(s) {
+  const chips = [];
+  const blocked = String(s?.blocked ?? '');
+  if (/^\d+$/.test(blocked) && Number(blocked) > 0) chips.push(`${fmt(s.blocked)} 条规则`);
+  if (s) chips.push(s.dns_redirect === '1' ? 'DNS 已接管' : takeoverText(s));
+  const latency = avgLatencyMs(s?.dns_stats_json);
+  if (latency) chips.push(`响应 ${latency}`);
+  return chips.slice(0, 3).map(text => `<span class="hero-chip">${esc(text)}</span>`).join('');
+}
 function queryTotal(stats) {
   if (!stats) return null;
   if (Number.isFinite(Number(stats.num_dns_queries))) return Number(stats.num_dns_queries);
@@ -365,12 +399,23 @@ function homePage() {
   const stats = s?.dns_stats_json || null;
   const queryCount = queryTotal(stats);
   const memory = memoryView(s);
+  const blockedCount = blockedTotal(stats);
+  const showBlocked = tone === 'active' && blockedCount !== null;
+  const chips = heroChipsMarkup(s);
   return `${heading('总览')}
     <div class="stack">
       <section class="panel hero" data-tone="${tone}" aria-labelledby="overview-status">
-        <span class="hero-symbol" data-kind="${kind}">${icon(kind)}</span>
-        <div class="hero-content"><h2 id="overview-status" class="hero-title">${esc(title)}</h2><p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p></div>
-        <div class="hero-control"><span class="hero-switch-label" aria-hidden="true">广告过滤</span>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</div>
+        <span class="hero-symbol" data-kind="${kind}" aria-hidden="true">${heroCrest(kind)}</span>
+        <div class="hero-top">
+          <span class="hero-badge"><i class="hero-dot" aria-hidden="true"></i><span data-hero-badge>${esc(heroBadgeLabel(tone))}</span></span>
+          <div class="hero-control"><span class="hero-switch-label" aria-hidden="true">广告过滤</span>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</div>
+        </div>
+        <div class="hero-content">
+          <div class="hero-stat" data-hero-stat${showBlocked ? '' : ' hidden'}><strong>${showBlocked ? fmt(blockedCount) : ''}</strong><span>次广告已拦截</span></div>
+          <h2 id="overview-status" class="hero-title${showBlocked ? ' hero-title-sr' : ''}">${esc(title)}</h2>
+          <p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p>
+          <div class="hero-chips" data-hero-chips${chips ? '' : ' hidden'}>${chips}</div>
+        </div>
       </section>
       <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('globe')}DNS 查询统计</span></div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdGuard Home 统计接口</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('server')}DNS 核心内存</span></div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
       <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title group-title">快捷操作</h2><div class="action-list m3-group">
@@ -1432,7 +1477,15 @@ function syncStatusView() {
   const s = state.status;
   if (state.page === 'home') {
     const [title, subtitle, tone] = summaryText();
-    setText('.hero-title', title);
+    const stats = s?.dns_stats_json || null;
+    const kind = statusIcon(tone);
+    const blockedCount = blockedTotal(stats);
+    const showBlocked = tone === 'active' && blockedCount !== null;
+    const titleEl = $('.hero-title');
+    if (titleEl) {
+      if (titleEl.textContent !== title) titleEl.textContent = title;
+      titleEl.classList?.toggle('hero-title-sr', showBlocked);
+    }
     const description = $('.hero-sub');
     if (description) {
       if (description.textContent !== subtitle) description.textContent = subtitle;
@@ -1442,8 +1495,23 @@ function syncStatusView() {
     if (hero && hero.dataset.tone !== tone) hero.dataset.tone = tone;
     const symbol = $('.hero-symbol');
     if (symbol) {
-      const kind = statusIcon(tone);
-      if (symbol.dataset.kind !== kind) { symbol.innerHTML = icon(kind); symbol.dataset.kind = kind; }
+      if (symbol.dataset.kind !== kind) { symbol.innerHTML = heroCrest(kind); symbol.dataset.kind = kind; }
+    }
+    const badge = $('[data-hero-badge]');
+    const badgeLabel = heroBadgeLabel(tone);
+    if (badge && badge.textContent !== badgeLabel) badge.textContent = badgeLabel;
+    const stat = $('[data-hero-stat]');
+    if (stat) {
+      stat.hidden = !showBlocked;
+      const value = showBlocked ? fmt(blockedCount) : '';
+      const strong = $('strong', stat);
+      if (strong && strong.textContent !== value) strong.textContent = value;
+    }
+    const chipsEl = $('[data-hero-chips]');
+    if (chipsEl) {
+      const chips = heroChipsMarkup(s);
+      chipsEl.hidden = !chips;
+      if (chipsEl.innerHTML !== chips) chipsEl.innerHTML = chips;
     }
     const filtering = $('[data-toggle="filtering"]');
     if (filtering && !state.busy && !filtering.disabled) filtering.checked = s?.filtering_enabled === 'true';

@@ -21,6 +21,14 @@ abp_root_family() {
 
 abp_find_busybox() {
   local preferred candidate applets applet complete
+  if [ -n "${BB:-}" ] && [ "${ABP_BB_VERIFIED:-}" = "$BB" ] && [ -x "$BB" ]; then
+    export BB ASH_STANDALONE=1
+    case ":$PATH:" in
+      *":${BB%/*}:"*) ;;
+      *) PATH="${BB%/*}:$PATH"; export PATH ;;
+    esac
+    return 0
+  fi
   case "$(abp_root_family)" in
     APatch) preferred=/data/adb/ap/bin/busybox ;;
     KernelSU) preferred=/data/adb/ksu/bin/busybox ;;
@@ -40,7 +48,7 @@ $applet
     done
     [ "$complete" = 1 ] || continue
     BB=$candidate
-    export BB ASH_STANDALONE=1
+    export BB ASH_STANDALONE=1 ABP_BB_VERIFIED="$BB"
     PATH="${BB%/*}:$PATH"
     export PATH
     return 0
