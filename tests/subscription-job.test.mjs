@@ -23,8 +23,10 @@ function fixture(t, { bindhostsRc = 0, configRc = 0 } = {}) {
     'echo "[+] simulated AGH ok"',
   ].join('\n'));
   chmodSync(path.join(mod, 'bindhosts.sh'), 0o755);
+  const configLog = path.join(state, 'config-calls.log');
   writeFileSync(path.join(mod, 'webui-config.sh'), [
     '#!/bin/sh',
+    `printf '%s\n' "$*" >> "${shellPath(configLog)}"`,
     `if [ "$CONFIG_RC" != 0 ]; then echo "[!] simulated config error" >&2; exit "$CONFIG_RC"; fi`,
     'echo "[+] simulated config ok"',
   ].join('\n'));
@@ -36,7 +38,7 @@ function fixture(t, { bindhostsRc = 0, configRc = 0 } = {}) {
   chmodSync(script, 0o755);
   const env = { ...root.env('Magisk'), BINDHOSTS_RC: String(bindhostsRc), CONFIG_RC: String(configRc) };
   const run = (...args) => spawnSync('bash', [shellPath(script), ...args], { encoding: 'utf8', timeout: 12000, env });
-  return { run, state };
+  return { run, state, configLog };
 }
 
 test('webui-job.sh subscription-cleanup propagates non-zero exit code on AGH or config failure and exits 0 on success', t => {
@@ -77,4 +79,23 @@ test('webui-job.sh subscription-set rename propagates non-zero exit code on AGH 
 
   const ok = fixture(t, { bindhostsRc: 0, configRc: 0 }).run('config', 'subscription-set', localFilter, 'block', 'name', '新规则名', feed);
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+});
+
+test('webui-job.sh subscription-set enabled syncs module set-source on/off and propagates failures', t => {
+  const aghFail = fixture(t, { bindhostsRc: 1, configRc: 0 }).run('config', 'subscription-set', localFilter, 'block', 'enabled', 'true', feed);
+  assert.notEqual(aghFail.status, 0);
+
+  const cfgFail = fixture(t, { bindhostsRc: 0, configRc: 1 }).run('config', 'subscription-set', localFilter, 'block', 'enabled', 'true', feed);
+  assert.notEqual(cfgFail.status, 0);
+  assert.match(cfgFail.stdout + cfgFail.stderr, /模块目录状态同步失败/);
+
+  const fOn = fixture(t, { bindhostsRc: 0, configRc: 0 });
+  const enableOk = fOn.run('config', 'subscription-set', localFilter, 'block', 'enabled', 'true', feed);
+  assert.equal(enableOk.status, 0, enableOk.stderr + enableOk.stdout);
+  assert.equal(readFileSync(fOn.configLog, 'utf8').trim(), `set-source ${feed} on`);
+
+  const fOff = fixture(t, { bindhostsRc: 0, configRc: 0 });
+  const disableOk = fOff.run('config', 'subscription-set', localFilter, 'block', 'enabled', 'false', feed);
+  assert.equal(disableOk.status, 0, disableOk.stderr + disableOk.stdout);
+  assert.equal(readFileSync(fOff.configLog, 'utf8').trim(), `set-source ${feed} off`);
 });

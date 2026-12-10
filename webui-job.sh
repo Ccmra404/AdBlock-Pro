@@ -134,6 +134,16 @@ case "$1" in
           result=$(printf '%s\n[!] AdGuard Home 已改名为「%s」，但模块目录名称同步失败（可重试改名以完成同步）：%s' "$result" "$6" "$rename_out")
         fi ;;
       esac
+    elif [ "$op_rc" -eq 0 ] && [ "$5" = enabled ]; then
+      case "$7" in https://*)
+        desired_state=off
+        [ "$6" = true ] && desired_state=on
+        sync_out=$(sh "$CONFIG" set-source "$7" "$desired_state" 2>&1)
+        op_rc=$?
+        if [ "$op_rc" -ne 0 ]; then
+          result=$(printf '%s\n[!] AdGuard Home 已更新订阅启停状态，但模块目录状态同步失败（可重试切换以完成同步）：%s' "$result" "$sync_out")
+        fi ;;
+      esac
     fi
     [ "$op_rc" -eq 0 ] ;;
    subscription-remove)
