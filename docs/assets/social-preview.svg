@@ -1,29 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
   <title id="title">AdBlock Pro — Android DNS, under your control.</title>
   <desc id="desc">Social sharing artwork with an abstract interface motif, not a device screenshot.</desc>
-  <rect width="1280" height="640" fill="#E9E0F7"/>
-  <circle cx="1220" cy="20" r="340" fill="#D9CAEF"/>
-  <circle cx="1160" cy="640" r="280" fill="#DED0F2"/>
-  <rect x="90" y="80" width="124" height="124" rx="38" fill="#65558F"/>
+  <rect width="1280" height="640" fill="#F5F5F7"/>
+  <circle cx="1220" cy="20" r="340" fill="#EBEBEF"/>
+  <circle cx="1160" cy="640" r="280" fill="#EEEEF2"/>
+  <rect x="90" y="80" width="124" height="124" rx="38" fill="#202124"/>
   <path d="M152 104 188 118v30q0 24-36 42-36-18-36-42v-30Z" stroke="#fff" stroke-width="6" fill="none" stroke-linejoin="round"/>
   <path d="m136 146 12 12 22-26" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
   <g font-family="Arial,Helvetica,sans-serif">
-    <text x="84" y="320" font-size="102" font-weight="700" fill="#25134B">AdBlock Pro</text>
-    <text x="90" y="398" font-size="44" fill="#65558F">Android DNS, under your control.</text>
-    <text x="90" y="472" font-size="28" fill="#49454F">Powered by AdGuard Home</text>
-    <rect x="90" y="522" width="500" height="64" rx="32" fill="#65558F"/>
+    <text x="84" y="320" font-size="102" font-weight="700" fill="#18181B">AdBlock Pro</text>
+    <text x="90" y="398" font-size="44" fill="#202124">Android DNS, under your control.</text>
+    <text x="90" y="472" font-size="28" fill="#5F6368">Powered by AdGuard Home</text>
+    <rect x="90" y="522" width="500" height="64" rx="32" fill="#202124"/>
     <text x="340" y="562" font-size="26" text-anchor="middle" fill="#fff">KernelSU · Magisk · APatch</text>
   </g>
   <g transform="translate(880 86)">
-    <rect width="310" height="470" rx="60" fill="#F9F7FC" stroke="#CCBDE5" stroke-width="4"/>
-    <rect x="24" y="30" width="262" height="184" rx="40" fill="#E9DDFF"/>
-    <path d="M100 58 134 72v28q0 26-34 40-34-14-34-40V72Z" fill="#65558F"/>
+    <rect width="310" height="470" rx="60" fill="#FFFFFF" stroke="#E2E2E7" stroke-width="4"/>
+    <rect x="24" y="30" width="262" height="184" rx="40" fill="#F2F2F5"/>
+    <path d="M100 58 134 72v28q0 26-34 40-34-14-34-40V72Z" fill="#202124"/>
     <path d="m86 96 10 10 18-22" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="190" y="58" width="74" height="40" rx="20" fill="#65558F"/>
+    <rect x="190" y="58" width="74" height="40" rx="20" fill="#202124"/>
     <circle cx="244" cy="78" r="14" fill="#fff"/>
-    <rect x="24" y="234" width="262" height="58" rx="18" fill="#EBE6F1"/>
-    <rect x="24" y="306" width="262" height="58" rx="18" fill="#EBE6F1"/>
-    <rect x="24" y="378" width="262" height="58" rx="18" fill="#EBE6F1"/>
-    <g fill="#A394BE"><rect x="46" y="256" width="172" height="12" rx="6"/><rect x="46" y="328" width="144" height="12" rx="6"/><rect x="46" y="400" width="116" height="12" rx="6"/></g>
+    <rect x="24" y="234" width="262" height="58" rx="18" fill="#F2F2F5"/>
+    <rect x="24" y="306" width="262" height="58" rx="18" fill="#F2F2F5"/>
+    <rect x="24" y="378" width="262" height="58" rx="18" fill="#F2F2F5"/>
+    <g fill="#9AA0A6"><rect x="46" y="256" width="172" height="12" rx="6"/><rect x="46" y="328" width="144" height="12" rx="6"/><rect x="46" y="400" width="116" height="12" rx="6"/></g>
   </g>
 </svg>
