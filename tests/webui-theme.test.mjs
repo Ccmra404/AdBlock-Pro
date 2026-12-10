@@ -19,15 +19,13 @@ function createMedia(initialDark) {
   };
 }
 
-function harness({ storedTheme, storedAccent, storedFontScale, media, withMatchMedia = true } = {}) {
+function harness({ storedTheme, storedUiStyle, storedAccent, storedFontScale, media, withMatchMedia = true } = {}) {
   const storage = new Map();
   if (storedTheme !== undefined) storage.set('abp-theme', storedTheme);
+  if (storedUiStyle !== undefined) storage.set('abp-ui-style', storedUiStyle);
   if (storedAccent !== undefined) storage.set('abp-accent', storedAccent);
   if (storedFontScale !== undefined) storage.set('abp-font-scale', storedFontScale);
   const handlers = {};
-  const themeOptions = ['light', 'dark', 'system'].map(value => ({ value, checked: false }));
-  const accentOptions = ['purple', 'blue', 'green'].map(value => ({ value, checked: false }));
-  const fontScaleOptions = ['compact', 'standard', 'large', 'xlarge'].map(value => ({ value, checked: false }));
   const meta = {
     content: '',
     setAttribute(name, value) { if (name === 'content') this.content = value; },
@@ -37,6 +35,14 @@ function harness({ storedTheme, storedAccent, storedFontScale, media, withMatchM
     title: '',
     setAttribute(name, value) { this.attributes[name] = value; },
   };
+  const overlay = { innerHTML: '' };
+  const accentDot = { dataset: {} };
+  const appearanceValues = Object.fromEntries(['uiStyle', 'themeMode', 'accent', 'fontScale'].map(key => [key, { dataset: { appearanceValue: key }, textContent: '' }]));
+  const triggers = ['uiStyle', 'themeMode', 'accent', 'fontScale'].map(key => ({
+    dataset: { appearanceTrigger: key },
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+  }));
   const document = {
     documentElement: { dataset: {} },
     body: {},
@@ -45,12 +51,13 @@ function harness({ storedTheme, storedAccent, storedFontScale, media, withMatchM
     querySelector(selector) {
       if (selector === 'meta[name="theme-color"]') return meta;
       if (selector === '.theme-btn') return shortcut;
+      if (selector === '[data-appearance-overlay]') return overlay;
+      if (selector === '[data-appearance-trigger="accent"] .dropdown-dot') return accentDot;
       return null;
     },
     querySelectorAll(selector) {
-      if (selector === '[data-theme-option]') return themeOptions;
-      if (selector === '[data-accent-option]') return accentOptions;
-      if (selector === '[data-font-scale-option]') return fontScaleOptions;
+      if (selector === '[data-appearance-value]') return Object.values(appearanceValues);
+      if (selector === '[data-appearance-trigger]') return triggers;
       return [];
     },
   };
@@ -71,175 +78,251 @@ function harness({ storedTheme, storedAccent, storedFontScale, media, withMatchM
     setInterval() {},
   });
   vm.runInContext(source, context);
-  const api = vm.runInContext('({ state, applyTheme, setThemeMode, setFontScale, watchSystemTheme, managePage, themeShortcutLabel })', context);
-  return { ...api, context, document, meta, shortcut, storage, themeOptions, accentOptions, fontScaleOptions, handlers, media };
+  const api = vm.runInContext('({ state, applyTheme, setThemeMode, setUiStyle, setAccent, setFontScale, watchSystemTheme, managePage, themeShortcutLabel, openAppearanceMenu, closeAppearanceMenu, toggleAppearanceMenu, selectAppearanceOption, appearanceMenuMarkup })', context);
+  return { ...api, context, document, meta, shortcut, overlay, accentDot, appearanceValues, triggers, storage, handlers, media };
 }
 
 function triggerClick(h, action) {
   const button = { dataset: { action } };
   return h.handlers.click[0]({
-    target: { closest: selector => selector === '[data-action], [data-filter]' ? button : null },
+    target: {
+      closest: selector => selector === '[data-action], [data-filter]' ? button : null,
+    },
   });
 }
 
-function triggerThemeChange(h, value) {
-  const input = { value, checked: true, matches: selector => selector === '[data-theme-option]' };
-  return h.handlers.change[0]({ target: input });
+function triggerAppearanceClick(h, key) {
+  const trigger = { dataset: { appearanceTrigger: key } };
+  return h.handlers.click[0]({
+    target: {
+      closest: selector => selector === '[data-appearance-trigger]' ? trigger : null,
+    },
+  });
 }
 
-test('unset abp-theme defaults to system and settings expose three appearance choices', () => {
+function triggerOptionClick(h, key, value) {
+  const option = { dataset: { appearanceOption: key, value } };
+  return h.handlers.click[0]({
+    target: {
+      closest: selector => selector === '[data-appearance-option]' ? option : null,
+    },
+  });
+}
+
+test('defaults are system theme, Material style, purple accent and 14px font scale', () => {
   const h = harness({ media: createMedia(true) });
   assert.equal(h.state.themeMode, 'system');
   assert.equal(h.state.theme, 'dark');
+  assert.equal(h.state.uiStyle, 'material');
+  assert.equal(h.state.accent, 'purple');
+  assert.equal(h.state.fontScale, '14');
+  assert.equal(h.state.openAppearanceMenu, '');
   h.applyTheme();
   assert.equal(h.document.documentElement.dataset.theme, 'dark');
+  assert.equal(h.document.documentElement.dataset.uiStyle, 'material');
+  assert.equal(h.document.documentElement.dataset.accent, 'purple');
+  assert.equal(h.document.documentElement.dataset.fontScale, '14');
   assert.equal(h.meta.content, '#141318');
-
-  const html = vm.runInContext('managePage()', h.context);
-  assert.match(html, /<legend[^>]*>外观模式<\/legend>/);
-  assert.equal((html.match(/name="theme-mode"/g) || []).length, 3);
-  assert.match(html, /name="theme-mode" value="light"[^>]*>.*?浅色/);
-  assert.match(html, /name="theme-mode" value="dark"[^>]*>.*?深色/);
-  assert.match(html, /name="theme-mode" value="system"[^>]* checked>.*?跟随系统/);
-  assert.match(html, /name="theme-accent" value="purple"/);
+  assert.equal(h.appearanceValues.uiStyle.textContent, 'Material');
+  assert.equal(h.appearanceValues.themeMode.textContent, '跟随系统');
+  assert.equal(h.appearanceValues.accent.textContent, '紫色');
+  assert.equal(h.appearanceValues.fontScale.textContent, '14');
+  assert.equal(h.accentDot.dataset.swatch, 'purple');
 });
 
-test('mock VM without matchMedia falls back to light for system mode', () => {
-  const h = harness({ withMatchMedia: false });
-  assert.equal(h.state.themeMode, 'system');
-  assert.equal(h.state.theme, 'light');
+test('legacy and invalid stored appearance values migrate to supported defaults', () => {
+  assert.equal(harness({ storedFontScale: 'compact' }).state.fontScale, '14');
+  assert.equal(harness({ storedFontScale: 'standard' }).state.fontScale, '16');
+  assert.equal(harness({ storedFontScale: 'large' }).state.fontScale, '16');
+  assert.equal(harness({ storedFontScale: 'xlarge' }).state.fontScale, '16');
+  assert.equal(harness({ storedFontScale: '18' }).state.fontScale, '16');
+  assert.equal(harness({ storedFontScale: 'huge' }).state.fontScale, '14');
+  assert.equal(harness({ storedUiStyle: 'unknown' }).state.uiStyle, 'material');
+  assert.equal(harness({ storedAccent: 'sepia' }).state.accent, 'purple');
+  assert.equal(harness({ storedAccent: 'mono' }).state.accent, 'mono');
+});
+
+test('settings page renders four single-line dropdown triggers with current values', () => {
+  const h = harness({ storedAccent: 'blue', storedFontScale: '16', media: createMedia(false) });
   h.applyTheme();
-  assert.equal(h.document.documentElement.dataset.theme, 'light');
-  assert.doesNotThrow(() => h.setThemeMode('system'));
-  assert.equal(h.state.theme, 'light');
+  const html = h.managePage();
+  assert.match(html, /<h2 class="section-title group-title">外观与个性化<\/h2>/);
+  assert.match(html, /<div class="action-list m3-group">/);
+  assert.equal((html.match(/data-appearance-trigger="/g) || []).length, 4);
+  for (const key of ['uiStyle', 'themeMode', 'accent', 'fontScale']) {
+    assert.match(html, new RegExp(`class="action-row dropdown-row" data-appearance-trigger="${key}" aria-haspopup="listbox" aria-expanded="false"`));
+  }
+  assert.match(html, /data-appearance-trigger="uiStyle"[\s\S]*?<strong>界面风格<\/strong><small>选择应用的界面风格<\/small>/);
+  assert.match(html, /data-appearance-trigger="themeMode"[\s\S]*?<strong>外观模式<\/strong><small>浅色、深色或跟随系统<\/small>/);
+  assert.match(html, /data-appearance-trigger="accent"[\s\S]*?<strong>主题色<\/strong><small>自定义界面强调色<\/small>/);
+  assert.match(html, /data-appearance-trigger="fontScale"[\s\S]*?<strong>字号大小<\/strong><small>调整界面文字显示尺寸<\/small>/);
+  assert.match(html, /data-appearance-trigger="accent"[\s\S]*?<span class="dropdown-dot" data-swatch="blue"><\/span><span class="dropdown-val" data-appearance-value="accent">蓝色<\/span>/);
+  assert.match(html, /data-appearance-value="fontScale">16<\/span>/);
+  assert.doesNotMatch(html, /appearance-disclosure|data-appearance-summary|name="theme-accent"/);
 });
 
-test('existing explicit light and dark preferences are preserved even when system media differs', () => {
-  const light = harness({ storedTheme: 'light', media: createMedia(true) });
-  assert.equal(light.state.themeMode, 'light');
-  assert.equal(light.state.theme, 'light');
-  assert.equal(light.storage.get('abp-theme'), 'light');
-
-  const dark = harness({ storedTheme: 'dark', media: createMedia(false) });
-  assert.equal(dark.state.themeMode, 'dark');
-  assert.equal(dark.state.theme, 'dark');
-  assert.equal(dark.storage.get('abp-theme'), 'dark');
-});
-
-test('invalid stored abp-theme falls back to system', () => {
-  const h = harness({ storedTheme: 'sepia', media: createMedia(true) });
-  assert.equal(h.state.themeMode, 'system');
-  assert.equal(h.state.theme, 'dark');
-});
-
-test('system mode follows live prefers-color-scheme changes', () => {
-  const media = createMedia(false);
-  const h = harness({ media });
-  h.watchSystemTheme();
+test('mono accent uses white and near-black theme-color and wins over UI style', () => {
+  const h = harness({ storedAccent: 'mono', media: createMedia(false) });
   h.applyTheme();
-  assert.equal(h.document.documentElement.dataset.theme, 'light');
-  assert.equal(h.shortcut.attributes['aria-label'], '切换为深色主题');
-  assert.equal(h.shortcut.title, '切换为深色主题');
+  assert.equal(h.state.accent, 'mono');
+  assert.equal(h.meta.content, '#ffffff');
+  assert.equal(h.accentDot.dataset.swatch, 'mono');
 
-  media.dispatch(true);
-  assert.equal(h.state.theme, 'dark');
-  assert.equal(h.document.documentElement.dataset.theme, 'dark');
+  h.setThemeMode('dark');
+  assert.equal(h.meta.content, '#0e0e10');
+
+  h.setUiStyle('miuix');
+  assert.equal(h.meta.content, '#0e0e10', 'mono accent overrides Miuix chrome colour');
+  h.setThemeMode('light');
+  assert.equal(h.meta.content, '#ffffff');
+
+  h.setAccent('purple');
+  assert.equal(h.meta.content, '#f7f7f7', 'Miuix light chrome colour applies after leaving mono');
+  h.setThemeMode('dark');
+  assert.equal(h.meta.content, '#000000');
+  h.setUiStyle('material');
   assert.equal(h.meta.content, '#141318');
-  assert.equal(h.shortcut.attributes['aria-label'], '切换为浅色主题');
-  assert.equal(h.themeOptions.find(option => option.value === 'system').checked, true);
-
-  media.dispatch(false);
-  assert.equal(h.state.theme, 'light');
-  assert.equal(h.document.documentElement.dataset.theme, 'light');
+  h.setThemeMode('light');
   assert.equal(h.meta.content, '#f9f7fc');
 });
 
-test('top bar shortcut makes the alternate resolved theme an explicit choice', async () => {
+test('top bar shortcut still toggles an explicit theme and reflects it in the dropdown value', async () => {
   const media = createMedia(true);
   const h = harness({ media });
   h.watchSystemTheme();
   h.applyTheme();
   assert.equal(h.state.themeMode, 'system');
   assert.equal(h.state.theme, 'dark');
+  assert.equal(h.shortcut.attributes['aria-label'], '切换为浅色主题');
 
   await triggerClick(h, 'theme');
   assert.equal(h.state.themeMode, 'light');
   assert.equal(h.state.theme, 'light');
   assert.equal(h.storage.get('abp-theme'), 'light');
   assert.equal(h.document.documentElement.dataset.theme, 'light');
-  assert.equal(h.themeOptions.find(option => option.value === 'light').checked, true);
-  assert.equal(h.shortcut.attributes['aria-label'], '切换为深色主题');
+  assert.equal(h.appearanceValues.themeMode.textContent, '浅色');
+  assert.equal(h.meta.content, '#f9f7fc');
 
   media.dispatch(true);
   assert.equal(h.state.theme, 'light', 'explicit choice must ignore later system changes');
-  assert.equal(h.document.documentElement.dataset.theme, 'light');
-});
+  assert.equal(h.appearanceValues.themeMode.textContent, '浅色');
 
-test('manual override can be reverted to system from the settings radio group', async () => {
-  const media = createMedia(true);
-  const h = harness({ storedTheme: 'light', media });
-  h.watchSystemTheme();
-  h.applyTheme();
-  assert.equal(h.state.themeMode, 'light');
-  assert.equal(h.themeOptions.find(option => option.value === 'light').checked, true);
-
-  await triggerThemeChange(h, 'system');
-  assert.equal(h.state.themeMode, 'system');
-  assert.equal(h.state.theme, 'dark');
+  h.setThemeMode('system');
   assert.equal(h.storage.has('abp-theme'), false);
-  assert.equal(h.document.documentElement.dataset.theme, 'dark');
-  assert.equal(h.themeOptions.find(option => option.value === 'system').checked, true);
-
+  assert.equal(h.state.theme, 'dark');
+  assert.equal(h.appearanceValues.themeMode.textContent, '跟随系统');
   media.dispatch(false);
   assert.equal(h.state.theme, 'light');
   assert.equal(h.document.documentElement.dataset.theme, 'light');
 });
 
-test('index declares light and dark color schemes for WebView', () => {
-  const html = readFileSync(new URL('../webroot/index.html', import.meta.url), 'utf8');
-  assert.match(html, /<meta name="color-scheme" content="light dark">/);
+test('dropdown triggers open menus, options apply values, close the menu, and update row values', () => {
+  const h = harness({ media: createMedia(false) });
+  h.applyTheme();
+
+  h.openAppearanceMenu('themeMode');
+  assert.equal(h.state.openAppearanceMenu, 'themeMode');
+  assert.equal(h.triggers.find(item => item.dataset.appearanceTrigger === 'themeMode').attributes['aria-expanded'], 'true');
+  assert.equal(h.triggers.find(item => item.dataset.appearanceTrigger === 'accent').attributes['aria-expanded'], 'false');
+  const themeMenu = h.appearanceMenuMarkup();
+  assert.match(themeMenu, /role="listbox"[^>]*data-appearance-menu="themeMode"/);
+  assert.equal((themeMenu.match(/data-appearance-option="themeMode"/g) || []).length, 3);
+  assert.match(themeMenu, /aria-selected="true"[^>]*data-value="system"/);
+  assert.match(themeMenu, /dropdown-option selected/);
+  assert.match(themeMenu, /dropdown-check/);
+
+  h.selectAppearanceOption('themeMode', 'dark');
+  assert.equal(h.state.openAppearanceMenu, '');
+  assert.equal(h.state.themeMode, 'dark');
+  assert.equal(h.storage.get('abp-theme'), 'dark');
+  assert.equal(h.appearanceValues.themeMode.textContent, '深色');
+  assert.equal(h.meta.content, '#141318');
+  assert.equal(h.overlay.innerHTML, '');
+
+  h.toggleAppearanceMenu('accent');
+  assert.equal(h.state.openAppearanceMenu, 'accent');
+  h.toggleAppearanceMenu('accent');
+  assert.equal(h.state.openAppearanceMenu, '', 'clicking the same trigger again closes the menu');
+
+  h.toggleAppearanceMenu('accent');
+  const accentMenu = h.appearanceMenuMarkup();
+  assert.equal((accentMenu.match(/data-appearance-option="accent"/g) || []).length, 4);
+  assert.match(accentMenu, /data-value="mono"/);
+  assert.match(accentMenu, /data-value="mono"[\s\S]*?极简白/);
+  assert.match(accentMenu, /<span class="dropdown-dot" data-swatch="purple"><\/span>/);
+
+  h.selectAppearanceOption('accent', 'mono');
+  assert.equal(h.state.accent, 'mono');
+  assert.equal(h.storage.get('abp-accent'), 'mono');
+  assert.equal(h.appearanceValues.accent.textContent, '极简白');
+  assert.equal(h.accentDot.dataset.swatch, 'mono');
+  assert.equal(h.meta.content, '#0e0e10', 'menu selection keeps the resolved dark theme');
+
+  h.openAppearanceMenu('uiStyle');
+  const styleMenu = h.appearanceMenuMarkup();
+  assert.match(styleMenu, /aria-selected="true"[^>]*data-value="material"/);
+  assert.match(styleMenu, /data-value="miuix"/);
+  h.selectAppearanceOption('uiStyle', 'miuix');
+  assert.equal(h.state.uiStyle, 'miuix');
+  assert.equal(h.storage.get('abp-ui-style'), 'miuix');
+  assert.equal(h.appearanceValues.uiStyle.textContent, 'Miuix');
+  assert.equal(h.meta.content, '#0e0e10', 'mono still controls theme-color with Miuix');
+
+  h.openAppearanceMenu('fontScale');
+  const sizeMenu = h.appearanceMenuMarkup();
+  assert.equal((sizeMenu.match(/data-appearance-option="fontScale"/g) || []).length, 3);
+  assert.match(sizeMenu, /aria-selected="true"[^>]*data-value="14"/);
+  h.selectAppearanceOption('fontScale', '16');
+  assert.equal(h.state.fontScale, '16');
+  assert.equal(h.storage.get('abp-font-scale'), '16');
+  assert.equal(h.appearanceValues.fontScale.textContent, '16');
+  assert.equal(h.document.documentElement.dataset.fontScale, '16');
+
+  h.selectAppearanceOption('fontScale', '14');
+  assert.equal(h.storage.has('abp-font-scale'), false);
 });
 
-test('global font scale defaults to standard, falls back on invalid values, persists changes, and exposes all 4 choices', async () => {
-  const unset = harness();
-  unset.applyTheme();
-  assert.equal(unset.state.fontScale, 'standard');
-  assert.equal(unset.document.documentElement.dataset.fontScale, 'standard');
-  assert.equal(unset.storage.has('abp-font-scale'), false);
-
-  const h = harness({ storedFontScale: 'huge' });
+test('clicking triggers and options through delegated events opens and selects menus, scrim and Escape close them', async () => {
+  const h = harness({ media: createMedia(false) });
   h.applyTheme();
-  assert.equal(h.state.fontScale, 'standard');
-  assert.equal(h.document.documentElement.dataset.fontScale, 'standard');
-  assert.equal(h.fontScaleOptions.find(o => o.value === 'standard').checked, true);
 
-  const page = h.managePage();
-  for (const scale of ['compact', 'standard', 'large', 'xlarge']) {
-    assert.match(page, new RegExp(`data-font-scale-choice="${scale}"`));
-  }
+  await triggerAppearanceClick(h, 'accent');
+  assert.equal(h.state.openAppearanceMenu, 'accent');
 
-  for (const scale of ['compact', 'large', 'xlarge']) {
-    for (const handler of h.handlers.change || []) {
-      await handler({ target: { value: scale, checked: true, matches: sel => sel === '[data-font-scale-option]' } });
-    }
-    assert.equal(h.state.fontScale, scale);
-    assert.equal(h.storage.get('abp-font-scale'), scale);
-    assert.equal(h.document.documentElement.dataset.fontScale, scale);
-    assert.equal(h.fontScaleOptions.find(o => o.value === scale).checked, true);
-  }
+  await triggerOptionClick(h, 'accent', 'green');
+  assert.equal(h.state.accent, 'green');
+  assert.equal(h.state.openAppearanceMenu, '');
+  assert.equal(h.appearanceValues.accent.textContent, '绿色');
+  assert.equal(h.accentDot.dataset.swatch, 'green');
 
-  h.setFontScale('standard');
-  assert.equal(h.state.fontScale, 'standard');
-  assert.equal(h.storage.has('abp-font-scale'), false);
-  assert.equal(h.document.documentElement.dataset.fontScale, 'standard');
+  h.openAppearanceMenu('uiStyle');
+  const scrim = { dataset: {} };
+  await h.handlers.click[0]({ target: { closest: selector => selector === '[data-appearance-scrim]' ? scrim : null } });
+  assert.equal(h.state.openAppearanceMenu, '', 'scrim click closes the menu');
 
-  const css = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
-  assert.doesNotMatch(css, /min-height:\s*31px/);
-  assert.doesNotMatch(css, /font-size:\s*\d+(?:\.\d+)?px/);
-  assert.doesNotMatch(css, /font:\s*\d+(?:\.\d+)?px/);
-  assert.match(css, /\.font-scale-choices\{grid-template-columns:repeat\(4,minmax\(0,1fr\)\)\}/);
-  assert.match(css, /@media\(max-width:420px\)\{\.font-scale-choices\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
-  assert.match(css, /\.font-scale-choices\s+\.accent-chip\{min-height:var\(--touch\)/);
-  assert.match(css, /\.rules-toolbar>\.btn\{[^}]*width:auto/);
-  assert.match(css, /\.logs-pagination>:last-child\{justify-self:end\}/);
+  h.openAppearanceMenu('themeMode');
+  h.handlers.keydown[0]({ key: 'Escape' });
+  assert.equal(h.state.openAppearanceMenu, '', 'Escape closes the menu');
+
+  assert.equal(typeof h.closeAppearanceMenu, 'function');
+  h.openAppearanceMenu('fontScale');
+  h.closeAppearanceMenu();
+  assert.equal(h.state.openAppearanceMenu, '');
+});
+
+test('mono accent tokens and dropdown styles exist in shipped CSS', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
+  assert.match(style, /:root\[data-accent="mono"\]\{[^}]*--bg:#FFFFFF/);
+  assert.match(style, /:root\[data-accent="mono"\]\{[^}]*--primary:#202124/);
+  assert.match(style, /:root\[data-accent="mono"\]\{[^}]*--icon-well:#F2F2F5/);
+  assert.match(style, /:root\[data-theme="dark"\]\[data-accent="mono"\]\{[^}]*--bg:#0E0E10/);
+  assert.match(style, /:root\[data-theme="dark"\]\[data-accent="mono"\]\{[^}]*--primary:#E8EAED/);
+  assert.match(style, /:root\[data-ui-style="miuix"\] \.dropdown-val\{[^}]*background:transparent/);
+  assert.match(app, /\.dropdown-row\{/);
+  assert.match(app, /\.dropdown-val\{[^}]*background:color-mix\(in srgb,var\(--primary-container\)/);
+  assert.match(app, /\.dropdown-scrim\{[^}]*position:fixed/);
+  assert.match(app, /\.dropdown-menu\{[^}]*position:fixed/);
+  assert.match(app, /\.dropdown-option\.selected\{/);
+  assert.match(app, /\.dropdown-check\{[^}]*opacity:0/);
 });

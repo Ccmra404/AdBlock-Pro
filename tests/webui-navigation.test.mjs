@@ -147,9 +147,11 @@ test('theme accent presets fall back safely and apply to the document root', () 
   assert.equal(h.state.accent, 'green');
   assert.equal(h.context.document.documentElement.dataset.accent, 'green');
   const html = vm.runInContext('managePage()', h.context);
-  assert.match(html, /<legend[^>]*>主题色<\/legend>/);
-  assert.equal((html.match(/<input type="radio" name="theme-accent"/g) || []).length, 3);
-  assert.match(html, /<input type="radio" name="theme-accent" value="green"[^>]* checked>/);
+  assert.match(html, /data-appearance-trigger="accent"[^>]*>[\s\S]*?主题色[\s\S]*?data-appearance-value="accent">绿色</);
+  vm.runInContext('openAppearanceMenu("accent");', h.context);
+  const menu = vm.runInContext('appearanceMenuMarkup()', h.context);
+  assert.equal((menu.match(/data-appearance-option="accent"/g) || []).length, 4);
+  assert.match(menu, /aria-selected="true"[^>]*data-appearance-option="accent" data-value="green"/);
 });
 
 test('the overview observation shortcut opens local lists even after viewing shared rules', () => {

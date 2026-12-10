@@ -10,7 +10,7 @@ function harness() {
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},window:{},
     exec:command=>new Promise(resolve=>pending.push({command,resolve})),setTimeout,clearTimeout,setInterval(){return 1;},requestAnimationFrame(){},cancelAnimationFrame(){} });
   vm.runInContext(source,context);
-  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,buildUnifiedSubscriptions,parseCatalogJson,externalSubscriptionsMarkup,updateExternalSubscriptionsView,sharedResultsMarkup,startObservation,savePersonalDomain})',context)};
+  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,buildUnifiedSubscriptions,parseCatalogJson,externalSubscriptionsMarkup,updateExternalSubscriptionsView,sharedResultsMarkup,startObservation,savePersonalDomain,loadRuleCatalog,openRuleCatalog})',context)};
 }
 
 test('unified subscription model separates user subscriptions from unadded catalog entries and explains paired rules', () => {
@@ -798,4 +798,75 @@ test('external subscriptions keep open menu and rename draft when periodic statu
  h.state.status={module_source_map:'',dns_filter_json:{filters:[{name:'SubA',url:'https://sub.example/a.txt',enabled:false,rules_count:12}],whitelist_filters:[]}};
  h.updateExternalSubscriptionsView();
  assert.equal(replaced,1,'changed subscription data must update DOM');
+});
+
+test('rule catalog refresh tries domestic mirrors and reports the refreshed revision', async () => {
+ const script = readFileSync(new URL('../webui-config.sh', import.meta.url), 'utf8');
+ assert.match(script, /https:\/\/ghfast\.top\/raw\.githubusercontent\.com\/Ccmra404\/AdBlock-Pro\/main\/rules\/catalog\.json/);
+ assert.match(script, /https:\/\/edgeone\.gh-proxy\.org\/https:\/\/raw\.githubusercontent\.com\/Ccmra404\/AdBlock-Pro\/main\/rules\/catalog\.json/);
+ assert.match(script, /--connect-timeout 4 --max-time 8/);
+ const h = harness();
+ const toastNode = { textContent: '', hidden: true };
+ h.context.document.querySelector = sel => (sel === '#toast' ? toastNode : null);
+ h.state.page = 'logs';
+ h.state.catalog = { schemaVersion: 1, revision: 3, items: [] };
+ const item = { id: 'demo', name: 'Demo', category: 'ads', description: 'demo', url: 'https://rules.example/demo.txt', listType: 'block', format: 'adblock-dns', source: 'demo' };
+ const pendingRefresh = h.loadRuleCatalog(true);
+ assert.equal(h.pending.length, 1);
+ assert.match(h.pending[0].command, /rule-catalog refresh$/);
+ h.pending[0].resolve({ errno: 0, stdout: JSON.stringify({ schemaVersion: 1, revision: 5, items: [item] }) });
+ await pendingRefresh;
+ assert.equal(h.state.catalog.revision, 5);
+ assert.equal(toastNode.hidden, false);
+ assert.match(toastNode.textContent, /推荐目录已更新至修订 5/);
+ const pendingSame = h.loadRuleCatalog(true);
+ h.pending[1].resolve({ errno: 0, stdout: JSON.stringify({ schemaVersion: 1, revision: 5, items: [item] }) });
+ await pendingSame;
+ assert.equal(h.state.catalog.revision, 5);
+ assert.match(toastNode.textContent, /推荐目录已是最新（修订 5）/);
+});
+
+test('opening the rule catalog shows the local copy first and silently refreshes it in the background', async () => {
+ const item = { id: 'demo', name: 'Demo', category: 'ads', description: 'demo', url: 'https://rules.example/demo.txt', listType: 'block', format: 'adblock-dns', source: 'demo' };
+ const h = harness();
+ const toastNode = { textContent: '', hidden: true };
+ h.context.document.querySelector = sel => (sel === '#toast' ? toastNode : null);
+ h.state.page = 'logs';
+ h.state.subscriptionAddMode = 'catalog';
+ const opening = h.openRuleCatalog();
+ assert.equal(h.pending.length, 1, 'opening must read the local catalog first');
+ assert.match(h.pending[0].command, /rule-catalog$/);
+ h.pending.shift().resolve({ errno: 0, stdout: JSON.stringify({ schemaVersion: 1, revision: 3, items: [item] }) });
+ await opening;
+ assert.equal(h.state.catalog.revision, 3);
+ assert.equal(h.state.catalogLoading, false, 'the silent refresh must not flash the loading state');
+ assert.equal(h.pending.length, 1, 'a silent background refresh must follow the local read');
+ assert.match(h.pending[0].command, /rule-catalog refresh$/);
+ h.pending.shift().resolve({ errno: 0, stdout: JSON.stringify({ schemaVersion: 1, revision: 5, items: [item] }) });
+ await new Promise(setImmediate);
+ assert.equal(h.state.catalog.revision, 5);
+ assert.equal(h.state.catalogError, '');
+ assert.equal(toastNode.hidden, false);
+ assert.match(toastNode.textContent, /推荐目录已更新至修订 5/);
+ await h.openRuleCatalog();
+ assert.equal(h.pending.length, 0, 'one automatic refresh per catalog is enough');
+});
+
+test('a failed silent catalog refresh keeps the local catalog and reports no error', async () => {
+ const item = { id: 'demo', name: 'Demo', category: 'ads', description: 'demo', url: 'https://rules.example/demo.txt', listType: 'block', format: 'adblock-dns', source: 'demo' };
+ const h = harness();
+ const toastNode = { textContent: 'unchanged', hidden: true };
+ h.context.document.querySelector = sel => (sel === '#toast' ? toastNode : null);
+ h.state.page = 'logs';
+ h.state.subscriptionAddMode = 'catalog';
+ const opening = h.openRuleCatalog();
+ h.pending.shift().resolve({ errno: 0, stdout: JSON.stringify({ schemaVersion: 1, revision: 3, items: [item] }) });
+ await opening;
+ assert.match(h.pending[0].command, /rule-catalog refresh$/);
+ h.pending.shift().resolve({ errno: 1, stdout: 'offline' });
+ await new Promise(setImmediate);
+ assert.equal(h.state.catalog.revision, 3, 'the local catalog must survive a failed background refresh');
+ assert.equal(h.state.catalogError, '', 'a silent failure must not surface an error');
+ assert.equal(h.state.catalogLoading, false);
+ assert.equal(toastNode.textContent, 'unchanged');
 });
