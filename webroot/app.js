@@ -258,6 +258,8 @@ function openAppearanceMenu(key) {
   if (!APPEARANCE_MENUS[key]) return;
   state.openAppearanceMenu = key;
   syncAppearanceMenu();
+  const menu = $('[data-appearance-menu]');
+  (menu?.querySelector?.('[data-appearance-option].selected:not(:disabled)') || menu?.querySelector?.('[data-appearance-option]:not(:disabled)'))?.focus?.();
 }
 function closeAppearanceMenu() {
   if (!state.openAppearanceMenu) return;
@@ -3175,10 +3177,27 @@ document.addEventListener('keydown', event => {
       return;
     }
   }
-  if (event.key !== 'Escape' || !state.openAppearanceMenu) return;
-  const trigger = $(`[data-appearance-trigger="${state.openAppearanceMenu}"]`);
-  closeAppearanceMenu();
-  trigger?.focus?.();
+  if (!state.openAppearanceMenu) return;
+  if (event.key === 'Escape') {
+    const trigger = $(`[data-appearance-trigger="${state.openAppearanceMenu}"]`);
+    closeAppearanceMenu();
+    trigger?.focus?.();
+    return;
+  }
+  if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    const buttons = $$('[data-appearance-menu] [data-appearance-option]:not(:disabled)');
+    if (buttons.length) {
+      event.preventDefault();
+      const cur = buttons.indexOf(document.activeElement);
+      let next = 0;
+      if (event.key === 'ArrowDown') next = cur >= 0 ? (cur + 1) % buttons.length : 0;
+      else if (event.key === 'ArrowUp') next = cur >= 0 ? (cur - 1 + buttons.length) % buttons.length : buttons.length - 1;
+      else if (event.key === 'End') next = buttons.length - 1;
+      buttons[next]?.focus?.();
+    }
+    return;
+  }
+  if (event.key === 'Tab') closeAppearanceMenu();
 });
 
 document.addEventListener('close', event => {

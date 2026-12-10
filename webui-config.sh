@@ -428,7 +428,9 @@ case "$1" in
     remove_line "$PENDING_SOURCE_REMOVES" "$3" || exit 1
     if [ "$was_selected" = 1 ]; then
       remove_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
-      append_line "$PENDING_SOURCE_ADDS" "$3" || exit 1
+      if [ ! -f "$DIR/sources-applied.txt" ] || ! "$BB" grep -Fxq "$3" "$DIR/sources-applied.txt" 2>/dev/null; then
+        append_line "$PENDING_SOURCE_ADDS" "$3" || exit 1
+      fi
     fi
     echo "[+] Source URL updated to $(source_label "$3"); run a rule update to apply it."
     ;;
