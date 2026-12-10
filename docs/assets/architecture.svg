@@ -81,5 +81,5 @@
     <rect x="1018" y="572" width="337" height="67" rx="14" fill="#f5faf8" stroke="#dce8e3"/>
     <text x="1038" y="600" class="body" font-weight="700">个人黑白名单</text><text x="1038" y="624" class="small muted">仅在本机规则中维护</text>
   </g>
-  <text x="82" y="719" class="small muted">GKD 独立负责其支持的开屏跳过规则。私人 DNS、VPN 或应用内加密 DNS 可能绕过系统 DNS 接管。</text>
+  <text x="82" y="719" class="small muted">私人 DNS、VPN 或应用内加密 DNS 可能绕过系统 DNS 接管。</text>
 </svg>

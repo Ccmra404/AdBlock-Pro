@@ -10,13 +10,13 @@
 
 An open-source DNS ad blocker, per-app filtering and domain analysis module for rooted Android, powered by [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome).
 
-[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
-[![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
-[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
+[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
+[![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)
+[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-202124?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 
-[![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-6750A4?style=flat-square&logo=android&logoColor=white)](#installation)
-[![Root: Required](https://img.shields.io/badge/Root-Required-6750A4?style=flat-square)](#installation)
-[![Root managers: KernelSU, Magisk, APatch](https://img.shields.io/badge/Managers-KernelSU%20%7C%20Magisk%20%7C%20APatch-6750A4?style=flat-square)](#installation)
+[![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-202124?style=flat-square&logo=android&logoColor=white)](#installation)
+[![Root: Required](https://img.shields.io/badge/Root-Required-202124?style=flat-square)](#installation)
+[![Root managers: KernelSU, Magisk, APatch](https://img.shields.io/badge/Managers-KernelSU%20%7C%20Magisk%20%7C%20APatch-202124?style=flat-square)](#installation)
 
 <a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
 
@@ -33,11 +33,11 @@ An open-source DNS ad blocker, per-app filtering and domain analysis module for 
 - **[Optional AI-assisted classification](docs/ai-domain-analysis.md)** — assess domain purposes and confirm rules manually.
 - **[Community shared rules](docs/shared-app-rules.md)** — browse and sync maintainer-reviewed rules, or submit a candidate.
 
-Also includes subscriptions, daily updates, personal allow/block list import and export, upstream DNS settings, configuration backup and restore, operation logs and a Material 3 multi-theme WebUI.
+Also includes unified rule subscriptions (online-refreshable curated catalog and custom HTTPS sources), daily updates, personal allow/block list import and export, upstream DNS settings, configuration backup and restore, operation logs, and a WebUI with Material / Miuix styles, default minimal-white and color accents, and 3-tier font scaling.
 
 ## WebUI preview
 
-Material 3-inspired WebUI with light, dark, system themes and selectable accents. Screenshots below are real-device captures on KernelSU v0.14.9 (Chinese UI). Click an image to enlarge it.
+Responsive WebUI with Material (default) and Miuix styles, light/dark/system themes, selectable accents (defaulting to minimal white), and 3-tier font scaling. Screenshots below are real-device captures on KernelSU (Chinese UI). Click an image to enlarge it.
 
 <table><tr><td width="50%" valign="top" align="center"><strong>VPN / TUN compatibility</strong><br><sub>Manage automatic bypass</sub><br><br><a href="docs/assets/screenshots/settings-vpn-app-filter.png"><img src="docs/assets/screenshots/settings-vpn-app-filter.png" alt="VPN automatic bypass status demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Per-app filtering</strong><br><sub>Choose apps to exclude</sub><br><br><a href="docs/assets/screenshots/app-filter-demo.png"><img src="docs/assets/screenshots/app-filter-demo.png" alt="Per-app filtering demo" width="280"></a></td></tr><tr><td width="50%" valign="top" align="center"><strong>Domain observation</strong><br><sub>Search and inspect matching rules</sub><br><br><a href="docs/assets/screenshots/home-observation.png"><img src="docs/assets/screenshots/home-observation.png" alt="Domain observation demo" width="280"></a></td><td width="50%" valign="top" align="center"><strong>Optional AI analysis</strong><br><sub>Review classifications manually</sub><br><br><a href="docs/assets/screenshots/ai-analysis-demo.png"><img src="docs/assets/screenshots/ai-analysis-demo.png" alt="AI classification demo" width="280"></a></td></tr></table>
 
@@ -111,7 +111,7 @@ The native AdGuard Home dashboard is at http://127.0.0.1:3000/ (local listener).
 
 ## How it works and limitations
 
-The module redirects plaintext IPv4 TCP/UDP port 53 within its takeover scope to local AdGuard Home. Matching requests are blocked; others go to the configured upstream DNS. IPv6 DNS takeover is disabled by default. Private DNS (DoT), app-level DoH/HTTPDNS, direct IP access, explicit proxies, cached content and ads on the same domain as desired content may bypass DNS filtering. This is not a full-traffic proxy. [GKD](https://github.com/gkd-kit/gkd) may be used separately for splash-screen skipping; it is not embedded.
+The module redirects plaintext IPv4 TCP/UDP port 53 within its takeover scope to local AdGuard Home. Matching requests are blocked; others go to the configured upstream DNS. IPv6 DNS takeover is disabled by default. Private DNS (DoT), app-level DoH/HTTPDNS, direct IP access, explicit proxies, cached content and ads on the same domain as desired content may bypass DNS filtering. This is not a full-traffic proxy.
 
 ## Documentation
 

@@ -10,13 +10,13 @@
 
 基于 [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) 的 Android Root DNS 广告过滤、应用级控制与域名分析模块。
 
-[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=6750A4&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
-[![License](https://img.shields.io/badge/License-GPL--3.0-6750A4?style=flat-square)](LICENSE)
-[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-6750A4?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
+[![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
+[![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)
+[![Core](https://img.shields.io/badge/Core-AdGuard%20Home-202124?style=flat-square)](https://github.com/AdguardTeam/AdGuardHome)
 
-[![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-6750A4?style=flat-square&logo=android&logoColor=white)](#安装与校验)
-[![Root: Required](https://img.shields.io/badge/Root-Required-6750A4?style=flat-square)](#安装与校验)
-[![Root managers: KernelSU, Magisk, APatch](https://img.shields.io/badge/Managers-KernelSU%20%7C%20Magisk%20%7C%20APatch-6750A4?style=flat-square)](#安装与校验)
+[![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-202124?style=flat-square&logo=android&logoColor=white)](#安装与校验)
+[![Root: Required](https://img.shields.io/badge/Root-Required-202124?style=flat-square)](#安装与校验)
+[![Root managers: KernelSU, Magisk, APatch](https://img.shields.io/badge/Managers-KernelSU%20%7C%20Magisk%20%7C%20APatch-202124?style=flat-square)](#安装与校验)
 
 <a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
 
@@ -33,11 +33,11 @@
 - **[AI 辅助识别](docs/ai-domain-analysis.md)**（可选）：辅助判断域名用途，由用户确认是否拦截。
 - **[社区共享规则](docs/shared-app-rules.md)**：浏览与同步经维护者审核的规则，也可主动提交候选。
 
-此外支持规则订阅、每日更新、个人黑白名单导入导出、上游 DNS 设置、配置备份与恢复、运行日志及 Material 3 多主题界面。
+此外支持统一规则订阅（内置推荐目录在线刷新与自定义 HTTPS 链接）、每日更新、个人黑白名单导入导出、上游 DNS 设置、配置备份与恢复、运行日志，以及 Material / Miuix 双界面风格、极简白等多主题与三档字号切换。
 
 ## 界面预览
 
-新版 Material 3 WebUI，支持浅色、深色、跟随系统和主题色切换。下图为 KernelSU v0.14.9 真机实拍截图；点击可查看原图。
+新版 WebUI 默认采用极简白主题与 Material 风格，支持切换 Miuix 风格、浅色/深色/跟随系统、主题色与三档字号。下图为 KernelSU 真机实拍截图；点击可查看原图。
 
 <table>
 <tr>
@@ -137,7 +137,7 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.14.9-arm64.zip
 </p>
 
 - **工作路径**：模块在接管范围内将设备 **IPv4 明文 TCP/UDP 53** 查询重定向到本地 AdGuard Home，命中拦截、未命中放行至上游 DNS。
-- **限制**：不是全流量代理，IPv6 DNS 默认不接管；**私人 DNS（DoT）、应用内 DoH/HTTPDNS、IP 直连、显式代理、已缓存内容及与正文同域的广告**可能绕过。开屏跳过可独立搭配 [GKD](https://github.com/gkd-kit/gkd)（非本模块内置引擎）。
+- **限制**：不是全流量代理，IPv6 DNS 默认不接管；**私人 DNS（DoT）、应用内 DoH/HTTPDNS、IP 直连、显式代理、已缓存内容及与正文同域的广告**可能绕过。
 
 ## 文档导航
 
