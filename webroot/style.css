@@ -382,6 +382,8 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .setting-block{display:grid;gap:var(--space-3)}
 .field-label{display:block;margin-bottom:6px;font-weight:600;font-size:.8125rem;line-height:1.45}
 .field{width:100%;min-width:0;border:1px solid var(--line);border-radius:var(--radius-small);background:var(--surface);color:var(--ink);min-height:var(--touch);height:auto;padding:var(--space-2) var(--space-3);outline-offset:2px;line-height:1.4}
+select.field{cursor:pointer}
+select.field:focus:not(:focus-visible){outline:none}
 .field::placeholder{color:var(--muted);opacity:1}
 textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 .field-help{max-width:48em;margin:7px 0 0;color:var(--muted);font-size:var(--support-size);line-height:var(--support-line);overflow-wrap:anywhere}

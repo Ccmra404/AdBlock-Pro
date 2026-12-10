@@ -183,22 +183,65 @@ function appearanceMenuMarkup() {
   }).join('');
   return `<div class="dropdown-scrim" data-appearance-scrim></div><div class="dropdown-menu" role="listbox" aria-label="${esc(config.title)}" data-appearance-menu="${key}">${options}</div>`;
 }
-function positionAppearanceMenu() {
-  const key = state.openAppearanceMenu;
-  if (!key) return;
-  const trigger = $(`[data-appearance-trigger="${key}"]`);
-  const menu = $('[data-appearance-menu]');
+function positionDropdownMenu(trigger, menu) {
   if (!trigger?.getBoundingClientRect || !menu?.getBoundingClientRect) return;
   const rect = trigger.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
   const viewport = window.innerHeight || 0;
+  const viewWidth = window.innerWidth || 0;
   const margin = 8;
   const spaceBelow = viewport - rect.bottom;
   const openUp = spaceBelow < menuRect.height + margin && rect.top > spaceBelow;
   menu.classList?.toggle('dropdown-menu-up', openUp);
   const top = openUp ? rect.top - menuRect.height - margin : rect.bottom + margin;
-  menu.style.top = `${Math.max(margin, Math.min(top, Math.max(margin, viewport - menuRect.height - margin)))}px`;
-  menu.style.left = `${Math.max(margin, rect.right - menuRect.width)}px`;
+  const maxTop = Math.max(margin, viewport - menuRect.height - margin);
+  const maxLeft = viewWidth ? Math.max(margin, viewWidth - menuRect.width - margin) : Infinity;
+  menu.style.top = `${Math.max(margin, Math.min(top, maxTop))}px`;
+  menu.style.left = `${Math.max(margin, Math.min(rect.right - menuRect.width, maxLeft))}px`;
+}
+function positionAppearanceMenu() {
+  const key = state.openAppearanceMenu;
+  if (!key) return;
+  positionDropdownMenu($(`[data-appearance-trigger="${key}"]`), $('[data-appearance-menu]'));
+}
+let activeSelect = null;
+function closeSelectMenu() {
+  activeSelect = null;
+  const host = $('[data-select-overlay]');
+  if (host) host.innerHTML = '';
+}
+function resolveFieldSelect(target) {
+  const direct = target?.closest?.('select.field');
+  if (direct) return direct;
+  if (target?.closest?.('input,textarea,button,a')) return null;
+  return target?.closest?.('label')?.querySelector?.('select.field') || null;
+}
+function openSelectMenu(select) {
+  if (!select || select.disabled || state.busy) return;
+  if (activeSelect === select) { closeSelectMenu(); return; }
+  const options = [...(select.options || [])];
+  if (!options.length) return;
+  if (state.openAppearanceMenu) closeAppearanceMenu();
+  activeSelect = select;
+  let host = $('[data-select-overlay]');
+  if (!host && document.body?.appendChild) {
+    host = document.createElement('div');
+    host.dataset.selectOverlay = '';
+    document.body.appendChild(host);
+  }
+  if (!host) return;
+  const items = options.map((opt, idx) => {
+    const selected = opt.value === select.value;
+    return `<button type="button" class="dropdown-option${selected ? ' selected' : ''}" role="option" aria-selected="${selected}" data-select-option="${idx}"${opt.disabled ? ' disabled' : ''}><span class="dropdown-option-label">${esc(opt.textContent || opt.label || '')}</span><span class="dropdown-check">${icon('check')}</span></button>`;
+  }).join('');
+  const label = select.getAttribute?.('aria-label') || select.closest?.('label')?.firstChild?.textContent?.trim() || '选择选项';
+  host.innerHTML = `<div class="dropdown-scrim" data-select-scrim></div><div class="dropdown-menu" role="listbox" aria-label="${esc(label)}" data-select-menu>${items}</div>`;
+  const menu = $('[data-select-menu]', host);
+  if (menu) {
+    const triggerWidth = Math.round(select.getBoundingClientRect?.().width || 0);
+    if (triggerWidth > 0) menu.style.minWidth = `${Math.max(176, triggerWidth)}px`;
+    positionDropdownMenu(select, menu);
+  }
 }
 function syncAppearanceMenu() {
   $$('[data-appearance-trigger]').forEach(trigger => {
@@ -2497,6 +2540,7 @@ function navigate(next) {
   if (typeof clearSubLongPress === 'function') clearSubLongPress();
   if (!pages[next] || next === state.page) return;
   state.openAppearanceMenu = '';
+  closeSelectMenu();
   const host = $('#page-content');
   if (host) {
     // Preserve actual DOM and form state rather than reparsing page HTML.
@@ -2542,7 +2586,33 @@ function openObservationFromHome() {
   observation.scrollIntoView({ block: 'start', behavior: 'instant' });
 }
 
+document.addEventListener('mousedown', event => {
+  const select = resolveFieldSelect(event.target);
+  if (select && !select.disabled && !state.busy) event.preventDefault();
+});
+
 document.addEventListener('click', async event => {
+  if (event.target?.closest?.('[data-select-scrim]')) { closeSelectMenu(); return; }
+  const selectOption = event.target?.closest?.('[data-select-option]');
+  if (selectOption) {
+    const select = activeSelect;
+    const option = select?.options?.[Number(selectOption.dataset.selectOption)];
+    closeSelectMenu();
+    if (select && option && !option.disabled) {
+      select.value = option.value;
+      if (typeof Event === 'function' && select.dispatchEvent) {
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        select.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+    return;
+  }
+  const fieldSelect = resolveFieldSelect(event.target);
+  if (fieldSelect && !fieldSelect.disabled && !state.busy) {
+    event.preventDefault();
+    openSelectMenu(fieldSelect);
+    return;
+  }
   const navButton = event.target.closest('[data-nav]');
   if (navButton) { navigate(navButton.dataset.nav); return; }
   const appearanceTrigger = event.target.closest('[data-appearance-trigger]');
@@ -3050,6 +3120,20 @@ document.addEventListener('toggle', async event => {
 }, true);
 
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && activeSelect) {
+    const prev = activeSelect;
+    closeSelectMenu();
+    prev.focus?.();
+    return;
+  }
+  if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
+    const fieldSelect = event.target?.matches?.('select.field') ? event.target : null;
+    if (fieldSelect && !fieldSelect.disabled && !state.busy) {
+      event.preventDefault();
+      openSelectMenu(fieldSelect);
+      return;
+    }
+  }
   if (event.key !== 'Escape' || !state.openAppearanceMenu) return;
   const trigger = $(`[data-appearance-trigger="${state.openAppearanceMenu}"]`);
   closeAppearanceMenu();
