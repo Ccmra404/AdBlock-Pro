@@ -79,7 +79,7 @@ Observe DNS requests for 5–30 seconds → optionally analyze selected domains 
 
 ## Installation
 
-**Requirements:** rooted Android ARM64, KernelSU / Magisk / APatch, suitable BusyBox and IPv4 iptables. The v0.14.9 Material 3 WebUI was recently tested on KernelSU; equivalent current Magisk/APatch host testing remains outstanding.
+**Requirements:** rooted Android ARM64, KernelSU / Magisk / APatch, suitable BusyBox and IPv4 iptables. The v0.15.0 WebUI and AdGuard Home v1.0.2 upgrade were recently tested on KernelSU (Android 17 / ARM64); equivalent current Magisk/APatch host testing remains outstanding.
 
 1. Download the official ARM64 module ZIP and matching SHA-256 file from [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest). A maintainer-provided [OpenList mirror](https://pan.112589.xyz/本地文件/AdBlock-Pro) is also available; verify the checksum. Do not install GitHub's automatically generated source archive. Automated Debug ZIP publishing is currently paused.
 2. Install with your root manager and reboot.
@@ -93,14 +93,14 @@ Download the ZIP and its matching `.sha256` file to the same directory. Calculat
 
 ```bash
 # Linux
-sha256sum AdBlock-Pro-v0.14.9-arm64.zip
+sha256sum AdBlock-Pro-v0.15.0-arm64.zip
 # macOS
-shasum -a 256 AdBlock-Pro-v0.14.9-arm64.zip
+shasum -a 256 AdBlock-Pro-v0.15.0-arm64.zip
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.14.9-arm64.zip
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.0-arm64.zip
 ```
 
 Compare the 64 hexadecimal characters with the `.sha256` file from the official Release (case insensitive). Do not install if they differ.
