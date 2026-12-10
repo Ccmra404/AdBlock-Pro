@@ -83,7 +83,7 @@
 
 </details>
 
-> **版本与验证**：v0.14.9 已包含新版 Material 3 WebUI。近期真机验证在 KernelSU 完成，Magisk / APatch 最新宿主尚未完成同轮独立实测。
+> **版本与验证**：v0.15.0 已包含 AdGuard Home v1.0.2、统一规则订阅与 Material / Miuix 双风格 WebUI。近期真机验证在 KernelSU（Android 17 / ARM64）完成，Magisk / APatch 最新宿主尚未完成同轮独立实测。
 
 <details>
 <summary>规则来源、导入与备份说明</summary>
@@ -107,18 +107,18 @@
 <details>
 <summary>安装前如何校验 SHA-256</summary>
 
-将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.14.9 为例，请将文件名替换为实际下载的版本：
+将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.0 为例，请将文件名替换为实际下载的版本：
 
 ```bash
 # Linux
-sha256sum AdBlock-Pro-v0.14.9-arm64.zip
+sha256sum AdBlock-Pro-v0.15.0-arm64.zip
 # macOS
-shasum -a 256 AdBlock-Pro-v0.14.9-arm64.zip
+shasum -a 256 AdBlock-Pro-v0.15.0-arm64.zip
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.14.9-arm64.zip
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.0-arm64.zip
 ```
 
 将计算得到的 64 位十六进制字符串与官方 Release 的 `.sha256` 文件核对（不区分大小写）；不一致时不要安装。
