@@ -77,6 +77,8 @@
   --hero-sheen:linear-gradient(155deg,rgba(255,255,255,.32) 0%,rgba(255,255,255,0) 58%);
   --icon-well:color-mix(in srgb,var(--surface) 76%,var(--bg));
 }
+:root[data-font-scale="11"]{font-size:75%}
+:root[data-font-scale="12"]{font-size:81.25%}
 :root[data-font-scale="13"]{font-size:87.5%}
 :root[data-font-scale="14"]{font-size:93.75%}
 :root[data-font-scale="16"]{font-size:100%}
@@ -553,3 +555,13 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 :root[data-ui-style="miuix"] .dropdown-option.selected{background:transparent;color:var(--primary);font-weight:500}
 :root[data-ui-style="miuix"] .dropdown-option.selected .dropdown-check{color:var(--primary)}
 :root[data-ui-style="miuix"][data-theme="dark"] .dropdown-menu{box-shadow:0 10px 30px rgba(0,0,0,.4)}
+:root[data-ui-style="miuix"] .btn{border-radius:14px}
+:root[data-ui-style="miuix"] .field{border-radius:12px;border-color:var(--card-border);background:var(--surface-high)}
+:root[data-ui-style="miuix"] .tag,
+:root[data-ui-style="miuix"] .demo-pill,
+:root[data-ui-style="miuix"] .hero-badge,
+:root[data-ui-style="miuix"] .hero-chip{border-radius:8px}
+:root[data-ui-style="miuix"] .hero-control{border-radius:14px}
+:root[data-ui-style="miuix"] .theme-btn{border-radius:12px}
+:root[data-ui-style="miuix"] .dialog-backdrop{border-radius:22px}
+:root[data-ui-style="miuix"] .toast{border-radius:14px}

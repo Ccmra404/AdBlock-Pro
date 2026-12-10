@@ -271,8 +271,14 @@ test('dropdown triggers open menus, options apply values, close the menu, and up
 
   h.openAppearanceMenu('fontScale');
   const sizeMenu = h.appearanceMenuMarkup();
-  assert.equal((sizeMenu.match(/data-appearance-option="fontScale"/g) || []).length, 3);
+  assert.equal((sizeMenu.match(/data-appearance-option="fontScale"/g) || []).length, 5);
+  assert.match(sizeMenu, /data-value="11"/);
+  assert.match(sizeMenu, /data-value="12"/);
   assert.match(sizeMenu, /aria-selected="true"[^>]*data-value="14"/);
+  h.selectAppearanceOption('fontScale', '11');
+  assert.equal(h.state.fontScale, '11');
+  assert.equal(h.storage.get('abp-font-scale'), '11');
+  assert.equal(h.document.documentElement.dataset.fontScale, '11');
   h.selectAppearanceOption('fontScale', '16');
   assert.equal(h.state.fontScale, '16');
   assert.equal(h.storage.get('abp-font-scale'), '16');
@@ -325,5 +331,9 @@ test('mono accent tokens and dropdown styles exist in shipped CSS', () => {
   assert.match(app, /\.dropdown-scrim\{[^}]*position:fixed/);
   assert.match(app, /\.dropdown-menu\{[^}]*position:fixed/);
   assert.match(app, /\.dropdown-option\.selected\{/);
+  assert.match(style, /:root\[data-font-scale="11"\]\{font-size:75%\}/);
+  assert.match(style, /:root\[data-font-scale="12"\]\{font-size:81\.25%\}/);
+  assert.match(style, /:root\[data-ui-style="miuix"\] \.btn\{border-radius:14px\}/);
+  assert.match(app, /:root\[data-ui-style="miuix"\] \.search-field \.field,/);
   assert.match(app, /\.dropdown-check\{[^}]*opacity:0/);
 });
