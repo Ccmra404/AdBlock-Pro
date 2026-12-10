@@ -272,3 +272,13 @@ test('a fresh source setup does not inject the old anti-AD strict-profile defaul
   assert.deepEqual(sources.filter(x => x.enabled === 'enabled').map(x => x.url).sort(), [base, awaFull, shared].sort());
   assert.doesNotMatch(readFileSync(path.join(f.dir, 'sources-v2.txt'), 'utf8'), /anti-ad\.net/);
 });
+
+test('set-source on avoids re-queuing pending_add for already-applied sources', t => {
+  const f = fixture(t, { sourcesV2: '' });
+  writeFileSync(path.join(f.dir, 'sources-applied.txt'), base + '\n');
+  writeFileSync(path.join(f.dir, 'sources-pending-add.txt'), base + '\n');
+  assert.equal(f.run('set-source', base, 'on').status, 0);
+  assert.equal(readFileSync(path.join(f.dir, 'sources-pending-add.txt'), 'utf8').trim(), '');
+  assert.equal(f.run('set-source', goodbye, 'on').status, 0);
+  assert.equal(readFileSync(path.join(f.dir, 'sources-pending-add.txt'), 'utf8').trim(), goodbye);
+});

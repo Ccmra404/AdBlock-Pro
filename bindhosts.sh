@@ -49,10 +49,10 @@ api() {
   if [ -z "${CURL:-}" ]; then CURL=$(abp_find_curl) || return 1; fi
   [ -r "$AUTH_FILE" ] || { echo '[!] Local API credentials are missing.' >&2; return 1; }
   if [ "$method" = GET ]; then
-    "$CURL" --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
+    "$CURL" --noproxy '*' --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
       --user "$(cat "$AUTH_FILE")" "$API$path"
   else
-    "$CURL" --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
+    "$CURL" --noproxy '*' --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
       --user "$(cat "$AUTH_FILE")" -H 'Content-Type: application/json' -X "$method" \
       --data-binary "$body" "$API$path"
   fi
@@ -76,7 +76,7 @@ observe_debug_diagnostics() {
   for route in /status /querylog_info /querylog/config; do
     status=unavailable
     if [ -n "$CURL" ] && [ -r "$AUTH_FILE" ]; then
-      status=$("$CURL" --basic --silent --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' --user "$(cat "$AUTH_FILE")" "$API$route" 2>/dev/null) || status=unavailable
+      status=$("$CURL" --noproxy '*' --basic --silent --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' --user "$(cat "$AUTH_FILE")" "$API$route" 2>/dev/null) || status=unavailable
       case "$status" in [0-9][0-9][0-9]) ;; *) status=unavailable ;; esac
     fi
     printf '[诊断] api=%s http=%s\n' "$route" "$status"
@@ -488,10 +488,8 @@ status() {
       module_source_map="$module_source_map$source_url$(printf '\t')$mapped_filter"
     done < "$STATE/sources-applied.txt"
   fi
-  count=$(rules_count "$filter_json")
-  if [ "$count" = 0 ] && [ -d "$AGH/bin/data/filters" ]; then
-    count=$(for file in "$AGH/bin/data/filters"/*.txt; do [ -f "$file" ] || continue; "$BB" awk '!/^[[:space:]]*(!|#|$)/ { n++ } END { print n+0 }' "$file"; done | "$BB" awk '{ n += $1 } END { print n+0 }')
-  fi
+  count=0
+  [ "$api_ok" -ne 0 ] || count=$(rules_count "$filter_json")
   filtering_enabled=$(printf '%s' "$filter_json" | json_top_bool enabled)
   case "$filtering_enabled" in true|false) ;; *) filtering_enabled=unknown ;; esac
   autostart=$(cat "$STATE/autostart" 2>/dev/null); case "$autostart" in on|off) ;; *) autostart=on ;; esac
