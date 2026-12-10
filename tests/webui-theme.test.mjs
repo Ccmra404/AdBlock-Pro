@@ -109,25 +109,25 @@ function triggerOptionClick(h, key, value) {
   });
 }
 
-test('defaults are system theme, Material style, purple accent and 14px font scale', () => {
+test('defaults are system theme, Material style, mono white accent and 14px font scale', () => {
   const h = harness({ media: createMedia(true) });
   assert.equal(h.state.themeMode, 'system');
   assert.equal(h.state.theme, 'dark');
   assert.equal(h.state.uiStyle, 'material');
-  assert.equal(h.state.accent, 'purple');
+  assert.equal(h.state.accent, 'mono');
   assert.equal(h.state.fontScale, '14');
   assert.equal(h.state.openAppearanceMenu, '');
   h.applyTheme();
   assert.equal(h.document.documentElement.dataset.theme, 'dark');
   assert.equal(h.document.documentElement.dataset.uiStyle, 'material');
-  assert.equal(h.document.documentElement.dataset.accent, 'purple');
+  assert.equal(h.document.documentElement.dataset.accent, 'mono');
   assert.equal(h.document.documentElement.dataset.fontScale, '14');
-  assert.equal(h.meta.content, '#141318');
+  assert.equal(h.meta.content, '#0e0e10');
   assert.equal(h.appearanceValues.uiStyle.textContent, 'Material');
   assert.equal(h.appearanceValues.themeMode.textContent, '跟随系统');
-  assert.equal(h.appearanceValues.accent.textContent, '紫色');
+  assert.equal(h.appearanceValues.accent.textContent, '极简白');
   assert.equal(h.appearanceValues.fontScale.textContent, '14');
-  assert.equal(h.accentDot.dataset.swatch, 'purple');
+  assert.equal(h.accentDot.dataset.swatch, 'mono');
 });
 
 test('legacy and invalid stored appearance values migrate to supported defaults', () => {
@@ -138,7 +138,8 @@ test('legacy and invalid stored appearance values migrate to supported defaults'
   assert.equal(harness({ storedFontScale: '18' }).state.fontScale, '16');
   assert.equal(harness({ storedFontScale: 'huge' }).state.fontScale, '14');
   assert.equal(harness({ storedUiStyle: 'unknown' }).state.uiStyle, 'material');
-  assert.equal(harness({ storedAccent: 'sepia' }).state.accent, 'purple');
+  assert.equal(harness({ storedAccent: 'sepia' }).state.accent, 'mono');
+  assert.equal(harness({ storedAccent: 'purple' }).state.accent, 'purple');
   assert.equal(harness({ storedAccent: 'mono' }).state.accent, 'mono');
 });
 
@@ -201,7 +202,7 @@ test('top bar shortcut still toggles an explicit theme and reflects it in the dr
   assert.equal(h.storage.get('abp-theme'), 'light');
   assert.equal(h.document.documentElement.dataset.theme, 'light');
   assert.equal(h.appearanceValues.themeMode.textContent, '浅色');
-  assert.equal(h.meta.content, '#f9f7fc');
+  assert.equal(h.meta.content, '#ffffff');
 
   media.dispatch(true);
   assert.equal(h.state.theme, 'light', 'explicit choice must ignore later system changes');
@@ -236,7 +237,7 @@ test('dropdown triggers open menus, options apply values, close the menu, and up
   assert.equal(h.state.themeMode, 'dark');
   assert.equal(h.storage.get('abp-theme'), 'dark');
   assert.equal(h.appearanceValues.themeMode.textContent, '深色');
-  assert.equal(h.meta.content, '#141318');
+  assert.equal(h.meta.content, '#0e0e10');
   assert.equal(h.overlay.innerHTML, '');
 
   h.toggleAppearanceMenu('accent');

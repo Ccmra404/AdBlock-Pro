@@ -77,7 +77,7 @@ AdBlock Pro 的默认设计**只接管 IPv4 明文 DNS**，并不尝试强制覆
 
 与 FlClash 同时使用时，VPN 和额外的系统 HTTP 代理可能采用不同的解析路径。已验证用法、恢复步骤与未覆盖范围见 [FlClash VPN 共存排查](vpn-compatibility.md)。
 
-域名过滤无法直接删除应用已经渲染出来的广告占位、贴片组件，也无法自动点击「跳过广告」。需要处理开屏跳过时，可独立搭配 [GKD](https://github.com/gkd-kit/gkd)；**GKD 不是本模块的内置引擎**。
+域名过滤无法直接删除应用已经渲染出来的广告占位、贴片组件，也无法自动点击「跳过广告」。
 
 ## 安装前须知
 
@@ -223,7 +223,6 @@ AdGuard Home 是底层 DNS 引擎；AdBlock Pro 在其上提供面向 Android Ro
 - [10007](https://github.com/lingeringsound/10007_auto)：默认基础规则。
 - [AWAvenue Ads Rule](https://github.com/TG-Twilight/AWAvenue-Ads-Rule)：内置 AdGuard 全规则来源，使用[广告、隐私、不受欢迎内容均拦截的订阅选项](https://awavenue.top/Sub.html?tool=adguard&privacy=block&unwelcome=block)。相关许可证副本见 [GPL-3.0 许可证副本](../licenses/AWAvenue-GPL-3.0.txt)。
 - [KernelSU](https://github.com/tiann/KernelSU)：Android Root 与模块平台。
-- [GKD](https://github.com/gkd-kit/gkd)：可独立搭配使用的应用界面规则工具。
 
 第三方二进制、规则和其他组件分别受其上游许可证及使用条款约束；请勿默认仓库所有内容都具有相同的再分发授权。
 

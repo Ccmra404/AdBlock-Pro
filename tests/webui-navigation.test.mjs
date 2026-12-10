@@ -139,10 +139,10 @@ test('full state changes invalidate detached pages but navigation retains them',
 test('theme accent presets fall back safely and apply to the document root', () => {
   const h = setup();
   vm.runInContext('state.accent = normalizeAccent("legacy-purple"); applyTheme();', h.context);
-  assert.equal(h.state.accent, 'purple');
-  assert.equal(h.context.document.documentElement.dataset.accent, 'purple');
+  assert.equal(h.state.accent, 'mono');
+  assert.equal(h.context.document.documentElement.dataset.accent, 'mono');
   vm.runInContext('setAccent("bogus");', h.context);
-  assert.equal(h.state.accent, 'purple');
+  assert.equal(h.state.accent, 'mono');
   vm.runInContext('setAccent("green");', h.context);
   assert.equal(h.state.accent, 'green');
   assert.equal(h.context.document.documentElement.dataset.accent, 'green');

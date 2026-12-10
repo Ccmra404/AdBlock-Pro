@@ -7,12 +7,12 @@ const DEBUG_BUILD = window.ABP_DEBUG_BUILD === true;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const ACCENT_OPTIONS = [['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色'], ['mono', '极简白']];
+const ACCENT_OPTIONS = [['mono', '极简白'], ['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色']];
 const THEME_OPTIONS = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']];
 const UI_STYLE_OPTIONS = [['material', 'Material'], ['miuix', 'Miuix']];
 const FONT_SCALE_OPTIONS = [['13', '13'], ['14', '14'], ['16', '16']];
 const LEGACY_FONT_SCALE_MAP = { compact: '14', standard: '16', large: '16', xlarge: '16', '18': '16' };
-const normalizeAccent = value => ACCENT_OPTIONS.some(([accent]) => accent === value) ? value : 'purple';
+const normalizeAccent = value => ACCENT_OPTIONS.some(([accent]) => accent === value) ? value : 'mono';
 const normalizeThemeMode = value => THEME_OPTIONS.some(([mode]) => mode === value) ? value : 'system';
 const normalizeUiStyle = value => UI_STYLE_OPTIONS.some(([style]) => style === value) ? value : 'material';
 const normalizeFontScale = value => {
