@@ -35,9 +35,9 @@ done
 [ "$proxy" = configured ] || [ "$proxy_unknown" = 0 ] || proxy=unknown
 printf 'diag_global_http_proxy=%s\n' "$proxy"
 
-vpn=unknown
-if snapshot=$("$BB" timeout 3 dumpsys connectivity --short 2>/dev/null); then
-  vpn=$(printf '%s\n' "$snapshot" | "$BB" awk '
+vpn=$(
+  ("$BB" timeout 3 dumpsys connectivity --short 2>/dev/null && printf '\n__ABP_DUMPSYS_OK__\n') | "$BB" awk '
+    $0 == "__ABP_DUMPSYS_OK__" { ok=1; next }
     /^[[:space:]]*Current Networks:[[:space:]]*$/ {
       if (started) bad=1
       started=1; inside=1; next
@@ -57,11 +57,11 @@ if snapshot=$("$BB" timeout 3 dumpsys connectivity --short 2>/dev/null); then
     inside && /^[[:space:]]*NetworkAgentInfo/ { bad=1 }
     inside && !entries && /[^[:space:]]/ { bad=1 }
     END {
-      if (!started || !closed || bad) print "unknown"
+      if (!ok || !started || !closed || bad) print "unknown"
       else print found ? "detected" : "not_detected"
-    }') || vpn=unknown
-fi
-unset snapshot value
+    }'
+) || vpn=unknown
+unset value
 printf 'diag_vpn=%s\n' "$vpn"
 
 netproxy=$("$BB" sh "$AGH_DIR/scripts/vpn-compat.sh" netproxy-status 2>/dev/null) || netproxy=unknown
