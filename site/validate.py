@@ -47,9 +47,22 @@ for filename, lang, canonical in [("index.html", "zh-CN", base), ("en/index.html
         if u.fragment and target == f: assert u.fragment in p.ids, ref
     assert "https://github.com/Ccmra404/AdBlock-Pro/releases/latest" in p.refs
 
+support_file = root / "support/index.html"
+sp = Page()
+sp.feed(support_file.read_text(encoding="utf-8"))
+assert sp.h1 == 1 and sp.lang == "zh-CN" and sp.canonical == base + "support/"
+assert sp.meta.get("description")
+for ref in sp.refs:
+    u = urlsplit(ref)
+    if u.scheme or u.netloc: continue
+    target = (support_file.parent / unquote(u.path)).resolve() if u.path else support_file
+    assert target.is_relative_to(root), ref
+    if target.is_dir(): target /= "index.html"
+    assert target.is_file(), ("support/index.html", ref)
+
 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 assert {x.text for x in ET.parse(root/"sitemap.xml").findall("s:url/s:loc", ns)} == {base, base+"en/"}
 assert (root/"assets/social-preview.png").stat().st_size > 1000
-expected = {"index.html","en/index.html","404.html","sitemap.xml",".nojekyll","googleaed750363f94e8f2.html","assets/style.css","assets/main.js","assets/logo.svg","assets/social-preview.svg","assets/social-preview.png"} | {"assets/screenshots/"+x for x in ["home-overview.png","rules-dark.png","settings-vpn-app-filter.png","app-filter-demo.png","home-observation.png","ai-analysis-demo.png"]}
+expected = {"index.html","en/index.html","support/index.html","404.html","sitemap.xml",".nojekyll","googleaed750363f94e8f2.html","assets/style.css","assets/main.js","assets/logo.svg","assets/social-preview.svg","assets/social-preview.png","assets/support/alipay.jpg","assets/support/wechat.png"} | {"assets/screenshots/"+x for x in ["home-overview.png","rules-dark.png","settings-vpn-app-filter.png","app-filter-demo.png","home-observation.png","ai-analysis-demo.png"]}
 assert {str(x.relative_to(root)) for x in root.rglob("*") if x.is_file()} == expected
 print("Pages asset allowlist, local links, bilingual SEO and sitemap OK")

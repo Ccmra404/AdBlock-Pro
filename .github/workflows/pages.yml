@@ -4,6 +4,7 @@ on:
     paths:
       - 'site/**'
       - 'docs/assets/screenshots/**'
+      - 'docs/assets/support/**'
       - 'docs/assets/logo.svg'
       - 'docs/assets/social-preview.svg'
       - '.github/workflows/pages.yml'

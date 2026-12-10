@@ -242,6 +242,7 @@ function openSelectMenu(select) {
     const triggerWidth = Math.round(select.getBoundingClientRect?.().width || 0);
     if (triggerWidth > 0) menu.style.minWidth = `${Math.max(176, triggerWidth)}px`;
     positionDropdownMenu(select, menu);
+    (menu.querySelector?.('[data-select-option].selected:not(:disabled)') || menu.querySelector?.('[data-select-option]:not(:disabled)'))?.focus?.();
   }
 }
 function syncAppearanceMenu() {
@@ -520,7 +521,7 @@ function isFilterStatusReadable(status) {
     && isFilterList(status.filters) && isFilterList(status.whitelist_filters));
 }
 function needsStatusRecovery(s) {
-  if (!s) return false;
+  if (!s) return Boolean(state.error);
   if (s.dns_core_running === '0') return s.autostart !== 'off';
   return s.dns_health === 'api_failed' || s.dns_health === 'listener_failed';
 }
@@ -699,7 +700,7 @@ function externalSubscriptionsMarkup() {
         : `<button class="btn sub-cancel-btn" type="button" data-action="pending-cancel" data-url="${esc(item.sourceUrl)}">取消添加</button>`;
     return `<div class="source-row sub-row" data-subscription-key="${esc(item.key)}">
       <div class="source-copy sub-copy" data-sub-key="${esc(item.key)}"><strong>${esc(item.name)}</strong><small>${esc(metaParts.join(' · '))}</small></div>
-      <div class="sub-row-controls"><span class="tag ${statusClass}">${statusLabel}</span>${primaryControl}<button class="btn btn-plain sub-manage-btn" type="button" data-action="sub-manage-toggle" data-sub-key="${esc(item.key)}" aria-expanded="${manageOpen}">管理</button></div>
+      <div class="sub-row-controls"><span class="tag ${statusClass}">${statusLabel}</span><button class="btn btn-plain sub-manage-btn" type="button" data-action="sub-manage-toggle" data-sub-key="${esc(item.key)}" aria-expanded="${manageOpen}">管理</button>${primaryControl}</div>
       ${manageMenu}${detailBox}
     </div>`;
   }).join('');
@@ -1043,7 +1044,7 @@ async function setAppFilter(key, enabled) {
 }
 const PROJECT_URL = 'https://github.com/Ccmra404/AdBlock-Pro';
 const RELEASES_URL = `${PROJECT_URL}/releases`;
-const SUPPORT_URL = `${PROJECT_URL}#support`;
+const SUPPORT_URL = 'https://ccmra404.github.io/AdBlock-Pro/support/';
 function installedModuleVersion() {
   const match = String(state.status?.module || '').match(/version=([^\s/]+)/);
   return match ? match[1] : '';
@@ -1703,6 +1704,7 @@ async function refreshStatus(silent = false, fresh = false) {
       if (requestId !== statusRequestId) return;
       state.error = String(error.message || error);
       syncStatusView();
+      scheduleStatusRecovery();
       if (!silent) toast('读取状态失败：' + (error.message || error));
     }
   })();
@@ -2520,7 +2522,7 @@ function schedulePageLoad(page) {
       if (epoch !== navigationEpoch || state.page !== page) return;
       if (page === 'rules') {
         void loadSources();
-        if (state.status && !isFilterStatusReadable(state.status.dns_filter_json) && !state.busy) {
+        if (((!state.status && state.error) || (state.status && !isFilterStatusReadable(state.status.dns_filter_json))) && !state.busy) {
           statusRetryCount = 0;
           void refreshStatus(true, true);
         }
@@ -3133,11 +3135,27 @@ document.addEventListener('toggle', async event => {
 }, true);
 
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && activeSelect) {
-    const prev = activeSelect;
-    closeSelectMenu();
-    prev.focus?.();
-    return;
+  if (activeSelect) {
+    if (event.key === 'Escape') {
+      const prev = activeSelect;
+      closeSelectMenu();
+      prev.focus?.();
+      return;
+    }
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      const buttons = $$('[data-select-menu] [data-select-option]:not(:disabled)');
+      if (buttons.length) {
+        event.preventDefault();
+        const cur = buttons.indexOf(document.activeElement);
+        let next = 0;
+        if (event.key === 'ArrowDown') next = cur >= 0 ? (cur + 1) % buttons.length : 0;
+        else if (event.key === 'ArrowUp') next = cur >= 0 ? (cur - 1 + buttons.length) % buttons.length : buttons.length - 1;
+        else if (event.key === 'End') next = buttons.length - 1;
+        buttons[next]?.focus?.();
+      }
+      return;
+    }
+    if (event.key === 'Tab') { closeSelectMenu(); return; }
   }
   if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
     const fieldSelect = event.target?.matches?.('select.field') ? event.target : null;
