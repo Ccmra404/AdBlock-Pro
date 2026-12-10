@@ -373,3 +373,45 @@ test('select.field intercepts mousedown/click to render themed dropdown menu and
   assert.deepEqual(events, ['change', 'input']);
   assert.equal(selectOverlay.innerHTML, '', 'menu closes after selection');
 });
+
+test('select.field keyboard opens menu with focus on selected option and navigates with arrows', () => {
+  const h = harness({ media: createMedia(false) });
+  let focused = null;
+  const opt0 = { focus() { focused = opt0; h.document.activeElement = opt0; } };
+  const opt1 = { focus() { focused = opt1; h.document.activeElement = opt1; } };
+  const opt2 = { focus() { focused = opt2; h.document.activeElement = opt2; } };
+  const menu = {
+    style: {},
+    getBoundingClientRect: () => ({ width: 180, height: 120 }),
+    querySelector: sel => sel.includes('.selected') ? opt1 : opt0,
+  };
+  const selectOverlay = { innerHTML: '', querySelector: sel => sel === '[data-select-menu]' ? menu : null };
+  const origQS = h.document.querySelector;
+  const origQSA = h.document.querySelectorAll;
+  h.document.querySelector = sel => sel === '[data-select-overlay]' ? selectOverlay : origQS(sel);
+  h.document.querySelectorAll = sel => sel === '[data-select-menu] [data-select-option]:not(:disabled)' ? [opt0, opt1, opt2] : origQSA(sel);
+  let selectFocused = false;
+  const select = {
+    disabled: false,
+    value: '10',
+    options: [
+      { value: '5', textContent: '5 秒', disabled: false },
+      { value: '10', textContent: '10 秒', disabled: false },
+      { value: '30', textContent: '30 秒', disabled: false },
+    ],
+    matches: sel => sel === 'select.field',
+    getAttribute: () => '观察时长',
+    getBoundingClientRect: () => ({ left: 10, right: 190, top: 20, bottom: 60, width: 180, height: 40 }),
+    focus() { selectFocused = true; },
+  };
+  h.handlers.keydown[0]({ key: 'ArrowDown', target: select, preventDefault() {} });
+  assert.equal(focused, opt1, 'opening menu focuses currently selected option');
+  h.handlers.keydown[0]({ key: 'ArrowDown', target: opt1, preventDefault() {} });
+  assert.equal(focused, opt2, 'ArrowDown moves focus to next option instead of closing menu');
+  assert.match(selectOverlay.innerHTML, /data-select-menu/);
+  h.handlers.keydown[0]({ key: 'ArrowUp', target: opt2, preventDefault() {} });
+  assert.equal(focused, opt1, 'ArrowUp moves focus back');
+  h.handlers.keydown[0]({ key: 'Escape', target: opt1, preventDefault() {} });
+  assert.equal(selectOverlay.innerHTML, '', 'Escape closes select menu');
+  assert.equal(selectFocused, true, 'Escape restores focus to native select');
+});

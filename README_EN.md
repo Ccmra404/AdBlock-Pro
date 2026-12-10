@@ -128,7 +128,7 @@ Most detailed guides are currently in Chinese; the [English module description](
 
 Report bugs via [Issues](https://github.com/Ccmra404/AdBlock-Pro/issues), with module version, root manager, Android/device details, reproduction steps and sanitized logs. See [CONTRIBUTING](CONTRIBUTING.md) and [shared rules](docs/shared-app-rules.md) for contributions.
 
-If AdBlock Pro helps you, consider giving this repository a Star so others can discover it. Optional donations are available in the [Chinese README](README.md#参与共建与支持).
+If AdBlock Pro helps you, consider giving this repository a Star so others can discover it. Optional donations are available in the [Chinese README](README.md#support).
 
 ## Credits and license
 

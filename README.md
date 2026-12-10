@@ -151,15 +151,18 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.14.9-arm64.zip
 ## 参与共建与支持
 
 - **反馈与贡献**：提交 [GitHub Issue](https://github.com/Ccmra404/AdBlock-Pro/issues) 时请附模块版本、Root 管理器、设备/Android 版本、复现步骤与脱敏日志；规则贡献见[共享规则贡献说明](docs/shared-app-rules.md#社区贡献)，代码/文档 PR 请见 [贡献指南](CONTRIBUTING.md)。
-- **支持项目**：如果 AdBlock Pro 对你有帮助，欢迎在仓库右上角点亮一颗 **Star**。
+- **支持项目**：如果 AdBlock Pro 对你有帮助，欢迎在仓库右上角点亮一颗 **Star**，或在下方自愿支持项目持续维护。
 
-<details>
-<summary>自愿支持项目维护（支付宝 / 微信收款码）</summary>
+<a id="support"></a>
+
+### 自愿支持项目维护
+
+如果这个项目节省了你的时间，欢迎在完全自愿的前提下通过支付宝或微信支持持续维护：
+
 <p align="center">
-  <a href="docs/assets/support/alipay.jpg"><img src="docs/assets/support/alipay.jpg" width="220" alt="支付宝收款码"></a>
-  <a href="docs/assets/support/wechat.png"><img src="docs/assets/support/wechat.png" width="220" alt="微信收款码"></a>
+  <a href="docs/assets/support/alipay.jpg"><img src="docs/assets/support/alipay.jpg" width="190" alt="支付宝收款码"></a>
+  <a href="docs/assets/support/wechat.png"><img src="docs/assets/support/wechat.png" width="190" alt="微信收款码"></a>
 </p>
-</details>
 
 ## 来源与许可
 

@@ -44,10 +44,12 @@ test('managePage shows project, Star prompt, and update-check entries without na
   const html = vm.runInContext('managePage()', h.context);
   assert.doesNotMatch(html, /GKD|copy-gkd-link/);
   assert.match(html, /data-action="open-project-link"/);
+  assert.match(html, /data-action="open-support-link"/);
   assert.match(html, /data-action="check-module-update"/);
   assert.match(html, /作者 Ccmra404/);
   assert.match(html, /喜欢这个项目？/);
   assert.match(html, /去 GitHub 点个 Star/);
+  assert.match(html, /支持项目维护/);
   assert.doesNotMatch(html, /href="https:\/\/github\.com\/Ccmra404\/AdBlock-Pro"/);
 });
 
@@ -60,6 +62,9 @@ test('openExternalUrl launches browser via am start and falls back to clipboard 
 
   await vm.runInContext("openExternalUrl(RELEASES_URL, 'Release 链接')", ok.context);
   assert.match(ok.commands[1], /^am start --user 0 -a android\.intent\.action\.VIEW -d 'https:\/\/github\.com\/Ccmra404\/AdBlock-Pro\/releases'$/);
+
+  await vm.runInContext("openExternalUrl(SUPPORT_URL, '支持项目链接')", ok.context);
+  assert.match(ok.commands[2], /^am start --user 0 -a android\.intent\.action\.VIEW -d 'https:\/\/ccmra404\.github\.io\/AdBlock-Pro\/support\/'$/);
 
   const fallback = setup(true, async () => ({ errno: 1, stdout: '', stderr: 'Activity not found' }));
   await vm.runInContext("openExternalUrl(PROJECT_URL, '项目链接')", fallback.context);

@@ -16,7 +16,7 @@ REQUIRED = {
     'scripts/tool.sh', 'scripts/base.sh', 'scripts/iptables.sh', 'scripts/adb-debug.sh',
     'scripts/rule-store.sh', 'scripts/source-registry.sh', 'scripts/factory-reset.sh', 'scripts/config-backup.sh',
     'scripts/preflight-dns-config.sh',
-    'rules/shared-app-domains.txt', 'rules/source-registry.tsv',
+    'rules/shared-app-domains.txt', 'rules/source-registry.tsv', 'rules/catalog.json',
     'scripts/footprint.sh', 'scripts/memory.sh', 'scripts/detach.sh', 'scripts/network-diagnostics.sh',
     'META-INF/com/google/android/update-binary',
     'bin/AdGuardHome', 'bin/adblock-bootstrap',

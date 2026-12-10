@@ -90,6 +90,7 @@ const icons = {
   chevrons: '<path d="m8 9 4-4 4 4"/><path d="m16 15-4 4-4-4"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.6-3.2 1.7 1.7 0 0 1 1.4-2.8H19a2 2 0 0 0 2-2A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>',
   layout: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M7 9h4M15 9h2M7 13h2M13 13h4"/>',
   type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
@@ -241,6 +242,7 @@ function openSelectMenu(select) {
     const triggerWidth = Math.round(select.getBoundingClientRect?.().width || 0);
     if (triggerWidth > 0) menu.style.minWidth = `${Math.max(176, triggerWidth)}px`;
     positionDropdownMenu(select, menu);
+    (menu.querySelector?.('[data-select-option].selected:not(:disabled)') || menu.querySelector?.('[data-select-option]:not(:disabled)'))?.focus?.();
   }
 }
 function syncAppearanceMenu() {
@@ -519,7 +521,7 @@ function isFilterStatusReadable(status) {
     && isFilterList(status.filters) && isFilterList(status.whitelist_filters));
 }
 function needsStatusRecovery(s) {
-  if (!s) return false;
+  if (!s) return Boolean(state.error);
   if (s.dns_core_running === '0') return s.autostart !== 'off';
   return s.dns_health === 'api_failed' || s.dns_health === 'listener_failed';
 }
@@ -592,8 +594,13 @@ function buildUnifiedSubscriptions() {
       });
     }
   }
+  const hiddenPendingReplaceTargets = new Set(
+    [...pendingReplaceByOld.entries()]
+      .filter(([oldUrl]) => matchedSourceUrls.has(oldUrl))
+      .map(([, newUrl]) => newUrl)
+  );
   for (const url of pendingAddSet) {
-    if (!url || url === 'shared' || matchedSourceUrls.has(url) || pendingRemoveSet.has(url)) continue;
+    if (!url || url === 'shared' || matchedSourceUrls.has(url) || pendingRemoveSet.has(url) || hiddenPendingReplaceTargets.has(url)) continue;
     const sourceMeta = sourceByUrl.get(url);
     knownUrls.add(url);
     items.push({
@@ -698,7 +705,7 @@ function externalSubscriptionsMarkup() {
         : `<button class="btn sub-cancel-btn" type="button" data-action="pending-cancel" data-url="${esc(item.sourceUrl)}">取消添加</button>`;
     return `<div class="source-row sub-row" data-subscription-key="${esc(item.key)}">
       <div class="source-copy sub-copy" data-sub-key="${esc(item.key)}"><strong>${esc(item.name)}</strong><small>${esc(metaParts.join(' · '))}</small></div>
-      <div class="sub-row-controls"><span class="tag ${statusClass}">${statusLabel}</span>${primaryControl}<button class="btn btn-plain sub-manage-btn" type="button" data-action="sub-manage-toggle" data-sub-key="${esc(item.key)}" aria-expanded="${manageOpen}">管理</button></div>
+      <div class="sub-row-controls"><span class="tag ${statusClass}">${statusLabel}</span><button class="btn btn-plain sub-manage-btn" type="button" data-action="sub-manage-toggle" data-sub-key="${esc(item.key)}" aria-expanded="${manageOpen}">管理</button>${primaryControl}</div>
       ${manageMenu}${detailBox}
     </div>`;
   }).join('');
@@ -1042,6 +1049,7 @@ async function setAppFilter(key, enabled) {
 }
 const PROJECT_URL = 'https://github.com/Ccmra404/AdBlock-Pro';
 const RELEASES_URL = `${PROJECT_URL}/releases`;
+const SUPPORT_URL = 'https://ccmra404.github.io/AdBlock-Pro/support/';
 function installedModuleVersion() {
   const match = String(state.status?.module || '').match(/version=([^\s/]+)/);
   return match ? match[1] : '';
@@ -1134,9 +1142,12 @@ function managePage() {
       <div class="panel about-star">
         <div class="about-star-copy">
           <strong>${icon('star')} 喜欢这个项目？</strong>
-          <p class="field-help">如果 AdBlock Pro 对你有帮助，欢迎在 GitHub 点亮一颗 Star，支持项目持续维护。</p>
+          <p class="field-help">如果 AdBlock Pro 对你有帮助，欢迎在 GitHub 点亮一颗 Star，或支持项目持续维护。</p>
         </div>
-        <button type="button" class="btn about-star-btn" data-action="open-project-link">${icon('star')} 去 GitHub 点个 Star</button>
+        <div class="btn-row about-star-actions">
+          <button type="button" class="btn about-star-btn" data-action="open-project-link">${icon('star')} 去 GitHub 点个 Star</button>
+          <button type="button" class="btn about-support-btn" data-action="open-support-link">${icon('heart')} 支持项目维护</button>
+        </div>
       </div></section>
     </div>`;
 }
@@ -1698,6 +1709,7 @@ async function refreshStatus(silent = false, fresh = false) {
       if (requestId !== statusRequestId) return;
       state.error = String(error.message || error);
       syncStatusView();
+      scheduleStatusRecovery();
       if (!silent) toast('读取状态失败：' + (error.message || error));
     }
   })();
@@ -2450,7 +2462,7 @@ function updateApplicationResults() {
 }
 
 async function openExternalUrl(url, label = '链接') {
-  if (url !== PROJECT_URL && url !== RELEASES_URL) throw new Error('不允许的外部链接');
+  if (url !== PROJECT_URL && url !== RELEASES_URL && url !== SUPPORT_URL) throw new Error('不允许的外部链接');
   try {
     const result = await exec(`am start --user 0 -a android.intent.action.VIEW -d ${shellArg(url)}`);
     if (Number(result?.errno) === 0) { toast(`已尝试在浏览器打开${label}`); return; }
@@ -2515,7 +2527,7 @@ function schedulePageLoad(page) {
       if (epoch !== navigationEpoch || state.page !== page) return;
       if (page === 'rules') {
         void loadSources();
-        if (state.status && !isFilterStatusReadable(state.status.dns_filter_json) && !state.busy) {
+        if (((!state.status && state.error) || (state.status && !isFilterStatusReadable(state.status.dns_filter_json))) && !state.busy) {
           statusRetryCount = 0;
           void refreshStatus(true, true);
         }
@@ -2595,6 +2607,7 @@ document.addEventListener('click', async event => {
         select.dispatchEvent(new Event('input', { bubbles: true }));
       }
     }
+    select?.focus?.();
     return;
   }
   const fieldSelect = resolveFieldSelect(event.target);
@@ -2695,6 +2708,7 @@ document.addEventListener('click', async event => {
     case 'apps-retry': void loadApplications(true); break;
     case 'open-project-link': try { await openExternalUrl(PROJECT_URL, '项目链接'); } catch (e) { toast(e.message); } break;
     case 'open-release-link': try { await openExternalUrl(RELEASES_URL, 'Release 链接'); } catch (e) { toast(e.message); } break;
+    case 'open-support-link': try { await openExternalUrl(SUPPORT_URL, '支持项目链接'); } catch (e) { toast(e.message); } break;
     case 'check-module-update': void checkModuleUpdate(); break;
     case 'diagnose': startDiagnosis().catch(e => toast(e.message)); break;
     case 'observe-start': startObservation().catch(e => toast(e.message)); break;
@@ -2825,7 +2839,8 @@ document.addEventListener('click', async event => {
         } catch (e) {
           invalidateSources();
           await Promise.allSettled([refreshStatus(true, true), loadSources()]);
-          toast(e.message);
+          const queued = item.sourceUrl && state.pendingSourceRemoves.includes(item.sourceUrl);
+          toast(queued ? `${e.message || '移除失败'}（已登记为待清理，可点「重试清理」或下次更新自动移除）` : (e.message || '移除失败'));
         }
       });
       break;
@@ -2922,7 +2937,8 @@ document.addEventListener('click', async event => {
         } catch (e) {
           invalidateSources();
           await Promise.allSettled([refreshStatus(true, true), loadSources()]);
-          toast(e.message);
+          const queued = item.sourceUrl && state.pendingSourceRemoves.includes(item.sourceUrl);
+          toast(queued ? `${e.message || '移除失败'}（已登记为待清理，可点「重试清理」或下次更新自动移除）` : (e.message || '移除失败'));
         }
       });
       break;
@@ -3070,10 +3086,12 @@ document.addEventListener('submit', async event => {
     const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
     if (!item || !item.sourceUrl || !newUrl) return;
     if (!/^https:\/\/[^\s]+$/.test(newUrl)) { toast('请输入有效的 HTTPS 订阅地址（不含空格或换行）'); return; }
+    const currentTarget = item.pendingReplaceTo || item.sourceUrl;
+    if (currentTarget === newUrl) { $('#modal')?.close?.(); toast('订阅链接未变化'); return; }
     const submit = $('button[type="submit"]', form);
     if (submit) submit.disabled = true;
     try {
-      await runConfig('edit-source', item.sourceUrl, newUrl);
+      await runConfig('edit-source', currentTarget, newUrl);
       $('#modal')?.close?.();
       invalidateSources();
       await loadSources();
@@ -3127,11 +3145,27 @@ document.addEventListener('toggle', async event => {
 }, true);
 
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && activeSelect) {
-    const prev = activeSelect;
-    closeSelectMenu();
-    prev.focus?.();
-    return;
+  if (activeSelect) {
+    if (event.key === 'Escape') {
+      const prev = activeSelect;
+      closeSelectMenu();
+      prev.focus?.();
+      return;
+    }
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      const buttons = $$('[data-select-menu] [data-select-option]:not(:disabled)');
+      if (buttons.length) {
+        event.preventDefault();
+        const cur = buttons.indexOf(document.activeElement);
+        let next = 0;
+        if (event.key === 'ArrowDown') next = cur >= 0 ? (cur + 1) % buttons.length : 0;
+        else if (event.key === 'ArrowUp') next = cur >= 0 ? (cur - 1 + buttons.length) % buttons.length : buttons.length - 1;
+        else if (event.key === 'End') next = buttons.length - 1;
+        buttons[next]?.focus?.();
+      }
+      return;
+    }
+    if (event.key === 'Tab') { closeSelectMenu(); return; }
   }
   if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
     const fieldSelect = event.target?.matches?.('select.field') ? event.target : null;
@@ -3184,6 +3218,10 @@ document.addEventListener('visibilitychange', () => {
   statusRetryCount = 0;
   void refreshStatus(true);
   if (state.page === 'lists' && state.rulesView === 'local' && (state.appsLoaded || state.appQuery.trim())) void loadApplications(true);
+});
+window.addEventListener?.('resize', () => {
+  if (activeSelect) closeSelectMenu();
+  if (state.openAppearanceMenu) closeAppearanceMenu();
 });
 let subLongPressTimer = 0;
 let subLongPressStart = null;

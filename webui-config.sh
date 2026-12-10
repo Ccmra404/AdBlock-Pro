@@ -356,18 +356,21 @@ case "$1" in
     fi
     append_line "$REMOVED_SOURCES" "$2" || exit 1
     if [ -f "$PENDING_SOURCE_REPLACES" ]; then
-      pending_targets=$("$BB" awk -F '\t' -v url="$2" '$1 == url && $2 != "" { print $2 }' "$PENDING_SOURCE_REPLACES")
-      for target_url in $pending_targets; do
+      pending_targets_tmp="$PENDING_SOURCE_REPLACES.targets.$$"
+      "$BB" awk -F '\t' -v url="$2" '$1 == url && $2 != "" { print $2 }' "$PENDING_SOURCE_REPLACES" > "$pending_targets_tmp" || { rm -f "$pending_targets_tmp"; exit 1; }
+      while IFS= read -r target_url; do
+        [ -n "$target_url" ] || continue
         if [ ! -f "$DIR/sources-applied.txt" ] || ! "$BB" grep -Fxq "$target_url" "$DIR/sources-applied.txt" 2>/dev/null; then
-          remove_line "$SOURCES_V2" "$target_url" || exit 1
-          remove_line "$PENDING_SOURCE_ADDS" "$target_url" || exit 1
-          remove_line "$PENDING_SOURCE_REMOVES" "$target_url" || exit 1
+          remove_line "$SOURCES_V2" "$target_url" || { rm -f "$pending_targets_tmp"; exit 1; }
+          remove_line "$PENDING_SOURCE_ADDS" "$target_url" || { rm -f "$pending_targets_tmp"; exit 1; }
+          remove_line "$PENDING_SOURCE_REMOVES" "$target_url" || { rm -f "$pending_targets_tmp"; exit 1; }
           if [ "$target_url" != "$SHARED_SOURCE" ] && ! is_builtin "$target_url"; then
-            remove_line "$DIR/custom-sources.txt" "$target_url" || exit 1
-            if [ -f "$SOURCE_NAMES" ]; then "$BB" awk -F '\t' -v url="$target_url" '$1 != url { print }' "$SOURCE_NAMES" > "$SOURCE_NAMES.tmp.$$" && chmod 600 "$SOURCE_NAMES.tmp.$$" && mv "$SOURCE_NAMES.tmp.$$" "$SOURCE_NAMES" || exit 1; fi
+            remove_line "$DIR/custom-sources.txt" "$target_url" || { rm -f "$pending_targets_tmp"; exit 1; }
+            if [ -f "$SOURCE_NAMES" ]; then "$BB" awk -F '\t' -v url="$target_url" '$1 != url { print }' "$SOURCE_NAMES" > "$SOURCE_NAMES.tmp.$$" && chmod 600 "$SOURCE_NAMES.tmp.$$" && mv "$SOURCE_NAMES.tmp.$$" "$SOURCE_NAMES" || { rm -f "$pending_targets_tmp"; exit 1; }; fi
           fi
         fi
-      done
+      done < "$pending_targets_tmp"
+      rm -f "$pending_targets_tmp"
       "$BB" awk -F '\t' -v url="$2" '$1 != url && $2 != url' "$PENDING_SOURCE_REPLACES" > "$PENDING_SOURCE_REPLACES.tmp.$$" && chmod 600 "$PENDING_SOURCE_REPLACES.tmp.$$" && mv "$PENDING_SOURCE_REPLACES.tmp.$$" "$PENDING_SOURCE_REPLACES" || exit 1
     fi
     remove_line "$PENDING_SOURCE_REMOVES" "$2" || exit 1
