@@ -48,7 +48,12 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .source-more summary::after{content:'';width:6px;height:6px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(45deg) translateY(-2px)}
 .source-more[open] summary::after{transform:rotate(225deg)}
 .source-more summary:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-.source-menu{display:flex;flex-wrap:wrap;gap:7px;padding:9px;margin-top:7px;border-radius:var(--radius-small);background:var(--surface)}
+.source-menu{display:flex;flex-wrap:wrap;gap:8px;padding:10px;margin-top:7px;border-radius:var(--radius-small);background:var(--surface)}
+.source-menu .btn{min-height:36px;min-width:0;padding:6px 13px;border-radius:10px;font-size:var(--support-size)}
+.source-menu .btn:not(.btn-danger){background:var(--surface);border:1px solid var(--line);color:var(--ink)}
+.source-menu .btn:not(.btn-danger):hover{background:var(--surface-high)}
+.dialog-form{display:grid;gap:var(--space-3);margin-top:var(--space-3)}
+.dialog-url-field{min-height:4.75rem;font-size:var(--support-size);line-height:1.5;word-break:break-all;resize:vertical}
 .sub-full-url-wrap{flex:1 1 100%;min-width:0}
 .sub-full-url-wrap small{display:block;color:var(--muted);font-size:.75rem;margin-bottom:2px}
 .sub-full-url{display:block;font-size:.75rem;color:var(--sub);overflow-wrap:anywhere;word-break:break-all}

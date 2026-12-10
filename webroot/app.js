@@ -688,13 +688,9 @@ function externalSubscriptionsMarkup() {
     if (note) metaParts.push(note);
     const manageOpen = state.subscriptionManageKey === item.key;
     const detailOpen = state.subscriptionDetailKey === item.key;
-    const renaming = state.subscriptionRenameKey === item.key;
-    const editing = state.subscriptionEditKey === item.key;
     const editBtn = item.sourceUrl && item.status !== 'pending_remove' ? `<button class="btn" type="button" data-action="subscription-edit-open" data-sub-key="${esc(item.key)}">修改链接</button>` : '';
     const manageMenu = manageOpen ? `<div class="source-menu sub-manage-menu"><button class="btn" type="button" data-action="sub-detail-toggle" data-sub-key="${esc(item.key)}">${detailOpen ? '收起详情' : '详情'}</button><button class="btn" type="button" data-action="subscription-rename-open" data-sub-key="${esc(item.key)}">改名</button>${editBtn}<button class="btn" type="button" data-action="sub-copy-url" data-url="${esc(item.rawAddress)}">复制原始地址</button><button class="btn btn-danger" type="button" data-action="subscription-remove" data-sub-key="${esc(item.key)}">删除</button></div>` : '';
     const detailBox = detailOpen ? `<div class="sub-detail-box"><div class="sub-full-url-wrap"><small>原始地址</small><code class="sub-full-url">${esc(item.rawAddress)}</code></div>${item.pendingReplaceTo ? `<div class="sub-full-url-wrap"><small>待更新替换为</small><code class="sub-full-url">${esc(item.pendingReplaceTo)}</code></div>` : ''}<p class="field-help">来源：${item.origin === 'module' ? '模块订阅管理' : 'AdGuard Home 外部订阅'} · 类型：${typeLabel}${item.rulesCount !== null ? ` · 已加载 ${fmt(item.rulesCount)} 条` : ''}${updatedText ? ` · 最近更新 ${updatedText}` : ''}${note ? ` · ${note}` : ''}</p></div>` : '';
-    const rename = renaming ? `<form class="subscription-rename-form btn-row" data-sub-key="${esc(item.key)}"><input class="field" name="name" maxlength="64" value="${esc(item.name)}" aria-label="订阅名称" required><button class="btn btn-primary" type="submit">保存</button><button class="btn" type="button" data-action="subscription-rename-cancel">取消</button></form>` : '';
-    const edit = editing ? `<form class="subscription-edit-form btn-row" data-sub-key="${esc(item.key)}"><input class="field" name="url" type="url" value="${esc(item.pendingReplaceTo || item.rawAddress)}" aria-label="订阅 HTTPS 地址" autocapitalize="none" required><button class="btn btn-primary" type="submit">保存链接</button><button class="btn" type="button" data-action="subscription-edit-cancel">取消</button></form>` : '';
     const primaryControl = item.status === 'pending_remove'
       ? `<button class="btn sub-cancel-btn" type="button" data-action="pending-remove-retry" data-sub-key="${esc(item.key)}">重试清理</button>`
       : item.registered
@@ -703,7 +699,7 @@ function externalSubscriptionsMarkup() {
     return `<div class="source-row sub-row" data-subscription-key="${esc(item.key)}">
       <div class="source-copy sub-copy" data-sub-key="${esc(item.key)}"><strong>${esc(item.name)}</strong><small>${esc(metaParts.join(' · '))}</small></div>
       <div class="sub-row-controls"><span class="tag ${statusClass}">${statusLabel}</span>${primaryControl}<button class="btn btn-plain sub-manage-btn" type="button" data-action="sub-manage-toggle" data-sub-key="${esc(item.key)}" aria-expanded="${manageOpen}">管理</button></div>
-      ${manageMenu}${detailBox}${rename}${edit}
+      ${manageMenu}${detailBox}
     </div>`;
   }).join('');
   const content = rows || '<div class="empty-state">暂无已添加的规则订阅，可点击上方「添加」从推荐规则或自定义 HTTPS 链接加入。</div>';
@@ -1653,31 +1649,9 @@ function updateExternalSubscriptionsView() {
   if (!panel) return;
   const sig = externalSubscriptionsSignature();
   if (panel.dataset?.subSig === sig) return;
-  const activeRename = $('.subscription-rename-form input[name="name"]', panel);
-  const renameDraft = activeRename ? { key: activeRename.closest?.('.source-row')?.dataset?.subscriptionKey || '', value: activeRename.value, focused: document.activeElement === activeRename } : null;
-  const activeEdit = $('.subscription-edit-form input[name="url"]', panel);
-  const editDraft = activeEdit ? { key: activeEdit.closest?.('.source-row')?.dataset?.subscriptionKey || '', value: activeEdit.value, focused: document.activeElement === activeEdit } : null;
   const markup = externalSubscriptionsMarkup();
   if (panel.outerHTML === markup) return;
   panel.outerHTML = markup;
-  const next = $('#external-subscriptions');
-  if (!next) return;
-  if (renameDraft?.key) {
-    const targetRow = $$('.source-row', next).find(row => row.dataset?.subscriptionKey === renameDraft.key);
-    const input = targetRow ? $('.subscription-rename-form input[name="name"]', targetRow) : null;
-    if (input) {
-      input.value = renameDraft.value;
-      if (renameDraft.focused) input.focus();
-    }
-  }
-  if (editDraft?.key) {
-    const targetRow = $$('.source-row', next).find(row => row.dataset?.subscriptionKey === editDraft.key);
-    const input = targetRow ? $('.subscription-edit-form input[name="url"]', targetRow) : null;
-    if (input) {
-      input.value = editDraft.value;
-      if (editDraft.focused) input.focus();
-    }
-  }
 }
 function syncListsView() {
   if (state.page !== 'lists') return;
@@ -2215,6 +2189,22 @@ function confirm(title, message, yesLabel, onYes) {
   modal.callback = onYes;
   if (modal.open) $('[data-modal="cancel"]', modal).focus();
   else modal.showModal();
+}
+
+function openFormDialog(title, message, formClass, subKey, fieldHtml, submitLabel) {
+  const modal = $('#modal');
+  if (!modal) return;
+  modal.callback = null;
+  modal.innerHTML = `<section class="dialog"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p><form class="${formClass} dialog-form" data-sub-key="${esc(subKey)}">${fieldHtml}<div class="dialog-actions"><button type="button" class="btn" data-modal="cancel">取消</button><button class="btn btn-primary" type="submit">${esc(submitLabel)}</button></div></form></section>`;
+  if (!modal.open) modal.showModal();
+  const field = $('input, textarea', modal);
+  if (field?.focus) {
+    field.focus();
+    if (typeof field.setSelectionRange === 'function') {
+      const len = String(field.value || '').length;
+      field.setSelectionRange(len, len);
+    }
+  }
 }
 
 async function perform(action, argument = '') {
@@ -2880,22 +2870,32 @@ document.addEventListener('click', async event => {
     }
     case 'subscription-rename-open': {
       const key = button.dataset.subKey || `${button.dataset.list}:${button.dataset.url}`;
-      state.subscriptionRenameKey = key;
-      state.subscriptionEditKey = '';
-      state.subscriptionManageKey = key;
-      updateExternalSubscriptionsView();
+      const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
+      if (!item) break;
+      openFormDialog(
+        '重命名订阅',
+        `当前名称：${item.name}`,
+        'subscription-rename-form',
+        item.key,
+        `<input class="field" name="name" maxlength="64" value="${esc(item.name)}" aria-label="订阅名称" required>`,
+        '保存'
+      );
       break;
     }
-    case 'subscription-rename-cancel': state.subscriptionRenameKey = ''; updateExternalSubscriptionsView(); break;
     case 'subscription-edit-open': {
       const key = button.dataset.subKey || '';
-      state.subscriptionEditKey = key;
-      state.subscriptionRenameKey = '';
-      state.subscriptionManageKey = key;
-      updateExternalSubscriptionsView();
+      const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
+      if (!item || !item.sourceUrl) break;
+      openFormDialog(
+        '修改订阅链接',
+        `修改「${item.name}」的 HTTPS 订阅地址，保存后点击「全部更新」生效。`,
+        'subscription-edit-form',
+        item.key,
+        `<textarea class="field dialog-url-field" name="url" rows="3" aria-label="订阅 HTTPS 地址" placeholder="https://example.com/rules.txt" autocapitalize="none" spellcheck="false" required>${esc(item.pendingReplaceTo || item.rawAddress)}</textarea>`,
+        '保存链接'
+      );
       break;
     }
-    case 'subscription-edit-cancel': state.subscriptionEditKey = ''; updateExternalSubscriptionsView(); break;
     case 'subscription-remove': {
       const key = button.dataset.subKey || `agh:${button.dataset.list}:${button.dataset.url}`;
       const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
@@ -3048,7 +3048,9 @@ document.addEventListener('submit', async event => {
   } else if (form.matches('.subscription-rename-form')) {
     event.preventDefault(); const key = form.dataset.subKey || `${form.dataset.list}:${form.dataset.url}`; const name = new FormData(form).get('name')?.toString().trim();
     const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
-    if (!item) return;
+    if (!item || !name) return;
+    const submit = $('button[type="submit"]', form);
+    if (submit) submit.disabled = true;
     try {
       if (item.registered) {
         if (item.sourceUrl) await runConfig('subscription-set', item.url, item.list, 'name', name, item.sourceUrl);
@@ -3056,23 +3058,28 @@ document.addEventListener('submit', async event => {
       } else if (item.sourceUrl) {
         await runConfig('rename-source', item.sourceUrl, name);
       }
-      state.subscriptionRenameKey = '';
+      $('#modal')?.close?.();
       await refreshStatus(true, true);
       invalidateSources();
       await loadSources();
       toast('订阅名称已保存');
     } catch (e) { await refreshStatus(true, true); toast(e.message); }
+    finally { if (submit) submit.disabled = false; }
   } else if (form.matches('.subscription-edit-form')) {
     event.preventDefault(); const key = form.dataset.subKey || ''; const newUrl = new FormData(form).get('url')?.toString().trim();
     const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
-    if (!item || !item.sourceUrl) return;
+    if (!item || !item.sourceUrl || !newUrl) return;
+    if (!/^https:\/\/[^\s]+$/.test(newUrl)) { toast('请输入有效的 HTTPS 订阅地址（不含空格或换行）'); return; }
+    const submit = $('button[type="submit"]', form);
+    if (submit) submit.disabled = true;
     try {
       await runConfig('edit-source', item.sourceUrl, newUrl);
-      state.subscriptionEditKey = '';
+      $('#modal')?.close?.();
       invalidateSources();
       await loadSources();
       toast('订阅链接已保存；点击「全部更新」后生效');
     } catch (e) { toast(e.message); }
+    finally { if (submit) submit.disabled = false; }
   } else if (form.matches('.domain-form')) {
     event.preventDefault(); const kind = form.dataset.kind, domain = new FormData(form).get('domain')?.toString().trim();
     try { await savePersonalDomain(`add-${kind}`, domain, kind); form.reset(); } catch (e) { toast(e.message); }
