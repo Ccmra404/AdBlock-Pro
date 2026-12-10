@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 mkdir -p "$out/en" "$out/support" "$out/assets/screenshots" "$out/assets/support"
-cp site/index.html site/404.html site/sitemap.xml site/.nojekyll site/googleaed750363f94e8f2.html "$out/"
+cp site/index.html site/404.html site/sitemap.xml site/.nojekyll site/CNAME site/googleaed750363f94e8f2.html "$out/"
 cp site/en/index.html "$out/en/"
 cp site/support/index.html "$out/support/"
 cp site/assets/style.css site/assets/main.js docs/assets/logo.svg docs/assets/social-preview.svg "$out/assets/"
