@@ -360,22 +360,6 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .choice.active{background:var(--primary-container);color:var(--on-primary-container)}
 .setting-block{display:grid;gap:var(--space-3)}
 .field-label{display:block;margin-bottom:6px;font-weight:600;font-size:.8125rem;line-height:1.45}
-.accent-picker{min-width:0;margin:0;padding:0;border:0}
-.accent-picker legend{margin:0 0 var(--space-3);padding:0}
-.accent-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;max-width:330px}
-.accent-choice{min-width:0;cursor:pointer;--swatch:#65558F}
-.accent-choice[data-swatch="blue"]{--swatch:#3F5F90}
-.accent-choice[data-swatch="green"]{--swatch:#386A4C}
-:root[data-theme="dark"] .accent-choice[data-swatch="purple"]{--swatch:#D0BCFF}
-:root[data-theme="dark"] .accent-choice[data-swatch="blue"]{--swatch:#AAC7FF}
-:root[data-theme="dark"] .accent-choice[data-swatch="green"]{--swatch:#9ED5AF}
-.accent-chip{display:flex;align-items:center;justify-content:center;gap:6px;min-height:var(--touch);padding:7px 6px;border:0;border-radius:999px;background:var(--surface-high);color:var(--ink);font-weight:600;text-align:center;line-height:1.3}
-.accent-dot{display:grid;place-items:center;flex:none;width:18px;height:18px;border-radius:50%;background:var(--swatch);color:#fff;font-size:12px}
-.accent-choice input:checked+.accent-chip{background:var(--primary-container);color:var(--on-primary-container)}
-.accent-choice[data-theme-choice] .accent-dot{background:transparent;border:1px solid var(--muted)}
-.accent-choice[data-theme-choice] input:checked+.accent-chip .accent-dot{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
-.accent-choice input:checked+.accent-chip .accent-dot::after{content:"✓"}
-.accent-choice input:focus-visible+.accent-chip{outline:2px solid var(--primary);outline-offset:2px}
 .field{width:100%;min-width:0;border:1px solid var(--line);border-radius:var(--radius-small);background:var(--surface);color:var(--ink);min-height:var(--touch);height:auto;padding:var(--space-2) var(--space-3);outline-offset:2px;line-height:1.4}
 .field::placeholder{color:var(--muted);opacity:1}
 textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}

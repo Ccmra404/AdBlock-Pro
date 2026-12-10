@@ -13,9 +13,6 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .group-disclosure[open]>summary>svg:last-child,.log-command-details[open] .log-detail-button svg{transform:rotate(90deg)}
 .disclosure-body{min-width:0;padding:0 1rem 1rem;overflow-wrap:anywhere}
 .disclosure-body>.field-help:first-child{margin-top:0}
-.appearance-body{display:grid;gap:.875rem;padding-top:.25rem}
-.appearance-body .accent-picker legend{margin:0 0 .375rem;font-size:var(--support-size);color:var(--muted)}
-.appearance-body .accent-choices{max-width:none}
 .m3-group>.group-disclosure{padding:0}
 #rule-directory{background:transparent}
 #rule-directory>summary{background:var(--subtle)}
