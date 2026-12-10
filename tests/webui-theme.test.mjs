@@ -133,8 +133,9 @@ test('defaults are system theme, Material style, purple accent and 14px font sca
 test('legacy and invalid stored appearance values migrate to supported defaults', () => {
   assert.equal(harness({ storedFontScale: 'compact' }).state.fontScale, '14');
   assert.equal(harness({ storedFontScale: 'standard' }).state.fontScale, '16');
-  assert.equal(harness({ storedFontScale: 'large' }).state.fontScale, '18');
-  assert.equal(harness({ storedFontScale: 'xlarge' }).state.fontScale, '18');
+  assert.equal(harness({ storedFontScale: 'large' }).state.fontScale, '16');
+  assert.equal(harness({ storedFontScale: 'xlarge' }).state.fontScale, '16');
+  assert.equal(harness({ storedFontScale: '18' }).state.fontScale, '16');
   assert.equal(harness({ storedFontScale: 'huge' }).state.fontScale, '14');
   assert.equal(harness({ storedUiStyle: 'unknown' }).state.uiStyle, 'material');
   assert.equal(harness({ storedAccent: 'sepia' }).state.accent, 'purple');
@@ -269,13 +270,13 @@ test('dropdown triggers open menus, options apply values, close the menu, and up
 
   h.openAppearanceMenu('fontScale');
   const sizeMenu = h.appearanceMenuMarkup();
-  assert.equal((sizeMenu.match(/data-appearance-option="fontScale"/g) || []).length, 4);
+  assert.equal((sizeMenu.match(/data-appearance-option="fontScale"/g) || []).length, 3);
   assert.match(sizeMenu, /aria-selected="true"[^>]*data-value="14"/);
-  h.selectAppearanceOption('fontScale', '18');
-  assert.equal(h.state.fontScale, '18');
-  assert.equal(h.storage.get('abp-font-scale'), '18');
-  assert.equal(h.appearanceValues.fontScale.textContent, '18');
-  assert.equal(h.document.documentElement.dataset.fontScale, '18');
+  h.selectAppearanceOption('fontScale', '16');
+  assert.equal(h.state.fontScale, '16');
+  assert.equal(h.storage.get('abp-font-scale'), '16');
+  assert.equal(h.appearanceValues.fontScale.textContent, '16');
+  assert.equal(h.document.documentElement.dataset.fontScale, '16');
 
   h.selectAppearanceOption('fontScale', '14');
   assert.equal(h.storage.has('abp-font-scale'), false);

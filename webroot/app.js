@@ -10,8 +10,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const ACCENT_OPTIONS = [['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色'], ['mono', '极简白']];
 const THEME_OPTIONS = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']];
 const UI_STYLE_OPTIONS = [['material', 'Material'], ['miuix', 'Miuix']];
-const FONT_SCALE_OPTIONS = [['13', '13'], ['14', '14'], ['16', '16'], ['18', '18']];
-const LEGACY_FONT_SCALE_MAP = { compact: '14', standard: '16', large: '18', xlarge: '18' };
+const FONT_SCALE_OPTIONS = [['13', '13'], ['14', '14'], ['16', '16']];
+const LEGACY_FONT_SCALE_MAP = { compact: '14', standard: '16', large: '16', xlarge: '16', '18': '16' };
 const normalizeAccent = value => ACCENT_OPTIONS.some(([accent]) => accent === value) ? value : 'purple';
 const normalizeThemeMode = value => THEME_OPTIONS.some(([mode]) => mode === value) ? value : 'system';
 const normalizeUiStyle = value => UI_STYLE_OPTIONS.some(([style]) => style === value) ? value : 'material';
@@ -1679,28 +1679,37 @@ async function loadSources() {
   finally { if (sourcePending?.requestId === requestId) sourcePending = null; }
 }
 let catalogRequestId = 0;
-async function loadRuleCatalog(refresh = false) {
+let catalogAutoRefreshed = false;
+async function loadRuleCatalog(refresh = false, { silent = false } = {}) {
   const requestId = ++catalogRequestId;
   const prevRev = state.catalog?.revision || 0;
-  state.catalogLoading = true;
-  state.catalogError = '';
-  updateSourcesView();
+  if (!silent) {
+    state.catalogLoading = true;
+    state.catalogError = '';
+    updateSourcesView();
+  }
   try {
     const result = await exec(refresh ? `${JOB} config rule-catalog refresh` : `${JOB} config rule-catalog`);
     if (requestId !== catalogRequestId) return;
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取推荐规则目录失败');
     const next = parseCatalogJson(result.stdout || '');
     state.catalog = next;
-    if (refresh) toast(next.revision > prevRev && prevRev > 0 ? `推荐目录已更新至修订 ${next.revision}` : `推荐目录已是最新（修订 ${next.revision}）`);
+    if (refresh) catalogAutoRefreshed = true;
+    if (refresh && !silent) toast(next.revision > prevRev && prevRev > 0 ? `推荐目录已更新至修订 ${next.revision}` : `推荐目录已是最新（修订 ${next.revision}）`);
+    else if (refresh && silent && next.revision > prevRev && prevRev > 0) toast(`推荐目录已更新至修订 ${next.revision}`);
   } catch (error) {
     if (requestId !== catalogRequestId) return;
-    state.catalogError = error.message || '读取推荐规则目录失败';
+    if (!silent) state.catalogError = error.message || '读取推荐规则目录失败';
   } finally {
     if (requestId === catalogRequestId) {
       state.catalogLoading = false;
       updateSourcesView();
     }
   }
+}
+async function openRuleCatalog() {
+  if (!state.catalog && !state.catalogLoading) await loadRuleCatalog(false);
+  if (!catalogAutoRefreshed && state.subscriptionAddMode === 'catalog') void loadRuleCatalog(true, { silent: true });
 }
 
 const listPending = {};
@@ -1878,7 +1887,7 @@ async function monitorJob(id, action) {
         invalidateSources();
         state.sources = []; state.pendingSourceAdds = []; state.pendingSourceReplaces = []; state.pendingSourceRemoves = []; state.sourcesLoaded = false; state.sourceError = ''; sourcesDisplayed = false;
         state.subscriptionManageKey = ''; state.subscriptionDetailKey = ''; state.subscriptionRenameKey = ''; state.subscriptionEditKey = ''; state.subscriptionAddMode = ''; state.rulesMoreTool = '';
-        state.catalog = null; state.catalogError = '';
+        state.catalog = null; state.catalogError = ''; catalogAutoRefreshed = false;
         state.lists = { whitelist: [], blacklist: [] };
         state.listErrors = {}; listCacheTime.whitelist = 0; listCacheTime.blacklist = 0;
         resetListView('blacklist'); resetListView('whitelist');
@@ -2597,13 +2606,13 @@ document.addEventListener('click', async event => {
     case 'sub-add-menu-toggle': {
       state.subscriptionAddMode = state.subscriptionAddMode ? '' : 'catalog';
       updateSourcesView();
-      if (state.subscriptionAddMode === 'catalog' && !state.catalog && !state.catalogLoading) loadRuleCatalog(false);
+      if (state.subscriptionAddMode === 'catalog') void openRuleCatalog();
       break;
     }
     case 'sub-add-mode': {
       state.subscriptionAddMode = button.dataset.mode || '';
       updateSourcesView();
-      if (state.subscriptionAddMode === 'catalog' && !state.catalog && !state.catalogLoading) loadRuleCatalog(false);
+      if (state.subscriptionAddMode === 'catalog') void openRuleCatalog();
       break;
     }
     case 'catalog-refresh': await loadRuleCatalog(true); break;
