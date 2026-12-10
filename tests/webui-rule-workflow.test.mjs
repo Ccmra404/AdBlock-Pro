@@ -870,3 +870,31 @@ test('a failed silent catalog refresh keeps the local catalog and reports no err
  assert.equal(h.state.catalogLoading, false);
  assert.equal(toastNode.textContent, 'unchanged');
 });
+
+test('subscription rename and edit link actions open full-width modal form dialogs', async () => {
+ const h = harness();
+ const local = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-demo.txt';
+ const url = 'https://rules.example/very-long-subscription-path/filter.txt';
+ h.state.sources = [{ id: 'custom', label: '示例订阅', url, enabled: 'enabled' }];
+ h.state.status = {
+  module_source_map: `${url}\t${local}`,
+  dns_filter_json: { filters: [{ name: '示例订阅', url: local, enabled: true, rules_count: 10 }], whitelist_filters: null },
+ };
+ const modal = { open: false, innerHTML: '', showModal() { this.open = true; }, close() { this.open = false; }, querySelector() { return null; } };
+ h.context.document.querySelector = sel => (sel === '#modal' ? modal : null);
+
+ const subKey = `agh:block:${local}`;
+ const editBtn = { dataset: { action: 'subscription-edit-open', subKey } };
+ await h.handlers.click({ target: { closest: sel => sel.includes('[data-action]') ? editBtn : null } });
+ assert.equal(modal.open, true);
+ assert.match(modal.innerHTML, /class="subscription-edit-form dialog-form"/);
+ assert.match(modal.innerHTML, /<textarea class="field dialog-url-field" name="url"/);
+ assert.match(modal.innerHTML, /very-long-subscription-path\/filter\.txt/);
+
+ modal.open = false;
+ const renameBtn = { dataset: { action: 'subscription-rename-open', subKey } };
+ await h.handlers.click({ target: { closest: sel => sel.includes('[data-action]') ? renameBtn : null } });
+ assert.equal(modal.open, true);
+ assert.match(modal.innerHTML, /class="subscription-rename-form dialog-form"/);
+ assert.match(modal.innerHTML, /name="name" maxlength="64" value="示例订阅"/);
+});
