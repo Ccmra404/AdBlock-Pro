@@ -180,6 +180,21 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
   });
 }
 
+test('fresh installation generates a random API password and upgrades preserve it', t => {
+  const f = installFixture(t, 'KernelSU');
+  const installed = f.install();
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  const auth = path.join(f.runtime, 'admin.auth');
+  const content = readFileSync(auth, 'utf8');
+  assert.match(content, /^admin:[0-9a-f]{48}\n$/);
+  assert.notEqual(content, 'admin:password\n');
+  if (process.platform !== 'win32') assert.equal(statSync(auth).mode & 0o777, 0o600);
+
+  const upgraded = f.install();
+  assert.equal(upgraded.status, 0, upgraded.stderr + upgraded.stdout);
+  assert.equal(readFileSync(auth, 'utf8'), content, 'upgrade replaced existing credentials');
+});
+
 test('reinstall always installs the bundled engine and preserves its configuration', t => {
   const f = installFixture(t, 'KernelSU');
   const installed = f.install();

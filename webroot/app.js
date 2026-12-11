@@ -2878,7 +2878,7 @@ document.addEventListener('click', async event => {
       if (!/^AdBlock-Pro-config-\d{8}-\d{6}(?:-\d{1,10})?\.tar\.gz$/.test(filename)) { toast('请输入 Download/AdBlock Pro 中格式为 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz 的文件名；PID 为可选的 1–10 位数字'); break; }
       confirm('恢复完整备份？', `将用 Download/AdBlock Pro/${filename} 替换当前完整配置，包括账号和密钥。只恢复可信来源的文件。`, '恢复备份', () => perform('--backup-restore', filename)); break;
     }
-    case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdBlockPro DNS 账号与设置（后台恢复为 admin/password）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。请先手动导出备份；此操作不会自动备份。恢复完成后会重启 DNS 核心。', '恢复默认设置', () => perform('--factory-reset')); break;
+    case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdBlockPro DNS 账号与设置（后台会重新生成随机管理员密码）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。请先手动导出备份；此操作不会自动备份。恢复完成后会重启 DNS 核心。', '恢复默认设置', () => perform('--factory-reset')); break;
     case 'disable-takeover': confirm('紧急解除 DNS 接管', '只会移除本模块创建的 DNS 重定向规则，AdBlockPro DNS 服务会继续运行。', '解除接管', () => perform('--takeover', 'off')); break;
     case 'rollback': { const key = $('#history-select')?.value; if (!key) { toast('请先选择一个历史版本'); break; } confirm('恢复历史规则', '将替换当前规则来源和缓存。恢复后会重启 DNS 核心。', '恢复', () => perform('--rollback-history', key)); break; }
     case 'sub-add-menu-toggle': {

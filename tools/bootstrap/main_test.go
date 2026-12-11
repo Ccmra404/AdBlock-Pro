@@ -1,6 +1,7 @@
 package main
 
 import (
+ "encoding/hex"
  "os"
  "path/filepath"
  "strings"
@@ -16,7 +17,9 @@ func TestFreshInstallCredentials(t *testing.T) {
  if err := createConfig(yaml,auth); err != nil { t.Fatal(err) }
  cred, err := os.ReadFile(auth); if err != nil { t.Fatal(err) }
  parts := strings.Split(strings.TrimSpace(string(cred)),":")
- if len(parts)!=2 || parts[0]!="admin" || parts[1]!="password" { t.Fatalf("unexpected fresh-install credentials") }
+ if len(parts)!=2 || parts[0]!="admin" || len(parts[1])!=48 { t.Fatalf("unexpected fresh-install credentials") }
+ if _, err := hex.DecodeString(parts[1]); err != nil { t.Fatalf("fresh-install password is not random hex: %v", err) }
+ if strings.Contains(string(cred), "admin:password") { t.Fatal("fresh-install credentials still use the documented default") }
  data, err := os.ReadFile(yaml); if err != nil { t.Fatal(err) }
  var hash string
  for _, line := range strings.Split(string(data),"\n") {
@@ -36,7 +39,8 @@ func TestFreshInstallsUseDefaultsWithIndependentHashes(t *testing.T) {
  if err:=createConfig(filepath.Join(a,"a.yml"),filepath.Join(a,"auth"));err!=nil {t.Fatal(err)}
  if err:=createConfig(filepath.Join(b,"a.yml"),filepath.Join(b,"auth"));err!=nil {t.Fatal(err)}
  ca,_:=os.ReadFile(filepath.Join(a,"auth"));cb,_:=os.ReadFile(filepath.Join(b,"auth"))
- if string(ca)!="admin:password\n" || string(cb)!=string(ca) {t.Fatal("fresh-install defaults differ")}
+ if !strings.HasPrefix(string(ca),"admin:") || !strings.HasPrefix(string(cb),"admin:") {t.Fatal("fresh-install credentials are malformed")}
+ if string(ca)==string(cb) {t.Fatal("fresh-install credentials must be independent")}
  ya,_:=os.ReadFile(filepath.Join(a,"a.yml"));yb,_:=os.ReadFile(filepath.Join(b,"a.yml"))
  if string(ya)==string(yb) {t.Fatal("bcrypt salts must remain independent")}
 }

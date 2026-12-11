@@ -25,7 +25,7 @@ const mock = [
   "if (process.env.QUERY_RESULT && action === '-S' && (!process.env.QUERY_IPV6_ONLY || ipv6)) process.exit(Number(process.env.QUERY_RESULT));",
   "if (process.env.FAIL_IP6_PROBE === '1' && ipv6 && action === '-L') process.exit(1);",
   "if (process.env.FAIL_CHAIN_LOOKUP === '1' && action === '-L' && chain !== 'OUTPUT') process.exit(1);",
-  "const key = table + ':' + chain;",
+  "const key = (ipv6 ? 'ip6:' : '') + table + ':' + chain;",
   "const rule = args.join(' ');",
   "const ok = () => { fs.writeFileSync(file, JSON.stringify(data)); process.exit(0); };",
   "const fail = () => process.exit(1);",
@@ -46,14 +46,15 @@ const mock = [
   "if (action === '-F') { if (!data[key]) fail(); data[key] = []; ok(); }",
   "if (action === '-X') {",
   "  if (!data[key]) fail();",
-  "  if (Object.values(data).some(r => r.some(line => ['-j ', '-g ', '--jump ', '--goto '].some(flag => line === flag + chain || line.endsWith(' ' + flag + chain))))) fail();",
+  "  const sameFamily = k => k.startsWith('ip6:') === ipv6;",
+  "  if (Object.keys(data).filter(sameFamily).some(k => data[k].some(line => ['-j ', '-g ', '--jump ', '--goto '].some(flag => line === flag + chain || line.endsWith(' ' + flag + chain))))) fail();",
   "  delete data[key]; ok();",
   "}",
   "if (action === '-A' || action === '-I') {",
   "  if (!data[key]) fail();",
   "  if (process.env.FAIL_TCP === '1' && chain === 'ADGUARD_REDIRECT_DNS' && rule.includes('-p tcp')) fail();",
-  "  if (process.env.FAIL_DOT_RULE === '1' && chain === 'ADGUARD_BLOCK_DOT' && rule.includes('--dport 853')) fail();",
-  "  if (process.env.FAIL_HOTSPOT_RULE === '1' && chain === 'ADGUARD_HOTSPOT_DNS' && rule.includes('rndis+')) fail();",
+  "  if (process.env.FAIL_DOT_RULE === '1' && !ipv6 && chain === 'ADGUARD_BLOCK_DOT' && rule.includes('--dport 853')) fail();",
+  "  if (process.env.FAIL_IP6_DOT_RULE === '1' && ipv6 && chain === 'ADGUARD_BLOCK_DOT' && rule.includes('--dport 853')) fail();",
   "  if ((process.env.FAIL_APP_RULE === '1' || (process.env.FAIL_IP6_APP_RULE === '1' && ipv6)) && /--uid-owner [0-9]+ -j RETURN/.test(rule)) fail();",
   "  if (action === '-A') data[key].push(rule); else data[key].unshift(rule);",
   "  ok();",
@@ -74,6 +75,8 @@ function fixture(t, overrides = {}) {
   const config = {
     'nat:OUTPUT': [], 'nat:PREROUTING': [],
     'filter:OUTPUT': [], 'filter:PREROUTING': [],
+    'ip6:nat:OUTPUT': [], 'ip6:filter:OUTPUT': [],
+    'ip6:nat:PREROUTING': [], 'ip6:filter:PREROUTING': [],
   };
   const stateFile = path.join(dir, 'firewall.json');
   writeFileSync(stateFile, JSON.stringify(config));
@@ -114,7 +117,6 @@ function fixture(t, overrides = {}) {
     'enable_ipv6_dns=${TEST_IPV6_ENABLED:-false}',
     'block_ipv6_dns=${TEST_IPV6_BLOCK:-false}',
     'block_dot_853=${TEST_BLOCK_DOT_853:-off}',
-    'hotspot_dns_filter=${TEST_HOTSPOT_DNS:-off}',
     'ignore_dest_list=""',
     'ignore_src_list=""',
     'log() { :; }',
@@ -146,7 +148,7 @@ const jump = '-j ADGUARD_REDIRECT_DNS';
 for (const [options, expected] of [[{}, 'disabled'], [{ TEST_IPV6_ENABLED: 'true' }, 'redirect'],
   [{ TEST_IPV6_ENABLED: 'true', TEST_IPV6_BLOCK: 'true' }, 'block'], [{ TEST_IPV6_ENABLED: 'invalid' }, 'unknown']]) {
   test('IPv6 diagnosis distinguishes preference from actual owned jumps: ' + expected, t => {
-    const f = fixture(t); f.write({ 'nat:OUTPUT': ['-j ADGUARD_REDIRECT_DNS6'], 'filter:OUTPUT': [] });
+    const f = fixture(t); f.write({ 'ip6:nat:OUTPUT': ['-j ADGUARD_REDIRECT_DNS6'], 'ip6:filter:OUTPUT': [] });
     const before = f.read(), result = f.run('diagnose-ipv6', options);
     assert.equal(result.status, 0);
     assert.match(result.stdout, new RegExp('diag_ipv6_mode=' + expected + '\\n'));
@@ -169,7 +171,8 @@ for (const [env, expected] of [[{ FAIL_IP6_BACKEND: '1' }, 'unsupported'], [{ QU
 
 test('IPv4 status does not mistake a legacy IPv6 jump for IPv4 takeover', t => {
   const f = fixture(t);
-  f.write({ 'nat:OUTPUT': ['-j ADGUARD_REDIRECT_DNS6'], 'filter:OUTPUT': [] });
+  f.write({ 'nat:OUTPUT': [], 'filter:OUTPUT': [],
+    'ip6:nat:OUTPUT': ['-j ADGUARD_REDIRECT_DNS6'], 'ip6:filter:OUTPUT': [] });
   assert.equal(f.run('status').stdout.trim(), 'present');
   const before = f.read();
   const result = f.run('status-ipv4', { QUERY_RESULT: '2', QUERY_IPV6_ONLY: '1' });
@@ -218,8 +221,8 @@ test('read-only status accepts explicitly unsupported IPv6 tables but not unknow
 test('read-only status detects legacy IPv6 jumps with default IPv6 takeover disabled', t => {
   const f = fixture(t);
   const before = f.read();
-  before['nat:OUTPUT'] = ['-g ADGUARD_REDIRECT_DNS6'];
-  before['filter:OUTPUT'] = ['-j ADGUARD_BLOCK_DNS'];
+  before['ip6:nat:OUTPUT'] = ['-g ADGUARD_REDIRECT_DNS6'];
+  before['ip6:filter:OUTPUT'] = ['-j ADGUARD_BLOCK_DNS'];
   f.write(before);
   assert.equal(f.run('status').status, 0);
   assert.deepEqual(f.read(), before);
@@ -258,8 +261,8 @@ for (const ipv6Mode of ['disabled', 'redirect', 'block']) test('application bypa
   assert.equal(f.lookups(), 'lookup\n', 'resolve the same snapshot once across protocol families');
   const state = f.read();
   const chains = ['nat:ADGUARD_REDIRECT_DNS'];
-  if (ipv6Mode === 'redirect') chains.push('nat:ADGUARD_REDIRECT_DNS6');
-  if (ipv6Mode === 'block') chains.push('filter:ADGUARD_BLOCK_DNS');
+  if (ipv6Mode === 'redirect') chains.push('ip6:nat:ADGUARD_REDIRECT_DNS6');
+  if (ipv6Mode === 'block') chains.push('ip6:filter:ADGUARD_BLOCK_DNS');
   for (const chain of chains) {
     const rules = state[chain];
     for (const uid of ['10123', '10124']) {
@@ -360,16 +363,16 @@ test('no IPv6 iptables backend does not disable default IPv4-only DNS takeover',
 test('legacy IPv6 jumps are cleaned when the backend is available without enabling IPv6', t => {
   const f = fixture(t);
   const before = f.read();
-  before['nat:OUTPUT'] = ['-j ADGUARD_REDIRECT_DNS6', '-j ADGUARD_REDIRECT_DNS6'];
-  before['nat:ADGUARD_REDIRECT_DNS6'] = ['legacy'];
-  before['filter:OUTPUT'] = ['-j ADGUARD_BLOCK_DNS'];
-  before['filter:ADGUARD_BLOCK_DNS'] = ['legacy'];
+  before['ip6:nat:OUTPUT'] = ['-j ADGUARD_REDIRECT_DNS6', '-j ADGUARD_REDIRECT_DNS6'];
+  before['ip6:nat:ADGUARD_REDIRECT_DNS6'] = ['legacy'];
+  before['ip6:filter:OUTPUT'] = ['-j ADGUARD_BLOCK_DNS'];
+  before['ip6:filter:ADGUARD_BLOCK_DNS'] = ['legacy'];
   f.write(before);
   assert.equal(f.run('enable').status, 0);
   const after = f.read();
   assert.deepEqual(after['nat:OUTPUT'], [jump]);
-  assert.deepEqual(after['filter:OUTPUT'], []);
-  assert.equal(after['nat:ADGUARD_REDIRECT_DNS6'], undefined);
+  assert.deepEqual(after['ip6:filter:OUTPUT'], []);
+  assert.equal(after['ip6:nat:ADGUARD_REDIRECT_DNS6'], undefined);
 });
 
 for (const code of ['1', '2']) test('snapshot query error ' + code + ' must not claim successful cleanup', t => {
@@ -413,11 +416,11 @@ test('a deletion reported as successful must actually reduce residual jumps', t 
 test('IPv6 query failure is not evidence of an unsupported backend', t => {
   const f = fixture(t);
   const s = f.read();
-  s['nat:OUTPUT'] = ['-j ADGUARD_REDIRECT_DNS6'];
-  s['nat:ADGUARD_REDIRECT_DNS6'] = ['legacy'];
+  s['ip6:nat:OUTPUT'] = ['-j ADGUARD_REDIRECT_DNS6'];
+  s['ip6:nat:ADGUARD_REDIRECT_DNS6'] = ['legacy'];
   f.write(s);
   assert.notEqual(f.run('disable', { CHECK_RESULT: '1', QUERY_RESULT: '1', QUERY_IPV6_ONLY: '1', FAIL_IP6_PROBE: '1' }).status, 0);
-  assert(f.read()['nat:OUTPUT'].includes('-j ADGUARD_REDIRECT_DNS6'));
+  assert(f.read()['ip6:nat:OUTPUT'].includes('-j ADGUARD_REDIRECT_DNS6'));
 });
 
 test('cleanup preserves unrelated rules and ignores jump text inside quoted comments', t => {
@@ -478,44 +481,25 @@ test('diagnose-ipv4 reports backend, OUTPUT order, and exact chain packet counte
   assert.match(absent.stdout, /diag_ipv4_redirect_pkts=absent\n/);
 });
 
-test('hotspot DNS filter redirects tethering clients and is fully removed again', t => {
+test('a legacy hotspot PREROUTING redirect is removed instead of being re-enabled', t => {
   const f = fixture(t);
-  const r = f.run('enable', { TEST_HOTSPOT_DNS: 'on' });
-  assert.equal(r.status, 0, r.stderr);
-  const state = f.read();
-  assert.deepEqual(state['nat:PREROUTING'], ['-j ADGUARD_HOTSPOT_DNS']);
-  const rules = state['nat:ADGUARD_HOTSPOT_DNS'];
-  assert.equal(rules.length, 8);
-  for (const iface of ['ap+', 'wlan+', 'rndis+', 'swlan+']) {
-    assert(rules.includes(`-i ${iface} -p udp --dport 53 -j REDIRECT --to-ports 5591`), iface + ' udp');
-    assert(rules.includes(`-i ${iface} -p tcp --dport 53 -j REDIRECT --to-ports 5591`), iface + ' tcp');
-  }
-  assert.equal(f.run('disable').status, 0);
-  const cleaned = f.read();
-  assert.deepEqual(cleaned['nat:PREROUTING'], []);
-  assert.equal(cleaned['nat:ADGUARD_HOTSPOT_DNS'], undefined);
-});
-
-test('hotspot DNS filter stays off by default and while a VPN proxy is active', t => {
-  const f = fixture(t);
+  const seeded = f.read();
+  seeded['nat:PREROUTING'] = ['-j ADGUARD_HOTSPOT_DNS'];
+  seeded['nat:ADGUARD_HOTSPOT_DNS'] = ['-i ap+ -p udp --dport 53 -j REDIRECT --to-ports 5591'];
+  f.write(seeded);
   assert.equal(f.run('enable').status, 0);
-  assert.deepEqual(f.read()['nat:PREROUTING'], []);
-  assert.equal(f.read()['nat:ADGUARD_HOTSPOT_DNS'], undefined);
-
-  f.vpn('vpn');
-  assert.equal(f.run('enable', { TEST_HOTSPOT_DNS: 'on' }).status, 0);
-  assert.deepEqual(f.read()['nat:PREROUTING'], []);
-  assert.equal(f.read()['nat:ADGUARD_HOTSPOT_DNS'], undefined);
-});
-
-test('a failed hotspot rule leaves no partial PREROUTING redirect', t => {
-  const f = fixture(t);
-  const r = f.run('enable', { TEST_HOTSPOT_DNS: 'on', FAIL_HOTSPOT_RULE: '1' });
-  assert.equal(r.status, 0, r.stderr);
-  const state = f.read();
+  let state = f.read();
   assert.deepEqual(state['nat:PREROUTING'], []);
   assert.equal(state['nat:ADGUARD_HOTSPOT_DNS'], undefined);
   assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1);
+
+  seeded['nat:PREROUTING'] = ['-j ADGUARD_HOTSPOT_DNS'];
+  seeded['nat:ADGUARD_HOTSPOT_DNS'] = ['legacy'];
+  f.write(seeded);
+  assert.equal(f.run('disable').status, 0);
+  state = f.read();
+  assert.deepEqual(state['nat:PREROUTING'], []);
+  assert.equal(state['nat:ADGUARD_HOTSPOT_DNS'], undefined);
 });
 
 test('port 853 blocking exports only the resolver and is removed on disable', t => {
@@ -523,16 +507,20 @@ test('port 853 blocking exports only the resolver and is removed on disable', t 
   const r = f.run('enable', { TEST_BLOCK_DOT_853: 'on' });
   assert.equal(r.status, 0, r.stderr);
   const state = f.read();
-  assert.deepEqual(state['filter:OUTPUT'], ['-j ADGUARD_BLOCK_DOT']);
-  const rules = state['filter:ADGUARD_BLOCK_DOT'];
-  assert.deepEqual(rules, [
+  const expected = [
     '-m owner --uid-owner root --gid-owner net_raw -j RETURN',
     '-p tcp --dport 853 -j REJECT --reject-with tcp-reset',
     '-p udp --dport 853 -j REJECT --reject-with icmp-port-unreachable',
-  ]);
+  ];
+  assert.deepEqual(state['filter:OUTPUT'], ['-j ADGUARD_BLOCK_DOT']);
+  assert.deepEqual(state['filter:ADGUARD_BLOCK_DOT'], expected);
+  assert.deepEqual(state['ip6:filter:OUTPUT'], ['-j ADGUARD_BLOCK_DOT']);
+  assert.deepEqual(state['ip6:filter:ADGUARD_BLOCK_DOT'], expected);
   assert.equal(f.run('disable').status, 0);
   assert.deepEqual(f.read()['filter:OUTPUT'], []);
   assert.equal(f.read()['filter:ADGUARD_BLOCK_DOT'], undefined);
+  assert.deepEqual(f.read()['ip6:filter:OUTPUT'], []);
+  assert.equal(f.read()['ip6:filter:ADGUARD_BLOCK_DOT'], undefined);
 });
 
 test('port 853 blocking is opt-in and suppressed while a VPN proxy is active', t => {
@@ -554,6 +542,18 @@ test('a failed port 853 rule keeps DNS takeover and leaves no block chain', t =>
   assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1);
 });
 
+test('a failed IPv6 853 rule removes both block chains and keeps DNS takeover', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_BLOCK_DOT_853: 'on', FAIL_IP6_DOT_RULE: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.deepEqual(state['filter:OUTPUT'], []);
+  assert.equal(state['filter:ADGUARD_BLOCK_DOT'], undefined);
+  assert.deepEqual(state['ip6:filter:OUTPUT'], []);
+  assert.equal(state['ip6:filter:ADGUARD_BLOCK_DOT'], undefined);
+  assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1);
+});
+
 for (const [ipRoute, expected] of [['default via 192.168.1.1 dev eth0', 'block'], ['', 'none']]) {
   test('unsupported IPv6 NAT falls back to blocking only on a dual-stack network (' + (ipRoute ? 'dual-stack' : 'IPv6-only') + ')', t => {
     const f = fixture(t);
@@ -562,12 +562,12 @@ for (const [ipRoute, expected] of [['default via 192.168.1.1 dev eth0', 'block']
     const state = f.read();
     assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1, 'IPv4 takeover must stay active');
     if (expected === 'block') {
-      assert.deepEqual(state['filter:OUTPUT'], ['-j ADGUARD_BLOCK_DNS']);
-      assert(state['filter:ADGUARD_BLOCK_DNS'].some(x => x.includes('--dport 53')));
-      assert.equal(state['nat:ADGUARD_REDIRECT_DNS6'], undefined);
+      assert.deepEqual(state['ip6:filter:OUTPUT'], ['-j ADGUARD_BLOCK_DNS']);
+      assert(state['ip6:filter:ADGUARD_BLOCK_DNS'].some(x => x.includes('--dport 53')));
+      assert.equal(state['ip6:nat:ADGUARD_REDIRECT_DNS6'], undefined);
     } else {
-      assert.deepEqual(state['filter:OUTPUT'], []);
-      assert.equal(state['nat:ADGUARD_REDIRECT_DNS6'], undefined);
+      assert.deepEqual(state['ip6:filter:OUTPUT'], []);
+      assert.equal(state['ip6:nat:ADGUARD_REDIRECT_DNS6'], undefined);
     }
     assert.equal(f.run('disable').status, 0);
   });
@@ -577,11 +577,11 @@ test('IPv6 redirection needs a live local listener and drops a stale jump', t =>
   const f = fixture(t);
   const ready = f.run('enable', { TEST_IPV6_ENABLED: 'true' });
   assert.equal(ready.status, 0, ready.stderr);
-  assert.equal(f.read()['nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS6').length, 1);
+  assert.equal(f.read()['ip6:nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS6').length, 1);
 
   // The core restarted without an IPv6 listener: never point DNS at it.
   const stale = f.run('enable', { TEST_IPV6_ENABLED: 'true', ABP_PROC_DIR: shellPath(path.join(f.dir, 'no-proc')) });
   assert.equal(stale.status, 0, stale.stderr);
-  assert.equal(f.read()['nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS6').length, 0);
-  assert.equal(f.read()['nat:ADGUARD_REDIRECT_DNS6'], undefined);
+  assert.equal(f.read()['ip6:nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS6').length, 0);
+  assert.equal(f.read()['ip6:nat:ADGUARD_REDIRECT_DNS6'], undefined);
 });

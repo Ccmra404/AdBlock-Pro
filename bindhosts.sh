@@ -403,13 +403,14 @@ valid_package_name() {
 
 # Only cache directories are cleared; files, databases and preferences stay.
 clear_app_cache() {
-  local pkg=$1 path cleared=0 skipped=''
+  local pkg=$1 path parent cleared=0 skipped=''
   valid_package_name "$pkg" || { echo '[!] 包名无效，未执行任何操作。' >&2; return 1; }
   for path in "/data/user/0/$pkg/cache" "/data/user/0/$pkg/code_cache" "/sdcard/Android/data/$pkg/cache"; do
+    parent=${path%/*}
+    # A linked app directory or cache directory could resolve outside this app.
+    if [ -L "$parent" ] || [ -L "$path" ]; then skipped="$skipped $path"; continue; fi
     [ -d "$path" ] || continue
-    # A symlinked cache directory could resolve outside this app's own data.
-    [ ! -L "$path" ] || { skipped="$skipped $path"; continue; }
-    rm -rf "$path"/* "$path"/.[!.]* 2>/dev/null || { echo "[!] 无法清理 $path" >&2; return 1; }
+    rm -rf "$path"/* "$path"/.[!.]* "$path"/..?* 2>/dev/null || { echo "[!] 无法清理 $path" >&2; return 1; }
     cleared=1
   done
   if ! am force-stop --user 0 "$pkg" >/dev/null 2>&1; then

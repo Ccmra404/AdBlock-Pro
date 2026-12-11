@@ -71,7 +71,7 @@ validate_runtime_settings() {
       next
     }
     /^(enable_iptables|block_ipv6_dns|enable_ipv6_dns)=(true|false)$/ ||
-    /^(block_dot_853|hotspot_dns_filter)=(on|off)$/ ||
+    /^block_dot_853=(on|off)$/ ||
     /^(redir_port|startup_timeout|boot_start_delay|boot_network_wait)=[0-9]+$/ ||
     /^(adg_user|adg_group)=[A-Za-z0-9_][A-Za-z0-9_-]*$/ ||
     /^timezone="[A-Za-z0-9_+:\/-]+"$/ ||

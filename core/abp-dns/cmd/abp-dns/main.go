@@ -34,6 +34,55 @@ func main() {
 	}
 }
 
+type overrideFlags struct {
+	listenUDP, listenTCP, listen6      string
+	servers, fallback, mode, blockMode string
+	cacheSize                          int
+}
+
+// applyOverrides persists the flags that belong to the stored configuration and
+// returns the effective IPv6 listener. -listen6 is deliberately runtime-only:
+// saving it would leave an IPv6 listener behind after the user disables IPv6
+// DNS, even though abp-dns.json no longer enables it.
+func applyOverrides(store *config.Store, o overrideFlags) (string, error) {
+	if o.listenUDP != "" || o.listenTCP != "" || o.servers != "" || o.fallback != "" ||
+		o.mode != "" || o.cacheSize >= 0 || o.blockMode != "" {
+		if err := store.Update(func(c *config.Config) error {
+			if o.listenUDP != "" {
+				c.DNS.ListenUDP = o.listenUDP
+			}
+			if o.listenTCP != "" {
+				c.DNS.ListenTCP = o.listenTCP
+			}
+			if o.servers != "" {
+				c.DNS.Upstream = splitList(o.servers)
+			}
+			if o.fallback != "" {
+				c.DNS.Fallback = splitList(o.fallback)
+			}
+			if o.mode != "" {
+				c.DNS.UpstreamMode = o.mode
+			}
+			if o.cacheSize == 0 {
+				c.DNS.CacheSize = -1 // disable caching
+			} else if o.cacheSize > 0 {
+				c.DNS.CacheSize = o.cacheSize
+			}
+			if o.blockMode != "" {
+				c.DNS.BlockMode = o.blockMode
+			}
+			return nil
+		}); err != nil {
+			return "", fmt.Errorf("apply command line overrides: %w", err)
+		}
+	}
+	listen6 := store.Snapshot().DNS.Listen6
+	if o.listen6 != "" {
+		listen6 = o.listen6
+	}
+	return listen6, nil
+}
+
 func run(args []string) error {
 	// Android's lmkd kills the whole root namespace when the resolver grows
 	// without bound. Cap the Go heap at 64 MiB unless the environment already
@@ -98,40 +147,13 @@ func run(args []string) error {
 		return err
 	}
 
-	overridden := *listenUDP != "" || *listenTCP != "" || *listen6 != "" || *servers != "" || *fallback != "" ||
-		*mode != "" || *cacheSize >= 0 || *blockMode != ""
-	if overridden {
-		if err := store.Update(func(c *config.Config) error {
-			if *listenUDP != "" {
-				c.DNS.ListenUDP = *listenUDP
-			}
-			if *listenTCP != "" {
-				c.DNS.ListenTCP = *listenTCP
-			}
-			if *listen6 != "" {
-				c.DNS.Listen6 = *listen6
-			}
-			if *servers != "" {
-				c.DNS.Upstream = splitList(*servers)
-			}
-			if *fallback != "" {
-				c.DNS.Fallback = splitList(*fallback)
-			}
-			if *mode != "" {
-				c.DNS.UpstreamMode = *mode
-			}
-			if *cacheSize == 0 {
-				c.DNS.CacheSize = -1 // disable caching
-			} else if *cacheSize > 0 {
-				c.DNS.CacheSize = *cacheSize
-			}
-			if *blockMode != "" {
-				c.DNS.BlockMode = *blockMode
-			}
-			return nil
-		}); err != nil {
-			return fmt.Errorf("apply command line overrides: %w", err)
-		}
+	listen6Runtime, err := applyOverrides(store, overrideFlags{
+		listenUDP: *listenUDP, listenTCP: *listenTCP, listen6: *listen6,
+		servers: *servers, fallback: *fallback, mode: *mode,
+		cacheSize: *cacheSize, blockMode: *blockMode,
+	})
+	if err != nil {
+		return err
 	}
 
 	cfg := store.Snapshot()
@@ -158,7 +180,7 @@ func run(args []string) error {
 	srv, err := server.New(server.Config{
 		ListenUDP:      cfg.DNS.ListenUDP,
 		ListenTCP:      cfg.DNS.ListenTCP,
-		Listen6:        cfg.DNS.Listen6,
+		Listen6:        listen6Runtime,
 		BlockDoHCanary: cfg.DNS.BlockDoHCanary,
 		Upstream:       client,
 		Engine:         store.Engine(),

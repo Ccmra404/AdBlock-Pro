@@ -234,10 +234,19 @@ fi
 unzip -oq "$ZIPFILE" "config-blacklist.txt" "config-whitelist.txt" -d "$MODPATH" || fail "Cannot extract list defaults."
 
 # The abp-dns control API reads a plain "user:password" file. Existing
-# credentials are preserved; first installs get the documented default.
+# credentials are preserved; a first install gets a per-device random secret.
 if [ ! -s "$DATA_DIR/admin.auth" ]; then
-  ( umask 077; printf 'admin:password\n' > "$DATA_DIR/admin.auth" ) ||
-    fail "Failed to create local API credentials."
+  admin_password=$("$BB" head -c 24 /dev/urandom | "$BB" od -An -tx1 | "$BB" tr -d ' \n')
+  case "$admin_password" in
+    ''|*[!0-9a-f]*) fail "Failed to read random data for local API credentials." ;;
+  esac
+  [ ${#admin_password} -ge 48 ] || fail "Failed to read random data for local API credentials."
+  admin_auth_tmp="$DATA_DIR/.admin.auth.$$"
+  ( umask 077; printf 'admin:%s\n' "$admin_password" > "$admin_auth_tmp" ) &&
+    chmod 600 "$admin_auth_tmp" && mv -f "$admin_auth_tmp" "$DATA_DIR/admin.auth" || {
+      rm -f "$admin_auth_tmp"
+      fail "Failed to create local API credentials."
+    }
 fi
 chmod 600 "$DATA_DIR/admin.auth" || fail "Cannot protect local DNS credentials."
 

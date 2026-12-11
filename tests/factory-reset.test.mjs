@@ -85,7 +85,10 @@ test('factory reset applies defaults without creating exports or persistent back
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /IPv6 DNS 接管仍关闭/);
   assert.match(readFileSync(path.join(f.agh, 'settings.conf'), 'utf8'), /enable_ipv6_dns=false/);
-  assert.equal(readFileSync(path.join(f.agh, 'admin.auth'), 'utf8'), 'admin:password\n');
+  const auth = readFileSync(path.join(f.agh, 'admin.auth'), 'utf8');
+  assert.match(auth, /^admin:[0-9a-f]{48}\n$/);
+  assert.notEqual(auth, 'admin:password\n');
+  assert.equal(statSync(path.join(f.agh, 'admin.auth')).mode & 0o777, 0o600);
   assert.equal(readFileSync(path.join(f.state, 'app-exclusions.txt'), 'utf8'), '');
   assert.match(readFileSync(path.join(f.agh, 'abp-dns.json'), 'utf8'), /"filtering_enabled":true/);
   assert.equal(readFileSync(path.join(f.agh, 'dns-cache/filter-10007.txt'), 'utf8'), '||default-10007.example^\n');

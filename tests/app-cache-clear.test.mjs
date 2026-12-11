@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, readdirSync, renameSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
@@ -24,6 +24,7 @@ function fixture(t, { amFails = false } = {}) {
   writeFileSync(path.join(mod, 'scripts', 'compat.sh'), readFileSync(root.compatFile, 'utf8'));
   writeFileSync(path.join(appData, 'cache', 'thumbnail.tmp'), 'cache');
   writeFileSync(path.join(appData, 'cache', '.hidden-label'), 'cache');
+  writeFileSync(path.join(appData, 'cache', '..hidden-dot'), 'cache');
   writeFileSync(path.join(appData, 'cache', 'nested', 'asset'), 'cache');
   writeFileSync(path.join(appData, 'code_cache', 'dex'), 'cache');
   writeFileSync(path.join(appData, 'files', 'login.db'), 'keep');
@@ -90,6 +91,19 @@ test('a symlinked cache directory is skipped instead of followed', t => {
   const result = f.run('--clear-app-cache', 'com.example.app');
   assert.equal(result.status, 0, result.stderr);
   assert(existsSync(path.join(outside, 'keep.tmp')), 'a symlinked cache target must be untouched');
+  assert.match(result.stdout, /跳过/);
+  assert.equal(f.amCalls(), 'force-stop --user 0 com.example.app\n');
+});
+
+test('a symlinked app data directory is skipped instead of followed', t => {
+  const f = fixture(t);
+  const real = path.join(path.dirname(f.appData), 'real-app-data');
+  renameSync(f.appData, real);
+  symlinkSync(real, f.appData);
+  const result = f.run('--clear-app-cache', 'com.example.app');
+  assert.equal(result.status, 0, result.stderr);
+  assert(existsSync(path.join(real, 'cache', 'thumbnail.tmp')), 'a linked app cache must be untouched');
+  assert(existsSync(path.join(real, 'code_cache', 'dex')), 'a linked code cache must be untouched');
   assert.match(result.stdout, /跳过/);
   assert.equal(f.amCalls(), 'force-stop --user 0 com.example.app\n');
 });

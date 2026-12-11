@@ -79,6 +79,14 @@ rollback() {
   return 0
 }
 
+make_admin_auth() {
+  local target=$1 secret
+  secret=$("$BB" head -c 24 /dev/urandom | "$BB" od -An -tx1 | "$BB" tr -d ' \n') || return 1
+  case "$secret" in ''|*[!0-9a-f]*) return 1 ;; esac
+  [ ${#secret} -ge 48 ] || return 1
+  ( umask 077; printf 'admin:%s\n' "$secret" > "$target" ) && chmod 600 "$target"
+}
+
 fail_after_stop() {
   message=$1
   echo "[!] $message" >&2
@@ -132,7 +140,7 @@ reset_defaults() {
     cp "$AGH/defaults/filters/1791638912.txt" "$new_runtime/dns-cache/filter-1791638912.txt" || {
       rm -rf "$stage"; echo '[!] Cannot prepare the fresh-install defaults.' >&2; return 1;
     }
-  ( umask 077; printf 'admin:password\n' > "$new_runtime/admin.auth" ) || {
+  make_admin_auth "$new_runtime/admin.auth" || {
     rm -rf "$stage"; echo '[!] Cannot generate fresh abp-dns credentials.' >&2; return 1;
   }
   reset_port=$(sed -n 's/^redir_port=//p' "$new_runtime/settings.conf" 2>/dev/null | head -n 1)

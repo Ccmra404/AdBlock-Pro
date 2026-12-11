@@ -8,10 +8,10 @@ APP_FILTER=${ABP_APP_FILTER:-/data/adb/adblockpro/scripts/app-filter.sh}
 APP_EXCLUSIONS=${ABP_APP_EXCLUSIONS:-/data/adb/bindhosts_personal/app-exclusions.txt}
 # Keys added after a user installed keep their documented default here.
 block_dot_853=${block_dot_853:-off}
-hotspot_dns_filter=${hotspot_dns_filter:-off}
 STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 PROC_DIR=${ABP_PROC_DIR:-/proc}
 BLOCK_DOT_CHAIN=ADGUARD_BLOCK_DOT
+# Removed before release; retained only so an earlier test build is cleaned up.
 HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 
 load_app_exclusions() {
@@ -362,51 +362,47 @@ vpn_proxy_active() {
 }
 
 # Optional DoT block: only the resolver itself may still reach port 853.
-enable_block_dot() {
-  remove_chain_jumps "$iptables_w" filter "$BLOCK_DOT_CHAIN" || return 1
-  if $iptables_w -t filter -L "$BLOCK_DOT_CHAIN" >/dev/null 2>&1; then
-    $iptables_w -t filter -F "$BLOCK_DOT_CHAIN" >/dev/null 2>&1 || return 1
+enable_block_dot_chain() {
+  local command=$1
+  remove_chain_jumps "$command" filter "$BLOCK_DOT_CHAIN" || return 1
+  if $command -t filter -L "$BLOCK_DOT_CHAIN" >/dev/null 2>&1; then
+    $command -t filter -F "$BLOCK_DOT_CHAIN" >/dev/null 2>&1 || return 1
   else
-    $iptables_w -t filter -N "$BLOCK_DOT_CHAIN" >/dev/null 2>&1 || return 1
+    $command -t filter -N "$BLOCK_DOT_CHAIN" >/dev/null 2>&1 || return 1
   fi
-  if ! $iptables_w -t filter -A "$BLOCK_DOT_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
-     ! $iptables_w -t filter -A "$BLOCK_DOT_CHAIN" -p tcp --dport 853 -j REJECT --reject-with tcp-reset ||
-     ! $iptables_w -t filter -A "$BLOCK_DOT_CHAIN" -p udp --dport 853 -j REJECT --reject-with icmp-port-unreachable ||
-     ! $iptables_w -t filter -I OUTPUT -j "$BLOCK_DOT_CHAIN"; then
-    disable_iptables_chain "$iptables_w" "$BLOCK_DOT_CHAIN" filter
+  if ! $command -t filter -A "$BLOCK_DOT_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
+     ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p tcp --dport 853 -j REJECT --reject-with tcp-reset ||
+     ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p udp --dport 853 -j REJECT --reject-with icmp-port-unreachable ||
+     ! $command -t filter -I OUTPUT -j "$BLOCK_DOT_CHAIN"; then
+    disable_iptables_chain "$command" "$BLOCK_DOT_CHAIN" filter
+    return 1
+  fi
+  return 0
+}
+
+enable_block_dot() {
+  enable_block_dot_chain "$iptables_w" || return 1
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_filter_support
+  case "$?" in 1) return 0 ;; esac
+  if ! enable_block_dot_chain "$ip6tables_w"; then
+    disable_iptables_chain "$ip6tables_w" "$BLOCK_DOT_CHAIN" filter >/dev/null 2>&1
+    disable_iptables_chain "$iptables_w" "$BLOCK_DOT_CHAIN" filter >/dev/null 2>&1
     return 1
   fi
   return 0
 }
 
 disable_block_dot() {
-  disable_iptables_chain "$iptables_w" "$BLOCK_DOT_CHAIN" filter
+  disable_iptables_chain "$iptables_w" "$BLOCK_DOT_CHAIN" filter || return 1
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_filter_support
+  case "$?" in 1) return 0 ;; esac
+  disable_iptables_chain "$ip6tables_w" "$BLOCK_DOT_CHAIN" filter
 }
 
-# Optional hotspot filter: tethering clients get the module resolver.
-enable_hotspot_dns() {
-  local iface proto
-  remove_chain_jumps "$iptables_w" nat "$HOTSPOT_CHAIN" PREROUTING || return 1
-  if $iptables_w -t nat -L "$HOTSPOT_CHAIN" >/dev/null 2>&1; then
-    $iptables_w -t nat -F "$HOTSPOT_CHAIN" >/dev/null 2>&1 || return 1
-  else
-    $iptables_w -t nat -N "$HOTSPOT_CHAIN" >/dev/null 2>&1 || return 1
-  fi
-  for iface in ap+ wlan+ rndis+ swlan+; do
-    for proto in udp tcp; do
-      if ! $iptables_w -t nat -A "$HOTSPOT_CHAIN" -i "$iface" -p "$proto" --dport 53 -j REDIRECT --to-ports "$redir_port" >/dev/null 2>&1; then
-        disable_iptables_chain "$iptables_w" "$HOTSPOT_CHAIN" nat PREROUTING
-        return 1
-      fi
-    done
-  done
-  if ! $iptables_w -t nat -I PREROUTING -j "$HOTSPOT_CHAIN"; then
-    disable_iptables_chain "$iptables_w" "$HOTSPOT_CHAIN" nat PREROUTING
-    return 1
-  fi
-  return 0
-}
-
+# The hotspot filter was removed before release. Keep only a one-way cleanup so
+# an earlier test build can never leave a PREROUTING redirect black-holing DNS.
 disable_hotspot_dns() {
   disable_iptables_chain "$iptables_w" "$HOTSPOT_CHAIN" nat PREROUTING
 }
@@ -497,13 +493,7 @@ enable)
   else
     disable_block_dot || log "Cannot remove the DoT block" "无法移除 853 阻断规则"
   fi
-  if [ "$hotspot_dns_filter" = on ] && ! vpn_proxy_active; then
-    enable_hotspot_dns || {
-      log "Hotspot DNS redirect unavailable; its rules were removed again" "热点 DNS 重定向未生效，已尝试撤销相关规则"
-    }
-  else
-    disable_hotspot_dns || log "Cannot remove the hotspot DNS redirect" "无法移除热点 DNS 重定向"
-  fi
+  disable_hotspot_dns || log "Cannot remove a legacy hotspot DNS redirect" "无法移除旧版热点 DNS 重定向"
   ;;
 disable)
   log "Disabling iptables and ipv6 DNS blocking" "禁用 iptables 和 ipv6 DNS 阻断"
