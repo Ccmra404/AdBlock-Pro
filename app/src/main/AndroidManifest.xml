@@ -6,8 +6,10 @@
       Only one user-facing entry point (the LAUNCHER activity) and one system
       entry point (the Quick Settings tile, protected by the framework-only
       BIND_QUICK_SETTINGS_TILE permission). No provider, receiver or other
-      exported component, and no INTERNET permission: the app reaches the module
-      control plane exclusively through su + the module's Unix socket.
+      exported component, and no INTERNET permission: the launcher is a WebView
+      shell whose pages come from the module webroot through su, and both the
+      WebUI and the tile reach the module control plane over su + its Unix
+      socket.
     -->
     <application
         android:allowBackup="false"
@@ -18,7 +20,8 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
