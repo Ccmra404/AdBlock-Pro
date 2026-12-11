@@ -54,6 +54,26 @@ test('clearing operation logs preserves running jobs for poll', t => {
   assert.equal(existsSync(path.join(dir, running + '.action')), true);
 });
 
+test('clear-app-cache is reachable from every job stage and rejects bad packages', t => {
+  const root = rootFixture(t); root.addBusybox('Magisk');
+  const jobs = path.join(root.dir, 'jobs'); mkdirSync(jobs);
+  const script = path.join(root.dir, 'webui-job.sh');
+  writeFileSync(script, source.replace('DIR=/data/adb/bindhosts_personal/webui-jobs', 'DIR=' + JSON.stringify(shellPath(jobs))));
+
+  // start, worker and execute each allow-list the action.
+  const allowLists = source.match(/case "\$3" in --update\|[^)]*\)/g) || [];
+  assert.equal(allowLists.length, 3);
+  for (const line of allowLists) assert.match(line, /\|clear-app-cache\)/);
+
+  for (const name of ['com.example.app/../other', '../escape', 'android', 'com.android.systemui', 'com..app', '']) {
+    const result = spawnSync('bash', [shellPath(script), 'start', '1791000000200', 'clear-app-cache', name], {
+      encoding: 'utf8', env: root.env('Magisk'), timeout: 10000,
+    });
+    assert.notEqual(result.status, 0, name);
+    assert.equal(existsSync(path.join(jobs, '1791000000200.action')), false, 'a rejected package must not create a job');
+  }
+});
+
 test('log readers put timestamp IDs ahead of shorter legacy IDs and bound detailed output', t => {
   const fixture = rootFixture(t);
   fixture.addBusybox('Magisk');

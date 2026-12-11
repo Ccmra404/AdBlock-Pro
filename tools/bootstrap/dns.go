@@ -164,7 +164,7 @@ func validateDNS(c dnsSettings) error {
 		}
 		for _, server := range servers {
 			if !validDNSServer(server, kind == 1) {
-				return errors.New("DNS 地址格式不支持或会指向模块自身；高级规则请在 AdGuard Home 后台管理")
+				return errors.New("DNS 地址格式不支持或会指向模块自身；高级规则请直接编辑 abp-dns.json")
 			}
 		}
 	}

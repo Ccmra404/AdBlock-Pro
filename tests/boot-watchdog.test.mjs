@@ -23,7 +23,7 @@ function run(t, options = {}) {
   writeFileSync(path.join(state, 'dns-takeover'), options.takeover || 'on');
   if (options.request) writeFileSync(path.join(state, 'runtime-request'), options.request);
   const cmdline = path.join(proc, '777/cmdline');
-  if (options.alive) writeFileSync(cmdline, shellPath(agh) + '/bin/AdGuardHome\0');
+  if (options.alive) writeFileSync(cmdline, shellPath(agh) + '/bin/abp-dns\0');
   if (options.disabled) writeFileSync(path.join(mod, 'disable'), '');
   const jumps = path.join(dir, 'jumps');
   writeFileSync(jumps, options.absent ? '0\n' : '1\n');
@@ -81,7 +81,7 @@ esac
     'tick=$(cat "$TICKS")',
     'printf "recover %s\\n" "$tick" >> "$CALLS"',
     'if [ "$BUSY_UNTIL" -ge "$tick" ] 2>/dev/null; then exit 1; fi',
-    'if [ "$RECOVERY_ALIVE" = 1 ]; then printf "%s\\0" "' + shellPath(agh) + '/bin/AdGuardHome" > "$CMDLINE"; fi',
+    'if [ "$RECOVERY_ALIVE" = 1 ]; then printf "%s\\0" "' + shellPath(agh) + '/bin/abp-dns" > "$CMDLINE"; fi',
     'exit "${RECOVERY_RESULT:-2}"',
   ].join('\n'));
   const body = [

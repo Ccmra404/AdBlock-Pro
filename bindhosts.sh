@@ -40,7 +40,7 @@ is_our_process() {
   pid=$1
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   [ -r "/proc/$pid/cmdline" ] || return 1
-  "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/AdGuardHome"
+  "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/abp-dns"
 }
 
 api() {
@@ -58,18 +58,34 @@ api() {
   fi
 }
 
+# Native (non AdGuard-compatible) status endpoint. Used only for read-only
+# extras such as the upstream cache size; failure never blocks the status page.
+native_api() {
+  path=$1; timeout=${2:-4}
+  if [ -z "${CURL:-}" ]; then CURL=$(abp_find_curl) || return 1; fi
+  [ -r "$AUTH_FILE" ] || return 1
+  "$CURL" --noproxy '*' --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
+    --user "$(cat "$AUTH_FILE")" "${API%/control}/api/v1$path"
+}
+
+json_cache_entries() {
+  value=$(printf '%s' "$1" | "$BB" grep -Eo '"cache_entries"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
+  case "$value" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s' "$value"
+}
+
 # Debug-only report: never print API responses, credentials or DNS names.
 observe_debug_diagnostics() {
   local version core pid exe route status
   version=$("$BB" sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | "$BB" head -n 1)
   case "$version" in ''|*[!A-Za-z0-9._+-]*) version=unknown ;; esac
-  core=$("$AGH/bin/AdGuardHome" --version 2>/dev/null | "$BB" sed -n 's/^AdGuard Home, version \(v[0-9][A-Za-z0-9._+-]*\).*$/\1/p' | "$BB" head -n 1)
-  [ -n "$core" ] || core=unknown
+  core=$("$AGH/bin/abp-dns" -version 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r')
+  case "$core" in 'abp-dns '*) core="AdBlockPro DNS ${core#abp-dns }" ;; abp-dns*) core="AdBlockPro DNS" ;; *) core=unknown ;; esac
   printf '[诊断] module_version=%s\n[诊断] core_file_version=%s\n' "$version" "$core"
   pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null)
   case "$pid" in ''|*[!0-9]*) exe=unavailable ;; *)
     exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
-    case "$exe" in "$AGH/bin/AdGuardHome") exe=current ;; *' (deleted)') exe=replaced ;; *) exe=unavailable ;; esac ;;
+    case "$exe" in "$AGH/bin/abp-dns") exe=current ;; *' (deleted)') exe=replaced ;; *) exe=unavailable ;; esac ;;
   esac
   printf '[诊断] running_core_file=%s\n' "$exe"
   if [ -z "${CURL:-}" ]; then CURL=$(abp_find_curl 2>/dev/null) || CURL=''; fi
@@ -130,23 +146,35 @@ set_querylog_config() {
   fi
 }
 
-restore_querylog_yaml() {
-  yaml_enabled=$1
-  yaml_anonymize=$2
-  case "$yaml_enabled" in true|false) ;; *) return 1 ;; esac
-  case "$yaml_anonymize" in true|false) ;; *) return 1 ;; esac
-  yaml="$AGH/bin/AdGuardHome.yaml"
-  [ -f "$yaml" ] || return 1
-  tmp="$yaml.observe.$$"
-  awk -v value="$yaml_enabled" -v anonymize="$yaml_anonymize" '
-    /^querylog:[[:space:]]*$/ { in_querylog=1; print; next }
-    in_querylog && /^[^[:space:]]/ { if (!seen_anonymize) print "  anonymize_client_ip: " anonymize; in_querylog=0 }
-    in_querylog && /^  enabled:[[:space:]]*/ { print "  enabled: " value; seen++; next }
-    in_querylog && /^  anonymize_client_ip:[[:space:]]*/ { print "  anonymize_client_ip: " anonymize; seen_anonymize++; next }
+restore_querylog_config() {
+  cfg_enabled=$1
+  cfg_anonymize=$2
+  case "$cfg_enabled" in true|false) ;; *) return 1 ;; esac
+  case "$cfg_anonymize" in true|false) ;; *) return 1 ;; esac
+  json="$AGH/abp-dns.json"
+  [ -f "$json" ] || return 1
+  tmp="$json.observe.$$"
+  "$BB" awk -v enabled="$cfg_enabled" -v anon="$cfg_anonymize" '
+    /"querylog"[[:space:]]*:[[:space:]]*\{/ {
+      match($0, /"querylog"[[:space:]]*:[[:space:]]*\{/)
+      head=substr($0,1,RSTART+RLENGTH-1)
+      rest=substr($0,RSTART+RLENGTH)
+      if (rest ~ /"enabled"[[:space:]]*:/ && rest ~ /"anonymize_client_ip"[[:space:]]*:/) {
+        sub(/"enabled"[[:space:]]*:[[:space:]]*(true|false)/, "\"enabled\": " enabled, rest)
+        sub(/"anonymize_client_ip"[[:space:]]*:[[:space:]]*(true|false)/, "\"anonymize_client_ip\": " anon, rest)
+        print head rest
+        seen=1; seen_anonymize=1
+        next
+      }
+      in_querylog=1; print; next
+    }
+    in_querylog && /^[[:space:]]*\},?[[:space:]]*$/ { in_querylog=0; print; next }
+    in_querylog && /^[[:space:]]*"enabled"[[:space:]]*:/ { sub(/"enabled"[[:space:]]*:[[:space:]]*(true|false)/, "\"enabled\": " enabled); print; seen++; next }
+    in_querylog && /^[[:space:]]*"anonymize_client_ip"[[:space:]]*:/ { sub(/"anonymize_client_ip"[[:space:]]*:[[:space:]]*(true|false)/, "\"anonymize_client_ip\": " anon); print; seen_anonymize++; next }
     { print }
-    END { if (in_querylog && !seen_anonymize) print "  anonymize_client_ip: " anonymize; if (seen != 1 || seen_anonymize > 1) exit 2 }
-  ' "$yaml" > "$tmp" || { rm -f "$tmp"; return 1; }
-  chmod 600 "$tmp" && mv "$tmp" "$yaml"
+    END { if (seen != 1 || seen_anonymize != 1) exit 2 }
+  ' "$json" > "$tmp" || { rm -f "$tmp"; return 1; }
+  chmod 600 "$tmp" && mv "$tmp" "$json"
 }
 
 observe_restore() {
@@ -164,7 +192,7 @@ observe_restore() {
   if set_querylog_config "$observe_interval" false "$observe_anonymize"; then return 0; fi
   pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
   is_our_process "$pid" && return 1
-  restore_querylog_yaml false "$observe_anonymize"
+  restore_querylog_config false "$observe_anonymize"
 }
 
 observe_abort() {
@@ -196,17 +224,7 @@ observe_capture_locked() (
   if ! "$BB" flock -n 9; then echo '[!] A DNS observation is already active.' >&2; return 1; fi
   recover_observation_locked || return 1
   [ ! -f "$MODDIR/debug-build" ] || observe_debug_diagnostics
-  # The module normally keeps query logs in memory only. Refuse to start if
-  # file logging was enabled separately in AdGuard Home's native settings.
-  file_logging=$(awk '
-    /^querylog:[[:space:]]*$/ { in_querylog=1; next }
-    in_querylog && /^[^[:space:]]/ { exit }
-    in_querylog && /^  file_enabled:/ { print $2; exit }
-  ' "$AGH/bin/AdGuardHome.yaml" 2>/dev/null)
-  if [ "$file_logging" != false ]; then
-    echo '[!] 查询日志正在写入磁盘。请在 AdGuard Home 后台关闭磁盘存储后，再使用临时观察。' >&2
-    return 1
-  fi
+  # abp-dns keeps query logs in memory only; there is no disk logging to stop.
   querylog_config || { echo '[!] Cannot read the current DNS query-log settings.' >&2; return 1; }
   observe_meta="$OBS_DIR/$observe_id.meta"
   printf '%s\n%s\n%s\n%s\n%s\n' "$querylog_interval" "$querylog_enabled" "$querylog_anonymize" "$(date +%s)" "$observe_seconds" > "$observe_meta.tmp" || return 1
@@ -280,7 +298,7 @@ observe_capture_locked() (
         observe_restore "$observe_id" || { echo '[!] Query-log restoration failed; it will be retried after service startup.' >&2; return 1; }
         observe_restored=1
         rm -f "$OBS_DIR/active"
-        echo '[!] AdGuard Home returned an unexpected query-log response.' >&2
+        echo '[!] abp-dns returned an unexpected query-log response.' >&2
         return 1
       fi
       observe_truncated=1
@@ -350,6 +368,59 @@ valid_domain() {
   [ ${#1} -le 253 ] && printf '%s\n' "$1" | "$BB" grep -Eiq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
 }
 
+# System Private DNS sends queries past the module. The value is device state,
+# never cached: "hostname" also covers ROMs that store the specifier itself.
+read_private_dns_mode() {
+  local mode
+  command -v settings >/dev/null 2>&1 || { printf 'unknown\n'; return 0; }
+  mode=$(settings get global private_dns_mode 2>/dev/null | "$BB" tr -d '[:space:]')
+  case "$mode" in
+    off|opportunistic|hostname) printf '%s\n' "$mode" ;;
+    ''|null) printf 'unknown\n' ;;
+    *) printf 'hostname\n' ;;
+  esac
+}
+
+disable_private_dns() {
+  command -v settings >/dev/null 2>&1 || { echo '[!] settings 命令不可用，无法关闭系统私人 DNS。' >&2; exit 1; }
+  settings put global private_dns_mode off >/dev/null 2>&1 ||
+    { echo '[!] 关闭系统私人 DNS 失败，请检查 Root 权限。' >&2; exit 1; }
+  [ "$(read_private_dns_mode)" = off ] ||
+    { echo '[!] 已尝试关闭系统私人 DNS，但未能确认生效；请在系统设置中复核。' >&2; exit 1; }
+  echo '[+] 已关闭系统私人 DNS；加密 DNS 不再绕过模块解析。'
+}
+
+# Package names come from the WebUI: reject separators and path traversal.
+valid_package_name() {
+  case "$1" in
+    ''|*[!A-Za-z0-9_.]*) return 1 ;;
+    android|com.android.systemui) return 1 ;;
+    *..*) return 1 ;;
+  esac
+  [ ${#1} -le 200 ] || return 1
+  printf '%s\n' "$1" | "$BB" grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$'
+}
+
+# Only cache directories are cleared; files, databases and preferences stay.
+clear_app_cache() {
+  local pkg=$1 path cleared=0 skipped=''
+  valid_package_name "$pkg" || { echo '[!] 包名无效，未执行任何操作。' >&2; return 1; }
+  for path in "/data/user/0/$pkg/cache" "/data/user/0/$pkg/code_cache" "/sdcard/Android/data/$pkg/cache"; do
+    [ -d "$path" ] || continue
+    # A symlinked cache directory could resolve outside this app's own data.
+    [ ! -L "$path" ] || { skipped="$skipped $path"; continue; }
+    rm -rf "$path"/* "$path"/.[!.]* 2>/dev/null || { echo "[!] 无法清理 $path" >&2; return 1; }
+    cleared=1
+  done
+  if ! am force-stop --user 0 "$pkg" >/dev/null 2>&1; then
+    echo '[!] 缓存已清理，但强制停止应用失败。' >&2
+    return 1
+  fi
+  [ "$cleared" = 1 ] || echo "[提醒] 未找到 $pkg 的缓存目录，仅执行了强制停止。"
+  [ -z "$skipped" ] || echo "[提醒] 已跳过指向其他位置的缓存目录：$skipped"
+  echo "[+] 已清理 $pkg 的缓存并强制停止应用；登录状态、文件和数据库未改动。"
+}
+
 rules_count() {
   printf '%s' "$1" | "$BB" grep -Eo '"rules_count"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" awk -F: '{ n += $2 } END { print n + 0 }'
 }
@@ -402,14 +473,15 @@ classify_dns_health() {
 }
 
 status() {
-  filter_json='{}'; stats_json='{}'
+  filter_json='{}'; stats_json='{}'; native_json='{}'
+  dns_cache_entries=0
   api_ok=1
   mem_lines=''
   status_tmp=''
-  pid_stats=''; pid_redir=''; pid_mem=''
+  pid_stats=''; pid_redir=''; pid_mem=''; pid_native=''
   pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
   running=0
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/AdGuardHome"; then running=1; fi
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/abp-dns"; then running=1; fi
   if [ "$running" = 1 ]; then
     [ -n "${CURL:-}" ] || CURL=$(abp_find_curl 2>/dev/null) || CURL=''
     if [ -d "$STATE" ] && [ -w "$STATE" ] && mkdir "$STATE/.abp-status.$$" 2>/dev/null; then
@@ -425,10 +497,13 @@ status() {
       pid_redir=$!
       ( "$BB" sh "$AGH/scripts/memory.sh" quick "$pid" | "$BB" sed 's/^mem_rss/dns_rss/;s/^mem_pss/dns_pss/;s/^mem_/dns_mem_/' > "$status_tmp/mem" 2>/dev/null ) &
       pid_mem=$!
+      ( native_api /status 4 > "$status_tmp/native" 2>/dev/null || printf '{}' > "$status_tmp/native" ) &
+      pid_native=$!
       filter_json=$(api GET /filtering/status 4) && api_ok=0 || filter_json='{}'
     else
       filter_json=$(api GET /filtering/status 4) && api_ok=0 || filter_json='{}'
       stats_json=$(api GET /stats 3) || stats_json='{}'
+      native_json=$(native_api /status 4 2>/dev/null) || native_json='{}'
     fi
   fi
   listening_udp=0; is_protocol_listening '/proc/net/udp /proc/net/udp6' 07 && listening_udp=1
@@ -449,6 +524,12 @@ status() {
     stats_json=$(cat "$status_tmp/stats" 2>/dev/null)
     [ -n "$stats_json" ] || stats_json='{}'
   fi
+  if [ -n "$pid_native" ]; then
+    wait "$pid_native" 2>/dev/null || true
+    native_json=$(cat "$status_tmp/native" 2>/dev/null)
+  fi
+  dns_cache_entries=$(json_cache_entries "$native_json") || dns_cache_entries=0
+  case "$dns_cache_entries" in ''|*[!0-9]*) dns_cache_entries=0 ;; esac
   takeover=$(cat "$STATE/dns-takeover" 2>/dev/null); case "$takeover" in on|off) ;; *) takeover=unknown ;; esac
   vpn_compat=$(cat "$STATE/vpn-compat" 2>/dev/null); case "$vpn_compat" in on|off) ;; *) vpn_compat=off ;; esac
   vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null); case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) ;; *) vpn_compat_state=none ;; esac
@@ -457,7 +538,7 @@ status() {
   auto=$(cat "$STATE/auto-update" 2>/dev/null); case "$auto" in on|off) ;; *) auto=on ;; esac
   last_update=$(cat "$STATE/last-update" 2>/dev/null); case "$last_update" in ''|*[!0-9]*) last_update=0 ;; esac
   # Native updates replace the executable without notifying the module.
-  core_binary="$AGH/bin/AdGuardHome"
+  core_binary="$AGH/bin/abp-dns"
   core_id=$("$BB" stat -c '%d:%i:%s:%Y:%Z' "$core_binary" 2>/dev/null)
   version_cache="$STATE/engine-version"
   version=''
@@ -475,6 +556,8 @@ status() {
     fi
   fi
   [ -n "$version" ] || version=unknown
+  # Present the engine under its product name instead of the binary name.
+  case "$version" in 'abp-dns '*) version="AdBlockPro DNS ${version#abp-dns }" ;; abp-dns*) version="AdBlockPro DNS" ;; esac
   module_version=$($BB grep '^version=' "$MODDIR/module.prop" | $BB cut -d= -f2-)
   [ -n "$module_version" ] || module_version=unknown
   module_source_urls=''
@@ -495,7 +578,7 @@ status() {
   autostart=$(cat "$STATE/autostart" 2>/dev/null); case "$autostart" in on|off) ;; *) autostart=on ;; esac
   printf 'state=%s blocked=%s mode=%s\n' "$state" "$count" "$mode"
   printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nautostart=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$autostart"
-  printf 'dns_core_running=%s\ndns_health=%s\n' "$running" "$health"
+  printf 'dns_core_running=%s\ndns_health=%s\ndns_cache_entries=%s\n' "$running" "$health" "$dns_cache_entries"
   [ "$running" = 1 ] || pid=''
   if [ -n "$pid_mem" ]; then
     wait "$pid_mem" 2>/dev/null || true
@@ -514,6 +597,7 @@ status() {
   printf 'dns_filter_json=%s\n' "$(printf '%s' "$filter_json" | $BB tr '\r\n' '  ')"
   printf 'dns_stats_json=%s\n' "$(printf '%s' "$stats_json" | $BB tr '\r\n' '  ')"
   printf 'dns_listener=%s\ndns_listener_udp=%s\ndns_listener_tcp=%s\ndns_redirect=%s\n' "$listening" "$listening_udp" "$listening_tcp" "$redirected"
+  printf 'private_dns_mode=%s\n' "$(read_private_dns_mode)"
 }
 
 save_snapshot() {
@@ -522,9 +606,9 @@ save_snapshot() {
   stamp=$(date '+%Y%m%d%H%M%S')
   key="$stamp-$count"
   stage="$HISTORY/.stage.$$"
-  abp_mkdir_p "$stage/bin/data" "$stage/state" || return 1
-  cp "$AGH/bin/AdGuardHome.yaml" "$stage/bin/AdGuardHome.yaml" || { rm -rf "$stage"; return 1; }
-  [ ! -d "$AGH/bin/data/filters" ] || cp -R "$AGH/bin/data/filters" "$stage/bin/data/filters" || { rm -rf "$stage"; return 1; }
+  abp_mkdir_p "$stage" "$stage/state" || return 1
+  cp "$AGH/abp-dns.json" "$stage/abp-dns.json" || { rm -rf "$stage"; return 1; }
+  [ ! -d "$AGH/dns-cache" ] || cp -R "$AGH/dns-cache" "$stage/dns-cache" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/userfilters" ] || cp -R "$AGH/bin/userfilters" "$stage/bin/userfilters" || { rm -rf "$stage"; return 1; }
   for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     [ ! -f "$STATE/$file" ] || cp "$STATE/$file" "$stage/state/$file" || { rm -rf "$stage"; return 1; }
@@ -539,6 +623,43 @@ save_snapshot() {
   [ -z "$old" ] || printf '%s\n' "$old" | while IFS= read -r file; do [ -z "$file" ] || rm -f "$file"; done
 }
 
+# Older snapshots can predate abp-dns.json and only carry the archived AdGuard
+# Home YAML. Rebuild the JSON before the resolver starts, so a rollback never
+# leaves the module with a yaml-only configuration. The migration is idempotent:
+# an existing abp-dns.json is never modified.
+migrate_restored_snapshot() {
+  snapshot_dir=$1
+  [ ! -s "$snapshot_dir/abp-dns.json" ] || return 0
+  snapshot_legacy=''
+  for snapshot_candidate in "$snapshot_dir/AdGuardHome.yaml" "$snapshot_dir/bin/AdGuardHome.yaml"; do
+    [ ! -s "$snapshot_candidate" ] || { snapshot_legacy=$snapshot_candidate; break; }
+  done
+  [ -n "$snapshot_legacy" ] || return 0
+  [ -x "$AGH/bin/abp-dns" ] || return 1
+  snapshot_legacy_cache=''
+  for snapshot_candidate in "$snapshot_dir/bin/data/filters" "$snapshot_dir/data/filters"; do
+    [ ! -d "$snapshot_candidate" ] || { snapshot_legacy_cache=$snapshot_candidate; break; }
+  done
+  if [ -n "$snapshot_legacy_cache" ]; then
+    snapshot_migrated=$("$AGH/bin/abp-dns" -migrate-legacy -legacy-yaml "$snapshot_legacy" \
+      -legacy-cache "$snapshot_legacy_cache" -seed-defaults \
+      -cache-dir "$AGH/dns-cache" -cache-out "$snapshot_dir/dns-cache" \
+      -config "$snapshot_dir/abp-dns.json" -listen "127.0.0.1:$redir_port" \
+      -control-listen 127.0.0.1:3000 2>&1)
+  else
+    snapshot_migrated=$("$AGH/bin/abp-dns" -migrate-legacy -legacy-yaml "$snapshot_legacy" \
+      -seed-defaults -cache-dir "$AGH/dns-cache" -cache-out "$snapshot_dir/dns-cache" \
+      -config "$snapshot_dir/abp-dns.json" -listen "127.0.0.1:$redir_port" \
+      -control-listen 127.0.0.1:3000 2>&1)
+  fi
+  snapshot_migrated_status=$?
+  [ "$snapshot_migrated_status" -eq 0 ] || return 1
+  # Keep the diagnostic output (unmappable legacy fields) in the history log.
+  [ -z "$snapshot_migrated" ] ||
+    abp_append_history "$AGH/history.log" line "$(printf '%s [旧快照迁移] %s' "$(date '+%Y-%m-%d %H:%M:%S')" "$snapshot_migrated")" || true
+  [ -s "$snapshot_dir/abp-dns.json" ]
+}
+
 restore_snapshot() {
   key=$1
   archive="$HISTORY/$key.tar.gz"
@@ -546,11 +667,21 @@ restore_snapshot() {
   restore="$HISTORY/.restore.$$"
   abp_mkdir_p "$restore" || return 1
   tar -xzf "$archive" -C "$restore" || { rm -rf "$restore"; return 1; }
+  if ! migrate_restored_snapshot "$restore"; then
+    rm -rf "$restore"
+    echo '[!] 旧快照缺少 abp-dns 配置且迁移失败；回滚中止，现有配置未更改。' >&2
+    return 1
+  fi
+  [ -s "$restore/abp-dns.json" ] || {
+    rm -rf "$restore"
+    echo '[!] 快照缺少 abp-dns 配置；回滚中止。' >&2
+    return 1
+  }
   # Never overwrite a live resolver's configuration if safe stop failed.
   "$AGH/scripts/tool.sh" stop || { rm -rf "$restore"; echo '[!] Cannot stop DNS safely; rollback aborted.' >&2; return 1; }
-  cp "$restore/bin/AdGuardHome.yaml" "$AGH/bin/AdGuardHome.yaml" || { rm -rf "$restore"; return 1; }
-  rm -rf "$AGH/bin/data/filters" "$AGH/bin/userfilters"
-  [ ! -d "$restore/bin/data/filters" ] || cp -R "$restore/bin/data/filters" "$AGH/bin/data/filters" || { rm -rf "$restore"; return 1; }
+  cp "$restore/abp-dns.json" "$AGH/abp-dns.json" || { rm -rf "$restore"; return 1; }
+  rm -rf "$AGH/dns-cache" "$AGH/bin/userfilters"
+  [ ! -d "$restore/dns-cache" ] || cp -R "$restore/dns-cache" "$AGH/dns-cache" || { rm -rf "$restore"; return 1; }
   [ ! -d "$restore/bin/userfilters" ] || cp -R "$restore/bin/userfilters" "$AGH/bin/userfilters" || { rm -rf "$restore"; return 1; }
   for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     rm -f "$STATE/$file"
@@ -676,7 +807,7 @@ post_remove_source() {
   case "$check_rc" in
     3) return 0 ;;
     0) [ "$post_rc" -ne 0 ] && printf '%s\n' "$result" >&2; return 1 ;;
-    *) printf '[!] Unable to verify whether AdGuard Home removed the subscription.\n' >&2; return 1 ;;
+    *) printf '[!] Unable to verify whether abp-dns removed the subscription.\n' >&2; return 1 ;;
   esac
 }
 filtering_set_body() {
@@ -757,11 +888,11 @@ subscription_set_action() {
     *) echo '[!] Unsupported subscription change.' >&2; return 1 ;;
   esac
   status_file="$STATE/.filter-status-set.$$"
-  api GET /filtering/status 8 > "$status_file" || { rm -f "$status_file"; echo '[!] AdGuard Home API is unavailable.' >&2; return 1; }
-  "$BOOTSTRAP" filtering-check-status < "$status_file" >/dev/null || { rm -f "$status_file"; echo '[!] AdGuard Home returned an invalid filter list.' >&2; return 1; }
+  api GET /filtering/status 8 > "$status_file" || { rm -f "$status_file"; echo '[!] abp-dns API is unavailable.' >&2; return 1; }
+  "$BOOTSTRAP" filtering-check-status < "$status_file" >/dev/null || { rm -f "$status_file"; echo '[!] abp-dns returned an invalid filter list.' >&2; return 1; }
   filtering_set_body "$status_file" "$url" "$list" "$field" "$value" > "$status_file.body" 2>/dev/null
   rc=$?
-  if [ "$rc" -ne 0 ]; then rm -f "$status_file" "$status_file.body"; echo '[!] Subscription is no longer present in AdGuard Home; refresh the list.' >&2; return 1; fi
+  if [ "$rc" -ne 0 ]; then rm -f "$status_file" "$status_file.body"; echo '[!] Subscription is no longer present in abp-dns; refresh the list.' >&2; return 1; fi
   api POST /filtering/set_url "$(cat "$status_file.body")" 20 >/dev/null || { rm -f "$status_file" "$status_file.body"; return 1; }
   api GET /filtering/status 8 > "$status_file" || { rm -f "$status_file" "$status_file.body"; return 1; }
   "$BOOTSTRAP" filtering-check-status < "$status_file" >/dev/null || { rm -f "$status_file" "$status_file.body"; return 1; }
@@ -769,21 +900,21 @@ subscription_set_action() {
   rc=$?
   rm -f "$status_file" "$status_file.body"
   [ "$rc" -eq 0 ] || { echo '[!] Subscription changed during the operation; refresh the list.' >&2; return 1; }
-  echo '[+] AdGuard Home subscription updated.'
+  echo '[+] abp-dns subscription updated.'
 }
 subscription_remove_action() {
   local url=$1 list=$2
   valid_subscription_action_url "$url" || { echo '[!] Invalid subscription URL.' >&2; return 1; }
   case "$list" in block|allow) ;; *) echo '[!] Invalid subscription type.' >&2; return 1 ;; esac
   post_remove_source "$url" "$list" || return 1
-  echo '[+] AdGuard Home subscription removed; updates will not restore it automatically.'
+  echo '[+] abp-dns subscription removed; updates will not restore it automatically.'
 }
 subscription_cleanup_action() {
   local source_url=$1 rm_filter
   case "$source_url" in https://*) [ ${#source_url} -le 2048 ] || { echo '[!] Invalid source URL.' >&2; return 1; } ;; *) echo '[!] Invalid source URL.' >&2; return 1 ;; esac
   rm_filter=$(source_file "$source_url")
   post_remove_source "$rm_filter" block || return 1
-  echo '[+] Verified AdGuard Home subscription is removed.'
+  echo '[+] Verified abp-dns subscription is removed.'
 }
 download_candidate() {
   candidate_url=$1; candidate_output=$2
@@ -880,7 +1011,7 @@ download_rule_source() (
     echo '[!] GOODBYEADS 放行文件格式异常；未应用本次订阅，现有规则保留。' >&2
     rm -f "$target" "$allow_file"; return 1
   fi
-  printf '\n! GOODBYEADS companion exceptions (unsupported DNS syntax is ignored by AdGuard Home)\n' >> "$target" &&
+  printf '\n! GOODBYEADS companion exceptions (unsupported DNS syntax is ignored by abp-dns)\n' >> "$target" &&
     cat "$allow_file" >> "$target" || { rm -f "$target" "$allow_file"; return 1; }
   rm -f "$allow_file"
 )
@@ -913,7 +1044,7 @@ sync_sources() {
   abp_mkdir_p "$work" "$AGH/bin/userfilters" || { rm -f "$desired"; return 1; }
   api GET /filtering/status 8 > "$status_file" || { rm -rf "$work"; rm -f "$desired"; return 1; }
   "$BOOTSTRAP" filtering-check-status < "$status_file" >/dev/null || {
-    echo '[!] AdGuard Home returned an invalid filter list; subscription state was not changed.' >&2
+    echo '[!] abp-dns returned an invalid filter list; subscription state was not changed.' >&2
     rm -rf "$work"; rm -f "$desired"; return 1
   }
   : > "$entries"
@@ -940,7 +1071,7 @@ sync_sources() {
         fi
       elif [ "$rm_rc" -ne 3 ]; then
         rm_present=1
-        echo "[!] 无法确认 AdGuard Home 是否已移除订阅（保留删除记录）：$pending_rm_url" >&2
+        echo "[!] 无法确认 abp-dns 是否已移除订阅（保留删除记录）：$pending_rm_url" >&2
       fi
       if [ "$rm_present" = 0 ]; then
         if ABP_CONFIG_LOCKED=1 "$BB" sh "$config" remove-source "$pending_rm_url" >/dev/null 2>&1; then
@@ -967,7 +1098,7 @@ sync_sources() {
         direct_rc=$?
         if [ "$direct_rc" -eq 0 ]; then
           if [ -f "$marker" ] || ! "$BB" grep -Fxq "$url" "$applied" 2>/dev/null; then
-            # AdGuard Home owns direct subscriptions. Never convert or rewrite them.
+            # abp-dns owns direct subscriptions. Never convert or rewrite them.
             printf '%s\n' "$url" >> "$applied_next" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
             remove_line "$pending_next" "$url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
             continue
@@ -985,7 +1116,7 @@ sync_sources() {
           fi
           if "$BB" grep -Fxq "$url" "$pending_next" 2>/dev/null; then mode=create
           else
-            echo "[提醒] $name 已从 AdGuard Home 移除；更新不会重新添加。"
+            echo "[提醒] $name 已从 abp-dns 移除；更新不会重新添加。"
             continue
           fi
         else
@@ -1037,7 +1168,7 @@ sync_sources() {
       filtering_is_enabled "$fresh_status" "$filter" block >/dev/null 2>&1
       rc=$?
       if [ "$rc" -eq 3 ]; then
-        # A removal made in AdGuard Home while the source was downloading wins.
+        # A removal made in abp-dns while the source was downloading wins.
         filtering_is_enabled "$fresh_status" "$url" block >/dev/null 2>&1
         direct_rc=$?
         if [ "$direct_rc" -eq 0 ]; then remove_line "$pending_next" "$url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }; continue; fi
@@ -1108,7 +1239,7 @@ sync_sources() {
       filtering_is_enabled "$fresh_status" "$old_url" block >/dev/null 2>&1
       old_direct_rc=$?
       if [ "$old_direct_rc" -eq 0 ]; then
-        echo "[提醒] 旧订阅由 AdGuard Home 直接管理，保留原订阅：$old_url"
+        echo "[提醒] 旧订阅由 abp-dns 直接管理，保留原订阅：$old_url"
       elif [ "$old_direct_rc" -eq 3 ]; then
         remove_line "$applied_next" "$old_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
       else
@@ -1269,7 +1400,7 @@ apply_personal_rules() {
       api POST /filtering/add_url "{\"name\":\"AdBlock Pro 个人黑白名单\",\"url\":\"$USER_FILTER\",\"whitelist\":false}" 20 >/dev/null || return 1
     fi
     set_personal_filter_enabled false && set_personal_filter_enabled true || {
-      echo '[!] 原个人过滤器未能重新加载；DNS 核心仍保留，请重试应用。' >&2; return 1;
+      echo '[!] 原个人过滤器未能重新加载；abp-dns 仍保留，请重试应用。' >&2; return 1;
     }
   elif [ "$personal_added" = 1 ]; then
     post_remove_source "$USER_FILTER" || return 1
@@ -1302,7 +1433,7 @@ apply_personal_filter_change() {
 update_rules() {
   local sync_result
   LAST_SNAPSHOT=
-  echo '[进度] 检查 AdGuard Home 服务状态'
+  echo '[进度] 检查 abp-dns 服务状态'
   api GET /status 4 >/dev/null || { echo '[!] DNS 服务没有响应；现有规则未更改。' >&2; return 1; }
   save_snapshot || { echo '[!] 无法保存更新前的规则快照。' >&2; return 1; }
   echo '[进度] 应用来源与黑白名单配置'
@@ -1317,7 +1448,7 @@ update_rules() {
   sync_result=$?
   if [ "$sync_result" -ne 0 ]; then
     if [ "$sync_result" -eq 2 ]; then
-      echo '[!] 规则源下载失败；订阅配置未更改，DNS 核心保持运行。' >&2
+      echo '[!] 规则源下载失败；订阅配置未更改，abp-dns 保持运行。' >&2
       return 1
     fi
     update_failed '[!] 规则来源配置失败。'
@@ -1328,8 +1459,8 @@ update_rules() {
   api POST /filtering/refresh '{"whitelist":false}' 180 || { update_failed '[!] 规则下载或校验失败。'; return 1; }
   filter_json=$(api GET /filtering/status) || { update_failed '[!] 无法读取更新后的规则状态。'; return 1; }
   count=$(rules_count "$filter_json")
-  enabled_filter_count=$(printf '%s' "$filter_json" | "$BOOTSTRAP" filtering-enabled-count) || { update_failed '[!] 无法确认 AdGuard Home 当前启用的订阅。'; return 1; }
-  case "$enabled_filter_count" in ''|*[!0-9]*) update_failed '[!] AdGuard Home 返回了无效的订阅状态。'; return 1 ;; esac
+  enabled_filter_count=$(printf '%s' "$filter_json" | "$BOOTSTRAP" filtering-enabled-count) || { update_failed '[!] 无法确认 abp-dns 当前启用的订阅。'; return 1; }
+  case "$enabled_filter_count" in ''|*[!0-9]*) update_failed '[!] abp-dns 返回了无效的订阅状态。'; return 1 ;; esac
   if [ "$count" -eq 0 ] && { [ "$enabled_filter_count" -gt 0 ] || [ "${USER_RULE_COUNT:-0}" -gt 0 ]; }; then
     update_failed '[!] 更新后没有可用过滤规则。'; return 1
   fi
@@ -1394,7 +1525,7 @@ diagnose() {
   root_uid=$(id -u 2>/dev/null); case "$root_uid" in ''|*[!0-9]*) root_uid=unknown ;; esac
   pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
   running=0
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/AdGuardHome"; then running=1; fi
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/abp-dns"; then running=1; fi
   listening_udp=0; is_protocol_listening '/proc/net/udp /proc/net/udp6' 07 && listening_udp=1
   listening_tcp=0; is_protocol_listening '/proc/net/tcp /proc/net/tcp6' 0A && listening_tcp=1
   listening=0; [ "$listening_udp" = 1 ] && [ "$listening_tcp" = 1 ] && listening=1
@@ -1408,7 +1539,7 @@ diagnose() {
   classify_dns_health
   case "$state" in active) state=ready ;; paused) state=stopped ;; esac
   printf 'diag_root_uid=%s\ndiag_service_state=%s\ndiag_agh_binary_readable=%s\ndiag_loaded_rule_count=%s\n' \
-    "$root_uid" "$state" "$([ -x "$AGH/bin/AdGuardHome" ] && echo yes || echo no)" "$count"
+    "$root_uid" "$state" "$([ -x "$AGH/bin/abp-dns" ] && echo yes || echo no)" "$count"
   printf 'diag_dns_listener=%s\ndiag_dns_listener_udp=%s\ndiag_dns_listener_tcp=%s\ndiag_dns_api=%s\ndiag_dns_takeover=%s\ndiag_dns_redirect=%s\ndiag_vpn_compat=%s\ndiag_vpn_compat_state=%s\n' \
     "$listening" "$listening_udp" "$listening_tcp" "$([ "$api_ok" = 0 ] && echo yes || echo no)" "$takeover" "$redirected" "$vpn_compat" "$vpn_compat_state"
   if [ -f "$AGH/scripts/network-diagnostics.sh" ]; then
@@ -1442,6 +1573,12 @@ case "$1" in
     sync_shared_rules
     ;;
   --status) status ;;
+  --disable-private-dns) disable_private_dns ;;
+  --clear-app-cache) clear_app_cache "$2" ;;
+  --clear-cache)
+    api POST /cache_clear '{}' 8 >/dev/null || { echo '[!] DNS 缓存清理失败：本地 API 不可用。' >&2; exit 1; }
+    echo '[+] DNS 缓存已清理。'
+    ;;
   --subscription-set) subscription_set_action "$2" "$3" "$4" "$5" ;;
   --subscription-remove) subscription_remove_action "$2" "$3" ;;
   --subscription-cleanup) subscription_cleanup_action "$2" ;;
@@ -1497,7 +1634,7 @@ case "$1" in
   --recover-observation) recover_observation ;;
   --filtering)
     case "$2" in on) enabled=true ;; off) enabled=false ;; *) echo '[!] Expected on or off.' >&2; exit 1 ;; esac
-    filtering=$(api GET /filtering/status 4) || { echo '[!] AdGuard Home API is unavailable.' >&2; exit 1; }
+    filtering=$(api GET /filtering/status 4) || { echo '[!] abp-dns API is unavailable.' >&2; exit 1; }
     interval=$(printf '%s' "$filtering" | "$BB" grep -Eo '"interval"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
     case "$interval" in ''|*[!0-9]*) echo '[!] Cannot read filter update interval.' >&2; exit 1 ;; esac
     api POST /filtering/config "{\"enabled\":$enabled,\"interval\":$interval}" 8 || exit 1
@@ -1507,7 +1644,7 @@ case "$1" in
     case "$2" in
       on)
         pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
-        is_our_process "$pid" || { echo '[!] AdGuard Home is not running.' >&2; exit 1; }
+        is_our_process "$pid" || { echo '[!] abp-dns is not running.' >&2; exit 1; }
         is_dns_listening || { echo '[!] Both TCP and UDP DNS listeners must be ready before redirecting.' >&2; exit 1; }
         ;;
       off) ;;
@@ -1537,13 +1674,11 @@ case "$1" in
   --set-auto-update)
     case "$2" in on) interval=24 ;; off) interval=0 ;; *) exit 1 ;; esac
     pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/AdGuardHome"; then
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/abp-dns"; then
       filtering=$(api GET /filtering/status 4) || exit 1
       enabled=$(printf '%s' "$filtering" | json_top_bool enabled)
       case "$enabled" in true|false) ;; *) echo '[!] Cannot read the current filtering state.' >&2; exit 1 ;; esac
       api POST /filtering/config "{\"enabled\":$enabled,\"interval\":$interval}" 5
-    else
-      sed -i "s/^[[:space:]]*filters_update_interval:.*/  filters_update_interval: $interval/" "$AGH/bin/AdGuardHome.yaml"
     fi
     ;;
   *) echo '[!] Unsupported action.' >&2; exit 1 ;;

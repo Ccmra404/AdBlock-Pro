@@ -215,6 +215,83 @@ func TestZeroTimeIsFilled(t *testing.T) {
 	}
 }
 
+func TestTopDomainsWhenQueryLogDisabled(t *testing.T) {
+	l := New(8)
+	l.Configure(Settings{Enabled: false})
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "tracker.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "ok.example"})
+	l.Add(Entry{QName: "ok.example"})
+	l.Add(Entry{QName: "ok.example"})
+	l.Add(Entry{QName: "other.example"})
+
+	stats := l.Stats()
+	if stats.Total != 7 || stats.Blocked != 3 {
+		t.Fatalf("stats = %+v, want total=7 blocked=3", stats)
+	}
+	if l.Len() != 0 {
+		t.Fatalf("entries were recorded while disabled: %d", l.Len())
+	}
+
+	queried := l.TopQueried(20)
+	wantQueried := []DomainCount{
+		{Domain: "ok.example", Count: 3},
+		{Domain: "ads.example", Count: 2},
+		{Domain: "other.example", Count: 1},
+		{Domain: "tracker.example", Count: 1},
+	}
+	if len(queried) != len(wantQueried) {
+		t.Fatalf("TopQueried = %+v", queried)
+	}
+	for i, want := range wantQueried {
+		if queried[i] != want {
+			t.Fatalf("TopQueried[%d] = %+v, want %+v (all %+v)", i, queried[i], want, queried)
+		}
+	}
+
+	blocked := l.TopBlocked(20)
+	wantBlocked := []DomainCount{
+		{Domain: "ads.example", Count: 2},
+		{Domain: "tracker.example", Count: 1},
+	}
+	if len(blocked) != len(wantBlocked) || blocked[0] != wantBlocked[0] || blocked[1] != wantBlocked[1] {
+		t.Fatalf("TopBlocked = %+v, want %+v", blocked, wantBlocked)
+	}
+	if got := l.TopBlocked(1); len(got) != 1 || got[0].Domain != "ads.example" {
+		t.Fatalf("TopBlocked(1) = %+v", got)
+	}
+
+	// Clearing the ring buffer keeps the cumulative rankings.
+	l.Clear()
+	if got := l.TopQueried(20); len(got) != len(wantQueried) {
+		t.Fatalf("TopQueried after Clear = %+v", got)
+	}
+}
+
+func TestDomainCountersAreBounded(t *testing.T) {
+	l := New(8)
+	l.Configure(Settings{Enabled: false})
+	for i := 0; i < MaxTrackedDomains+512; i++ {
+		l.Add(Entry{QName: fmt.Sprintf("d%d.example", i)})
+	}
+	top := l.TopQueried(0)
+	if len(top) > MaxTrackedDomains {
+		t.Fatalf("tracked domains = %d, want <= %d", len(top), MaxTrackedDomains)
+	}
+	// The oldest (count 1) entries are evicted; the most recent stay.
+	found := false
+	for _, item := range top {
+		if item.Domain == fmt.Sprintf("d%d.example", MaxTrackedDomains+511) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("recently queried domain was evicted")
+	}
+}
+
 func TestConcurrentAccess(t *testing.T) {
 	l := New(64)
 	l.Configure(Settings{Enabled: true, AnonymizeClientIP: true})

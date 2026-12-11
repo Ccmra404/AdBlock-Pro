@@ -1,5 +1,8 @@
 /config/*.auth
-/bin/AdGuardHome.yaml
+/bin/abp-dns.json
+/bin/abp-dns
+/bin/adblock-bootstrap
+/bin/curl
 *.zip
 *.log
 

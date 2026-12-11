@@ -172,8 +172,13 @@ func (s *Server) probeUpstreams(servers []string) map[string]string {
 }
 
 func (s *Server) probeUpstream(server string) error {
+	var bootstrap []string
+	if s.opts.Store != nil {
+		bootstrap = s.opts.Store.Snapshot().DNS.Bootstrap
+	}
 	client, err := upstream.New(upstream.Config{
 		Servers:   []string{server},
+		Bootstrap: bootstrap,
 		Timeout:   s.opts.TestTimeout,
 		CacheSize: -1,
 	})

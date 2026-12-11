@@ -14,10 +14,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/bootstrap"
 )
 
 // Mode selects how multiple upstream servers are used.
@@ -66,10 +69,23 @@ type Config struct {
 	CacheSize int
 	// CacheMaxTTL caps how long responses may stay cached. Defaults to 1h.
 	CacheMaxTTL time.Duration
+	// OptimisticCache serves expired cache entries (TTL lowered to 5s) while
+	// a single background lookup refreshes them. Missing means enabled.
+	OptimisticCache *bool
+	// OptimisticGrace bounds how long an expired entry may still be served.
+	// Defaults to 24h.
+	OptimisticGrace time.Duration
+	// Bootstrap lists the plain-IP DNS servers used to resolve DoT/DoH host
+	// names. Empty selects 223.5.5.5:53 and 119.29.29.29:53. The system
+	// resolver is never used, because the module redirects port 53 to itself.
+	Bootstrap []string
 	// TLSConfig is used for DoT and (unless HTTPClient is set) DoH.
 	TLSConfig *tls.Config
 	// HTTPClient overrides the client used for DoH. Useful for tests.
 	HTTPClient *http.Client
+
+	// resolver is built once in New when an encrypted endpoint needs it.
+	resolver *bootstrap.Resolver
 }
 
 // Client is a concurrency-safe DNS upstream client.
@@ -81,12 +97,56 @@ type Client struct {
 	cache     *Cache
 	next      atomic.Uint64
 	closed    atomic.Bool
+
+	optimistic bool
+	grace      time.Duration
+	bgCtx      context.Context
+	bgCancel   context.CancelFunc
+	bgWG       sync.WaitGroup
+	// refreshMu guards the single-flight keys and the refresh breaker state.
+	refreshMu  sync.Mutex
+	refreshing map[cacheKey]struct{}
+	// refreshQ is the bounded queue drained by the fixed refresh worker pool.
+	// A full queue drops the refresh instead of growing goroutines, so a weak
+	// or offline network cannot turn a burst of expired names into an
+	// unbounded upstream storm, and Exchange never waits on it.
+	refreshQ chan *dns.Msg
+	// failures counts consecutive upstream errors; once it reaches
+	// refreshFailLimit the breaker pauses background refreshes for
+	// refreshCooldown. Any successful exchange clears it again.
+	failures      int
+	cooldownUntil time.Time
+	closeOnce     sync.Once
 }
 
 // ErrClosed is returned after Close.
 var ErrClosed = errors.New("upstream: client closed")
 
-const defaultCacheSize = 4096
+// ErrNoPlainEndpoint is returned by ExchangePlain when no plaintext upstream
+// is configured.
+var ErrNoPlainEndpoint = errors.New("upstream: no plaintext upstream configured")
+
+const (
+	defaultCacheSize       = 4096
+	defaultOptimisticGrace = 24 * time.Hour
+	// refreshWorkers is the fixed background refresh pool size.
+	refreshWorkers = 6
+	// refreshQueueSize bounds the pending refresh queue. Extra refreshes are
+	// dropped: a stale answer is already on the wire, and the next query for
+	// the name retries the refresh.
+	refreshQueueSize = 64
+	// refreshFailLimit is the number of consecutive upstream failures that
+	// trips the refresh breaker.
+	refreshFailLimit = 5
+	// refreshCooldown is how long the tripped breaker pauses refreshes. After
+	// the cooldown one failed refresh trips it again, so an offline device
+	// probes upstream at most once per cooldown instead of every query.
+	refreshCooldown = 30 * time.Second
+	// refreshTimeout bounds one background refresh. It is shorter than the
+	// interactive timeout: a stale answer is already on the wire, so a slow
+	// refresh must not hold a worker slot for the whole request budget.
+	refreshTimeout = 3 * time.Second
+)
 
 // New creates a Client from cfg.
 func New(cfg Config) (*Client, error) {
@@ -106,8 +166,27 @@ func New(cfg Config) (*Client, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
+	optimistic := true
+	if cfg.OptimisticCache != nil {
+		optimistic = *cfg.OptimisticCache
+	}
+	grace := cfg.OptimisticGrace
+	if grace <= 0 {
+		grace = defaultOptimisticGrace
+	}
 
-	c := &Client{mode: mode, timeout: timeout}
+	c := &Client{
+		mode:       mode,
+		timeout:    timeout,
+		optimistic: optimistic,
+		grace:      grace,
+		refreshing: make(map[cacheKey]struct{}),
+		refreshQ:   make(chan *dns.Msg, refreshQueueSize),
+	}
+	c.bgCtx, c.bgCancel = context.WithCancel(context.Background())
+	if needsBootstrap(cfg.Servers, cfg.Fallback) {
+		cfg.resolver = bootstrap.New(cfg.Bootstrap, timeout)
+	}
 	for _, raw := range cfg.Servers {
 		ep, err := newEndpoint(raw, cfg, timeout)
 		if err != nil {
@@ -131,6 +210,13 @@ func New(cfg Config) (*Client, error) {
 	default:
 		c.cache = NewCache(cfg.CacheSize, effectiveMaxTTL(cfg.CacheMaxTTL))
 	}
+	// Stale serving is the only producer of refresh jobs.
+	if c.cache != nil && c.optimistic {
+		for i := 0; i < refreshWorkers; i++ {
+			c.bgWG.Add(1)
+			go c.refreshWorker()
+		}
+	}
 	return c, nil
 }
 
@@ -139,6 +225,20 @@ func effectiveMaxTTL(d time.Duration) time.Duration {
 		return time.Hour
 	}
 	return d
+}
+
+// needsBootstrap reports whether any endpoint carries a host name, which only
+// DoT and DoH may do. Plain UDP/TCP upstreams are validated as literal IPs.
+func needsBootstrap(groups ...[]string) bool {
+	for _, group := range groups {
+		for _, raw := range group {
+			lower := strings.ToLower(strings.TrimSpace(raw))
+			if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "tls://") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Exchange resolves req, honoring the configured mode, fallback and cache.
@@ -153,19 +253,158 @@ func (c *Client) Exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 		return nil, ErrClosed
 	}
 	if c.cache != nil {
-		if msg, ok := c.cache.Get(req.Question[0]); ok {
+		grace := time.Duration(0)
+		if c.optimistic {
+			grace = c.grace
+		}
+		if msg, stale, ok := c.cache.lookup(req.Question[0], grace); ok {
+			// The cached answer carries the transaction ID of the query that
+			// populated it; DNS clients drop replies whose ID does not match.
+			msg.Id = req.Id
+			if stale {
+				c.refresh(req)
+			}
 			return msg, nil
 		}
 	}
 
 	resp, err := c.query(ctx, req)
 	if err != nil {
+		// Foreground failures are the same offline signal as a failed
+		// refresh: they must be able to trip the breaker too.
+		c.recordFailure()
 		return nil, err
 	}
+	c.recordSuccess()
 	if c.cache != nil {
 		c.cache.Put(req.Question[0], resp)
 	}
 	return resp, nil
+}
+
+// ExchangePlain resolves req through plaintext UDP/TCP endpoints only and
+// bypasses the response cache. It exists for the RFC 7050 NAT64 prefix probe,
+// which must work on an IPv6-only network where the configured DoH/DoT
+// endpoints are unreachable.
+func (c *Client) ExchangePlain(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
+	if c == nil {
+		return nil, errors.New("upstream: nil client")
+	}
+	if req == nil || len(req.Question) == 0 {
+		return nil, errors.New("upstream: request has no question")
+	}
+	if c.closed.Load() {
+		return nil, ErrClosed
+	}
+	eps := plainEndpoints(c.servers)
+	if len(eps) == 0 {
+		eps = plainEndpoints(c.fallbacks)
+	}
+	if len(eps) == 0 {
+		return nil, ErrNoPlainEndpoint
+	}
+	resp, err := c.queryEndpoints(ctx, eps, req)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, errors.New("upstream: empty response")
+	}
+	return resp, nil
+}
+
+// plainEndpoints keeps the endpoints that need no TLS and no bootstrap lookup.
+func plainEndpoints(in []*endpoint) []*endpoint {
+	out := make([]*endpoint, 0, len(in))
+	for _, ep := range in {
+		if ep.kind == endpointUDP || ep.kind == endpointTCP {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
+// refresh queues at most one background refresh per cache key. Concurrent
+// stale hits share the in-flight refresh instead of hammering the upstream.
+// It never blocks: a full queue or an open breaker drops the refresh, and the
+// stale answer stays on the wire.
+func (c *Client) refresh(req *dns.Msg) {
+	if c == nil || c.cache == nil || req == nil || len(req.Question) == 0 {
+		return
+	}
+	key := keyFromQuestion(req.Question[0])
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	if c.closed.Load() || time.Now().Before(c.cooldownUntil) {
+		return
+	}
+	if _, busy := c.refreshing[key]; busy {
+		return
+	}
+	// The caller may reuse its request message once Exchange returns, so the
+	// queued copy is private.
+	select {
+	case c.refreshQ <- req.Copy():
+		c.refreshing[key] = struct{}{}
+	default:
+		// Queue full: drop this refresh.
+	}
+}
+
+func (c *Client) refreshWorker() {
+	defer c.bgWG.Done()
+	for {
+		select {
+		case <-c.bgCtx.Done():
+			return
+		case req := <-c.refreshQ:
+			c.runRefresh(req)
+		}
+	}
+}
+
+func (c *Client) runRefresh(req *dns.Msg) {
+	q := req.Question[0]
+	defer func() {
+		c.refreshMu.Lock()
+		delete(c.refreshing, keyFromQuestion(q))
+		c.refreshMu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(c.bgCtx, refreshTimeout)
+	defer cancel()
+	resp, err := c.query(ctx, req)
+	if err != nil || resp == nil {
+		c.recordFailure()
+		return
+	}
+	c.recordSuccess()
+	if c.closed.Load() {
+		return
+	}
+	if !c.cache.Put(q, resp) {
+		// The refreshed answer is not cacheable (for example NXDOMAIN
+		// without SOA); stop serving the outdated stale entry.
+		c.cache.Delete(q)
+	}
+}
+
+// recordFailure counts one upstream error and trips the breaker at the limit.
+func (c *Client) recordFailure() {
+	c.refreshMu.Lock()
+	c.failures++
+	if c.failures >= refreshFailLimit {
+		c.cooldownUntil = time.Now().Add(refreshCooldown)
+	}
+	c.refreshMu.Unlock()
+}
+
+// recordSuccess clears the breaker: one answered query means the network is
+// back, so refreshing may resume immediately instead of after the cooldown.
+func (c *Client) recordSuccess() {
+	c.refreshMu.Lock()
+	c.failures = 0
+	c.cooldownUntil = time.Time{}
+	c.refreshMu.Unlock()
 }
 
 func (c *Client) query(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
@@ -298,13 +537,22 @@ func (c *Client) CacheLen() int {
 	return c.cache.Len()
 }
 
-// Close releases resources. The client must not be used afterwards.
+// Close releases resources and waits for background optimistic refreshes to
+// finish or be cancelled. The client must not be used afterwards.
 func (c *Client) Close() error {
 	if c == nil {
 		return nil
 	}
-	c.closed.Store(true)
-	c.ClearCache()
+	c.closeOnce.Do(func() {
+		c.refreshMu.Lock()
+		c.closed.Store(true)
+		c.refreshMu.Unlock()
+		if c.bgCancel != nil {
+			c.bgCancel()
+		}
+		c.bgWG.Wait()
+		c.ClearCache()
+	})
 	return nil
 }
 
@@ -326,6 +574,23 @@ type endpoint struct {
 	udp     *dns.Client
 	stream  *dns.Client
 	http    *http.Client
+	// dialContext resolves encrypted endpoint host names through the
+	// bootstrap servers instead of the system resolver.
+	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	tlsConfig   *tls.Config
+}
+
+// directDialer is the fallback for endpoints without a bootstrap resolver
+// (plain IP literals never need one).
+func directDialer(timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	return (&net.Dialer{Timeout: timeout}).DialContext
+}
+
+func (cfg Config) dialContext(timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	if cfg.resolver != nil {
+		return cfg.resolver.DialContext
+	}
+	return directDialer(timeout)
 }
 
 func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, error) {
@@ -349,7 +614,7 @@ func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, erro
 			transport := &http.Transport{
 				TLSClientConfig:   cloneTLSConfig(cfg.TLSConfig),
 				ForceAttemptHTTP2: true,
-				DialContext:       (&net.Dialer{Timeout: timeout}).DialContext,
+				DialContext:       cfg.dialContext(timeout),
 			}
 			hc = &http.Client{Transport: transport, Timeout: timeout}
 		}
@@ -365,11 +630,12 @@ func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, erro
 			}
 		}
 		return &endpoint{
-			raw:     raw,
-			kind:    endpointTLS,
-			addr:    addr,
-			timeout: timeout,
-			stream:  &dns.Client{Net: "tcp-tls", Timeout: timeout, TLSConfig: tlsCfg},
+			raw:         raw,
+			kind:        endpointTLS,
+			addr:        addr,
+			timeout:     timeout,
+			tlsConfig:   tlsCfg,
+			dialContext: cfg.dialContext(timeout),
 		}, nil
 
 	case strings.HasPrefix(lower, "tcp://"):
@@ -419,14 +685,54 @@ func (e *endpoint) exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error)
 			}
 		}
 		return resp, nil
-	case endpointTCP, endpointTLS:
+	case endpointTCP:
 		resp, _, err := e.stream.ExchangeContext(ctx, req, e.addr)
 		return resp, err
+	case endpointTLS:
+		return e.exchangeTLS(ctx, req)
 	case endpointHTTPS:
 		return e.exchangeDoH(ctx, req)
 	default:
 		return nil, errors.New("upstream: invalid endpoint kind")
 	}
+}
+
+// exchangeTLS performs one DNS-over-TLS exchange. The connection is dialed
+// through the bootstrap resolver so a host name never depends on
+// /etc/resolv.conf, while the TLS ServerName keeps certificate validation tied
+// to the configured name.
+func (e *endpoint) exchangeTLS(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
+	dial := e.dialContext
+	if dial == nil {
+		dial = directDialer(e.timeout)
+	}
+	rawConn, err := dial(ctx, "tcp", e.addr)
+	if err != nil {
+		return nil, err
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(e.timeout)
+	}
+	tlsConn := tls.Client(rawConn, e.tlsConfig)
+	if err := tlsConn.SetDeadline(deadline); err != nil {
+		_ = tlsConn.Close()
+		return nil, err
+	}
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("upstream: TLS handshake with %s: %w", e.addr, err)
+	}
+	conn := &dns.Conn{Conn: tlsConn}
+	defer conn.Close()
+	if err := conn.WriteMsg(req); err != nil {
+		return nil, err
+	}
+	resp, err := conn.ReadMsg()
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
 }
 
 func (e *endpoint) exchangeDoH(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {

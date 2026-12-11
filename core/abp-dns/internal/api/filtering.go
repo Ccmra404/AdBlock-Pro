@@ -4,8 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/miekg/dns"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
 )
@@ -265,6 +268,52 @@ func (s *Server) handleFilteringSetRules(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"rules_count": s.opts.Store.RuleCount()})
+}
+
+type checkHostRuleJSON struct {
+	Text         string `json:"text"`
+	FilterListID int64  `json:"filter_list_id"`
+}
+
+type checkHostResponse struct {
+	Reason   string              `json:"reason"`
+	Rule     string              `json:"rule,omitempty"`
+	FilterID int64               `json:"filter_id,omitempty"`
+	Rules    []checkHostRuleJSON `json:"rules,omitempty"`
+}
+
+// handleFilteringCheckHost implements the read-only domain lookup the WebUI
+// uses. The response keeps the AdGuard Home reason vocabulary so the existing
+// interface needs no special case for the new engine.
+func (s *Server) handleFilteringCheckHost(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	name = strings.TrimSuffix(name, ".")
+	if name == "" || len(name) > 253 || strings.ContainsAny(name, " \t\r\n\x00/") {
+		writeError(w, http.StatusBadRequest, "invalid domain name")
+		return
+	}
+	engine := s.opts.Store.Engine()
+	if engine == nil {
+		writeJSON(w, http.StatusOK, checkHostResponse{Reason: "NotFilteredNotFound"})
+		return
+	}
+	match := engine.Match(name, dns.TypeA)
+	if match.Verdict.String() == "none" {
+		writeJSON(w, http.StatusOK, checkHostResponse{Reason: "NotFilteredNotFound"})
+		return
+	}
+	response := checkHostResponse{Reason: "FilteredBlackList"}
+	if match.Verdict.String() == "allow" {
+		response.Reason = "NotFilteredWhiteList"
+	}
+	rule := checkHostRuleJSON{Text: match.Rule}
+	if id, err := strconv.ParseInt(match.ListID, 10, 64); err == nil && id > 0 {
+		rule.FilterListID = id
+		response.FilterID = id
+		response.Rule = match.Rule
+	}
+	response.Rules = []checkHostRuleJSON{rule}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func validFilterURL(rawURL string) bool {

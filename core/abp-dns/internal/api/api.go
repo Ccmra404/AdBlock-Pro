@@ -33,6 +33,8 @@ const (
 	DefaultAuthFile = "/data/adb/adblockpro/admin.auth"
 	// EngineName identifies this DNS core in native API responses.
 	EngineName = "abp-dns"
+	// DisplayName is the user-facing product name of this DNS core.
+	DisplayName = "AdBlockPro DNS"
 
 	maxRequestBody = 1 << 20
 )
@@ -173,6 +175,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /control/filtering/set_url", s.handleFilteringSet)
 	mux.HandleFunc("POST /control/filtering/refresh", s.handleFilteringRefresh)
 	mux.HandleFunc("POST /control/filtering/set_rules", s.handleFilteringSetRules)
+	mux.HandleFunc("GET /control/filtering/check_host", s.handleFilteringCheckHost)
 
 	mux.HandleFunc("GET /control/querylog", s.handleQueryLog)
 	mux.HandleFunc("GET /control/querylog_config", s.handleQueryLogConfigGet)

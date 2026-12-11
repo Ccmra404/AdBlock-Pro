@@ -20,13 +20,13 @@ function runFixture(t, processPresent = true, migrated = false) {
   const state = path.join(root, 'state');
   const physicalState = migrated ? path.join(agh, 'state') : state;
   const proc = path.join(root, 'proc');
-  for (const dir of [path.join(agh, 'bin', 'data', 'filters'), moduleDir,
+  for (const dir of [path.join(agh, 'bin'), path.join(agh, 'dns-cache'), moduleDir,
                      path.join(physicalState, 'webui-jobs'), path.join(physicalState, 'dns-history'), proc])
     mkdirSync(dir, { recursive: true });
   if (migrated) symlinkSync(physicalState, state, 'dir');
-  const engine = path.join(agh, 'bin', 'AdGuardHome');
+  const engine = path.join(agh, 'bin', 'abp-dns');
   writeFileSync(engine, Buffer.alloc(14000, 65));
-  writeFileSync(path.join(agh, 'bin', 'data', 'filters', '10007.txt'), '||ads.example^\n');
+  writeFileSync(path.join(agh, 'dns-cache', 'filter-10007.txt'), '||ads.example^\n');
   writeFileSync(path.join(agh, 'history.log'), 'history\n');
   writeFileSync(path.join(agh, 'history.log.1'), 'older history\n');
   writeFileSync(path.join(state, 'webui-jobs', '100.log'), 'diagnostics\n');
@@ -35,8 +35,8 @@ function runFixture(t, processPresent = true, migrated = false) {
     writeFileSync(path.join(agh, 'bin', 'agh.pid'), '1234\n');
     mkdirSync(path.join(proc, '1234'));
     writeFileSync(path.join(proc, '1234', 'cmdline'), shellPath(engine) + '\0-c\0');
-    writeFileSync(path.join(proc, '1234', 'status'), 'Name:\tAdGuardHome\nVmRSS:\t40960 kB\n');
-    writeFileSync(path.join(proc, '1234', 'stat'), '1234 (AdGuardHome) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
+    writeFileSync(path.join(proc, '1234', 'status'), 'Name:\tabp-dns\nVmRSS:\t40960 kB\n');
+    writeFileSync(path.join(proc, '1234', 'stat'), '1234 (abp-dns) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
     writeFileSync(path.join(proc, '1234', 'smaps_rollup'), '0000-aaaa r--p\nRss:\t40960 kB\nPss:\t30720 kB\n');
   }
   const output = spawnSync('bash', [shellPath(fileURLToPath(helper))], {

@@ -48,7 +48,9 @@ func checkBackupArchive(input io.Reader, requireComplete bool) error {
 			}
 		}
 		if count >= 10000 || name == "" || path.Clean(name) != name || strings.HasPrefix(name, "/") ||
-			!(name == "module-state" || strings.HasPrefix(name, "module-state/") || name == "adguard-home" || strings.HasPrefix(name, "adguard-home/")) ||
+			!(name == "module-state" || strings.HasPrefix(name, "module-state/") ||
+				name == "dns-core" || strings.HasPrefix(name, "dns-core/") ||
+				name == "adguard-home" || strings.HasPrefix(name, "adguard-home/")) ||
 			(h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA && h.Typeflag != tar.TypeDir) || seen[name] || h.Size < 0 {
 			return errors.New("invalid backup archive entry")
 		}
@@ -61,8 +63,12 @@ func checkBackupArchive(input io.Reader, requireComplete bool) error {
 			return err
 		}
 	}
-	if requireComplete && (!seen["adguard-home/admin.auth"] || !seen["adguard-home/bin/AdGuardHome.yaml"] || !seen["adguard-home/settings.conf"] || !seen["module-state"]) {
-		return errors.New("backup archive is incomplete")
+	if requireComplete {
+		newLayout := seen["dns-core/admin.auth"] && seen["dns-core/settings.conf"] && seen["dns-core/abp-dns.json"] && seen["module-state"]
+		legacyLayout := seen["adguard-home/admin.auth"] && seen["adguard-home/settings.conf"] && seen["adguard-home/bin/AdGuardHome.yaml"] && seen["module-state"]
+		if !newLayout && !legacyLayout {
+			return errors.New("backup archive is incomplete")
+		}
 	}
 	remaining, err := io.Copy(io.Discard, io.LimitReader(gz, 1024*1024+1))
 	if err != nil {

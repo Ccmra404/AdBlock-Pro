@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
 )
 
 type statusResponse struct {
@@ -48,6 +50,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 type nativeStatusResponse struct {
 	Engine           string          `json:"engine"`
+	DisplayName      string          `json:"display_name"`
 	Version          string          `json:"version"`
 	UptimeSeconds    int64           `json:"uptime_seconds"`
 	Rules            int             `json:"rules"`
@@ -78,6 +81,7 @@ func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
 	stats := s.opts.QueryLog.Stats()
 	writeJSON(w, http.StatusOK, nativeStatusResponse{
 		Engine:           EngineName,
+		DisplayName:      DisplayName,
 		Version:          s.opts.Version,
 		UptimeSeconds:    int64(time.Since(s.started) / time.Second),
 		Rules:            s.opts.Store.RuleCount(),
@@ -124,8 +128,8 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	blockedSeries[23] = stats.Blocked
 	writeJSON(w, http.StatusOK, statsResponse{
 		TimeUnits:               "seconds",
-		TopQueriedDomains:       []any{},
-		TopBlockedDomains:       []any{},
+		TopQueriedDomains:       domainCountsJSON(s.opts.QueryLog.TopQueried(20)),
+		TopBlockedDomains:       domainCountsJSON(s.opts.QueryLog.TopBlocked(20)),
 		TopClients:              []any{},
 		DNSQueries:              series,
 		BlockedFiltering:        blockedSeries,
@@ -149,6 +153,16 @@ func (s *Server) cacheLen() int {
 		return 0
 	}
 	return s.opts.CacheLen()
+}
+
+// domainCountsJSON renders the top-domain ranking in the AdGuard Home wire
+// format: [{"example.com": 12}, ...].
+func domainCountsJSON(counts []querylog.DomainCount) []any {
+	out := make([]any, 0, len(counts))
+	for _, item := range counts {
+		out = append(out, map[string]uint64{item.Domain: item.Count})
+	}
+	return out
 }
 
 func splitHostPort(addr string, defaultPort int) (string, int) {

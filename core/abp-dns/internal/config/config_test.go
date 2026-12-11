@@ -300,6 +300,7 @@ func TestValidateDNS(t *testing.T) {
 		Bootstrap:    []string{"223.5.5.5"},
 		Fallback:     []string{"tls://dns.example:853"},
 		UpstreamMode: ModeParallel,
+		BlockMode:    BlockModeRefused,
 	}
 	if err := ValidateDNS(valid); err != nil {
 		t.Fatalf("valid DNS rejected: %v", err)
@@ -307,6 +308,7 @@ func TestValidateDNS(t *testing.T) {
 	for name, d := range map[string]DNS{
 		"no upstream":     {Upstream: []string{}},
 		"bad mode":        {Upstream: []string{"223.5.5.5:53"}, UpstreamMode: "round_robin"},
+		"bad block":       {Upstream: []string{"223.5.5.5:53"}, BlockMode: "drop"},
 		"loopback":        {Upstream: []string{"127.0.0.1:53"}},
 		"self port":       {Upstream: []string{"0.0.0.0:53"}},
 		"bad port":        {Upstream: []string{"223.5.5.5:99999"}},
@@ -316,6 +318,36 @@ func TestValidateDNS(t *testing.T) {
 		if err := ValidateDNS(d); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestOptimisticCacheSetting(t *testing.T) {
+	cfg := Default()
+	if !cfg.DNS.OptimisticCacheEnabled() {
+		t.Fatal("optimistic cache must default to enabled")
+	}
+	off := false
+	cfg.DNS.OptimisticCache = &off
+	if cfg.DNS.OptimisticCacheEnabled() {
+		t.Fatal("optimistic cache stayed enabled after being disabled")
+	}
+	clone := cfg.Clone()
+	*clone.DNS.OptimisticCache = true
+	if *cfg.DNS.OptimisticCache {
+		t.Fatal("Clone shares the optimistic cache pointer")
+	}
+
+	path, onDisk := testConfig(t)
+	onDisk.DNS.OptimisticCache = &off
+	if err := Save(path, &onDisk); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.DNS.OptimisticCacheEnabled() {
+		t.Fatal("optimistic_cache=false was not persisted")
 	}
 }
 

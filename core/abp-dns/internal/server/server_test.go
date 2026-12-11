@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,6 +198,105 @@ func TestNXDOMAINBlockMode(t *testing.T) {
 	}
 }
 
+func httpsAnswer(req *dns.Msg) *dns.Msg {
+	q := req.Question[0]
+	m := new(dns.Msg)
+	m.SetReply(req)
+	m.Authoritative = true
+	hdr := dns.RR_Header{Name: q.Name, Rrtype: dns.TypeHTTPS, Class: dns.ClassINET, Ttl: 300}
+	if q.Qtype == dns.TypeSVCB {
+		m.Answer = append(m.Answer, &dns.SVCB{
+			Hdr:      dns.RR_Header{Name: q.Name, Rrtype: dns.TypeSVCB, Class: dns.ClassINET, Ttl: 300},
+			Priority: 1,
+			Target:   ".",
+			Value:    []dns.SVCBKeyValue{&dns.SVCBAlpn{Alpn: []string{"h2", "h3"}}},
+		})
+		return m
+	}
+	m.Answer = append(m.Answer, &dns.HTTPS{SVCB: dns.SVCB{
+		Hdr:      hdr,
+		Priority: 1,
+		Target:   ".",
+		Value:    []dns.SVCBKeyValue{&dns.SVCBAlpn{Alpn: []string{"h2", "h3"}}},
+	}})
+	return m
+}
+
+func TestHTTPSAndSVCBBlockModes(t *testing.T) {
+	var calls atomic.Int64
+	upstreamAddr := startMockUpstream(t, func(req *dns.Msg) *dns.Msg {
+		calls.Add(1)
+		return httpsAnswer(req)
+	})
+
+	for _, tc := range []struct {
+		name  string
+		mode  BlockMode
+		rcode int
+	}{
+		{"ip", BlockModeIP, dns.RcodeSuccess},
+		{"nxdomain", BlockModeNXDOMAIN, dns.RcodeNameError},
+		{"refused", BlockModeRefused, dns.RcodeRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := startServer(t, Config{
+				ListenUDP: "127.0.0.1:0",
+				Upstream:  newUpstream(t, upstreamAddr),
+				Engine:    engineWith(t, "||ads.example^"),
+				BlockMode: tc.mode,
+			})
+			addr := srv.UDPAddr().String()
+			for _, qtype := range []uint16{dns.TypeHTTPS, dns.TypeSVCB} {
+				resp := exchange(t, "udp", addr, "sub.ads.example", qtype)
+				if resp.Rcode != tc.rcode {
+					t.Fatalf("type %d rcode = %d, want %d", qtype, resp.Rcode, tc.rcode)
+				}
+				if len(resp.Answer) != 0 || len(resp.Ns) != 0 || len(resp.Extra) != 0 {
+					t.Fatalf("type %d blocked response leaked records: answer=%v ns=%v extra=%v",
+						qtype, resp.Answer, resp.Ns, resp.Extra)
+				}
+			}
+		})
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("blocked HTTPS/SVCB queries reached the upstream %d times", calls.Load())
+	}
+}
+
+func TestHTTPSChainBlocking(t *testing.T) {
+	upstreamAddr := startMockUpstream(t, func(req *dns.Msg) *dns.Msg {
+		q := req.Question[0]
+		m := new(dns.Msg)
+		m.SetReply(req)
+		m.Authoritative = true
+		m.Answer = append(m.Answer,
+			&dns.CNAME{
+				Hdr:    dns.RR_Header{Name: q.Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60},
+				Target: "tracker.example.",
+			},
+			&dns.HTTPS{SVCB: dns.SVCB{
+				Hdr:      dns.RR_Header{Name: "tracker.example.", Rrtype: dns.TypeHTTPS, Class: dns.ClassINET, Ttl: 60},
+				Priority: 1,
+				Target:   ".",
+				Value:    []dns.SVCBKeyValue{&dns.SVCBAlpn{Alpn: []string{"h3"}}},
+			}},
+		)
+		return m
+	})
+	srv := startServer(t, Config{
+		ListenUDP: "127.0.0.1:0",
+		Upstream:  newUpstream(t, upstreamAddr),
+		Engine:    engineWith(t, "||tracker.example^"),
+	})
+	resp := exchange(t, "udp", srv.UDPAddr().String(), "cdn.example", dns.TypeHTTPS)
+	if resp.Rcode != dns.RcodeSuccess {
+		t.Fatalf("rcode = %d, want NOERROR", resp.Rcode)
+	}
+	if len(resp.Answer) != 0 {
+		t.Fatalf("blocked HTTPS chain leaked answer records: %v", resp.Answer)
+	}
+}
+
 func TestCNAMEChainBlocking(t *testing.T) {
 	upstreamAddr := startMockUpstream(t, func(req *dns.Msg) *dns.Msg {
 		m := new(dns.Msg)
@@ -362,6 +462,37 @@ func TestConcurrentHotSwap(t *testing.T) {
 	}
 }
 
+func TestHotSwapReleasesMemoryWithoutBlocking(t *testing.T) {
+	srv, err := New(Config{ListenUDP: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	for i := 0; i < 100; i++ {
+		srv.SetEngine(rules.New())
+	}
+	// The heavy part (GC + FreeOSMemory) runs in the background: swapping the
+	// engine must never wait for it.
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("SetEngine blocked for %v", elapsed)
+	}
+	if srv.Engine() == nil {
+		t.Fatal("engine was not installed")
+	}
+
+	// Rapid swaps coalesce into at most one running pass plus one trailing
+	// pass; the release must still settle.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if !srv.gcBusy.Load() && srv.gcPending.Load() == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("memory release did not settle (busy=%v pending=%d)", srv.gcBusy.Load(), srv.gcPending.Load())
+}
+
 func TestShutdownStopsListeners(t *testing.T) {
 	srv, err := New(Config{ListenUDP: "127.0.0.1:0", Upstream: nil, Engine: rules.New()})
 	if err != nil {
@@ -381,5 +512,90 @@ func TestShutdownStopsListeners(t *testing.T) {
 	m.SetQuestion("x.example.", dns.TypeA)
 	if _, _, err := c.Exchange(m, tcpAddr); err == nil {
 		t.Fatalf("query after shutdown unexpectedly succeeded")
+	}
+}
+
+// A blocked NAT64 probe would break IPv4-only applications on IPv6-only
+// networks, so the rule engine must not see it at all.
+func TestNAT64ProbeIsNeverBlocked(t *testing.T) {
+	upstreamAddr := startMockUpstream(t, allA("192.0.0.170"))
+	srv := startServer(t, Config{
+		ListenUDP: "127.0.0.1:0",
+		Upstream:  newUpstream(t, upstreamAddr),
+		Engine:    engineWith(t, "||ipv4only.arpa^", "ipv4only.arpa"),
+	})
+	resp := exchange(t, "udp", srv.UDPAddr().String(), "ipv4only.arpa", dns.TypeA)
+	if resp.Rcode != dns.RcodeSuccess {
+		t.Fatalf("rcode = %s, want success", dns.RcodeToString[resp.Rcode])
+	}
+	if len(resp.Answer) != 1 {
+		t.Fatalf("answers = %d, want the upstream answer", len(resp.Answer))
+	}
+	if a, ok := resp.Answer[0].(*dns.A); !ok || a.A.String() != "192.0.0.170" {
+		t.Fatalf("answer = %v, want the upstream A record", resp.Answer[0])
+	}
+}
+
+func TestDoHCanaryAnswersNXDOMAINOnlyWhenEnabled(t *testing.T) {
+	upstreamAddr := startMockUpstream(t, allA("192.0.2.99"))
+	for _, name := range dohCanaryNames {
+		off := startServer(t, Config{
+			ListenUDP: "127.0.0.1:0",
+			Upstream:  newUpstream(t, upstreamAddr),
+		})
+		resp := exchange(t, "udp", off.UDPAddr().String(), name, dns.TypeA)
+		if resp.Rcode != dns.RcodeSuccess || len(resp.Answer) != 1 {
+			t.Fatalf("%s with the canary disabled = %+v, want the upstream answer", name, resp)
+		}
+		on := startServer(t, Config{
+			ListenUDP:      "127.0.0.1:0",
+			Upstream:       newUpstream(t, upstreamAddr),
+			BlockDoHCanary: true,
+		})
+		resp = exchange(t, "udp", on.UDPAddr().String(), name, dns.TypeA)
+		if resp.Rcode != dns.RcodeNameError || len(resp.Answer) != 0 {
+			t.Fatalf("%s with the canary enabled = %+v, want NXDOMAIN", name, resp)
+		}
+	}
+}
+
+// An environment without usable IPv6 must still answer on IPv4.
+func TestBrokenIPv6ListenerKeepsIPv4Service(t *testing.T) {
+	var warnings []string
+	srv := startServer(t, Config{
+		ListenUDP: "127.0.0.1:0",
+		Listen6:   "not-an-address",
+		OnWarn:    func(msg string) { warnings = append(warnings, msg) },
+	})
+	if udp6, _ := srv.IPv6Addrs(); udp6 != nil {
+		t.Fatalf("IPv6 UDP listener unexpectedly bound: %v", udp6)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "ipv6 udp listener") {
+		t.Fatalf("warnings = %v, want one IPv6 warning", warnings)
+	}
+	resp := exchange(t, "udp", srv.UDPAddr().String(), "example.com", dns.TypeA)
+	if resp.Rcode != dns.RcodeServerFailure {
+		t.Fatalf("rcode = %s, want SERVFAIL from the IPv4 listener", dns.RcodeToString[resp.Rcode])
+	}
+}
+
+func TestIPv6ListenerServesBothTransports(t *testing.T) {
+	upstreamAddr := startMockUpstream(t, allA("192.0.2.7"))
+	var warnings []string
+	srv := startServer(t, Config{
+		ListenUDP: "127.0.0.1:0",
+		Listen6:   "[::1]:0",
+		Upstream:  newUpstream(t, upstreamAddr),
+		OnWarn:    func(msg string) { warnings = append(warnings, msg) },
+	})
+	udp6, tcp6 := srv.IPv6Addrs()
+	if udp6 == nil || tcp6 == nil {
+		t.Skipf("IPv6 loopback is unavailable in this environment: %v", warnings)
+	}
+	for _, network := range []string{"udp", "tcp"} {
+		resp := exchange(t, network, udp6.String(), "example.com", dns.TypeA)
+		if len(resp.Answer) != 1 {
+			t.Fatalf("%s IPv6 answer = %+v, want the upstream answer", network, resp)
+		}
 	}
 }

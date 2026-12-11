@@ -17,7 +17,7 @@ positive() {
 identity() {
   positive "$pid" || return 1
   [ "$(cat "$AGH_DIR/bin/agh.pid" 2>/dev/null)" = "$pid" ] || return 1
-  [ "$(tr '\000' '\n' < "$PROC_DIR/$pid/cmdline" 2>/dev/null | head -n 1)" = "$AGH_DIR/bin/AdGuardHome" ] || return 1
+  [ "$(tr '\000' '\n' < "$PROC_DIR/$pid/cmdline" 2>/dev/null | head -n 1)" = "$AGH_DIR/bin/abp-dns" ] || return 1
   # stat field 22 is starttime. Strip the parenthesised name first, since it
   # can contain spaces; PID alone is not sufficient after a process restart.
   awk '{ sub(/^.*\) /, ""); if ($20 ~ /^[0-9]+$/) print $20 }' "$PROC_DIR/$pid/stat" 2>/dev/null

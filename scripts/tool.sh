@@ -81,7 +81,7 @@ if [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ]; then
   esac
 fi
 
-# Whether AdGuardHome accepts both UDP and TCP DNS queries on $redir_port.
+# Whether the abp-dns core accepts both UDP and TCP DNS queries on $redir_port.
 # Parse /proc/net directly so startup checks need neither netstat nor ss.
 is_protocol_listening() {
   local files=$1 expected_state=$2 port_hex f
@@ -125,10 +125,10 @@ is_our_adguardhome() {
   candidate=$1
   case "$candidate" in ''|*[!0-9]*) return 1 ;; esac
   [ -r "/proc/$candidate/cmdline" ] || return 1
-  "$BB" tr '\000' ' ' < "/proc/$candidate/cmdline" | "$BB" grep -Fq "$BIN_DIR/AdGuardHome"
+  "$BB" tr '\000' ' ' < "/proc/$candidate/cmdline" | "$BB" grep -Fq "$BIN_DIR/abp-dns"
 }
 
-# setuidgid may briefly keep its own cmdline before exec replaces it with AGH.
+# setuidgid may briefly keep its own cmdline before exec replaces it with the core.
 wait_for_adguardhome() {
   local candidate=$1 waited=0 timeout=10
   while [ "$waited" -lt "$timeout" ]; do
@@ -155,18 +155,23 @@ start_adguardhome() {
   # the crash watchdog or a previous listener timeout.
   if [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then
     adg_pid=$(cat "$PID_FILE")
-    log "AdGuardHome is already running; checking DNS takeover" "AdGuardHome 已运行；检查 DNS 接管"
+    log "abp-dns is already running; checking DNS takeover" "abp-dns 已运行；检查 DNS 接管"
   else
     export SSL_CERT_DIR="/system/etc/security/cacerts/"
     export TZ="$timezone"
     [ ! -f "$AGH_DIR/bin.log" ] || mv "$AGH_DIR/bin.log" "$AGH_DIR/bin.log.bak"
-    "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" setuidgid "$adg_user:$adg_group" "$BIN_DIR/AdGuardHome" >"$AGH_DIR/bin.log" 2>&1 &
+    # The IPv6 redirect target is [::1]:$redir_port, so the optional IPv6
+    # listener is only requested when IPv6 takeover is enabled. A missing IPv6
+    # stack only warns inside the core.
+    case "$redir_port" in ''|*[!0-9]*) redir_port=5591 ;; esac
+    [ ${#redir_port} -le 5 ] || redir_port=5591
+    listen6_opt=''
+    [ "$enable_ipv6_dns" != true ] || listen6_opt="-listen6 [::1]:$redir_port"
+    "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" setuidgid "$adg_user:$adg_group" \
+      "$BIN_DIR/abp-dns" -config "$AGH_DIR/abp-dns.json" -auth-file "$AGH_DIR/admin.auth" $listen6_opt >"$AGH_DIR/bin.log" 2>&1 &
     adg_pid=$!
     if ! wait_for_adguardhome "$adg_pid"; then
-      log "AdGuardHome failed to start" "AdGuardHome 启动失败"
-      if "$BB" grep -qiE 'unknown current schema version|unknown schema_version|unknown schema version' "$AGH_DIR/bin.log" 2>/dev/null; then
-        echo '[!] 当前 DNS 配置版本高于内置核心支持的版本。请勿卸载或重置；配置已保留，请使用匹配的新版本。' >&2
-      fi
+      log "abp-dns failed to start" "abp-dns 启动失败"
       "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
       update_description "🔴 DNS startup failed" "🔴 DNS 启动失败"
       "$SCRIPT_DIR/debug.sh"
@@ -216,7 +221,7 @@ start_adguardhome() {
       "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
       return 75
     fi
-    log "AdGuardHome ready [PID: $adg_pid], DNS redirected" "AdGuardHome 已就绪 [PID: $adg_pid]，DNS 已接管"
+    log "abp-dns ready [PID: $adg_pid], DNS redirected" "abp-dns 已就绪 [PID: $adg_pid]，DNS 已接管"
     update_description "🟢 DNS filtering [PID: $adg_pid]" "🟢 DNS 防护运行中 [PID: $adg_pid]"
   else
     "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
@@ -255,7 +260,7 @@ stop_adguardhome() {
         log "Resolver is still running; keeping PID for recovery" "DNS 核心仍在运行，保留 PID 以便恢复"
         return 1
       fi
-      log "AdGuardHome stopped [PID: $pid]" "AdGuardHome 已停止 [PID: $pid]"
+      log "abp-dns stopped [PID: $pid]" "abp-dns 已停止 [PID: $pid]"
     else
       log "Stale PID file; unrelated process untouched" "PID 文件失效，未终止其他进程"
     fi

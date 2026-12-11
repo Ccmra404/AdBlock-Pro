@@ -9,6 +9,10 @@
 //   - the default HTTP transport never uses a system proxy, because the module
 //     redirects port 53 locally and runs with "--noproxy '*'" (a proxy lookup
 //     could otherwise loop back into the resolver it is protecting);
+//   - host names are resolved through explicit bootstrap IP servers instead of
+//     net.DefaultResolver, because a root namespace without /etc/resolv.conf
+//     would otherwise resolve 127.0.0.1 and deadlock against the local DNS
+//     listener it is trying to protect;
 //   - bodies are bounded by MaxSize and an oversized body is rejected before
 //     anything reaches the cache directory;
 //   - successful downloads are written atomically (temporary file + fsync +
@@ -28,6 +32,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/bootstrap"
 )
 
 const (
@@ -61,6 +67,12 @@ type Options struct {
 	// production policy is https-only and refuses to talk to localhost, so a
 	// subscription cannot address the local control API.
 	AllowLoopback bool
+	// Bootstrap lists the plain-IP DNS servers used to resolve subscription
+	// host names. Empty selects 223.5.5.5:53 and 119.29.29.29:53. The system
+	// resolver is never used: the module redirects port 53 to its own
+	// listener, and a missing /etc/resolv.conf would otherwise make every
+	// download resolve 127.0.0.1 and deadlock against it.
+	Bootstrap []string
 }
 
 // Fetcher downloads subscriptions.
@@ -79,7 +91,7 @@ func New(opts Options) *Fetcher {
 
 	base := opts.Client
 	if base == nil {
-		base = newClient()
+		base = newClient(opts.Bootstrap, opts.AllowLoopback)
 	}
 	client := *base
 	previous := client.CheckRedirect
@@ -104,13 +116,31 @@ func Default() *Fetcher {
 	return New(Options{})
 }
 
-func newClient() *http.Client {
+func newClient(servers []string, allowLoopback bool) *http.Client {
+	resolver := bootstrap.New(servers, ConnectTimeout)
+	dial := resolver.DialContext
+	if !allowLoopback {
+		guarded := dial
+		dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := guarded(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			// A hijacked bootstrap answer must not turn a subscription
+			// download into a request against the local control API.
+			if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok && addr.IP.IsLoopback() {
+				_ = conn.Close()
+				return nil, errors.New("fetcher: subscription host resolved to a loopback address")
+			}
+			return conn, nil
+		}
+	}
 	tr := &http.Transport{
 		// Proxy stays nil on purpose: the module redirects port 53 and runs
 		// with --noproxy '*', so honoring a system proxy could send the
 		// download back into the local filtering resolver.
 		Proxy:                 nil,
-		DialContext:           (&net.Dialer{Timeout: ConnectTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:           dial,
 		TLSHandshakeTimeout:   ConnectTimeout,
 		ResponseHeaderTimeout: Timeout,
 		ExpectContinueTimeout: time.Second,

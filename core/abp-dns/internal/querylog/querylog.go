@@ -7,6 +7,7 @@ package querylog
 
 import (
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,16 @@ const (
 
 // DefaultCapacity is the ring buffer size used when New receives no size.
 const DefaultCapacity = 2000
+
+// MaxTrackedDomains bounds the per-domain query/block counters. When the map
+// grows past this limit the least frequent domains are evicted.
+const MaxTrackedDomains = 4096
+
+// DomainCount is one entry of the top-domains ranking.
+type DomainCount struct {
+	Domain string
+	Count  uint64
+}
 
 // Entry is one query log record. It intentionally holds only primitives so
 // that callers can copy it freely.
@@ -85,6 +96,9 @@ type Log struct {
 	allowed     uint64
 	dropped     uint64
 	durationSum time.Duration
+
+	queried        map[string]uint64
+	blockedDomains map[string]uint64
 }
 
 // New creates a log with the given ring capacity. A capacity <= 0 selects
@@ -93,7 +107,11 @@ func New(capacity int) *Log {
 	if capacity <= 0 {
 		capacity = DefaultCapacity
 	}
-	return &Log{buf: make([]Entry, capacity)}
+	return &Log{
+		buf:            make([]Entry, capacity),
+		queried:        make(map[string]uint64),
+		blockedDomains: make(map[string]uint64),
+	}
 }
 
 // Configure updates the recording settings. Existing entries are kept.
@@ -135,6 +153,34 @@ func (l *Log) Add(e Entry) bool {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if e.Verdict == "" {
+		e.Verdict = VerdictAllowed
+	}
+	l.total++
+	if e.Verdict == VerdictBlocked {
+		l.blocked++
+	} else {
+		l.allowed++
+	}
+	if l.queried == nil {
+		l.queried = make(map[string]uint64)
+	}
+	if l.blockedDomains == nil {
+		l.blockedDomains = make(map[string]uint64)
+	}
+	// Per-domain counters feed /control/stats and stay active even when the
+	// query log itself is disabled or the domain is ignored.
+	if name := normalizeDomain(e.QName); name != "" {
+		l.queried[name]++
+		trimDomainCounters(l.queried)
+		if e.Verdict == VerdictBlocked {
+			l.blockedDomains[name]++
+			trimDomainCounters(l.blockedDomains)
+		}
+	}
+	if e.DurationMS > 0 {
+		l.durationSum += time.Duration(e.DurationMS) * time.Millisecond
+	}
 	if !l.enabled {
 		l.dropped++
 		return false
@@ -149,9 +195,6 @@ func (l *Log) Add(e Entry) bool {
 	if l.anonymize {
 		e.ClientIP = AnonymizeIP(e.ClientIP)
 	}
-	if e.Verdict == "" {
-		e.Verdict = VerdictAllowed
-	}
 
 	if l.n < len(l.buf) {
 		l.buf[(l.start+l.n)%len(l.buf)] = e
@@ -159,17 +202,6 @@ func (l *Log) Add(e Entry) bool {
 	} else {
 		l.buf[l.start] = e
 		l.start = (l.start + 1) % len(l.buf)
-	}
-
-	l.total++
-	switch e.Verdict {
-	case VerdictBlocked:
-		l.blocked++
-	default:
-		l.allowed++
-	}
-	if e.DurationMS > 0 {
-		l.durationSum += time.Duration(e.DurationMS) * time.Millisecond
 	}
 	return true
 }
@@ -280,6 +312,70 @@ func (l *Log) isIgnored(qname string) bool {
 		}
 	}
 	return false
+}
+
+// TopQueried returns the most frequently queried domains, limited to limit
+// entries (<= 0 means all tracked domains).
+func (l *Log) TopQueried(limit int) []DomainCount {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return topDomains(l.queried, limit)
+}
+
+// TopBlocked returns the most frequently blocked domains, limited to limit
+// entries (<= 0 means all tracked domains).
+func (l *Log) TopBlocked(limit int) []DomainCount {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return topDomains(l.blockedDomains, limit)
+}
+
+func topDomains(counters map[string]uint64, limit int) []DomainCount {
+	if len(counters) == 0 {
+		return []DomainCount{}
+	}
+	out := make([]DomainCount, 0, len(counters))
+	for domain, count := range counters {
+		out = append(out, DomainCount{Domain: domain, Count: count})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Domain < out[j].Domain
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// trimDomainCounters keeps the bounded domain maps from growing without limit
+// by dropping the least frequent entries once the hard cap is exceeded.
+func trimDomainCounters(counters map[string]uint64) {
+	if len(counters) <= MaxTrackedDomains {
+		return
+	}
+	target := MaxTrackedDomains - MaxTrackedDomains/8
+	keys := make([]string, 0, len(counters))
+	for domain := range counters {
+		keys = append(keys, domain)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if counters[keys[i]] != counters[keys[j]] {
+			return counters[keys[i]] < counters[keys[j]]
+		}
+		return keys[i] > keys[j]
+	})
+	for _, domain := range keys[:len(counters)-target] {
+		delete(counters, domain)
+	}
 }
 
 func matches(e Entry, search string) bool {

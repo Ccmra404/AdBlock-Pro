@@ -6,7 +6,7 @@ STATE=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 MODULE=${ABP_MODULE_DIR:-/data/adb/modules/bindhosts_personal}
 JOBS=${ABP_JOBS_DIR:-$STATE/webui-jobs}
 TOOL=${ABP_TOOL:-$AGH/scripts/tool.sh}
-BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}
+ENGINE=${ABP_ENGINE:-$AGH/bin/abp-dns}
 CONFIG=${ABP_CONFIG_SCRIPT:-$MODULE/webui-config.sh}
 RENDER=${ABP_RENDER_SCRIPT:-$MODULE/bindhosts.sh}
 RULE_STORE=${ABP_RULE_STORE:-$AGH/scripts/rule-store.sh}
@@ -51,7 +51,7 @@ restore_state() {
 
 restore_runtime() {
   local item name
-  for item in settings.conf admin.auth bin/AdGuardHome.yaml bin/data bin/userfilters; do
+  for item in settings.conf admin.auth abp-dns.json dns-cache bin/userfilters; do
     if [ -e "$stage/old-runtime/$item" ]; then
       rm -rf "$AGH/$item" || return 1
       abp_mkdir_p "${AGH}/$(dirname "$item")" || return 1
@@ -69,9 +69,9 @@ rollback() {
     return 1
   }
   restore_state || { echo '[!] 用户状态恢复失败；暂存目录仍保留。' >&2; return 1; }
-  restore_runtime || { echo '[!] AdGuard Home 配置恢复失败；暂存目录仍保留。' >&2; return 1; }
+  restore_runtime || { echo '[!] abp-dns 配置恢复失败；暂存目录仍保留。' >&2; return 1; }
   "$BB" sh "$TOOL" start || {
-    echo '[!] 原配置已恢复，但 DNS 核心未能重新启动；请查看 AdGuard Home 日志。' >&2
+    echo '[!] 原配置已恢复，但 DNS 核心未能重新启动；请查看 abp-dns 日志。' >&2
     return 1
   }
   rm -rf "$stage"
@@ -105,10 +105,10 @@ reset_defaults() {
       echo '[!] Fresh-install defaults are unavailable. Reinstall the current module package before resetting.' >&2
       return 1
     }
-  for item in settings.conf admin.auth bin/AdGuardHome.yaml bin/data bin/userfilters; do
-    [ -e "$AGH/$item" ] || { echo "[!] Required AdGuard Home data is missing: $item; nothing was changed." >&2; return 1; }
+  for item in settings.conf admin.auth abp-dns.json dns-cache bin/userfilters; do
+    [ -e "$AGH/$item" ] || { echo "[!] Required abp-dns data is missing: $item; nothing was changed." >&2; return 1; }
   done
-  [ -x "$BOOTSTRAP" ] || { echo '[!] The setup helper is missing; reinstall the current module package before resetting.' >&2; return 1; }
+  [ -x "$ENGINE" ] || { echo '[!] The abp-dns engine is missing; reinstall the current module package before resetting.' >&2; return 1; }
   [ -x "$TOOL" ] && [ -f "$CONFIG" ] && [ -f "$RENDER" ] && [ -f "$RULE_STORE" ] || {
     echo '[!] A required reset helper is missing; nothing was changed.' >&2; return 1;
   }
@@ -121,22 +121,30 @@ reset_defaults() {
   stopped=0
   state_moved=0
   runtime_moved=0
-  abp_mkdir_p "$old_state" "$old_runtime/bin" "$new_state" "$new_runtime/bin/data/filters" "$new_runtime/bin/userfilters" || {
+  abp_mkdir_p "$old_state" "$old_runtime/bin" "$new_state" "$new_runtime/dns-cache" "$new_runtime/bin/userfilters" || {
     rm -rf "$stage"; echo '[!] Cannot prepare a safe reset workspace.' >&2; return 1;
   }
 
   cp "$AGH/defaults/settings.conf" "$new_runtime/settings.conf" &&
     cp "$AGH/defaults/config-blacklist.txt" "$new_state/blacklist.txt" &&
     cp "$AGH/defaults/config-whitelist.txt" "$new_state/whitelist.txt" &&
-    cp "$AGH/defaults/filters/10007.txt" "$new_runtime/bin/data/filters/10007.txt" &&
-    cp "$AGH/defaults/filters/1791638912.txt" "$new_runtime/bin/data/filters/1791638912.txt" || {
+    cp "$AGH/defaults/filters/10007.txt" "$new_runtime/dns-cache/filter-10007.txt" &&
+    cp "$AGH/defaults/filters/1791638912.txt" "$new_runtime/dns-cache/filter-1791638912.txt" || {
       rm -rf "$stage"; echo '[!] Cannot prepare the fresh-install defaults.' >&2; return 1;
     }
-  "$BOOTSTRAP" "$new_runtime/bin/AdGuardHome.yaml" "$new_runtime/admin.auth" || {
-    rm -rf "$stage"; echo '[!] Cannot generate fresh AdGuard Home credentials and configuration.' >&2; return 1;
+  ( umask 077; printf 'admin:password\n' > "$new_runtime/admin.auth" ) || {
+    rm -rf "$stage"; echo '[!] Cannot generate fresh abp-dns credentials.' >&2; return 1;
   }
-  chmod 600 "$new_runtime/settings.conf" "$new_runtime/admin.auth" "$new_runtime/bin/AdGuardHome.yaml" \
-    "$new_state/blacklist.txt" "$new_state/whitelist.txt" "$new_runtime/bin/data/filters"/* || {
+  reset_port=$(sed -n 's/^redir_port=//p' "$new_runtime/settings.conf" 2>/dev/null | head -n 1)
+  case "$reset_port" in ''|*[!0-9]*) reset_port=5591 ;; esac
+  "$ENGINE" -migrate-legacy -legacy-cache "$AGH/defaults/filters" -seed-defaults \
+    -cache-dir "$AGH/dns-cache" -cache-out "$new_runtime/dns-cache" \
+    -config "$new_runtime/abp-dns.json" -listen "127.0.0.1:$reset_port" \
+    -control-listen 127.0.0.1:3000 || {
+      rm -rf "$stage"; echo '[!] Cannot generate fresh abp-dns configuration.' >&2; return 1;
+    }
+  chmod 600 "$new_runtime/settings.conf" "$new_runtime/admin.auth" "$new_runtime/abp-dns.json" \
+    "$new_state/blacklist.txt" "$new_state/whitelist.txt" "$new_runtime/dns-cache"/* || {
       rm -rf "$stage"; echo '[!] Cannot protect the prepared reset files.' >&2; return 1;
     }
   printf 'balanced\n' > "$new_state/blocking-mode"
@@ -152,14 +160,12 @@ reset_defaults() {
   : > "$new_state/sources-pending-add.txt"
   : > "$new_state/sources-pending-replace.tsv"
   "$BB" awk '
-    /^filters:[[:space:]]*$/ { in_filters=1; next }
-    in_filters && /^[^[:space:]]/ { in_filters=0 }
-    in_filters && /^    url:[[:space:]]*https:\/\// {
-      sub(/^    url:[[:space:]]*/, "")
-      gsub(/^\"|\"$/, "")
+    /"url"[[:space:]]*:[[:space:]]*"https:\/\// {
+      sub(/^.*"url"[[:space:]]*:[[:space:]]*"/, "")
+      sub(/".*$/, "")
       print
     }
-  ' "$new_runtime/bin/AdGuardHome.yaml" > "$new_state/sources-applied.txt" || {
+  ' "$new_runtime/abp-dns.json" > "$new_state/sources-applied.txt" || {
     rm -rf "$stage"; echo '[!] Cannot read default rule sources from the fresh configuration.' >&2; return 1;
   }
   : > "$new_state/last-update"
@@ -187,16 +193,16 @@ reset_defaults() {
   done
   state_moved=1
 
-  for item in settings.conf admin.auth bin/AdGuardHome.yaml bin/data bin/userfilters; do
+  for item in settings.conf admin.auth abp-dns.json dns-cache bin/userfilters; do
     abp_mkdir_p "$old_runtime/$(dirname "$item")" || fail_after_stop "Cannot prepare runtime rollback files."
-    mv "$AGH/$item" "$old_runtime/$item" || fail_after_stop "Cannot stage existing AdGuard Home data."
+    mv "$AGH/$item" "$old_runtime/$item" || fail_after_stop "Cannot stage existing abp-dns data."
   done
   runtime_moved=1
 
-  abp_mkdir_p "$AGH/bin" || fail_after_stop 'Cannot prepare AdGuard Home runtime directories.'
-  for item in settings.conf admin.auth bin/AdGuardHome.yaml bin/data bin/userfilters; do
-    abp_mkdir_p "$AGH/$(dirname "$item")" || fail_after_stop 'Cannot prepare AdGuard Home runtime directories.'
-    mv "$new_runtime/$item" "$AGH/$item" || fail_after_stop 'Cannot install fresh AdGuard Home defaults.'
+  abp_mkdir_p "$AGH/bin" || fail_after_stop 'Cannot prepare abp-dns runtime directories.'
+  for item in settings.conf admin.auth abp-dns.json dns-cache bin/userfilters; do
+    abp_mkdir_p "$AGH/$(dirname "$item")" || fail_after_stop 'Cannot prepare abp-dns runtime directories.'
+    mv "$new_runtime/$item" "$AGH/$item" || fail_after_stop 'Cannot install fresh abp-dns defaults.'
   done
   for item in "$new_state"/*; do
     [ -f "$item" ] || continue

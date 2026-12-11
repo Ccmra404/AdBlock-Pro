@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, chmodSync, mkdtempSync, rmSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, chmodSync, mkdtempSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -14,6 +14,7 @@ const mock = [
   "const data = JSON.parse(fs.readFileSync(file, 'utf8'));",
   "const ipv6 = /[\\\\/]ip6tables$/.test(process.argv[1]);",
   "if (process.env.FAIL_IP6_BACKEND === '1' && ipv6) { console.error(\"ip6tables: can't initialize ip6tables table `nat': Table does not exist (do you need to insmod?)\"); process.exit(3); }",
+  "if (process.env.FAIL_IP6_NAT === '1' && ipv6 && process.argv.slice(2).join(' ').includes('-t nat')) { console.error(\"ip6tables: can't initialize ip6tables table `nat': Table does not exist (do you need to insmod?)\"); process.exit(3); }",
   "let args = process.argv.slice(2);",
   "if (args[0] === '--version') { if (process.env.FAIL_VERSION === '1') process.exit(1); console.log(process.env.IPTABLES_VERSION || 'iptables v1.8.10 (nf_tables)'); process.exit(0); }",
   "if (args[0] === '-w') args = args.slice(2);",
@@ -51,6 +52,8 @@ const mock = [
   "if (action === '-A' || action === '-I') {",
   "  if (!data[key]) fail();",
   "  if (process.env.FAIL_TCP === '1' && chain === 'ADGUARD_REDIRECT_DNS' && rule.includes('-p tcp')) fail();",
+  "  if (process.env.FAIL_DOT_RULE === '1' && chain === 'ADGUARD_BLOCK_DOT' && rule.includes('--dport 853')) fail();",
+  "  if (process.env.FAIL_HOTSPOT_RULE === '1' && chain === 'ADGUARD_HOTSPOT_DNS' && rule.includes('rndis+')) fail();",
   "  if ((process.env.FAIL_APP_RULE === '1' || (process.env.FAIL_IP6_APP_RULE === '1' && ipv6)) && /--uid-owner [0-9]+ -j RETURN/.test(rule)) fail();",
   "  if (action === '-A') data[key].push(rule); else data[key].unshift(rule);",
   "  ok();",
@@ -86,6 +89,20 @@ function fixture(t, overrides = {}) {
   const busybox = path.join(dir, 'busybox');
   writeFileSync(busybox, '#!/bin/sh\nexec "$@"\n');
   chmodSync(busybox, 0o755);
+  const ipStub = path.join(dir, 'ip');
+  writeFileSync(ipStub, '#!/bin/sh\n[ "$*" = "-4 route show table all" ] && printf \'%s\\n\' "$IP_ROUTE_OUTPUT"\nexit 0\n');
+  chmodSync(ipStub, 0o755);
+  const stateDir = path.join(dir, 'state');
+  mkdirSync(stateDir, { recursive: true });
+  // The IPv6 redirect target must show a real UDP listener in /proc/net/udp6.
+  const proc = path.join(dir, 'proc');
+  mkdirSync(path.join(proc, 'net'), { recursive: true });
+  writeFileSync(path.join(proc, 'net/udp6'), [
+    '  sl  local_address                         remote_address                        st',
+    '   0: 00000000000000000000000001000000:15D7 00000000000000000000000000000000:0000 07',
+    '',
+  ].join('\n'));
+  mkdirSync(path.join(dir, 'no-proc'), { recursive: true });
   writeFileSync(helper, '#!/bin/sh\n[ "$1" = uids ] || exit 2\nprintf "lookup\\n" >> "$APP_LOOKUPS"\n[ "$FAIL_UID_LOOKUP" != 1 ] || exit 1\nprintf "%s" "$TEST_APP_UIDS"\n');
   chmodSync(helper, 0o755);
   const wrapper = path.join(dir, 'run.sh');
@@ -96,6 +113,8 @@ function fixture(t, overrides = {}) {
     'redir_port=5591',
     'enable_ipv6_dns=${TEST_IPV6_ENABLED:-false}',
     'block_ipv6_dns=${TEST_IPV6_BLOCK:-false}',
+    'block_dot_853=${TEST_BLOCK_DOT_853:-off}',
+    'hotspot_dns_filter=${TEST_HOTSPOT_DNS:-off}',
     'ignore_dest_list=""',
     'ignore_src_list=""',
     'log() { :; }',
@@ -108,12 +127,15 @@ function fixture(t, overrides = {}) {
       env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH,
         FIREWALL_TEST_STATE: stateFile, BB: shellPath(busybox), ABP_APP_FILTER: shellPath(helper),
         ABP_APP_EXCLUSIONS: shellPath(excluded), APP_LOOKUPS: shellPath(lookups),
+        ABP_STATE_DIR: shellPath(stateDir), ABP_PROC_DIR: shellPath(proc),
         ...overrides, ...extraEnv },
     });
   }
   return {
     run,
+    dir,
     exclude: () => writeFileSync(excluded, '0:com.example.excluded\n'),
+    vpn: state => writeFileSync(path.join(stateDir, 'vpn-compat-state'), state + '\n'),
     lookups: () => { try { return readFileSync(lookups, 'utf8'); } catch { return ''; } },
     read: () => JSON.parse(readFileSync(stateFile, 'utf8')),
     write: obj => writeFileSync(stateFile, JSON.stringify(obj)),
@@ -454,4 +476,112 @@ test('diagnose-ipv4 reports backend, OUTPUT order, and exact chain packet counte
   assert.match(absent.stdout, /diag_ipv4_output_position=absent\n/);
   assert.match(absent.stdout, /diag_ipv4_owner_bypass_pkts=absent\n/);
   assert.match(absent.stdout, /diag_ipv4_redirect_pkts=absent\n/);
+});
+
+test('hotspot DNS filter redirects tethering clients and is fully removed again', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_HOTSPOT_DNS: 'on' });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.deepEqual(state['nat:PREROUTING'], ['-j ADGUARD_HOTSPOT_DNS']);
+  const rules = state['nat:ADGUARD_HOTSPOT_DNS'];
+  assert.equal(rules.length, 8);
+  for (const iface of ['ap+', 'wlan+', 'rndis+', 'swlan+']) {
+    assert(rules.includes(`-i ${iface} -p udp --dport 53 -j REDIRECT --to-ports 5591`), iface + ' udp');
+    assert(rules.includes(`-i ${iface} -p tcp --dport 53 -j REDIRECT --to-ports 5591`), iface + ' tcp');
+  }
+  assert.equal(f.run('disable').status, 0);
+  const cleaned = f.read();
+  assert.deepEqual(cleaned['nat:PREROUTING'], []);
+  assert.equal(cleaned['nat:ADGUARD_HOTSPOT_DNS'], undefined);
+});
+
+test('hotspot DNS filter stays off by default and while a VPN proxy is active', t => {
+  const f = fixture(t);
+  assert.equal(f.run('enable').status, 0);
+  assert.deepEqual(f.read()['nat:PREROUTING'], []);
+  assert.equal(f.read()['nat:ADGUARD_HOTSPOT_DNS'], undefined);
+
+  f.vpn('vpn');
+  assert.equal(f.run('enable', { TEST_HOTSPOT_DNS: 'on' }).status, 0);
+  assert.deepEqual(f.read()['nat:PREROUTING'], []);
+  assert.equal(f.read()['nat:ADGUARD_HOTSPOT_DNS'], undefined);
+});
+
+test('a failed hotspot rule leaves no partial PREROUTING redirect', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_HOTSPOT_DNS: 'on', FAIL_HOTSPOT_RULE: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.deepEqual(state['nat:PREROUTING'], []);
+  assert.equal(state['nat:ADGUARD_HOTSPOT_DNS'], undefined);
+  assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1);
+});
+
+test('port 853 blocking exports only the resolver and is removed on disable', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_BLOCK_DOT_853: 'on' });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.deepEqual(state['filter:OUTPUT'], ['-j ADGUARD_BLOCK_DOT']);
+  const rules = state['filter:ADGUARD_BLOCK_DOT'];
+  assert.deepEqual(rules, [
+    '-m owner --uid-owner root --gid-owner net_raw -j RETURN',
+    '-p tcp --dport 853 -j REJECT --reject-with tcp-reset',
+    '-p udp --dport 853 -j REJECT --reject-with icmp-port-unreachable',
+  ]);
+  assert.equal(f.run('disable').status, 0);
+  assert.deepEqual(f.read()['filter:OUTPUT'], []);
+  assert.equal(f.read()['filter:ADGUARD_BLOCK_DOT'], undefined);
+});
+
+test('port 853 blocking is opt-in and suppressed while a VPN proxy is active', t => {
+  const f = fixture(t);
+  assert.equal(f.run('enable').status, 0);
+  assert.deepEqual(f.read()['filter:OUTPUT'], []);
+  f.vpn('netproxy_tun');
+  assert.equal(f.run('enable', { TEST_BLOCK_DOT_853: 'on' }).status, 0);
+  assert.deepEqual(f.read()['filter:OUTPUT'], []);
+});
+
+test('a failed port 853 rule keeps DNS takeover and leaves no block chain', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_BLOCK_DOT_853: 'on', FAIL_DOT_RULE: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.deepEqual(state['filter:OUTPUT'], []);
+  assert.equal(state['filter:ADGUARD_BLOCK_DOT'], undefined);
+  assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1);
+});
+
+for (const [ipRoute, expected] of [['default via 192.168.1.1 dev eth0', 'block'], ['', 'none']]) {
+  test('unsupported IPv6 NAT falls back to blocking only on a dual-stack network (' + (ipRoute ? 'dual-stack' : 'IPv6-only') + ')', t => {
+    const f = fixture(t);
+    const r = f.run('enable', { TEST_IPV6_ENABLED: 'true', FAIL_IP6_NAT: '1', IP_ROUTE_OUTPUT: ipRoute });
+    assert.equal(r.status, 0, r.stderr);
+    const state = f.read();
+    assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1, 'IPv4 takeover must stay active');
+    if (expected === 'block') {
+      assert.deepEqual(state['filter:OUTPUT'], ['-j ADGUARD_BLOCK_DNS']);
+      assert(state['filter:ADGUARD_BLOCK_DNS'].some(x => x.includes('--dport 53')));
+      assert.equal(state['nat:ADGUARD_REDIRECT_DNS6'], undefined);
+    } else {
+      assert.deepEqual(state['filter:OUTPUT'], []);
+      assert.equal(state['nat:ADGUARD_REDIRECT_DNS6'], undefined);
+    }
+    assert.equal(f.run('disable').status, 0);
+  });
+}
+
+test('IPv6 redirection needs a live local listener and drops a stale jump', t => {
+  const f = fixture(t);
+  const ready = f.run('enable', { TEST_IPV6_ENABLED: 'true' });
+  assert.equal(ready.status, 0, ready.stderr);
+  assert.equal(f.read()['nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS6').length, 1);
+
+  // The core restarted without an IPv6 listener: never point DNS at it.
+  const stale = f.run('enable', { TEST_IPV6_ENABLED: 'true', ABP_PROC_DIR: shellPath(path.join(f.dir, 'no-proc')) });
+  assert.equal(stale.status, 0, stale.stderr);
+  assert.equal(f.read()['nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS6').length, 0);
+  assert.equal(f.read()['nat:ADGUARD_REDIRECT_DNS6'], undefined);
 });

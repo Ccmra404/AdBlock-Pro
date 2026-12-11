@@ -164,7 +164,7 @@ fi
     pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null)
     alive=0
     case "$pid" in ''|*[!0-9]*) ;; *)
-      if [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/AdGuardHome"; then alive=1; fi
+      if [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/abp-dns"; then alive=1; fi
       ;;
     esac
     # Leave a healthy enabled core alone, without polling firewall snapshots.
@@ -200,7 +200,7 @@ fi
       # same lock as start/stop before touching a healthy core's firewall.
       redirect_state=$("$BB" sh "$AGH/scripts/tool.sh" protect 2>/dev/null)
       case "$?" in 75) continue ;; 0) ;; *) redirect_state=unknown ;; esac
-      cleanup_reason='AdGuard Home 进程异常退出'
+      cleanup_reason='abp-dns 进程异常退出'
       [ ! -f "$MODDIR/disable" ] || cleanup_reason='模块已禁用'
       [ ! -f "$MODDIR/remove" ] || cleanup_reason='模块待卸载'
       if [ "$redirect_state" = absent ]; then

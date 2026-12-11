@@ -14,8 +14,8 @@ test('observation failure diagnostics report only version and endpoint status, n
   mkdirSync(path.join(dir, 'bin'));
   writeFileSync(path.join(dir, 'admin.auth'), 'private-user:private-password\n');
   writeFileSync(path.join(dir, 'module.prop'), 'version=v0.14.7-debug\n');
-  const core=path.join(dir,'bin/AdGuardHome');
-  writeFileSync(core, '#!/bin/sh\nprintf "AdGuard Home, version v0.107.80\\n"\n'); chmodSync(core,0o755);
+  const core=path.join(dir,'bin/abp-dns');
+  writeFileSync(core, '#!/bin/sh\nprintf "abp-dns 0.1.0\\n"\n'); chmodSync(core,0o755);
   const curl=path.join(dir,'curl');
   writeFileSync(curl, '#!/bin/sh\ncase "$*" in */querylog_info*) printf 404 ;; */querylog/config*) printf 200 ;; *) printf 000 ;; esac\n'); chmodSync(curl,0o755);
   const script=path.join(dir,'run.sh');
@@ -23,7 +23,7 @@ test('observation failure diagnostics report only version and endpoint status, n
   const result=spawnSync('bash',[script],{encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
   assert.match(result.stdout,/v0\.14\.7-debug/);
-  assert.match(result.stdout,/v0\.107\.80/);
+  assert.match(result.stdout,/AdBlockPro DNS 0\.1\.0/);
   assert.match(result.stdout,/querylog_info.*404/);
   assert.match(result.stdout,/querylog\/config.*200/);
   assert.doesNotMatch(result.stdout+result.stderr,/private-user|private-password/);

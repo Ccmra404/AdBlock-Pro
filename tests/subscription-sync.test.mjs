@@ -362,7 +362,7 @@ test('failed source download after failed shared sync skips rollback and keeps D
   const result = spawnSync(process.env.ABP_SUBSCRIPTION_TEST_SHELL || 'bash', [shellPath(script)], { encoding: 'utf8', timeout: 10000, env: root.env('Magisk') });
   assert.equal(result.status, 1, result.stderr + result.stdout);
   assert.match(result.stderr, /Connection reset by peer/);
-  assert.match(result.stderr, /订阅配置未更改，DNS 核心保持运行/);
+  assert.match(result.stderr, /订阅配置未更改，abp-dns 保持运行/);
   assert.doesNotMatch(result.stderr, /rollback must not run/);
   assert.doesNotMatch(result.stderr, /must not run/);
 });
@@ -396,7 +396,7 @@ test('failed source download after successful shared sync also keeps DNS running
   const result = spawnSync(process.env.ABP_SUBSCRIPTION_TEST_SHELL || 'bash', [shellPath(script)], { encoding: 'utf8', timeout: 10000, env: root.env('Magisk') });
   assert.equal(result.status, 1, result.stderr + result.stdout);
   assert.match(result.stderr, /Resolving timed out/);
-  assert.match(result.stderr, /订阅配置未更改，DNS 核心保持运行/);
+  assert.match(result.stderr, /订阅配置未更改，abp-dns 保持运行/);
   assert.doesNotMatch(result.stderr, /rollback must not run/);
   assert.doesNotMatch(result.stderr, /must not run/);
 });
@@ -510,7 +510,7 @@ for (const local of [false, true]) test(`edited source ${local ? 'replaces modul
     assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), replacement + '\n');
   } else {
     assert.equal(removeLines.length, 0);
-    assert.match(result.stdout, /由 AdGuard Home 直接管理，保留原订阅/);
+    assert.match(result.stdout, /由 abp-dns 直接管理，保留原订阅/);
     assert.equal(readFileSync(path.join(f.state, 'sources-applied.txt'), 'utf8'), [old, replacement].sort().join('\n') + '\n');
   }
   assert.equal(readFileSync(path.join(f.state, 'sources-pending-replace.tsv'), 'utf8'), '');

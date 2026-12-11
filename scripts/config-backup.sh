@@ -5,6 +5,7 @@ AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
 STATE=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 TOOL=${ABP_TOOL:-$AGH/scripts/tool.sh}
 BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}
+ENGINE=${ABP_ENGINE:-$AGH/bin/abp-dns}
 COMPAT=${ABP_COMPAT:-$AGH/scripts/compat.sh}
 TAR=${ABP_TAR:-tar}
 . "$COMPAT" || exit 1
@@ -45,7 +46,7 @@ if { [ "${1:-}" = restore ] || { [ "${1:-}" = __locked ] && [ "${2:-}" = restore
 fi
 
 DOWNLOAD=${ABP_DOWNLOAD_DIR:-/sdcard/Download/AdBlock Pro}
-CONFIG_RUNTIME='settings.conf admin.auth bin/AdGuardHome.yaml bin/data/filters bin/userfilters'
+CONFIG_RUNTIME='settings.conf admin.auth abp-dns.json dns-cache bin/userfilters'
 valid_name() {
   printf '%s\n' "$1" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$'
 }
@@ -70,6 +71,7 @@ validate_runtime_settings() {
       next
     }
     /^(enable_iptables|block_ipv6_dns|enable_ipv6_dns)=(true|false)$/ ||
+    /^(block_dot_853|hotspot_dns_filter)=(on|off)$/ ||
     /^(redir_port|startup_timeout|boot_start_delay|boot_network_wait)=[0-9]+$/ ||
     /^(adg_user|adg_group)=[A-Za-z0-9_][A-Za-z0-9_-]*$/ ||
     /^timezone="[A-Za-z0-9_+:\/-]+"$/ ||
@@ -132,14 +134,10 @@ copy_config_state() {
 copy_config_runtime() {
   local runtime_item
   for runtime_item in $CONFIG_RUNTIME; do
-    if [ "$runtime_item" = bin/data/filters ] && [ ! -e "$AGH/$runtime_item" ]; then
-      mkdir -p "$1/$runtime_item" || return 1
-      continue
-    fi
     mkdir -p "$1/$(dirname "$runtime_item")" || return 1
     cp -R "$AGH/$runtime_item" "$1/$runtime_item" || return 1
-    if [ "$runtime_item" = bin/AdGuardHome.yaml ]; then
-      cmp -s "$AGH/$runtime_item" "$1/$runtime_item" || { echo '[!] AdGuard Home 正在写入配置，请稍后重试。' >&2; return 1; }
+    if [ "$runtime_item" = abp-dns.json ]; then
+      cmp -s "$AGH/$runtime_item" "$1/$runtime_item" || { echo '[!] abp-dns 正在写入配置，请稍后重试。' >&2; return 1; }
     fi
   done
 }
@@ -159,7 +157,7 @@ service_running() {
   pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null)
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null && [ -r "/proc/$pid/cmdline" ] &&
-    "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/AdGuardHome"
+    "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" | "$BB" grep -Fq "$AGH/bin/abp-dns"
 }
 
 backup() {
@@ -171,14 +169,17 @@ backup() {
   dest="$DOWNLOAD/AdBlock-Pro-config-$stamp.tar.gz"
   [ ! -e "$dest" ] || dest="$DOWNLOAD/AdBlock-Pro-config-$stamp-$$.tar.gz"
   stage="$AGH/.config-backup.$$"
-  mkdir -m 700 "$stage" "$stage/module-state" "$stage/adguard-home" || return 1
-  copy_config_state "$stage/module-state" && copy_config_runtime "$stage/adguard-home" ||
+  mkdir -m 700 "$stage" "$stage/module-state" "$stage/dns-core" || return 1
+  copy_config_state "$stage/module-state" && copy_config_runtime "$stage/dns-core" ||
     { rm -rf "$stage"; echo '[!] 配置备份读取失败。' >&2; return 1; }
-  validate_runtime_settings "$stage/adguard-home/settings.conf" >/dev/null || {
+  validate_runtime_settings "$stage/dns-core/settings.conf" >/dev/null || {
     rm -rf "$stage"; echo '[!] 当前运行设置格式无效，未生成无法恢复的备份。' >&2; return 1
   }
+  [ -x "$ENGINE" ] && "$ENGINE" -check-config -config "$stage/dns-core/abp-dns.json" >/dev/null 2>&1 || {
+    rm -rf "$stage"; echo '[!] 当前 abp-dns 配置无法校验，未生成无法恢复的备份。' >&2; return 1
+  }
   ( set -C; : > "$dest.tmp" ) 2>/dev/null || { rm -rf "$stage"; echo '[!] 备份目标文件已存在。' >&2; return 1; }
-  "$TAR" -czf "$dest.tmp" -C "$stage" module-state adguard-home &&
+  "$TAR" -czf "$dest.tmp" -C "$stage" module-state dns-core &&
     "$BOOTSTRAP" backup-check "$dest.tmp" &&
     chmod 600 "$dest.tmp" && mv "$dest.tmp" "$dest" || {
       rm -f "$dest.tmp"; rm -rf "$stage"; echo '[!] 配置备份创建或校验失败。' >&2; return 1;
@@ -201,30 +202,48 @@ restore() {
   "$BOOTSTRAP" backup-check "$private" || { rm -rf "$stage"; echo '[!] 备份文件校验失败，未更改配置。' >&2; return 1; }
   mkdir "$stage/import" || { rm -rf "$stage"; return 1; }
   "$TAR" -xzf "$private" -C "$stage/import" || { rm -rf "$stage"; echo '[!] 备份解包失败，未更改配置。' >&2; return 1; }
-  imported="$stage/import/adguard-home"
+  imported="$stage/import/dns-core"
+  if [ ! -d "$imported" ]; then
+    legacy="$stage/import/adguard-home"
+    [ -d "$legacy" ] || {
+      rm -rf "$stage"; echo '[!] 备份缺少 DNS 配置目录，未更改配置。' >&2; return 1;
+    }
+    mkdir -p "$imported/bin" || { rm -rf "$stage"; return 1; }
+    cp -p "$legacy/admin.auth" "$imported/admin.auth" &&
+      cp -p "$legacy/settings.conf" "$imported/settings.conf" &&
+      { [ ! -d "$legacy/bin/userfilters" ] || cp -R "$legacy/bin/userfilters" "$imported/bin/userfilters"; } || {
+        rm -rf "$stage"; echo '[!] 旧备份无法转换为 abp-dns 配置，未更改配置。' >&2; return 1;
+      }
+    legacy_port=$(sed -n 's/^redir_port=//p' "$imported/settings.conf" 2>/dev/null | head -n 1)
+    case "$legacy_port" in ''|*[!0-9]*) legacy_port=5591 ;; esac
+    [ -x "$ENGINE" ] || { rm -rf "$stage"; echo '[!] abp-dns 核心缺失，无法迁移旧备份。' >&2; return 1; }
+    "$ENGINE" -migrate-legacy -legacy-yaml "$legacy/bin/AdGuardHome.yaml" \
+      -legacy-cache "$legacy/bin/data/filters" -seed-defaults \
+      -cache-dir "$AGH/dns-cache" -cache-out "$imported/dns-cache" \
+      -config "$imported/abp-dns.json" -listen "127.0.0.1:$legacy_port" \
+      -control-listen 127.0.0.1:3000 || {
+        rm -rf "$stage"; echo '[!] 旧备份迁移失败，未更改配置。' >&2; return 1;
+      }
+  fi
   [ -s "$imported/admin.auth" ] &&
-    [ -s "$imported/bin/AdGuardHome.yaml" ] &&
+    [ -s "$imported/abp-dns.json" ] &&
     [ -s "$imported/settings.conf" ] &&
     [ -d "$stage/import/module-state" ] &&
-    [ -d "$imported/bin/data" ] &&
     [ -d "$imported/bin/userfilters" ] || {
-      rm -rf "$stage"; echo '[!] 备份缺少必需的 AdGuard Home 文件，未更改配置。' >&2; return 1;
+      rm -rf "$stage"; echo '[!] 备份缺少必需的 abp-dns 文件，未更改配置。' >&2; return 1;
     }
   validate_runtime_settings "$imported/settings.conf" > "$stage/settings.conf" &&
     mv -f "$stage/settings.conf" "$imported/settings.conf" || {
       rm -rf "$stage"; echo '[!] 备份中的运行设置无效，未更改配置。' >&2; return 1
     }
   # Older archives may include local query captures and diagnostics.
-  rm -rf "$stage/import/module-state/observations" "$stage/import/module-state/debug" &&
-    mkdir -p "$imported/bin/data/filters" "$stage/check/work/data" &&
-    cp "$imported/bin/AdGuardHome.yaml" "$stage/check/AdGuardHome.yaml" &&
-    cp -R "$imported/bin/data/filters" "$stage/check/work/data/filters" || { rm -rf "$stage"; return 1; }
-  [ -x "$AGH/bin/AdGuardHome" ] && "$AGH/bin/AdGuardHome" --check-config --config "$stage/check/AdGuardHome.yaml" --work-dir "$stage/check/work" >/dev/null 2>&1 || {
-    rm -rf "$stage"; echo '[!] 备份配置与当前 AdGuard Home 核心不兼容，未更改配置。' >&2; return 1;
+  rm -rf "$stage/import/module-state/observations" "$stage/import/module-state/debug" || { rm -rf "$stage"; return 1; }
+  [ -x "$ENGINE" ] && "$ENGINE" -check-config -config "$imported/abp-dns.json" >/dev/null 2>&1 || {
+    rm -rf "$stage"; echo '[!] 备份配置与当前 abp-dns 核心不兼容，未更改配置。' >&2; return 1;
   }
   service_running && was_running=1
   mkdir "$old/module-state" &&
-    copy_config_runtime "$old/adguard-home" && copy_config_state "$old/module-state" ||
+    copy_config_runtime "$old/dns-core" && copy_config_state "$old/module-state" ||
     { rm -rf "$stage"; echo '[!] 当前配置无法安全暂存。' >&2; return 1; }
   stop_request="stop:restore-$$-$(date +%s)"
   run_request="run:restore-$$-$(date +%s)"
@@ -234,7 +253,7 @@ restore() {
     for path in $CONFIG_RUNTIME; do
       rm -rf "$AGH/$path" || return 1
       mkdir -p "$AGH/$(dirname "$path")" || return 1
-      cp -R "$old/adguard-home/$path" "$AGH/$path" || return 1
+      cp -R "$old/dns-core/$path" "$AGH/$path" || return 1
     done
     clear_state || return 1
     cp -R "$old/module-state/". "$STATE/" || return 1

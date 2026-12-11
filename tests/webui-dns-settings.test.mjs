@@ -12,7 +12,7 @@ function harness() {
     localStorage: {getItem(){return null;},setItem(){},removeItem(){}}, window: {},
     exec: command => new Promise(resolve => pending.push({ command, resolve })), setTimeout, clearTimeout, setInterval(){return 1;}, requestAnimationFrame(){}, cancelAnimationFrame(){} });
   vm.runInContext(source, context);
-  const api = vm.runInContext('({state,loadDNS,fillDNSPreset,testDNS,saveDNS,dnsSettingsMarkup,dnsEditPayload,managePage})', context);
+  const api = vm.runInContext('({state,loadDNS,fillDNSPreset,testDNS,saveDNS,clearDNSCache,dnsSettingsMarkup,dnsEditPayload,managePage})', context);
   const click = action => handlers.click({ target: { closest(selector) {
     return selector === '[data-action], [data-filter]' ? { dataset: { action } } : null;
   } } });
@@ -25,7 +25,7 @@ async function load(h, info = initial()) {
 test('the settings entry reads current DNS only when opened and can be collapsed', async () => {
   const h = harness(), settings = h.managePage();
   assert.match(settings, /data-action="dns-settings"[^>]*>[\s\S]*?DNS 上游设置/);
-  assert.match(settings, /href="http:\/\/127\.0\.0\.1:3000\/"[^>]*>[\s\S]*?AdGuard Home 原生后台/);
+  assert.doesNotMatch(settings, /127\.0\.0\.1:3000/);
   assert.equal(h.pending.length, 0);
   const open = h.click('dns-settings');
   const read = h.pending.shift();
@@ -92,4 +92,32 @@ test('editing an address clears the obsolete test result without rewriting the f
   const h = harness(); await load(h); h.state.dnsResults = [{server:'old',ok:true}]; const html=h.panel.innerHTML;
   h.handlers.input({target:{dataset:{dnsField:'upstream_dns'},value:'1.1.1.1\n8.8.8.8',matches:s=>s==='[data-dns-field]'}});
   assert.deepEqual(Array.from(h.state.dnsDraft.upstream_dns),['1.1.1.1','8.8.8.8']); assert.equal(h.state.dnsResults.length,0); assert.equal(h.panel.innerHTML,html);
+});
+test('DNS panel shows the upstream cache size and a clear-cache action', async () => {
+  const h = harness(); await load(h);
+  h.state.status = { dns_cache_entries: '12' };
+  const markup = h.dnsSettingsMarkup();
+  assert.match(markup, /DNS 缓存条目/);
+  assert.match(markup, /当前上游响应缓存 12 条/);
+  assert.match(markup, /data-action="dns-cache-clear"/);
+  h.state.status = {};
+  assert.match(h.dnsSettingsMarkup(), /当前上游响应缓存 — 条/);
+});
+test('clearing the DNS cache runs the shell action, refreshes status and toasts', async () => {
+  const h = harness(); await load(h);
+  h.state.status = { dns_cache_entries: '5' };
+  const toast = { textContent: '', hidden: true };
+  h.context.document.querySelector = selector => selector === '#toast' ? toast : selector === '#dns-settings-panel' ? h.panel : null;
+  const clearing = h.clearDNSCache();
+  const clear = h.pending.shift();
+  assert.match(clear.command, /--clear-cache$/);
+  clear.resolve({ errno: 0, stdout: '[+] DNS 缓存已清理。' });
+  await new Promise(setImmediate);
+  const status = h.pending.shift();
+  assert.match(status.command, /--status$/);
+  status.resolve({ errno: 0, stdout: 'state=active\ndns_filter_json={}\ndns_core_running=1\ndns_health=active\ndns_cache_entries=0\n' });
+  await clearing;
+  assert.equal(h.state.dnsBusy, false);
+  assert.match(h.state.dnsMessage, /DNS 缓存已清理/);
+  assert.match(toast.textContent, /DNS 缓存已清理/);
 });

@@ -9,7 +9,7 @@ function fixture(t, options = {}) {
   const root = rootFixture(t); root.addBusybox('Magisk');
   const agh = path.join(root.dir, 'agh'), state = path.join(root.dir, 'state'), module = path.join(root.dir, 'module');
   const defaults = path.join(agh, 'defaults'), jobs = path.join(state, 'webui-jobs'), exports = path.join(root.dir, 'exports');
-  for (const dir of [path.join(defaults, 'filters'), path.join(agh, 'bin/data/filters'), path.join(agh, 'bin/userfilters'), jobs, module, path.join(state, 'ai')]) mkdirSync(dir, { recursive: true });
+  for (const dir of [path.join(defaults, 'filters'), path.join(agh, 'dns-cache'), path.join(agh, 'bin/userfilters'), jobs, module, path.join(state, 'ai')]) mkdirSync(dir, { recursive: true });
   const put = (file, text) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); };
   put(path.join(defaults, 'settings.conf'), 'enable_ipv6_dns=false\nblock_ipv6_dns=false\nredir_port=5591\n');
   put(path.join(defaults, 'config-blacklist.txt'), 'default.personal.example\n');
@@ -18,8 +18,8 @@ function fixture(t, options = {}) {
   put(path.join(defaults, 'filters/1791638912.txt'), '||default-awa.example^\n');
   put(path.join(agh, 'settings.conf'), 'custom_setting=true\n');
   put(path.join(agh, 'admin.auth'), 'private:old-password-hash\n');
-  put(path.join(agh, 'bin/AdGuardHome.yaml'), 'old-user-config: true\n');
-  put(path.join(agh, 'bin/data/filters/10007.txt'), '||old-cache.example^\n');
+  put(path.join(agh, 'abp-dns.json'), '{"version":1,"filtering_enabled":true,"querylog":{"enabled":false,"interval":86400000,"anonymize_client_ip":false,"ignored":[],"size":2000}}\n');
+  put(path.join(agh, 'dns-cache/filter-10007.txt'), '||old-cache.example^\n');
   put(path.join(agh, 'bin/userfilters/custom.txt'), '||old-user-filter.example^\n');
   put(path.join(state, 'blacklist.txt'), 'private-block.example\n');
   put(path.join(state, 'whitelist.txt'), 'private-allow.example\n');
@@ -57,16 +57,16 @@ function fixture(t, options = {}) {
   put(rules, `#!/bin/sh\nmkdir -p "$ABP_AGH_DIR/bin/userfilters"\nprintf '||shared.example^\\n' > "$ABP_AGH_DIR/bin/userfilters/adblock-pro-shared-app-rules.txt"\n`);
   const render = path.join(root.dir, 'render.sh');
   put(render, `#!/bin/sh\n[ "$1" = --render-user-rules ] || exit 1\nprintf '||%s^\\n' "$(cat "$ABP_STATE_DIR/blacklist.txt")" > "$ABP_AGH_DIR/bin/userfilters/adblock-pro-user-rules.txt"\n`);
-  const bootstrap = path.join(root.dir, 'bootstrap.sh');
-  put(bootstrap, `#!/bin/sh\ncat > "$1" <<'ABP_CONFIG'\nfiltering:\n  filtering_enabled: true\nfilters:\n  - enabled: true\n    url: https://rules.example/ads.txt\n    id: 10007\n  - enabled: true\n    url: /data/adb/adblockpro/bin/userfilters/shared.txt\n    id: 10001\nABP_CONFIG\nprintf 'admin:password\\n' > "$2"\n`);
+  const engine = path.join(root.dir, 'engine.sh');
+  put(engine, `#!/bin/sh\nconfig=\nwhile [ "$#" -gt 0 ]; do case "$1" in -config) config=$2; shift 2 ;; -legacy-yaml|-legacy-cache|-listen|-control-listen|-cache-dir) shift 2 ;; *) shift ;; esac; done\ncat > "$config" <<'ABP_JSON'\n{"version":1,"filtering_enabled":true,"querylog":{"enabled":false,"interval":86400000,"anonymize_client_ip":false,"ignored":[],"size":2000},"filters":[{"url":"https://rules.example/ads.txt","id":10007,"name":"Example","enabled":true}]}\nABP_JSON\n`);
   const trace = path.join(root.dir, 'service.trace');
   const tool = path.join(root.dir, 'tool.sh');
   put(tool, `#!/bin/sh\necho "$1" >> "$ABP_TRACE"\nif [ "$1" = stop ] && [ "${options.stopFailure ? '1' : '0'}" = 1 ]; then exit 1; fi\nif [ "$1" = start ] && [ "${options.firstStartFailure ? '1' : '0'}" = 1 ] && [ ! -f "$ABP_FIRST_START" ]; then touch "$ABP_FIRST_START"; exit 1; fi\nexit 0\n`);
-  for (const file of [bootstrap, tool]) chmodSync(file, 0o755);
+  for (const file of [engine, tool]) chmodSync(file, 0o755);
   const script = path.join(root.dir, 'scripts/factory-reset.sh');
   const env = {
     ...root.env('Magisk'), ABP_AGH_DIR: shellPath(agh), ABP_STATE_DIR: shellPath(state), ABP_MODULE_DIR: shellPath(module),
-    ABP_JOBS_DIR: shellPath(jobs), ABP_TOOL: shellPath(tool), ABP_BOOTSTRAP: shellPath(bootstrap), ABP_CONFIG_SCRIPT: shellPath(config),
+    ABP_JOBS_DIR: shellPath(jobs), ABP_TOOL: shellPath(tool), ABP_ENGINE: shellPath(engine), ABP_CONFIG_SCRIPT: shellPath(config),
     ABP_RENDER_SCRIPT: shellPath(render), ABP_RULE_STORE: shellPath(rules), ABP_COMPAT: shellPath(root.compatFile), ABP_EXPORT_DIR: shellPath(exports),
     ABP_TRACE: shellPath(trace), ABP_FIRST_START: shellPath(path.join(root.dir, 'first-start')), ABP_TAR: options.tarFailure ? shellPath(path.join(root.dir, 'tar-fail.sh')) : 'tar',
   };
@@ -87,8 +87,8 @@ test('factory reset applies defaults without creating exports or persistent back
   assert.match(readFileSync(path.join(f.agh, 'settings.conf'), 'utf8'), /enable_ipv6_dns=false/);
   assert.equal(readFileSync(path.join(f.agh, 'admin.auth'), 'utf8'), 'admin:password\n');
   assert.equal(readFileSync(path.join(f.state, 'app-exclusions.txt'), 'utf8'), '');
-  assert.match(readFileSync(path.join(f.agh, 'bin/AdGuardHome.yaml'), 'utf8'), /filtering_enabled: true/);
-  assert.equal(readFileSync(path.join(f.agh, 'bin/data/filters/10007.txt'), 'utf8'), '||default-10007.example^\n');
+  assert.match(readFileSync(path.join(f.agh, 'abp-dns.json'), 'utf8'), /"filtering_enabled":true/);
+  assert.equal(readFileSync(path.join(f.agh, 'dns-cache/filter-10007.txt'), 'utf8'), '||default-10007.example^\n');
   assert.equal(readFileSync(path.join(f.state, 'blacklist.txt'), 'utf8'), 'default.personal.example\n');
   assert.equal(readFileSync(path.join(f.state, 'whitelist.txt'), 'utf8'), 'default-allow.example\n');
   assert.equal(readFileSync(path.join(f.state, 'dns-takeover'), 'utf8'), 'on\n');

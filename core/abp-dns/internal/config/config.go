@@ -50,18 +50,36 @@ const (
 const (
 	BlockModeIP       = "ip"
 	BlockModeNXDOMAIN = "nxdomain"
+	BlockModeRefused  = "refused"
 )
 
 // DNS holds the listener and resolver settings.
 type DNS struct {
-	ListenUDP    string   `json:"listen_udp"`
-	ListenTCP    string   `json:"listen_tcp,omitempty"`
-	Upstream     []string `json:"upstream_dns"`
-	Bootstrap    []string `json:"bootstrap_dns"`
-	Fallback     []string `json:"fallback_dns"`
-	UpstreamMode string   `json:"upstream_mode"`
-	BlockMode    string   `json:"block_mode,omitempty"`
-	CacheSize    int      `json:"cache_size,omitempty"`
+	ListenUDP string `json:"listen_udp"`
+	ListenTCP string `json:"listen_tcp,omitempty"`
+	// Listen6 optionally adds an IPv6 UDP/TCP listener (for example
+	// [::1]:5591) that the IPv6 DNS redirect targets. A missing IPv6 stack
+	// only produces a warning; IPv4 service keeps running.
+	Listen6 string `json:"listen6,omitempty"`
+	// BlockDoHCanary answers NXDOMAIN for the well-known DoH canary names.
+	// Off by default: it can disable Firefox DoH and iCloud Private Relay.
+	BlockDoHCanary bool     `json:"block_doh_canary,omitempty"`
+	Upstream       []string `json:"upstream_dns"`
+	Bootstrap      []string `json:"bootstrap_dns"`
+	Fallback       []string `json:"fallback_dns"`
+	UpstreamMode   string   `json:"upstream_mode"`
+	BlockMode      string   `json:"block_mode,omitempty"`
+	CacheSize      int      `json:"cache_size,omitempty"`
+	// OptimisticCache keeps serving expired cache entries for a short grace
+	// window while refreshing them in the background. Missing defaults to
+	// enabled; set it to false to disable.
+	OptimisticCache *bool `json:"optimistic_cache,omitempty"`
+}
+
+// OptimisticCacheEnabled reports whether the optimistic cache is active. A
+// missing setting means enabled.
+func (d DNS) OptimisticCacheEnabled() bool {
+	return d.OptimisticCache == nil || *d.OptimisticCache
 }
 
 // FilterList is the metadata of one subscription list.
@@ -195,6 +213,10 @@ func (c Config) Clone() Config {
 	out.DNS.Upstream = cloneStrings(c.DNS.Upstream)
 	out.DNS.Bootstrap = cloneStrings(c.DNS.Bootstrap)
 	out.DNS.Fallback = cloneStrings(c.DNS.Fallback)
+	if c.DNS.OptimisticCache != nil {
+		enabled := *c.DNS.OptimisticCache
+		out.DNS.OptimisticCache = &enabled
+	}
 	out.Filters = make([]FilterList, len(c.Filters))
 	copy(out.Filters, c.Filters)
 	out.WhitelistFilters = make([]FilterList, len(c.WhitelistFilters))
@@ -292,7 +314,7 @@ func ValidateDNS(d DNS) error {
 		return fmt.Errorf("config: unknown upstream mode %q", d.UpstreamMode)
 	}
 	switch d.BlockMode {
-	case "", BlockModeIP, BlockModeNXDOMAIN:
+	case "", BlockModeIP, BlockModeNXDOMAIN, BlockModeRefused:
 	default:
 		return fmt.Errorf("config: unknown block mode %q", d.BlockMode)
 	}
@@ -425,7 +447,14 @@ func Open(path string, onEngine func(*rules.Engine)) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{path: path, cfg: cfg, onEngine: onEngine, fetcher: fetcher.Default()}
+	s := &Store{
+		path:     path,
+		cfg:      cfg,
+		onEngine: onEngine,
+		// Remote subscriptions resolve their host names through the bootstrap
+		// servers stored at startup (empty selects the public defaults).
+		fetcher: fetcher.New(fetcher.Options{Bootstrap: cfg.DNS.Bootstrap}),
+	}
 	if !existed {
 		if err := Save(path, &cfg); err != nil {
 			return nil, err

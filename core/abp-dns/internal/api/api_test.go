@@ -208,6 +208,9 @@ func TestStatusAndNative(t *testing.T) {
 	if native.Engine != EngineName || native.CacheEntries != 7 {
 		t.Fatalf("native = %+v", native)
 	}
+	if native.DisplayName != DisplayName {
+		t.Fatalf("display_name = %q, want %q", native.DisplayName, DisplayName)
+	}
 	if native.DNS.ListenUDP == "" || native.DNS.Upstream == nil {
 		t.Fatalf("native dns = %+v", native.DNS)
 	}
@@ -856,12 +859,35 @@ func TestStatsAndCacheClear(t *testing.T) {
 	if len(stats.DNSQueries) != 24 {
 		t.Fatalf("dns_queries len = %d", len(stats.DNSQueries))
 	}
+	if len(stats.TopQueriedDomains) != 2 {
+		t.Fatalf("top_queried_domains = %v", stats.TopQueriedDomains)
+	}
+	if got := topCount(stats.TopQueriedDomains, "a.example"); got != 1 {
+		t.Fatalf("top_queried a.example = %v", stats.TopQueriedDomains)
+	}
+	if len(stats.TopBlockedDomains) != 1 {
+		t.Fatalf("top_blocked_domains = %v", stats.TopBlockedDomains)
+	}
+	if got := topCount(stats.TopBlockedDomains, "b.example"); got != 1 {
+		t.Fatalf("top_blocked b.example = %v", stats.TopBlockedDomains)
+	}
 	if status, raw := env.json(http.MethodPost, "/control/cache_clear", nil); status != http.StatusOK {
 		t.Fatalf("cache_clear = %d: %s", status, raw)
 	}
 	if cleared != 1 {
 		t.Fatalf("cleared = %d", cleared)
 	}
+}
+
+func topCount(entries []any, domain string) float64 {
+	for _, entry := range entries {
+		if values, ok := entry.(map[string]any); ok {
+			if count, ok := values[domain].(float64); ok {
+				return count
+			}
+		}
+	}
+	return 0
 }
 
 func TestConcurrentHTTP(t *testing.T) {
@@ -900,4 +926,36 @@ func TestConcurrentHTTP(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestFilteringCheckHost(t *testing.T) {
+	env := newTestEnv(t, nil)
+	if err := env.store.SetUserRules([]string{"||ads.example^", "@@||allowed.example^"}); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		domain string
+		reason string
+	}{
+		{"ads.example", "FilteredBlackList"},
+		{"sub.ads.example", "FilteredBlackList"},
+		{"allowed.example", "NotFilteredWhiteList"},
+		{"clean.example", "NotFilteredNotFound"},
+	}
+	for _, tc := range cases {
+		code, body, _ := env.request(http.MethodGet, "/control/filtering/check_host?name="+tc.domain, nil, env.auth)
+		if code != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", tc.domain, code, body)
+		}
+		var got checkHostResponse
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Reason != tc.reason {
+			t.Fatalf("%s: reason %q, want %q", tc.domain, got.Reason, tc.reason)
+		}
+	}
+	if code, _, _ := env.request(http.MethodGet, "/control/filtering/check_host?name=bad/domain", nil, env.auth); code != http.StatusBadRequest {
+		t.Fatalf("invalid name status = %d", code)
+	}
 }

@@ -101,6 +101,64 @@ remove_line() {
   [ "$rc" -le 1 ] || { rm -f "$tmp"; return 1; }
   chmod 600 "$tmp" && mv "$tmp" "$file"
 }
+
+# Merge AdAway / bindhosts / hosts text from stdin into the personal lists.
+# Explicit @@||domain^ lines always go to the allow list and ||domain^ lines to
+# the block list; hosts entries and bare domains use the selected target.
+import_personal_rules() {
+  target=$1
+  work="$DIR/.import-personal.$$"
+  abp_mkdir_p "$work" || return 1
+  trap 'rm -rf "$work"' EXIT INT TERM HUP
+  if ! "$BB" awk -v target="$target" '
+    function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+    {
+      line=trim($0)
+      if (line == "" || line ~ /^[#!]/) next
+      sub(/[ \t]+#.*$/, "", line)
+      line=trim(line)
+      if (line == "") next
+      if (line ~ /^@@\|\|[^ \t]+\^$/) { print "allow", substr(line, 5, length(line) - 5); next }
+      if (line ~ /^\|\|[^ \t]+\^$/) { print "block", substr(line, 3, length(line) - 3); next }
+      n=split(line, parts, /[ \t]+/)
+      if (n == 2 && parts[1] ~ /^(0\.0\.0\.0|127\.0\.0\.1|::1|::|255\.255\.255\.255)$/) print target, parts[2]
+      else if (n == 1) print target, parts[1]
+      else print "skip"
+    }
+  ' > "$work/candidates"; then
+    rm -rf "$work"; trap - EXIT INT TERM HUP
+    return 1
+  fi
+  added=0; skipped=0
+  while read -r kind domain; do
+    case "$kind" in
+      skip) skipped=$((skipped + 1)); continue ;;
+      block|allow) ;;
+      *) continue ;;
+    esac
+    domain=$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')
+    domain=${domain%.}
+    case "$domain" in localhost|ip6-localhost|ip6-allnodes|ip6-allrouters) skipped=$((skipped + 1)); continue ;; esac
+    case "$domain" in
+      ''|*[!0-9.]*) ;;
+      *) skipped=$((skipped + 1)); continue ;;
+    esac
+    if ! valid_domain "$domain"; then skipped=$((skipped + 1)); continue; fi
+    case "$kind" in
+      block) file="$DIR/blacklist.txt"; opposite="$DIR/whitelist.txt" ;;
+      allow) file="$DIR/whitelist.txt"; opposite="$DIR/blacklist.txt" ;;
+    esac
+    if [ -f "$opposite" ] && "$BB" grep -Fxq "$domain" "$opposite"; then skipped=$((skipped + 1)); continue; fi
+    if [ -f "$file" ] && "$BB" grep -Fxq "$domain" "$file"; then skipped=$((skipped + 1)); continue; fi
+    "$BB" touch "$file" || { rm -rf "$work"; trap - EXIT INT TERM HUP; return 1; }
+    if printf '%s\n' "$domain" >> "$file"; then added=$((added + 1)); else skipped=$((skipped + 1)); fi
+  done < "$work/candidates"
+  rm -rf "$work"; trap - EXIT INT TERM HUP
+  case "$target" in allow) label='放行白名单' ;; *) label='拦截黑名单' ;; esac
+  printf 'imported=%s skipped=%s\n' "$added" "$skipped"
+  printf '[+] 已导入 %s 条到%s，跳过 %s 条。\n' "$added" "$label" "$skipped"
+  return 0
+}
 save_personal_domain() {
   local target=$1 domain=$2 work="$DIR/.personal-edit.$$" kind file restored=1
   mkdir "$work" || return 1
@@ -272,6 +330,10 @@ case "$1" in
     ;;
   export-file)
     "$BB" sh /data/adb/adblockpro/scripts/rule-store.sh write "$2" "$3" "$4"
+    ;;
+  import-personal)
+    case "$2" in block|allow) ;; *) echo '[!] 导入目标必须是 block 或 allow。' >&2; exit 1 ;; esac
+    import_personal_rules "$2" || { echo '[!] 个人名单导入失败，原名单未更改。' >&2; exit 1; }
     ;;
   add-whitelist|add-blacklist)
     domain=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')

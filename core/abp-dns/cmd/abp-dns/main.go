@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -34,6 +35,14 @@ func main() {
 }
 
 func run(args []string) error {
+	// Android's lmkd kills the whole root namespace when the resolver grows
+	// without bound. Cap the Go heap at 64 MiB unless the environment already
+	// carries an explicit GOMEMLIMIT (for example during debugging).
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(64 << 20)
+		log.Printf("memory limit set to 64 MiB (GOMEMLIMIT unset)")
+	}
+
 	fs := flag.NewFlagSet("abp-dns", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
@@ -44,13 +53,22 @@ func run(args []string) error {
 		authFile    = fs.String("auth-file", api.DefaultAuthFile, "Basic Auth credentials file (user:password)")
 		devNoAuth   = fs.Bool("dev-no-auth", false, "disable control API authentication (development only)")
 
+		checkConfig  = fs.Bool("check-config", false, "validate the configuration and exit")
+		migrateMode  = fs.Bool("migrate-legacy", false, "create the first configuration, migrating legacy AdGuard Home files")
+		legacyYAML   = fs.String("legacy-yaml", "", "legacy AdGuardHome.yaml to migrate (optional)")
+		legacyCache  = fs.String("legacy-cache", "", "directory holding legacy <id>.txt rule caches")
+		seedDefaults = fs.Bool("seed-defaults", false, "register the bundled default filter lists")
+		cacheDir     = fs.String("cache-dir", "", "override the rule cache directory")
+		cacheOut     = fs.String("cache-out", "", "write migrated rule caches here instead of the configured cache directory")
+
 		listenUDP = fs.String("listen", "", "override UDP listen address")
 		listenTCP = fs.String("listen-tcp", "", "override TCP listen address")
+		listen6   = fs.String("listen6", "", "optional IPv6 UDP/TCP listen address (e.g. [::1]:5591)")
 		servers   = fs.String("upstream", "", "override comma-separated upstreams")
 		fallback  = fs.String("fallback", "", "override comma-separated fallback upstreams")
 		mode      = fs.String("mode", "", "override upstream mode: load_balance|parallel|fastest_addr")
 		cacheSize = fs.Int("cache-size", -1, "override upstream response cache entries (0 disables)")
-		blockMode = fs.String("block-mode", "", "override block response: ip|nxdomain")
+		blockMode = fs.String("block-mode", "", "override block response: ip|nxdomain|refused")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -59,13 +77,28 @@ func run(args []string) error {
 		fmt.Printf("abp-dns %s\n", version)
 		return nil
 	}
+	if *checkConfig {
+		return runCheckConfig(*configPath, *listenUDP)
+	}
+	if *migrateMode {
+		return migrateLegacy(migrateOptions{
+			configPath:   *configPath,
+			cacheDir:     *cacheDir,
+			cacheOut:     *cacheOut,
+			listenUDP:    *listenUDP,
+			controlAddr:  *controlAddr,
+			legacyYAML:   *legacyYAML,
+			legacyCache:  *legacyCache,
+			seedDefaults: *seedDefaults,
+		})
+	}
 
 	store, err := config.Open(*configPath, nil)
 	if err != nil {
 		return err
 	}
 
-	overridden := *listenUDP != "" || *listenTCP != "" || *servers != "" || *fallback != "" ||
+	overridden := *listenUDP != "" || *listenTCP != "" || *listen6 != "" || *servers != "" || *fallback != "" ||
 		*mode != "" || *cacheSize >= 0 || *blockMode != ""
 	if overridden {
 		if err := store.Update(func(c *config.Config) error {
@@ -74,6 +107,9 @@ func run(args []string) error {
 			}
 			if *listenTCP != "" {
 				c.DNS.ListenTCP = *listenTCP
+			}
+			if *listen6 != "" {
+				c.DNS.Listen6 = *listen6
 			}
 			if *servers != "" {
 				c.DNS.Upstream = splitList(*servers)
@@ -120,11 +156,13 @@ func run(args []string) error {
 	}
 
 	srv, err := server.New(server.Config{
-		ListenUDP: cfg.DNS.ListenUDP,
-		ListenTCP: cfg.DNS.ListenTCP,
-		Upstream:  client,
-		Engine:    store.Engine(),
-		BlockMode: bm,
+		ListenUDP:      cfg.DNS.ListenUDP,
+		ListenTCP:      cfg.DNS.ListenTCP,
+		Listen6:        cfg.DNS.Listen6,
+		BlockDoHCanary: cfg.DNS.BlockDoHCanary,
+		Upstream:       client,
+		Engine:         store.Engine(),
+		BlockMode:      bm,
 		OnQuery: func(ev server.QueryEvent) {
 			verdict := querylog.VerdictAllowed
 			if ev.Blocked {
@@ -226,6 +264,9 @@ func run(args []string) error {
 	}
 
 	log.Printf("abp-dns %s listening udp=%s tcp=%s mode=%s rules=%d", version, srv.UDPAddr(), srv.TCPAddr(), cfg.DNS.UpstreamMode, store.RuleCount())
+	if udp6, tcp6 := srv.IPv6Addrs(); udp6 != nil {
+		log.Printf("abp-dns ipv6 listener udp=%s tcp=%s", udp6, tcp6)
+	}
 	log.Printf("control API listening on %s", control.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -253,10 +294,12 @@ func newUpstreamClient(d config.DNS) (*upstream.Client, error) {
 		cache = 4096
 	}
 	return upstream.New(upstream.Config{
-		Mode:      mode,
-		Servers:   d.Upstream,
-		Fallback:  d.Fallback,
-		CacheSize: cache,
+		Mode:            mode,
+		Servers:         d.Upstream,
+		Fallback:        d.Fallback,
+		Bootstrap:       d.Bootstrap,
+		CacheSize:       cache,
+		OptimisticCache: d.OptimisticCache,
 	})
 }
 
@@ -266,6 +309,8 @@ func blockModeFrom(raw string) (server.BlockMode, error) {
 		return server.BlockModeIP, nil
 	case "nxdomain":
 		return server.BlockModeNXDOMAIN, nil
+	case "refused":
+		return server.BlockModeRefused, nil
 	default:
 		return "", fmt.Errorf("unknown block mode %q", raw)
 	}

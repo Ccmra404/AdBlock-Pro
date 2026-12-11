@@ -8,7 +8,7 @@ function fixture(t) {
  const f=rootFixture(t);f.addBusybox('Magisk');
  const runtime=path.join(f.dir,'runtime'),state=path.join(f.dir,'state');mkdirSync(path.join(runtime,'bin'),{recursive:true});mkdirSync(path.join(runtime,'scripts'),{recursive:true});
  writeFileSync(path.join(runtime,'bin/adblock-bootstrap'), `#!/bin/sh\ncat >/dev/null\nprintf '{"interval":%s,"enabled":%s,"anonymize_client_ip":%s,"ignored":["keep.example"],"ignored_enabled":true}' "$2" "$3" "$4"\n`);chmodSync(path.join(runtime,'bin/adblock-bootstrap'),0o755);
- writeFileSync(path.join(runtime,'bin/AdGuardHome.yaml'),'querylog:\n  file_enabled: false\n');
+ writeFileSync(path.join(runtime,'abp-dns.json'),'{"version":1,"filtering_enabled":true,"querylog":{"enabled":false,"interval":86400000,"anonymize_client_ip":false,"ignored":[],"size":2000}}\n');
  writeFileSync(path.join(runtime,'scripts/detach.sh'),'exit 0\n');chmodSync(path.join(runtime,'scripts/detach.sh'),0o755);
  const original=readFileSync(new URL('../bindhosts.sh',import.meta.url),'utf8');
  const functions=original.slice(0,original.lastIndexOf('\ncase "$1" in\n')).replaceAll('/data/adb/adblockpro',shellPath(runtime)).replaceAll('/data/adb/bindhosts_personal',shellPath(state));
@@ -80,15 +80,15 @@ test('v1 query-log API retains ignored domains while enabling and restoring obse
  assert.match(trace,/PUT \/querylog\/config\/update .*"enabled":false.*"ignored":\["keep\.example"\]/);
  assert.doesNotMatch(trace,/\/querylog_info|\/querylog_config/);
 });
-test('after core exit YAML recovery restores both original logging preferences',t=>{
+test('after core exit JSON recovery restores both original logging preferences',t=>{
  for (const existing of [true, false]) {
-  const f=fixture(t), yaml=path.join(path.dirname(f.trace),'runtime/bin/AdGuardHome.yaml');
+  const f=fixture(t), json=path.join(path.dirname(f.trace),'runtime/abp-dns.json');
   mkdirSync(path.join(f.state,'observations'),{recursive:true});
   writeFileSync(path.join(f.state,'observations/123.meta'),'24\nfalse\nfalse\n123\n10\n');
-  writeFileSync(yaml,`querylog:\n  enabled: true\n${existing ? '  anonymize_client_ip: true\n' : ''}  file_enabled: false\nfiltering:\n  enabled: true\n`);
+  writeFileSync(json,`{"version":1,"filtering_enabled":true,"querylog":{"enabled":true,"interval":86400000,"anonymize_client_ip":${existing},"ignored":[],"size":2000}}\n`);
   const r=f.run('10','com.coolapk.market',{RECOVER_TEST:'1'}); assert.equal(r.status,0,r.stderr);
-  const data=readFileSync(yaml,'utf8'); assert.match(data,/querylog:\n  enabled: false\n/);
-  assert.match(data,/  anonymize_client_ip: false\n/); assert.match(data,/filtering:\n  enabled: true\n/);
+  const data=readFileSync(json,'utf8'); assert.match(data,/"enabled": false/);
+  assert.match(data,/"anonymize_client_ip": false/); assert.match(data,/"filtering_enabled":true/);
  }
 });
 test('Android zero-exit Error launch output fails safely and restores query logging',t=>{
@@ -120,11 +120,10 @@ test('invalid package, missing launcher and unsupported duration cannot alter qu
  }
 });
 
-test('pre-existing disk query logging is refused without launching an app or changing preferences',t=>{
- const f=fixture(t);
- const yaml=path.join(path.dirname(f.trace),'runtime/bin/AdGuardHome.yaml');
- writeFileSync(yaml,'querylog:\n  file_enabled: true\n');
- const r=f.run(); assert.notEqual(r.status,0); assert.match(r.stderr,/磁盘/); assert.equal(existsSync(f.trace),false);
+test('abp-dns keeps query logs in memory so no disk-logging refusal path exists',t=>{
+ const f=fixture(t),r=f.run();
+ assert.equal(r.status,0,r.stderr);
+ assert.doesNotMatch(r.stderr,/磁盘/);
 });
 
 
