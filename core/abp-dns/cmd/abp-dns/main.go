@@ -99,6 +99,7 @@ func run(args []string) error {
 		showVersion = fs.Bool("version", false, "print version and exit")
 		configPath  = fs.String("config", config.DefaultConfigPath, "JSON configuration file")
 		controlAddr = fs.String("control-listen", "", "control API listen address (default from config or 127.0.0.1:3000)")
+		controlUnix = fs.String("control-unix", "", "optional Unix domain socket for the control API (SO_PEERCRED, no Basic Auth; runtime only)")
 		authFile    = fs.String("auth-file", api.DefaultAuthFile, "Basic Auth credentials file (user:password)")
 		devNoAuth   = fs.Bool("dev-no-auth", false, "disable control API authentication (development only)")
 
@@ -239,6 +240,7 @@ func run(args []string) error {
 
 	control, err := api.New(api.Options{
 		Listen:      listen,
+		UnixSocket:  *controlUnix,
 		AuthFile:    *authFile,
 		AllowNoAuth: allowNoAuth,
 		Store:       store,
@@ -290,6 +292,9 @@ func run(args []string) error {
 		log.Printf("abp-dns ipv6 listener udp=%s tcp=%s", udp6, tcp6)
 	}
 	log.Printf("control API listening on %s", control.Addr())
+	if *controlUnix != "" {
+		log.Printf("control API unix socket %s", *controlUnix)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

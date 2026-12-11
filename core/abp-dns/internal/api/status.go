@@ -57,6 +57,7 @@ type nativeStatusResponse struct {
 	CacheEntries     int             `json:"cache_entries"`
 	FilteringEnabled bool            `json:"filtering_enabled"`
 	QueryLogEnabled  bool            `json:"querylog_enabled"`
+	RSSBytes         uint64          `json:"rss_bytes"`
 	DNS              nativeDNSStatus `json:"dns"`
 	Queries          nativeQueryStat `json:"queries"`
 }
@@ -88,6 +89,7 @@ func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
 		CacheEntries:     s.cacheLen(),
 		FilteringEnabled: cfg.FilteringEnabled,
 		QueryLogEnabled:  cfg.QueryLog.Enabled,
+		RSSBytes:         readRSSBytes(),
 		DNS: nativeDNSStatus{
 			ListenUDP:    cfg.DNS.ListenUDP,
 			Upstream:     cfg.DNS.Upstream,

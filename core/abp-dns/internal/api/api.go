@@ -4,9 +4,11 @@
 // (used by the existing shell scripts and bootstrap helper) and a small native
 // API under /api/v1/* intended for the future standalone application.
 //
-// The listener is restricted to a loopback address and, unless the server is
-// explicitly started without credentials, every control request must pass
-// HTTP Basic authentication.
+// The TCP listener is restricted to a loopback address and, unless the server
+// is explicitly started without credentials, every control request must pass
+// HTTP Basic authentication. The optional Unix domain socket is restricted at
+// the connection layer with SO_PEERCRED, so requests arriving through it are
+// already authenticated and skip Basic Auth.
 package api
 
 import (
@@ -19,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -43,6 +46,9 @@ const (
 type Options struct {
 	// Listen is the loopback listen address. Defaults to DefaultListen.
 	Listen string
+	// UnixSocket is an optional Unix domain socket path for the control API.
+	// Peers are authenticated with SO_PEERCRED (Linux) and skip Basic Auth.
+	UnixSocket string
 	// AuthFile points at a "user:password" credentials file.
 	AuthFile string
 	// Username and Password override AuthFile when set.
@@ -76,14 +82,17 @@ type Options struct {
 
 // Server is the control plane HTTP server.
 type Server struct {
-	opts        Options
-	username    string
-	password    string
-	requireAuth bool
-	started     time.Time
-	mux         *http.ServeMux
-	http        *http.Server
-	listener    net.Listener
+	opts         Options
+	username     string
+	password     string
+	requireAuth  bool
+	started      time.Time
+	mux          *http.ServeMux
+	http         *http.Server
+	listener     net.Listener
+	unixHTTP     *http.Server
+	unixListener net.Listener
+	unixPath     string
 }
 
 // New validates opts and builds the HTTP server (without binding it).
@@ -190,6 +199,9 @@ func (s *Server) routes() {
 
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/status", s.handleNativeStatus)
+	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
+	mux.HandleFunc("POST /api/v1/filtering", s.handleNativeFiltering)
+	mux.HandleFunc("POST /api/v1/cache/clear", s.handleCacheClear)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
@@ -219,7 +231,8 @@ func (s *Server) authenticated(r *http.Request) bool {
 	return userOK && passOK
 }
 
-// Start binds the control listener and serves in the background.
+// Start binds the TCP control listener (and the optional Unix socket) and
+// serves in the background.
 func (s *Server) Start() error {
 	if s.listener != nil {
 		return errors.New("api: already started")
@@ -229,8 +242,24 @@ func (s *Server) Start() error {
 		return fmt.Errorf("api: listen %s: %w", s.opts.Listen, err)
 	}
 	s.listener = ln
-	s.http = &http.Server{
-		Handler:           s.Handler(),
+	s.http = s.newHTTPServer(s.Handler())
+	go s.serve(s.http, ln, s.opts.Listen)
+
+	if s.opts.UnixSocket != "" {
+		if err := s.startUnix(); err != nil {
+			// Leave no half-started server behind: Start is all or nothing.
+			_ = s.http.Close()
+			s.listener = nil
+			s.http = nil
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) newHTTPServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		// A refresh request downloads up to four subscriptions (fetcher total
@@ -238,12 +267,69 @@ func (s *Server) Start() error {
 		WriteTimeout: 45 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
-	go func() {
-		if err := s.http.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			// The DNS core keeps running even if the UI socket fails.
-			fmt.Fprintf(os.Stderr, "abp-dns control: %v\n", err)
+}
+
+func (s *Server) serve(srv *http.Server, ln net.Listener, name string) {
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		// The DNS core keeps running even if the UI socket fails.
+		fmt.Fprintf(os.Stderr, "abp-dns control %s: %v\n", name, err)
+	}
+}
+
+func (s *Server) startUnix() error {
+	path := s.opts.UnixSocket
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("api: unix socket path %q must be absolute", path)
+	}
+	if err := prepareSocketPath(path); err != nil {
+		return err
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return fmt.Errorf("api: listen unix %s: %w", path, err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("api: chmod unix socket %s: %w", path, err)
+	}
+	s.unixPath = path
+	// The peer listener authenticates the connecting UID before the connection
+	// reaches net/http, so the UDS handler serves the mux without Basic Auth.
+	peerLn := newPeerListener(ln)
+	s.unixListener = peerLn
+	s.unixHTTP = s.newHTTPServer(s.mux)
+	go s.serve(s.unixHTTP, peerLn, path)
+	return nil
+}
+
+// prepareSocketPath creates the 0700 parent directory and clears a stale
+// socket. Symlinks and non-socket files are refused: either could redirect the
+// control plane somewhere an attacker controls.
+func prepareSocketPath(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("api: create socket directory %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("api: set socket directory mode %s: %w", dir, err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
-	}()
+		return fmt.Errorf("api: inspect unix socket %s: %w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("api: unix socket path %s is a symlink", path)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("api: unix socket path %s exists and is not a socket", path)
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("api: remove stale unix socket %s: %w", path, err)
+	}
 	return nil
 }
 
@@ -255,12 +341,29 @@ func (s *Server) Addr() net.Addr {
 	return s.listener.Addr()
 }
 
-// Shutdown stops the control listener and waits for in-flight requests.
+// Shutdown stops the control listeners, waits for in-flight requests and
+// removes the Unix socket file.
 func (s *Server) Shutdown(ctx context.Context) error {
-	if s.http == nil {
-		return nil
+	var errs []error
+	if s.http != nil {
+		errs = append(errs, s.http.Shutdown(ctx))
 	}
-	return s.http.Shutdown(ctx)
+	if s.unixHTTP != nil {
+		errs = append(errs, s.unixHTTP.Shutdown(ctx))
+	}
+	if s.unixListener != nil {
+		if err := s.unixListener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			errs = append(errs, err)
+		}
+		s.unixListener = nil
+	}
+	if s.unixPath != "" {
+		if err := os.Remove(s.unixPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+		s.unixPath = ""
+	}
+	return errors.Join(errs...)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
