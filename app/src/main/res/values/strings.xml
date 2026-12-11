@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AdBlock Pro</string>
+    <string name="tile_label">DNS 接管</string>
+    <string name="tile_subtitle_active">已接管</string>
+    <string name="tile_subtitle_inactive">未接管</string>
+    <string name="tile_subtitle_unavailable">模块不可用</string>
+</resources>

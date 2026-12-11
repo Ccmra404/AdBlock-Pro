@@ -1,0 +1,76 @@
+name: Companion app
+
+# Fully isolated from the root-module CI: this workflow only reacts to changes
+# under app/ and never packages, signs or publishes the Magisk module.
+on:
+  push:
+    paths:
+      - 'app/**'
+      - '.github/workflows/android-app.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - '.github/workflows/android-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companion-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Build companion APKs
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Gradle comes from the action instead of a committed wrapper jar, so the
+      # repository keeps no binary blobs.
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          build-root-directory: app
+
+      - name: Unit tests, lint and APKs
+        run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease
+
+      - name: Report APK sizes
+        run: |
+          ls -l build/outputs/apk/debug/app-debug.apk
+          ls -l build/outputs/apk/release/app-release-unsigned.apk
+          echo "### Companion APK sizes" >> "$GITHUB_STEP_SUMMARY"
+          for apk in build/outputs/apk/debug/app-debug.apk build/outputs/apk/release/app-release-unsigned.apk; do
+            bytes=$(stat -c%s "$apk")
+            echo "- $(basename "$apk"): $bytes bytes ($(awk "BEGIN{printf \"%.2f\", $bytes/1048576}") MiB)" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-app-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 14
+
+      - name: Enforce release APK size budget
+        run: |
+          bytes=$(stat -c%s build/outputs/apk/release/app-release-unsigned.apk)
+          echo "release APK: $bytes bytes (budget 5242880)"
+          if [ "$bytes" -gt 5242880 ]; then
+            echo "::error::app-release-unsigned.apk exceeds the 5 MB budget"
+            exit 1
+          fi
