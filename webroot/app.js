@@ -101,6 +101,16 @@ const textOf = result => [result.stdout || '', result.stderr || ''].filter(Boole
 const fmt = value => Number(value || 0).toLocaleString();
 const when = seconds => Number(seconds) > 0 ? new Date(Number(seconds) * 1000).toLocaleString() : '尚无成功更新记录';
 const toast = message => { const node = $('#toast'); node.textContent = message; node.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { node.hidden = true; }, 3200); };
+// Haptics and rendered app icons only exist in the standalone app host; every
+// other WebUI host keeps the plain text rows without errors.
+const haptic = kind => { try { if (typeof window !== 'undefined') window.ksu?.haptic?.(kind); } catch { /* optional */ } };
+const standaloneHost = () => typeof window !== 'undefined' && Boolean(window.ksu && typeof window.ksu.haptic === 'function');
+const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
+const appIcon = pkg => standaloneHost() && PACKAGE_NAME.test(pkg)
+  ? `<img class="app-icon" src="/app-icon/${esc(pkg)}.png" loading="lazy" alt="" onerror="this.remove()">` : '';
+const prefersReducedMotion = () => {
+  try { return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches); } catch { return false; }
+};
 
 function nav(mobile = false) {
   return Object.entries(pages).map(([id, label]) => `<button type="button" data-nav="${id}" class="${mobile ? 'mobile-item' : 'nav-btn'} ${id === state.page ? 'selected' : ''}" aria-current="${id === state.page ? 'page' : 'false'}">${icon(({ home: 'home', rules: 'rules', lists: 'globe', manage: 'settings', logs: 'logs' })[id])}<span>${label}</span></button>`).join('');
@@ -154,10 +164,10 @@ function applyTheme() {
     option.classList?.toggle('selected', selected);
   });
   const themeColor = state.accent === 'mono'
-    ? (state.theme === 'dark' ? '#0e0e10' : '#ffffff')
+    ? (state.theme === 'dark' ? '#0e0e10' : '#f4f5f7')
     : state.uiStyle === 'miuix'
       ? (state.theme === 'dark' ? '#000000' : '#f7f7f7')
-      : (state.theme === 'dark' ? '#141318' : '#f9f7fc');
+      : (state.theme === 'dark' ? '#141318' : '#f4f5f7');
   $('meta[name="theme-color"]')?.setAttribute('content', themeColor);
   const shortcut = $('.theme-btn');
   if (shortcut && shortcut.title !== themeShortcutLabel()) {
@@ -984,6 +994,7 @@ async function saveDNS(restore = false) {
     const payload = restore ? aiPayload({ revision: state.dnsInfo?.revision }) : dnsEditPayload();
     if (restore && !state.dnsInfo.backup_available) throw new Error('尚无 DNS 恢复点');
     confirm(restore ? '恢复上次 DNS 配置？' : '测试并保存 DNS 设置？', restore ? '恢复上次保存前的 DNS 设置，不要求外网测试通过。只恢复 DNS 字段，不覆盖名单或账号。' : '会在设备当前网络测试所填地址，通过后保存，并保留操作前的私有恢复点。DNS 设置变化可能影响解析。', restore ? '恢复配置' : '测试并保存', async () => {
+      haptic('confirm');
       try { state.dnsError = ''; state.dnsMessage = '后台正在处理 DNS 设置，可在运行日志查看结果。'; await startJob(restore ? '--dns-restore' : '--dns-save', payload); renderDNSSettings(); }
       catch (error) { state.dnsError = error.message; renderDNSSettings(); }
     });
@@ -1031,7 +1042,7 @@ function appFilterResultsMarkup() {
   const rows = entries.slice(state.appFilterPage * LIST_PAGE_SIZE, (state.appFilterPage + 1) * LIST_PAGE_SIZE).map(app => {
     const excluded = appFilterCache.excludedKeys.has(app.key);
     const detail = `${app.packageName}${app.key.startsWith('0:') ? '' : ` · 用户 ${app.key.split(':')[0]}`}${app.listed ? '' : ' · 当前应用列表不可见，可恢复参与过滤'}`;
-    return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-active'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
+    return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${appIcon(app.packageName)}${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-active'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
   }).join('');
   return `${state.appFilterLoading || state.appsLoading ? '<p class="field-help" role="status">正在读取应用与过滤范围…</p>' : ''}${state.appFilterError ? `<p class="notice warn" role="alert">${esc(state.appFilterError)}</p>` : ''}${state.appsError ? `<p class="notice warn" role="alert">应用列表读取失败：${esc(state.appsError)}。已保存的排除项仍可管理，请点刷新重试。</p>` : ''}${state.appFilterMessage ? `<p class="field-help" role="status">${esc(state.appFilterMessage)}</p>` : ''}<div class="app-filter-list" aria-busy="${state.appFilterBusy || state.appFilterLoading}">${rows || `<p class="empty-state">${state.appFilterLoading || state.appsLoading ? '正在加载…' : state.appFilterQuery.trim() ? '没有匹配的应用' : '当前列表没有应用或排除项，可刷新重试'}</p>`}</div>${entries.length > LIST_PAGE_SIZE ? paginationNav('app-filter-page', state.appFilterPage, count, `${state.appFilterPage + 1} / ${count} 页 · ${entries.length} 项`, '应用过滤分页', '', disabled) : ''}`;
 }
@@ -2231,6 +2242,7 @@ async function startObservation() {
 async function clearAppCache() {
   const app = state.selectedApp;
   if (!app) throw new Error('请先选择本机应用');
+  haptic('confirm');
   await startJob('clear-app-cache', app.packageName);
 }
 async function disablePrivateDns() {
@@ -2546,7 +2558,7 @@ function applicationResults() {
   const clear = state.selectedApp
     ? `<div class="btn-row"><button class="btn" data-action="clear-app-cache" ${state.busy ? 'disabled' : ''}>清理该应用缓存并强停</button></div>`
     : '';
-  return matches.slice(0,8).map(app => `<button type="button" class="app-match ${state.selectedApp?.packageName === app.packageName ? 'selected' : ''}" data-action="app-select" data-package="${esc(app.packageName)}"><strong>${esc(app.label)}</strong><small>${esc(app.packageName)}</small></button>`).join('') + (matches.length > 8 ? '<p class="field-help">匹配项较多，请继续输入名称。</p>' : '') + clear;
+  return matches.slice(0,8).map(app => `<button type="button" class="app-match ${state.selectedApp?.packageName === app.packageName ? 'selected' : ''}" data-action="app-select" data-package="${esc(app.packageName)}">${appIcon(app.packageName)}<strong>${esc(app.label)}</strong><small>${esc(app.packageName)}</small></button>`).join('') + (matches.length > 8 ? '<p class="field-help">匹配项较多，请继续输入名称。</p>' : '') + clear;
 }
 function updateApplicationResults() {
   const node = $('#observe-app-results'); if (node) node.innerHTML = applicationResults();
@@ -2631,6 +2643,26 @@ function schedulePageLoad(page) {
   });
 }
 
+let pageAnimationTimer = 0;
+// Page transitions only move transform/opacity; the reduced-motion media query
+// in style.css disables the animation itself.
+function animatePage(host = $('#page-content')) {
+  if (!host?.classList) return;
+  host.classList.remove('page-enter');
+  void host.offsetWidth;
+  host.classList.add('page-enter');
+  clearTimeout(pageAnimationTimer);
+  pageAnimationTimer = setTimeout(() => host.classList.remove('page-enter'), 200);
+}
+function animateNavPill(page) {
+  const button = $(`.mobile-item[data-nav="${page}"]`);
+  if (!button?.classList) return;
+  button.classList.remove('just-selected');
+  void button.offsetWidth;
+  button.classList.add('just-selected');
+  setTimeout(() => button.classList.remove('just-selected'), 220);
+}
+
 function navigate(next) {
   if (typeof clearSubLongPress === 'function') clearSubLongPress();
   if (!pages[next] || next === state.page) return;
@@ -2667,6 +2699,8 @@ function navigate(next) {
   } else {
     render(true);
   }
+  animateNavPill(next);
+  animatePage();
   schedulePageLoad(next);
 }
 
@@ -3067,6 +3101,14 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('change', async event => {
   const input = event.target;
+  if (input.matches('.switch input')) {
+    haptic('tick');
+    const sw = input.closest?.('.switch');
+    if (sw?.classList) {
+      sw.classList.add('is-toggling');
+      setTimeout(() => sw.classList.remove('is-toggling'), 260);
+    }
+  }
   if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {
     const providers = {
@@ -3226,6 +3268,12 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('toggle', async event => {
   const details = event.target;
+  if (details.open && details.classList) {
+    details.classList.remove('details-opening');
+    void details.offsetWidth;
+    details.classList.add('details-opening');
+    setTimeout(() => details.classList.remove('details-opening'), 220);
+  }
   if (details.matches('#backup-disclosure')) { state.backupDisclosureOpen = details.open; return; }
   if (details.matches('#rule-directory')) { state.sourceDirectoryOpen = details.open; return; }
   if (details.matches('#observe-results')) { state.observationResultsOpen = details.open; return; }
@@ -3367,3 +3415,52 @@ document.addEventListener('pointermove', event => {
 });
 document.addEventListener('pointerup', clearSubLongPress);
 document.addEventListener('pointercancel', clearSubLongPress);
+
+// The standalone app watches the system Private DNS setting only while its page
+// is in the foreground; other hosts never send this event.
+window.addEventListener?.('abp:private-dns', event => {
+  const detail = event?.detail;
+  if (!detail || !state.status) return;
+  const mode = detail.active ? (detail.server ? 'hostname' : 'opportunistic') : 'off';
+  if (state.status.private_dns_mode === mode) return;
+  state.status.private_dns_mode = mode;
+  if (state.page === 'home') render();
+});
+
+// Swipe the dialog's top edge down to dismiss it. The drag only transforms and
+// fades the sheet; reduced-motion users still get the close gesture.
+let sheetDrag = null;
+const resetSheet = modal => {
+  if (!modal?.style) return;
+  modal.style.transition = '';
+  modal.style.transform = '';
+  modal.style.opacity = '';
+};
+document.addEventListener('pointerdown', event => {
+  const modal = event.target?.closest?.('#modal');
+  if (!modal?.open || event.button > 0) return;
+  if (event.target?.closest?.('input, textarea, select, button, a, label, summary')) return;
+  const rect = modal.getBoundingClientRect?.();
+  if (!rect || (event.clientY || 0) - rect.top > 72) return;
+  sheetDrag = { modal, id: event.pointerId, startY: event.clientY || 0, dy: 0 };
+  if (modal.style) modal.style.transition = 'none';
+});
+document.addEventListener('pointermove', event => {
+  if (!sheetDrag || event.pointerId !== sheetDrag.id) return;
+  sheetDrag.dy = Math.max(0, (event.clientY || 0) - sheetDrag.startY);
+  if (prefersReducedMotion() || !sheetDrag.modal.style) return;
+  sheetDrag.modal.style.transform = `translateY(${sheetDrag.dy}px)`;
+  sheetDrag.modal.style.opacity = String(Math.max(0.45, 1 - sheetDrag.dy / 320));
+});
+document.addEventListener('pointerup', event => {
+  if (!sheetDrag || event.pointerId !== sheetDrag.id) return;
+  const { modal, dy } = sheetDrag;
+  sheetDrag = null;
+  resetSheet(modal);
+  if (dy > 90) modal.close();
+});
+document.addEventListener('pointercancel', () => {
+  if (!sheetDrag) return;
+  resetSheet(sheetDrag.modal);
+  sheetDrag = null;
+});

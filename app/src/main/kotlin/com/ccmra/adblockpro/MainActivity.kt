@@ -2,7 +2,14 @@ package com.ccmra.adblockpro
 
 import android.annotation.SuppressLint
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -23,6 +30,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.ccmra.adblockpro.web.KsuBridge
 import com.ccmra.adblockpro.web.ModuleWebAssets
+import com.ccmra.adblockpro.web.PackageNames
 import com.ccmra.adblockpro.web.RootShell
 import com.ccmra.adblockpro.web.WebAssetPath
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +39,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 
 /**
  * The app's only activity: an edge-to-edge WebView hosting the module's
@@ -45,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var emptyState: View
     private var bridge: KsuBridge? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastPrivateDnsPayload: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,12 +92,93 @@ class MainActivity : ComponentActivity() {
         load()
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Re-arm on every foreground entry: the page may have reloaded while away.
+        lastPrivateDnsPayload = null
+        registerPrivateDnsWatch()
+    }
+
+    override fun onStop() {
+        unregisterPrivateDnsWatch()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         scope.cancel()
         bridge?.close()
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
         super.onDestroy()
+    }
+
+    /**
+     * Foreground-only, permission-free view of the system Private DNS setting.
+     * The callback is removed in `onStop`, so nothing watches the network in the
+     * background; `onPageFinished` re-reads it once for a freshly loaded page.
+     */
+    private fun registerPrivateDnsWatch() {
+        if (networkCallback != null) return
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                publishPrivateDns(linkProperties)
+            }
+
+            override fun onLost(network: Network) {
+                publishPrivateDns(null)
+            }
+        }
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            // No default network yet; the page-finished refresh still reports it.
+        }
+    }
+
+    private fun unregisterPrivateDnsWatch() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        try {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
+        } catch (_: Exception) {
+            // Already gone or the manager is unavailable during teardown.
+        }
+    }
+
+    private fun currentLinkProperties(): LinkProperties? {
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return null
+        return try {
+            manager.activeNetwork?.let { manager.getLinkProperties(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun publishPrivateDns(linkProperties: LinkProperties?, force: Boolean = false) {
+        if (!::webView.isInitialized || isDestroyed) return
+        val active = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            linkProperties?.isPrivateDnsActive == true
+        val server = if (active) linkProperties?.privateDnsServerName.orEmpty() else ""
+        val mode = when {
+            !active -> "off"
+            server.isNotEmpty() -> "hostname"
+            else -> "opportunistic"
+        }
+        val payload = JSONObject()
+            .put("active", active)
+            .put("mode", mode)
+            .put("server", server)
+            .toString()
+        if (!force && payload == lastPrivateDnsPayload) return
+        lastPrivateDnsPayload = payload
+        webView.post {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('abp:private-dns', {detail: JSON.parse(${JSONObject.quote(payload)})}))",
+                null,
+            )
+        }
     }
 
     /** Shows the WebUI only once the module webroot is readable through `su`. */
@@ -137,6 +230,7 @@ class MainActivity : ComponentActivity() {
                 request: WebResourceRequest,
             ): WebResourceResponse? {
                 if (request.url.scheme == "data") return null
+                appIconResponse(request.url)?.let { return it }
                 val path = WebAssetPath.normalize(request.url.toString()) ?: return refused()
                 val bytes = ModuleWebAssets.read(path) ?: return refused()
                 return WebResourceResponse(
@@ -147,6 +241,10 @@ class MainActivity : ComponentActivity() {
                     mapOf("Cache-Control" to "no-store"),
                     ByteArrayInputStream(bytes),
                 )
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                publishPrivateDns(currentLinkProperties(), force = true)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -190,6 +288,42 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /**
+     * `/app-icon/<pkg>.png` for the standalone app's app lists. The package name
+     * must pass the same validation as the bridge, and any lookup or render
+     * failure is a plain 404 so a broken icon never breaks the page.
+     */
+    private fun appIconResponse(url: Uri): WebResourceResponse? {
+        if (url.scheme != "https" || url.host != "adblockpro.local") return null
+        val path = url.path ?: return null
+        if (!path.startsWith(APP_ICON_PREFIX) || !path.endsWith(APP_ICON_SUFFIX)) return null
+        val packageName = path.removePrefix(APP_ICON_PREFIX).removeSuffix(APP_ICON_SUFFIX)
+        if (!PackageNames.isValid(packageName)) return refused()
+        val bytes = renderAppIcon(packageName) ?: return refused()
+        return WebResourceResponse(
+            "image/png",
+            null,
+            200,
+            "OK",
+            mapOf("Cache-Control" to "max-age=3600"),
+            ByteArrayInputStream(bytes),
+        )
+    }
+
+    private fun renderAppIcon(packageName: String): ByteArray? = try {
+        val icon = packageManager.getApplicationIcon(packageName)
+        val bitmap = Bitmap.createBitmap(ICON_SIZE_PX, ICON_SIZE_PX, Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, ICON_SIZE_PX, ICON_SIZE_PX)
+        icon.draw(Canvas(bitmap))
+        ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            bitmap.recycle()
+            output.toByteArray()
+        }
+    } catch (_: Exception) {
+        null
+    }
+
     private fun refused() = WebResourceResponse(
         "text/plain",
         "utf-8",
@@ -204,3 +338,7 @@ class MainActivity : ComponentActivity() {
         ViewGroup.LayoutParams.MATCH_PARENT,
     )
 }
+
+private const val APP_ICON_PREFIX = "/app-icon/"
+private const val APP_ICON_SUFFIX = ".png"
+private const val ICON_SIZE_PX = 96

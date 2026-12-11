@@ -13,8 +13,17 @@
       socket.
 
       QUERY_ALL_PACKAGES only feeds the WebUI's app picker (window.ksu.listPackages);
-      the app still has no network, location or storage permission.
+      ACCESS_NETWORK_STATE only reads the default link's Private DNS flag locally.
+      The app still has no INTERNET, location or storage permission.
     -->
+    <!--
+      ACCESS_NETWORK_STATE is required by ConnectivityManager's default-network
+      callback and LinkProperties reads. It is a normal install-time permission:
+      no runtime prompt, and nothing leaves the device (no INTERNET permission).
+      It only feeds the foreground Private DNS banner in the WebUI.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />

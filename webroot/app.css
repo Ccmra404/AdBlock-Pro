@@ -293,3 +293,23 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 :root[data-ui-style="miuix"] .observation-card .field{background:var(--surface)}
 
 .paste-import>summary{cursor:pointer;font-weight:650;padding:2px 0}.paste-import .stack{margin-top:12px}.paste-import .field-label{display:grid;gap:7px}.paste-import textarea.field{min-height:120px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.dns-cache-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--card-border);margin-top:8px}.dns-cache-row .field-help{margin:2px 0 0}@media(max-width:500px){.dns-cache-row{align-items:flex-start;flex-direction:column}}
+
+/* Standalone-app icons: only rendered when the host reports haptics. */
+.app-icon{display:inline-block;width:28px;height:28px;border-radius:8px;object-fit:cover;background:var(--surface-high);flex:none;vertical-align:middle}
+.app-filter-copy strong>.app-icon{margin-inline-end:.5rem;vertical-align:-.35em}
+.app-match>.app-icon{width:24px;height:24px;border-radius:7px;align-self:center}
+
+/* 60fps micro-motion: transform/opacity only. The global reduced-motion rule
+   in style.css disables these animations for users who ask for less motion. */
+.switch.is-toggling .track::before{animation:switch-pop 240ms var(--switch-spring)}
+@keyframes switch-pop{0%,100%{scale:1}45%{scale:1.12 1}}
+.mobile-item.just-selected svg{animation:nav-pill 180ms var(--motion-ease)}
+@keyframes nav-pill{from{transform:scaleX(.65);opacity:.35}to{transform:scaleX(1);opacity:1}}
+#page-content.page-enter{animation:page-rise 180ms var(--motion-ease) both}
+@keyframes page-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.details-opening>*:not(summary){animation:details-in 180ms var(--motion-ease) both}
+@keyframes details-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:no-preference){
+  .app-filter-row,.observe-row{transition:transform 120ms var(--motion-ease)}
+  .app-filter-row:active,.observe-row:active,.action-row:active{transform:scale(.98)}
+}
