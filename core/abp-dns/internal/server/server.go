@@ -35,6 +35,9 @@ type QueryEvent struct {
 	Time     time.Time
 	QName    string
 	QType    uint16
+	ClientIP string
+	// Proto is the transport the query arrived on ("udp" or "tcp").
+	Proto    string
 	Verdict  rules.Verdict
 	Blocked  bool
 	Rule     string
@@ -42,6 +45,9 @@ type QueryEvent struct {
 	CNAME    string
 	RCode    int
 	Duration time.Duration
+	// Upstream describes the configured upstream that handled the query
+	// (empty for blocked queries answered locally).
+	Upstream string
 }
 
 // Config configures a Server.
@@ -64,15 +70,16 @@ type Config struct {
 	BlockIPv6 net.IP
 	// Timeout bounds one upstream lookup. Defaults to 5s.
 	Timeout time.Duration
-	// OnQuery is an optional logging hook. It is called synchronously after
-	// the response has been written.
+	// OnQuery is an optional logging hook. It is called synchronously before
+	// the response is written so that every handled query is observed.
 	OnQuery func(QueryEvent)
 }
 
 // Server is a DNS filtering server listening on UDP and TCP.
 type Server struct {
-	cfg    Config
-	engine atomic.Pointer[rules.Engine]
+	cfg      Config
+	engine   atomic.Pointer[rules.Engine]
+	upstream atomic.Pointer[upstream.Client]
 
 	udpServer *dns.Server
 	tcpServer *dns.Server
@@ -114,12 +121,28 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Engine != nil {
 		s.engine.Store(cfg.Engine)
 	}
+	if cfg.Upstream != nil {
+		s.upstream.Store(cfg.Upstream)
+	}
 	return s, nil
 }
 
 // SetEngine atomically swaps the rule engine used for new queries.
 func (s *Server) SetEngine(e *rules.Engine) {
 	s.engine.Store(e)
+}
+
+// SetUpstream atomically swaps the upstream client used for new queries.
+// In-flight lookups keep using the previous client.
+func (s *Server) SetUpstream(c *upstream.Client) {
+	s.upstream.Store(c)
+}
+
+func (s *Server) upstreamClient() *upstream.Client {
+	if c := s.upstream.Load(); c != nil {
+		return c
+	}
+	return s.cfg.Upstream
 }
 
 // Engine returns the currently installed rule engine (may be nil).
@@ -132,22 +155,35 @@ func (s *Server) Start() error {
 	if !s.started.CompareAndSwap(false, true) {
 		return errors.New("server: already started")
 	}
-	udpConn, err := net.ListenPacket("udp", s.cfg.ListenUDP)
-	if err != nil {
-		s.started.Store(false)
-		return fmt.Errorf("server: listen udp %s: %w", s.cfg.ListenUDP, err)
-	}
-	tcpAddr := s.cfg.ListenTCP
-	if tcpAddr == "" {
-		host, port, splitErr := net.SplitHostPort(udpConn.LocalAddr().String())
-		if splitErr != nil {
-			host, port = "127.0.0.1", "53"
+	// When the TCP address is derived from an ephemeral UDP port, the chosen
+	// port may already be taken by an unrelated TCP listener. Retry with a
+	// fresh ephemeral port in that case.
+	autoPort := s.cfg.ListenTCP == "" && portIsZero(s.cfg.ListenUDP)
+	var udpConn net.PacketConn
+	var tcpLn net.Listener
+	for attempt := 0; ; attempt++ {
+		var err error
+		udpConn, err = net.ListenPacket("udp", s.cfg.ListenUDP)
+		if err != nil {
+			s.started.Store(false)
+			return fmt.Errorf("server: listen udp %s: %w", s.cfg.ListenUDP, err)
 		}
-		tcpAddr = net.JoinHostPort(host, port)
-	}
-	tcpLn, err := net.Listen("tcp", tcpAddr)
-	if err != nil {
+		tcpAddr := s.cfg.ListenTCP
+		if tcpAddr == "" {
+			host, port, splitErr := net.SplitHostPort(udpConn.LocalAddr().String())
+			if splitErr != nil {
+				host, port = "127.0.0.1", "53"
+			}
+			tcpAddr = net.JoinHostPort(host, port)
+		}
+		tcpLn, err = net.Listen("tcp", tcpAddr)
+		if err == nil {
+			break
+		}
 		udpConn.Close()
+		if autoPort && attempt < 8 {
+			continue
+		}
 		s.started.Store(false)
 		return fmt.Errorf("server: listen tcp %s: %w", tcpAddr, err)
 	}
@@ -262,6 +298,16 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 		QName: strings.TrimSuffix(q.Name, "."),
 		QType: q.Qtype,
 	}
+	if addr := w.RemoteAddr(); addr != nil {
+		if host, _, err := net.SplitHostPort(addr.String()); err == nil {
+			event.ClientIP = host
+		} else {
+			event.ClientIP = addr.String()
+		}
+	}
+	if local := w.LocalAddr(); local != nil {
+		event.Proto = local.Network()
+	}
 
 	name := strings.ToLower(event.QName)
 	engine := s.engine.Load()
@@ -273,17 +319,19 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	event.Rule = match.Rule
 	event.ListID = match.ListID
 
+	upstreamClient := s.upstreamClient()
 	var resp *dns.Msg
 	switch {
 	case match.Verdict == rules.VerdictBlock:
 		event.Blocked = true
 		resp = s.blockedResponse(req, q)
-	case s.cfg.Upstream == nil:
+	case upstreamClient == nil:
 		resp = new(dns.Msg)
 		resp.SetRcode(req, dns.RcodeServerFailure)
 	default:
+		event.Upstream = upstreamClient.Describe()
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.Timeout)
-		upstreamResp, err := s.cfg.Upstream.Exchange(ctx, req)
+		upstreamResp, err := upstreamClient.Exchange(ctx, req)
 		cancel()
 		switch {
 		case err != nil || upstreamResp == nil:
@@ -308,11 +356,15 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 
 	if resp != nil {
 		event.RCode = resp.Rcode
-		_ = w.WriteMsg(resp)
 	}
 	event.Duration = time.Since(start)
+	// Report before writing so that observers see every handled query even if
+	// the client disconnects while reading the response.
 	if s.cfg.OnQuery != nil {
 		s.cfg.OnQuery(event)
+	}
+	if resp != nil {
+		_ = w.WriteMsg(resp)
 	}
 }
 
@@ -382,6 +434,11 @@ func blockedCNAME(engine *rules.Engine, resp *dns.Msg, q dns.Question) string {
 		}
 		current = next
 	}
+}
+
+func portIsZero(addr string) bool {
+	_, port, err := net.SplitHostPort(addr)
+	return err == nil && port == "0"
 }
 
 func isClosedError(err error) bool {

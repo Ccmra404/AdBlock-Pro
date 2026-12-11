@@ -269,6 +269,19 @@ func raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Msg, preferAns
 	return nil, fmt.Errorf("upstream: all servers failed: %w", lastErr)
 }
 
+// Describe returns a short human-readable summary of the configured
+// upstreams (mode and server addresses). It is used for query log reporting.
+func (c *Client) Describe() string {
+	if c == nil || len(c.servers) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(c.servers))
+	for _, ep := range c.servers {
+		parts = append(parts, ep.raw)
+	}
+	return string(c.mode) + " " + strings.Join(parts, ",")
+}
+
 // ClearCache drops all cached responses.
 func (c *Client) ClearCache() {
 	if c == nil || c.cache == nil {

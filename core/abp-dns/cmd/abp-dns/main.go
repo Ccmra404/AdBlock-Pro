@@ -1,21 +1,26 @@
-// Command abp-dns is the minimal runnable entry point of the abp-dns core.
+// Command abp-dns is the runnable entry point of the abp-dns core: it loads
+// the JSON configuration, starts the filtering DNS server and exposes the
+// local control API.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/miekg/dns"
 
-	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/api"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/server"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 )
@@ -34,15 +39,18 @@ func run(args []string) error {
 
 	var (
 		showVersion = fs.Bool("version", false, "print version and exit")
-		listenUDP   = fs.String("listen", "127.0.0.1:5353", "UDP listen address")
-		listenTCP   = fs.String("listen-tcp", "", "TCP listen address (default: same host and port as UDP)")
-		servers     = fs.String("upstream", "223.5.5.5:53", "comma-separated upstreams (host, udp://, tcp://, tls://, https://)")
-		fallback    = fs.String("fallback", "", "comma-separated fallback upstreams")
-		mode        = fs.String("mode", "load_balance", "upstream mode: load_balance|parallel|fastest_addr")
-		subRules    = fs.String("rules", "", "comma-separated subscription rule files")
-		personal    = fs.String("personal-rules", "", "comma-separated personal rule files")
-		cacheSize   = fs.Int("cache-size", 4096, "upstream response cache entries (0 disables)")
-		blockMode   = fs.String("block-mode", "ip", "block response: ip|nxdomain")
+		configPath  = fs.String("config", config.DefaultConfigPath, "JSON configuration file")
+		controlAddr = fs.String("control-listen", "", "control API listen address (default from config or 127.0.0.1:3000)")
+		authFile    = fs.String("auth-file", api.DefaultAuthFile, "Basic Auth credentials file (user:password)")
+		devNoAuth   = fs.Bool("dev-no-auth", false, "disable control API authentication (development only)")
+
+		listenUDP = fs.String("listen", "", "override UDP listen address")
+		listenTCP = fs.String("listen-tcp", "", "override TCP listen address")
+		servers   = fs.String("upstream", "", "override comma-separated upstreams")
+		fallback  = fs.String("fallback", "", "override comma-separated fallback upstreams")
+		mode      = fs.String("mode", "", "override upstream mode: load_balance|parallel|fastest_addr")
+		cacheSize = fs.Int("cache-size", -1, "override upstream response cache entries (0 disables)")
+		blockMode = fs.String("block-mode", "", "override block response: ip|nxdomain")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -52,86 +60,214 @@ func run(args []string) error {
 		return nil
 	}
 
-	m, err := upstream.ParseMode(*mode)
+	store, err := config.Open(*configPath, nil)
 	if err != nil {
 		return err
 	}
 
-	engine := rules.New()
-	loadRuleFiles(engine, *subRules, false)
-	loadRuleFiles(engine, *personal, true)
-	if engine.Len() > 0 {
-		log.Printf("loaded %d rules", engine.Len())
+	overridden := *listenUDP != "" || *listenTCP != "" || *servers != "" || *fallback != "" ||
+		*mode != "" || *cacheSize >= 0 || *blockMode != ""
+	if overridden {
+		if err := store.Update(func(c *config.Config) error {
+			if *listenUDP != "" {
+				c.DNS.ListenUDP = *listenUDP
+			}
+			if *listenTCP != "" {
+				c.DNS.ListenTCP = *listenTCP
+			}
+			if *servers != "" {
+				c.DNS.Upstream = splitList(*servers)
+			}
+			if *fallback != "" {
+				c.DNS.Fallback = splitList(*fallback)
+			}
+			if *mode != "" {
+				c.DNS.UpstreamMode = *mode
+			}
+			if *cacheSize == 0 {
+				c.DNS.CacheSize = -1 // disable caching
+			} else if *cacheSize > 0 {
+				c.DNS.CacheSize = *cacheSize
+			}
+			if *blockMode != "" {
+				c.DNS.BlockMode = *blockMode
+			}
+			return nil
+		}); err != nil {
+			return fmt.Errorf("apply command line overrides: %w", err)
+		}
 	}
 
-	cacheEntries := *cacheSize
-	if cacheEntries <= 0 {
-		cacheEntries = -1 // disable caching
+	cfg := store.Snapshot()
+
+	client, err := newUpstreamClient(cfg.DNS)
+	if err != nil {
+		return err
 	}
-	client, err := upstream.New(upstream.Config{
-		Mode:      m,
-		Servers:   splitList(*servers),
-		Fallback:  splitList(*fallback),
-		CacheSize: cacheEntries,
+	var clientPtr atomic.Pointer[upstream.Client]
+	clientPtr.Store(client)
+
+	qlog := querylog.New(cfg.QueryLog.Size)
+	qlog.Configure(querylog.Settings{
+		Enabled:           cfg.QueryLog.Enabled,
+		AnonymizeClientIP: cfg.QueryLog.AnonymizeClientIP,
+		Ignored:           cfg.QueryLog.Ignored,
 	})
+
+	bm, err := blockModeFrom(cfg.DNS.BlockMode)
 	if err != nil {
 		return err
-	}
-	defer client.Close()
-
-	bm := server.BlockModeIP
-	switch strings.ToLower(strings.TrimSpace(*blockMode)) {
-	case "ip", "":
-	case "nxdomain":
-		bm = server.BlockModeNXDOMAIN
-	default:
-		return fmt.Errorf("unknown block mode %q", *blockMode)
 	}
 
 	srv, err := server.New(server.Config{
-		ListenUDP: *listenUDP,
-		ListenTCP: *listenTCP,
+		ListenUDP: cfg.DNS.ListenUDP,
+		ListenTCP: cfg.DNS.ListenTCP,
 		Upstream:  client,
-		Engine:    engine,
+		Engine:    store.Engine(),
 		BlockMode: bm,
 		OnQuery: func(ev server.QueryEvent) {
+			verdict := querylog.VerdictAllowed
+			if ev.Blocked {
+				verdict = querylog.VerdictBlocked
+			}
+			qlog.Add(querylog.Entry{
+				Time:       ev.Time,
+				QName:      ev.QName,
+				QType:      ev.QType,
+				ClientIP:   ev.ClientIP,
+				Proto:      ev.Proto,
+				Verdict:    verdict,
+				Rule:       ev.Rule,
+				ListID:     ev.ListID,
+				CNAME:      ev.CNAME,
+				RCode:      ev.RCode,
+				DurationMS: ev.Duration.Milliseconds(),
+				Upstream:   ev.Upstream,
+			})
 			if ev.Blocked {
 				log.Printf("blocked qname=%s type=%s rule=%q list=%s cname=%s", ev.QName, typeName(ev.QType), ev.Rule, ev.ListID, ev.CNAME)
 			}
 		},
 	})
 	if err != nil {
+		client.Close()
 		return err
 	}
 	if err := srv.Start(); err != nil {
+		client.Close()
 		return err
 	}
-	log.Printf("abp-dns %s listening udp=%s tcp=%s mode=%s", version, srv.UDPAddr(), srv.TCPAddr(), m)
+	// Any later configuration change now hot-swaps the engine atomically.
+	store.SetEngineSink(srv.SetEngine)
+
+	listen := *controlAddr
+	if listen == "" {
+		listen = cfg.ControlListen
+	}
+	allowNoAuth := *devNoAuth
+	if allowNoAuth {
+		log.Printf("warning: control API authentication disabled (-dev-no-auth)")
+	} else if *authFile == "" {
+		_ = srv.Shutdown(context.Background())
+		client.Close()
+		return errors.New("control API requires -auth-file (or explicit -dev-no-auth for development)")
+	} else if _, err := os.Stat(*authFile); err != nil {
+		_ = srv.Shutdown(context.Background())
+		client.Close()
+		return fmt.Errorf("read auth file: %w", err)
+	}
+
+	control, err := api.New(api.Options{
+		Listen:      listen,
+		AuthFile:    *authFile,
+		AllowNoAuth: allowNoAuth,
+		Store:       store,
+		QueryLog:    qlog,
+		Version:     version,
+		ApplyDNS: func(d config.DNS) error {
+			next, err := newUpstreamClient(d)
+			if err != nil {
+				return err
+			}
+			old := clientPtr.Swap(next)
+			srv.SetUpstream(next)
+			if old != nil {
+				old.ClearCache()
+				time.AfterFunc(30*time.Second, func() { _ = old.Close() })
+			}
+			return nil
+		},
+		CacheLen: func() int {
+			if c := clientPtr.Load(); c != nil {
+				return c.CacheLen()
+			}
+			return 0
+		},
+		ClearCache: func() {
+			if c := clientPtr.Load(); c != nil {
+				c.ClearCache()
+			}
+		},
+		TestTimeout: 3 * time.Second,
+	})
+	if err != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = srv.Shutdown(shutdownCtx)
+		cancel()
+		client.Close()
+		return err
+	}
+	if err := control.Start(); err != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = srv.Shutdown(shutdownCtx)
+		cancel()
+		client.Close()
+		return err
+	}
+
+	log.Printf("abp-dns %s listening udp=%s tcp=%s mode=%s rules=%d", version, srv.UDPAddr(), srv.TCPAddr(), cfg.DNS.UpstreamMode, store.RuleCount())
+	log.Printf("control API listening on %s", control.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	<-ctx.Done()
 
 	log.Printf("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	apiCtx, cancelAPI := context.WithTimeout(context.Background(), 3*time.Second)
+	apiErr := control.Shutdown(apiCtx)
+	cancelAPI()
+	dnsCtx, cancelDNS := context.WithTimeout(context.Background(), 2*time.Second)
+	dnsErr := srv.Shutdown(dnsCtx)
+	cancelDNS()
+	client.Close()
+	return errors.Join(apiErr, dnsErr)
 }
 
-func loadRuleFiles(engine *rules.Engine, list string, personal bool) {
-	for _, path := range splitList(list) {
-		f, err := os.Open(path)
-		if err != nil {
-			log.Printf("rules: cannot open %s: %v", path, err)
-			continue
-		}
-		stats, err := engine.LoadList(filepath.Base(path), personal, f)
-		f.Close()
-		if err != nil {
-			log.Printf("rules: %s: %v", path, err)
-			continue
-		}
-		log.Printf("rules: %s: lines=%d added=%d skipped=%d personal=%t", path, stats.Lines, stats.Added, stats.Skipped, personal)
+func newUpstreamClient(d config.DNS) (*upstream.Client, error) {
+	mode, err := upstream.ParseMode(d.UpstreamMode)
+	if err != nil {
+		return nil, err
+	}
+	cache := d.CacheSize
+	if cache == 0 {
+		cache = 4096
+	}
+	return upstream.New(upstream.Config{
+		Mode:      mode,
+		Servers:   d.Upstream,
+		Fallback:  d.Fallback,
+		CacheSize: cache,
+	})
+}
+
+func blockModeFrom(raw string) (server.BlockMode, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "ip":
+		return server.BlockModeIP, nil
+	case "nxdomain":
+		return server.BlockModeNXDOMAIN, nil
+	default:
+		return "", fmt.Errorf("unknown block mode %q", raw)
 	}
 }
 
