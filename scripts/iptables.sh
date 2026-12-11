@@ -363,7 +363,7 @@ vpn_proxy_active() {
 
 # Optional DoT block: only the resolver itself may still reach port 853.
 enable_block_dot_chain() {
-  local command=$1
+  local command=$1 udp_reject=$2
   remove_chain_jumps "$command" filter "$BLOCK_DOT_CHAIN" || return 1
   if $command -t filter -L "$BLOCK_DOT_CHAIN" >/dev/null 2>&1; then
     $command -t filter -F "$BLOCK_DOT_CHAIN" >/dev/null 2>&1 || return 1
@@ -372,7 +372,7 @@ enable_block_dot_chain() {
   fi
   if ! $command -t filter -A "$BLOCK_DOT_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
      ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p tcp --dport 853 -j REJECT --reject-with tcp-reset ||
-     ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p udp --dport 853 -j REJECT --reject-with icmp-port-unreachable ||
+     ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p udp --dport 853 -j REJECT --reject-with "$udp_reject" ||
      ! $command -t filter -I OUTPUT -j "$BLOCK_DOT_CHAIN"; then
     disable_iptables_chain "$command" "$BLOCK_DOT_CHAIN" filter
     return 1
@@ -381,11 +381,11 @@ enable_block_dot_chain() {
 }
 
 enable_block_dot() {
-  enable_block_dot_chain "$iptables_w" || return 1
+  enable_block_dot_chain "$iptables_w" icmp-port-unreachable || return 1
   command -v ip6tables >/dev/null 2>&1 || return 0
   check_ipv6_filter_support
   case "$?" in 1) return 0 ;; esac
-  if ! enable_block_dot_chain "$ip6tables_w"; then
+  if ! enable_block_dot_chain "$ip6tables_w" icmp6-port-unreachable; then
     disable_iptables_chain "$ip6tables_w" "$BLOCK_DOT_CHAIN" filter >/dev/null 2>&1
     disable_iptables_chain "$iptables_w" "$BLOCK_DOT_CHAIN" filter >/dev/null 2>&1
     return 1
