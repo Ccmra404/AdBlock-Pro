@@ -35,10 +35,8 @@ test('homePage hides duplicate loaded-rule metric and GKD row', () => {
   const html = vm.runInContext('homePage()', h.context);
   assert.doesNotMatch(html, /已加载规则条目/);
   assert.doesNotMatch(html, /GKD/);
-  assert.match(html, /ov-metric-label">查询</);
-  assert.match(html, /ov-metric-label">拦截</);
-  assert.match(html, /ov-metric-label">拦截率</);
-  assert.doesNotMatch(html, /data-service-status/);
+  assert.match(html, /DNS 查询统计/);
+  assert.match(html, /DNS 核心内存/);
 });
 
 test('managePage shows project, Star prompt, and update-check entries without navigating WebView', () => {

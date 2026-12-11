@@ -82,16 +82,22 @@ class MainActivity : ComponentActivity() {
         emptyState.visibility = View.GONE
         webView.visibility = View.GONE
         scope.launch {
-            val ready = withContext(Dispatchers.IO) {
-                ModuleWebAssets.read(WebAssetPath.INDEX) != null
+            val htmlBytes = withContext(Dispatchers.IO) {
+                ModuleWebAssets.read(WebAssetPath.INDEX)
             }
-            if (!ready) {
+            if (htmlBytes == null) {
                 showUnavailable()
                 return@launch
             }
             emptyState.visibility = View.GONE
             webView.visibility = View.VISIBLE
-            webView.loadUrl("${WebAssetPath.ORIGIN}/${WebAssetPath.INDEX}")
+            webView.loadDataWithBaseURL(
+                "${WebAssetPath.ORIGIN}/",
+                String(htmlBytes, Charsets.UTF_8),
+                "text/html",
+                "UTF-8",
+                null,
+            )
         }
     }
 

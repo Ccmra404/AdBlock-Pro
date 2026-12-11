@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- QS tile reuses the launcher geometry 1:1 (108dp scaled to 24dp) so the
-     notification shade and the home screen never drift apart. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <group
-        android:pivotX="54"
-        android:pivotY="54"
-        android:scaleX="0.35"
-        android:scaleY="0.35">
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:fillType="evenOdd"
-            android:pathData="M33,26H75L82,33V55L54,82L26,55V33Z M32.5,60.5L35.5,63.5L73,26H67Z M38.5,66.5L41.5,69.5L80,31L77,28Z M44.5,72.5L47.5,75.5L82,41V35Z" />
-    </group>
+    <path
+        android:pathData="M12,3 L19,6 V11.5 C19,16.1 16,19.7 12,21 C8,19.7 5,16.1 5,11.5 V6 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M8.8,12.2 L11.1,14.5 L15.4,10.0"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
 </vector>
