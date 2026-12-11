@@ -8,4 +8,8 @@
     <string name="empty_title">无法加载模块 WebUI</string>
     <string name="empty_message">未获得 Root 授权，或模块 bindhosts_personal 未安装。请授予 Root 权限后重试。</string>
     <string name="empty_retry">重试</string>
+    <string name="shortcut_takeover_short">DNS 接管</string>
+    <string name="shortcut_takeover_long">切换 DNS 接管</string>
+    <string name="shortcut_cache_short">清理缓存</string>
+    <string name="shortcut_cache_long">清理 DNS 缓存</string>
 </resources>

@@ -29,8 +29,8 @@ class RootModuleClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
 
     suspend fun setTakeover(enabled: Boolean): ActionResult = action(
         TOGGLE_TIMEOUT_MS,
-        "$BINDHOSTS_SCRIPT --takeover ${if (enabled) "on" else "off"}",
-        if (enabled) "DNS 接管已开启" else "DNS 接管已关闭",
+        takeoverCommand(enabled),
+        takeoverMessage(enabled),
     )
 
     suspend fun setFiltering(enabled: Boolean): ActionResult = action(
@@ -41,7 +41,7 @@ class RootModuleClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
 
     suspend fun clearDnsCache(): ActionResult = action(
         SHORT_TIMEOUT_MS,
-        "$CURL $CURL_ARGS -X POST $API/cache/clear",
+        CACHE_CLEAR_COMMAND,
         "DNS 缓存已清理",
     )
 
@@ -67,6 +67,21 @@ class RootModuleClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
             else -> null
         }
     }
+
+    /** Launcher shortcut: read the state, then flip it, within [SHORTCUT_TIMEOUT_MS] per step. */
+    suspend fun setTakeoverShortcut(): ActionResult {
+        val enabled = probeTakeover() ?: return ActionResult(false, UNAVAILABLE)
+        return action(SHORTCUT_TIMEOUT_MS, takeoverCommand(!enabled), takeoverMessage(!enabled))
+    }
+
+    suspend fun clearDnsCacheShortcut(): ActionResult =
+        action(SHORTCUT_TIMEOUT_MS, CACHE_CLEAR_COMMAND, "DNS 缓存已清理")
+
+    private fun takeoverCommand(enabled: Boolean): String =
+        "$BINDHOSTS_SCRIPT --takeover ${if (enabled) "on" else "off"}"
+
+    private fun takeoverMessage(enabled: Boolean): String =
+        if (enabled) "DNS 接管已开启" else "DNS 接管已关闭"
 
     private suspend fun action(timeoutMs: Long, command: String, success: String): ActionResult =
         withContext(io) {
@@ -141,6 +156,8 @@ private const val CURL_ARGS =
     "--unix-socket /data/adb/adblockpro/run/abp-dns.sock --max-time 2 -fsS"
 private const val API = "http://localhost/api/v1"
 private const val TAKEOVER_STATE = "/data/adb/bindhosts_personal/dns-takeover"
+private const val CACHE_CLEAR_COMMAND = "$CURL $CURL_ARGS -X POST $API/cache/clear"
+private const val UNAVAILABLE = "模块不可用"
 
 // `--status` plus the ipv6 settings the status output does not carry.
 private const val MODULE_STATUS_COMMAND =
@@ -153,6 +170,8 @@ private const val READ_TIMEOUT_MS = 3_000L
 private const val TILE_TIMEOUT_MS = 1_500L
 private const val SHORT_TIMEOUT_MS = 3_000L
 private const val TOGGLE_TIMEOUT_MS = 5_000L
+// Launcher shortcuts run headless: 2 s per command, the socket client's own cap.
+private const val SHORTCUT_TIMEOUT_MS = 2_000L
 
 // stop + start re-installs the DNS firewall, which cannot finish in 3 s.
 private const val RESTART_TIMEOUT_MS = 15_000L

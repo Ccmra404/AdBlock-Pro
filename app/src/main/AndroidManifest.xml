@@ -3,14 +3,22 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-      Only one user-facing entry point (the LAUNCHER activity) and one system
-      entry point (the Quick Settings tile, protected by the framework-only
-      BIND_QUICK_SETTINGS_TILE permission). No provider, receiver or other
-      exported component, and no INTERNET permission: the launcher is a WebView
-      shell whose pages come from the module webroot through su, and both the
-      WebUI and the tile reach the module control plane over su + its Unix
+      Only one user-facing entry point (the LAUNCHER activity), one system entry
+      point (the Quick Settings tile, protected by the framework-only
+      BIND_QUICK_SETTINGS_TILE permission) and the shortcut dispatcher, which
+      accepts two allowlisted actions and nothing else. No provider, receiver or
+      other exported component, and no INTERNET permission: the launcher is a
+      WebView shell whose pages come from the module webroot through su, and both
+      the WebUI and the tile reach the module control plane over su + its Unix
       socket.
+
+      QUERY_ALL_PACKAGES only feeds the WebUI's app picker (window.ksu.listPackages);
+      the app still has no network, location or storage permission.
     -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -27,6 +35,26 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Long-press shortcuts. NoDisplay forces finish() inside onCreate, so the
+             window never appears and the work runs in ShortcutRunner. Exported for
+             the launcher only; anything outside the two actions is ignored. -->
+        <activity
+            android:name=".shortcut.ShortcutActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="com.ccmra.adblockpro.action.TOGGLE_TAKEOVER" />
+                <action android:name="com.ccmra.adblockpro.action.CLEAR_CACHE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <service
@@ -40,9 +68,9 @@
             </intent-filter>
         </service>
 
-        <!-- Library leftovers: keep the exported component count at the two
-             entry points above. ProfileInstallReceiver is exported and only
-             DUMP-guarded, and this app ships no baseline profile. -->
+        <!-- Library leftovers: keep the exported component count at the entry
+             points above. ProfileInstallReceiver is exported and only DUMP-guarded,
+             and this app ships no baseline profile. -->
         <receiver
             android:name="androidx.profileinstaller.ProfileInstallReceiver"
             tools:ignore="MissingClass"

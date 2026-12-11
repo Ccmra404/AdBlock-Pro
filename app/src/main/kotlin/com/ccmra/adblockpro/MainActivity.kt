@@ -1,6 +1,7 @@
 package com.ccmra.adblockpro
 
 import android.annotation.SuppressLint
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -18,6 +19,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.ccmra.adblockpro.web.KsuBridge
 import com.ccmra.adblockpro.web.ModuleWebAssets
@@ -64,6 +66,15 @@ class MainActivity : ComponentActivity() {
             )
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
+        }
+
+        // The WebUI and both bars share the system light/dark setting, so the
+        // status and navigation bars never show a mismatched block.
+        val nightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = !nightMode
+            isAppearanceLightNavigationBars = !nightMode
         }
 
         load()
