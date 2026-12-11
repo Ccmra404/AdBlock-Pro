@@ -24,7 +24,7 @@ const initialUiStyle = normalizeUiStyle(localStorage.getItem('abp-ui-style'));
 const initialFontScale = normalizeFontScale(localStorage.getItem('abp-font-scale'));
 const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
-const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
+const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, busy: false, job: null, observation: null, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '', topMode: 'blocked', topOpen: false, topSheet: '' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
@@ -51,6 +51,7 @@ const sourceCacheTime = new Map();
 const SOURCE_CACHE_MS = 30000;
 const pageFragments = new Map();
 let navigationEpoch = 0;
+let lastLayoutPage = '';
 let sourcesDisplayed = false;
 const listRequestIds = { whitelist: 0, blacklist: 0 };
 const listCacheTime = { whitelist: 0, blacklist: 0 };
@@ -323,6 +324,7 @@ function syncDeviceTag(tag) {
   }
 }
 function layout(content) {
+  if (state.topSheet || state.topOpen) closeTopOverlays();
   applyTheme();
   const sideState = state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const app = $('#app .app');
@@ -343,7 +345,9 @@ function layout(content) {
   }
   const connected = Boolean(state.status) && !state.error;
   const deviceLabel = state.error ? '连接异常' : connected ? '设备已连接' : '等待设备';
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${connected ? 'connected' : ''}"><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="device-tag-label">${deviceLabel}</span></span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  const pageChanged = state.page !== lastLayoutPage;
+  lastLayoutPage = state.page;
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${connected ? 'connected' : ''}"><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="device-tag-label">${deviceLabel}</span></span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content"${pageChanged ? ' class="page-enter"' : ''}>${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function summaryText() {
   const s = state.status;
@@ -369,57 +373,13 @@ function summaryText() {
   const enabled = s.filtering_enabled === 'true' && s.dns_takeover === 'on' && s.dns_redirect === '1';
   return ['广告防护已开启', enabled ? '广告过滤和系统 DNS 接管均已启用。' : '', 'active'];
 }
-function statusIcon(tone) {
-  return ({ active: 'shield', off: 'power', error: 'activity', bypass: 'globe', pending: 'info' })[tone] || 'info';
-}
-function coreRunning(s = state.status) {
-  return s?.dns_core_running !== undefined ? s.dns_core_running === '1'
-    : ['active', 'degraded', 'bypassed'].includes(s?.state);
-}
-function redirectText(s) {
-  return s?.dns_redirect === '1' ? '已应用' : s?.dns_redirect === '0' ? '未应用' : '状态未知';
-}
-function takeoverText(s) {
-  if (s?.dns_redirect === '1') return '重定向已应用';
-  if (s?.dns_health === 'vpn_paused') return s.vpn_compat_state?.startsWith('netproxy_') ? 'NetProxy 下暂停' : 'VPN 下暂停';
-  if (s?.dns_health === 'vpn_state_unknown') return '状态未知，已旁路';
-  if (s?.dns_health === 'vpn_resume_wait') return '等待恢复';
-  if (s?.dns_health === 'vpn_compat_error') return '自动旁路状态异常';
-  return s?.dns_redirect === '0' && s?.dns_takeover === 'off' ? '主动关闭' : `重定向${redirectText(s)}`;
-}
 function blockedTotal(stats) {
   const raw = stats?.num_blocked_filtering;
   if (typeof raw === 'number') return Number.isInteger(raw) && raw >= 0 ? raw : null;
   return /^\d+$/.test(String(raw ?? '')) ? Number(raw) : null;
 }
-function avgLatencyMs(stats) {
-  const raw = Number(stats?.avg_processing_time);
-  if (!Number.isFinite(raw) || raw <= 0) return '';
-  return raw < 0.001 ? '< 1 ms' : `${Math.round(raw * 1000)} ms`;
-}
 function heroBadgeLabel(tone) {
-  return ({ active: '防护运行中', bypass: '旁路暂停中', off: '防护未开启', error: '状态异常', pending: '读取状态' })[tone] || '状态检查';
-}
-function heroCrest(kind) {
-  const path = icons[kind] || icons.info;
-  return `<svg class="hero-crest" aria-hidden="true" viewBox="0 0 220 180" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="110" cy="90" r="84" stroke-width="1.2" opacity=".18"/>
-      <circle cx="110" cy="90" r="84" stroke-width="1.4" stroke-dasharray="3 11" opacity=".32"/>
-      <circle cx="110" cy="90" r="62" stroke-width="1.6" opacity=".26"/>
-      <path d="M110 12a78 78 0 0 1 69 41" stroke-width="5" opacity=".2"/>
-      <path d="M110 168a78 78 0 0 1-69-41" stroke-width="5" opacity=".2"/>
-      <path d="M110 28a62 62 0 0 1 55 33" stroke-width="4" opacity=".28"/>
-      <g transform="translate(80 60) scale(2.5)" stroke-width="1.5" opacity=".9">${path}</g>
-    </svg>`;
-}
-function heroChipsMarkup(s) {
-  const chips = [];
-  const blocked = String(s?.blocked ?? '');
-  if (/^\d+$/.test(blocked) && Number(blocked) > 0) chips.push(`${fmt(s.blocked)} 条规则`);
-  if (s) chips.push(s.dns_redirect === '1' ? 'DNS 已接管' : takeoverText(s));
-  const latency = avgLatencyMs(s?.dns_stats_json);
-  if (latency) chips.push(`响应 ${latency}`);
-  return chips.slice(0, 3).map(text => `<span class="hero-chip">${esc(text)}</span>`).join('');
+  return ({ active: '防护运行中', bypass: '需要处理', off: '防护未开启', error: '状态异常', pending: '读取状态' })[tone] || '状态检查';
 }
 // Android Private DNS (DoT/DoH) sends queries past the module. The mode comes
 // from `bindhosts.sh --status`; only a real non-off mode raises the banner.
@@ -454,44 +414,225 @@ function loadedRuleCount(status) {
   if (!status || status.dns_core_running === '0' || status.dns_health === 'api_failed') return '—';
   return /^\d+$/.test(String(status.blocked ?? '')) ? fmt(status.blocked) : '—';
 }
+function memoryText(s = state.status) {
+  const memory = memoryView(s);
+  return memory.value === '—' ? '—' : `${memory.value} MB`;
+}
+function moduleVersions(s = state.status) {
+  const raw = String(s?.module || '');
+  const slash = raw.indexOf('/');
+  return {
+    module: raw.match(/version=([^\s/]+)/)?.[1] || '—',
+    dns: slash >= 0 ? raw.slice(slash + 1).trim() || '—' : '—',
+  };
+}
+function takeoverSummary(s = state.status) {
+  if (!s) return '—';
+  const ipv4 = s.dns_redirect === '1' ? 'IPv4 已接管' : s.dns_redirect === '0' ? 'IPv4 未接管' : 'IPv4 状态未知';
+  return `${ipv4} · IPv6 未接管`;
+}
+function cacheText(s = state.status) {
+  const value = s?.dns_cache_entries;
+  return /^\d+$/.test(String(value ?? '')) ? `${fmt(value)} 条` : '—';
+}
+function blockedRate(stats) {
+  const total = queryTotal(stats);
+  const blocked = blockedTotal(stats);
+  if (blocked === null || !Number.isFinite(total) || total <= 0) return null;
+  return Math.min(100, (blocked / total) * 100);
+}
+// Private DNS reroutes queries past the module, so it upgrades the whole card
+// from healthy to the alert tone instead of hanging a separate banner.
+function overviewStatus() {
+  const [title, subtitle, tone] = summaryText();
+  const s = state.status;
+  const privateDns = !state.error && (s?.private_dns_mode === 'opportunistic' || s?.private_dns_mode === 'hostname');
+  if (!privateDns) return [title, subtitle, tone];
+  return ['系统私人 DNS 已开启', '加密解析会绕过本模块，应用查询不再经过过滤。', tone === 'active' ? 'bypass' : tone];
+}
+function heroAlertsMarkup(s = state.status) {
+  const canResume = s && s.dns_core_running === '1' && (s.dns_takeover === 'off' || s.dns_health === 'takeover_failed');
+  const resume = canResume
+    ? `<div class="ov-alert-actions"><button type="button" class="btn btn-primary" data-action="resume-takeover"${state.busy ? ' disabled' : ''}>恢复接管</button></div>`
+    : '';
+  return privateDnsBanner(s) + resume;
+}
+function rankedDomains(stats, mode = state.topMode) {
+  const raw = mode === 'queried' ? stats?.top_queried_domains : stats?.top_blocked_domains;
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  return raw
+    .map(item => ({ domain: typeof item?.domain === 'string' ? item.domain.trim() : '', count: Number(item?.count) }))
+    .filter(item => {
+      if (!item.domain || !Number.isFinite(item.count) || item.count < 0 || seen.has(item.domain)) return false;
+      seen.add(item.domain);
+      return true;
+    })
+    .sort((a, b) => b.count - a.count);
+}
+function rankRowsMarkup(list) {
+  if (!list.length) return '<p class="rank-empty">暂无统计数据</p>';
+  const max = list[0].count || 0;
+  return list.map(item => {
+    const ratio = max > 0 ? Math.min(1, Math.max(0.04, item.count / max)) : 0;
+    return `<button type="button" class="rank-row" data-action="top-open" data-domain="${esc(item.domain)}" aria-label="${esc(item.domain)}，${fmt(item.count)} 次"><span class="rank-bar" aria-hidden="true" style="transform:scaleX(${ratio.toFixed(3)})"></span><span class="rank-domain">${esc(item.domain)}</span><span class="rank-count">${fmt(item.count)}</span></button>`;
+  }).join('');
+}
+function topCardMarkup(stats) {
+  const list = rankedDomains(stats);
+  const blockedMode = state.topMode !== 'queried';
+  return `<section class="ov-top" id="top-card" aria-labelledby="top-title">
+      <div class="ov-top-head">
+        <h2 id="top-title" class="ov-top-title">域名排行</h2>
+        <div class="seg" data-mode="${blockedMode ? 'blocked' : 'queried'}" role="group" aria-label="排行类型">
+          <button type="button" class="seg-btn${blockedMode ? ' selected' : ''}" data-action="top-mode" data-mode="blocked" aria-pressed="${blockedMode}">被拦</button>
+          <button type="button" class="seg-btn${blockedMode ? '' : ' selected'}" data-action="top-mode" data-mode="queried" aria-pressed="${!blockedMode}">查询</button>
+        </div>
+      </div>
+      <div class="rank-list" id="rank-list">${rankRowsMarkup(list.slice(0, 5))}</div>
+      <button type="button" class="ov-more" data-action="top-more"${list.length > 5 ? '' : ' hidden'}>查看 Top 20${icon('chevron')}</button>
+    </section>`;
+}
+function topSheetMarkup() {
+  return `<div class="sheet-layer" id="top-sheet" hidden>
+    <div class="sheet-scrim" data-close-layer="top-sheet"></div>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="top-sheet-title">
+      <span class="sheet-grip" aria-hidden="true"></span>
+      <p id="top-sheet-title" class="sheet-domain"></p>
+      <div class="sheet-actions">
+        <button type="button" class="sheet-action" data-action="top-allow" data-top-action>${icon('check')}<span>放行（加入白名单）</span></button>
+        <button type="button" class="sheet-action" data-action="top-block" data-top-action>${icon('trash')}<span>拉黑（加入黑名单）</span></button>
+        <button type="button" class="sheet-action" data-action="top-copy" data-top-action>${icon('copy')}<span>复制域名</span></button>
+      </div>
+      <button type="button" class="sheet-cancel" data-close-layer="top-sheet">取消</button>
+    </section>
+  </div>`;
+}
+function topDrawerMarkup() {
+  return `<div class="sheet-layer" id="top-drawer" hidden>
+    <div class="sheet-scrim" data-close-layer="top-drawer"></div>
+    <section class="sheet sheet-tall" role="dialog" aria-modal="true" aria-labelledby="top-drawer-title">
+      <span class="sheet-grip" aria-hidden="true"></span>
+      <h2 id="top-drawer-title" class="sheet-title">Top 20</h2>
+      <div id="top-drawer-list" class="rank-list rank-list-tall"></div>
+      <button type="button" class="sheet-cancel" data-close-layer="top-drawer">关闭</button>
+    </section>
+  </div>`;
+}
 function homePage() {
   const s = state.status;
-  const [title, subtitle, tone] = summaryText();
-  const kind = statusIcon(tone);
+  const [title, subtitle, tone] = overviewStatus();
   const stats = s?.dns_stats_json || null;
+  const versions = moduleVersions(s);
   const queryCount = queryTotal(stats);
-  const memory = memoryView(s);
   const blockedCount = blockedTotal(stats);
-  const showBlocked = tone === 'active' && blockedCount !== null;
-  const chips = heroChipsMarkup(s);
-  return `${heading('总览')}
-    <div class="stack">
-      <section class="panel hero" data-tone="${tone}" aria-labelledby="overview-status">
-        <span class="hero-symbol" data-kind="${kind}" aria-hidden="true">${heroCrest(kind)}</span>
-        <div class="hero-top">
-          <span class="hero-badge"><i class="hero-dot" aria-hidden="true"></i><span data-hero-badge>${esc(heroBadgeLabel(tone))}</span></span>
+  const rate = blockedRate(stats);
+  return `<h1 class="sr-only">总览</h1>
+    <div class="stack ov-stack">
+      <section class="panel ov-hero" data-tone="${tone}" aria-labelledby="overview-status">
+        <div class="ov-hero-top">
+          <span class="ov-state"><i class="ov-dot" aria-hidden="true"></i><span data-hero-badge>${esc(heroBadgeLabel(tone))}</span></span>
           <div class="hero-control"><span class="hero-switch-label" aria-hidden="true">广告过滤</span>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</div>
         </div>
-        <div class="hero-content">
-          <div class="hero-stat" data-hero-stat${showBlocked ? '' : ' hidden'}><strong>${showBlocked ? fmt(blockedCount) : ''}</strong><span>次广告已拦截</span></div>
-          <h2 id="overview-status" class="hero-title${showBlocked ? ' hero-title-sr' : ''}">${esc(title)}</h2>
-          <p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p>
-          <div class="hero-chips" data-hero-chips${chips ? '' : ' hidden'}>${chips}</div>
-        </div>
+        <h2 id="overview-status" class="ov-hero-title">${esc(title)}</h2>
+        <p class="ov-hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p>
+        <dl class="ov-meta">
+          <div class="ov-meta-row"><dt>模块版本</dt><dd data-meta="module">${esc(versions.module)}</dd></div>
+          <div class="ov-meta-row"><dt>DNS 版本</dt><dd data-meta="dns">${esc(versions.dns)}</dd></div>
+          <div class="ov-meta-row"><dt>DNS 接管</dt><dd data-meta="takeover">${esc(takeoverSummary(s))}</dd></div>
+          <div class="ov-meta-row"><dt>DNS 缓存</dt><dd data-meta="cache">${esc(cacheText(s))}</dd></div>
+          <div class="ov-meta-row"><dt>核心内存</dt><dd data-meta="memory">${esc(memoryText(s))}</dd></div>
+        </dl>
+        <div class="ov-alerts" id="ov-alerts">${heroAlertsMarkup(s)}</div>
       </section>
-      ${privateDnsBanner(s)}
-      <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('globe')}DNS 查询统计</span></div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot">AdBlockPro DNS 统计接口</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('server')}DNS 核心内存</span></div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot">${esc(memory.label)}</div></div></section>
-      <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title group-title">快捷操作</h2><div class="action-list m3-group">
-        ${actionRow('rules', '规则订阅', '管理来源与更新', 'data-nav="rules"')}
-        ${actionRow('globe', '域名观察', '选择应用并记录请求', 'data-action="observe-shortcut"')}
-        ${actionRow('activity', '环境诊断', '检查 DNS 与接管', 'data-action="diagnose"')}
-      </div></section>
-      <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group">${row('server', 'AdBlockPro DNS', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', '仅接管模块管理的 IPv4 DNS 规则', tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}</div></section>
-      <section class="panel recent-update"><h2 class="section-title">最近规则更新</h2><p class="section-sub" data-recent-update>${esc(s ? when(s.last_update) : '读取中')}</p></section>
+      <section class="ov-metrics" aria-label="核心指标">
+        <div class="ov-metric"><span class="ov-metric-label">查询</span><strong class="ov-metric-value" data-metric="queries">${queryCount === null ? '—' : fmt(queryCount)}</strong></div>
+        <div class="ov-metric"><span class="ov-metric-label">拦截</span><strong class="ov-metric-value" data-metric="blocked">${blockedCount === null ? '—' : fmt(blockedCount)}</strong></div>
+        <div class="ov-metric"><span class="ov-metric-label">拦截率</span><strong class="ov-metric-value" data-metric="rate">${rate === null ? '—' : rate.toFixed(1) + '%'}</strong></div>
+      </section>
+      ${topCardMarkup(stats)}
+      ${topSheetMarkup()}
+      ${topDrawerMarkup()}
     </div>`;
 }
 function sourceRows() {
   return '';
+}
+let topReturnFocus = null;
+function syncTopDrawer(list = rankedDomains(state.status?.dns_stats_json)) {
+  const layer = $('#top-drawer');
+  if (!layer) return;
+  setText('.sheet-title', state.topMode === 'queried' ? 'Top 20 查询域名' : 'Top 20 被拦域名', layer);
+  const box = $('#top-drawer-list', layer);
+  if (box) { const html = rankRowsMarkup(list.slice(0, 20)); if (box.innerHTML !== html) box.innerHTML = html; }
+}
+function syncTopView() {
+  const card = $('#top-card');
+  if (!card) return;
+  const list = rankedDomains(state.status?.dns_stats_json);
+  const seg = $('.seg', card);
+  if (seg && seg.dataset.mode !== state.topMode) seg.dataset.mode = state.topMode;
+  $$('.seg-btn', card).forEach(button => {
+    const selected = button.dataset.mode === state.topMode;
+    button.classList?.toggle('selected', selected);
+    button.setAttribute?.('aria-pressed', String(selected));
+  });
+  const listEl = $('#rank-list', card);
+  if (listEl) {
+    const html = rankRowsMarkup(list.slice(0, 5));
+    if (listEl.innerHTML !== html) listEl.innerHTML = html;
+  }
+  const more = $('[data-action="top-more"]', card);
+  if (more) more.hidden = list.length <= 5;
+  if (state.topOpen) syncTopDrawer(list);
+}
+function showTopLayer(layer) {
+  if (!layer) return;
+  topReturnFocus = document.activeElement || null;
+  layer.hidden = false;
+  requestAnimationFrame(() => layer.classList.add('open'));
+  document.body?.classList?.add?.('sheet-open');
+  $('.sheet-action, .sheet-cancel', layer)?.focus?.();
+}
+function closeTopLayer(id) {
+  if (id === 'top-sheet') state.topSheet = '';
+  if (id === 'top-drawer') state.topOpen = false;
+  const layer = $('#' + id);
+  if (layer) {
+    layer.classList.remove('open');
+    setTimeout(() => { if (!layer.classList.contains('open')) layer.hidden = true; }, 220);
+  }
+  if (!$('.sheet-layer.open')) document.body?.classList?.remove?.('sheet-open');
+  topReturnFocus?.focus?.();
+  topReturnFocus = null;
+}
+function closeTopOverlays() {
+  ['top-sheet', 'top-drawer'].forEach(id => {
+    const layer = $('#' + id);
+    if (!layer) return;
+    layer.classList.remove('open');
+    layer.hidden = true;
+  });
+  state.topSheet = '';
+  state.topOpen = false;
+  topReturnFocus = null;
+  document.body?.classList?.remove?.('sheet-open');
+}
+function openTopSheet(domain) {
+  if (typeof domain !== 'string' || !domain) return;
+  const layer = $('#top-sheet');
+  if (!layer) return;
+  state.topSheet = domain;
+  setText('.sheet-domain', domain, layer);
+  $$('[data-top-action]', layer).forEach(button => { button.dataset.domain = domain; });
+  showTopLayer(layer);
+}
+function openTopDrawer() {
+  const list = rankedDomains(state.status?.dns_stats_json);
+  if (list.length <= 5) { toast('统计样本不足，暂时没有 Top 20'); return; }
+  state.topOpen = true;
+  syncTopDrawer(list);
+  showTopLayer($('#top-drawer'));
 }
 function sigHash(text) {
   let h = 2166136261;
@@ -1574,69 +1715,43 @@ function updateChromeStatus() {
   setText('.side-footer p', state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。');
   syncDeviceTag($('.top-actions .tag'));
 }
-function updateTag(el, value, good) {
-  if (!el) return;
-  if (el.textContent !== value) el.textContent = value;
-  el.classList.toggle('accent', good);
-  el.classList.toggle('yellow', !good);
-}
 function syncStatusView() {
   updateChromeStatus();
   const s = state.status;
   if (state.page === 'home') {
-    const [title, subtitle, tone] = summaryText();
+    const [title, subtitle, tone] = overviewStatus();
     const stats = s?.dns_stats_json || null;
-    const kind = statusIcon(tone);
-    const blockedCount = blockedTotal(stats);
-    const showBlocked = tone === 'active' && blockedCount !== null;
-    const titleEl = $('.hero-title');
-    if (titleEl) {
-      if (titleEl.textContent !== title) titleEl.textContent = title;
-      titleEl.classList?.toggle('hero-title-sr', showBlocked);
-    }
-    const description = $('.hero-sub');
+    const hero = $('.ov-hero');
+    if (hero && hero.dataset.tone !== tone) hero.dataset.tone = tone;
+    setText('.ov-hero-title', title);
+    const description = $('.ov-hero-sub');
     if (description) {
       if (description.textContent !== subtitle) description.textContent = subtitle;
       description.hidden = !subtitle;
     }
-    const hero = $('.hero');
-    if (hero && hero.dataset.tone !== tone) hero.dataset.tone = tone;
-    const symbol = $('.hero-symbol');
-    if (symbol) {
-      if (symbol.dataset.kind !== kind) { symbol.innerHTML = heroCrest(kind); symbol.dataset.kind = kind; }
-    }
     const badge = $('[data-hero-badge]');
     const badgeLabel = heroBadgeLabel(tone);
     if (badge && badge.textContent !== badgeLabel) badge.textContent = badgeLabel;
-    const stat = $('[data-hero-stat]');
-    if (stat) {
-      stat.hidden = !showBlocked;
-      const value = showBlocked ? fmt(blockedCount) : '';
-      const strong = $('strong', stat);
-      if (strong && strong.textContent !== value) strong.textContent = value;
-    }
-    const chipsEl = $('[data-hero-chips]');
-    if (chipsEl) {
-      const chips = heroChipsMarkup(s);
-      chipsEl.hidden = !chips;
-      if (chipsEl.innerHTML !== chips) chipsEl.innerHTML = chips;
+    const versions = moduleVersions(s);
+    setText('[data-meta="module"]', versions.module);
+    setText('[data-meta="dns"]', versions.dns);
+    setText('[data-meta="takeover"]', takeoverSummary(s));
+    setText('[data-meta="cache"]', cacheText(s));
+    setText('[data-meta="memory"]', memoryText(s));
+    const alerts = $('#ov-alerts');
+    if (alerts) {
+      const html = heroAlertsMarkup(s);
+      if (alerts.innerHTML !== html) alerts.innerHTML = html;
     }
     const filtering = $('[data-toggle="filtering"]');
     if (filtering && !state.busy && !filtering.disabled) filtering.checked = s?.filtering_enabled === 'true';
-    const values = $$('.metrics .metric-value');
-    const count = queryTotal(s?.dns_stats_json);
-    const memory = memoryView(s);
-    const valueTexts = [count === null ? '—' : fmt(count), memory.value + ' MB'];
-    values.forEach((el, index) => { if (index < valueTexts.length && el.textContent.trim() !== valueTexts[index]) {
-      if (index === 1) el.innerHTML = memory.value + ' <span class="metric-unit">MB</span>';
-      else el.textContent = valueTexts[index];
-    } });
-    const metricFeet = $$('.metrics .metric-foot');
-    if (metricFeet[1] && metricFeet[1].textContent !== memory.label) metricFeet[1].textContent = memory.label;
-    const serviceRows = $$('#page-content [data-service-status] .rowitem');
-    updateTag($('.tag', serviceRows[0]), coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s));
-    updateTag($('.tag', serviceRows[1]), takeoverText(s), s?.dns_redirect === '1');
-    setText('[data-recent-update]', s ? when(s.last_update) : '读取中');
+    const query = queryTotal(stats);
+    const blocked = blockedTotal(stats);
+    const rate = blockedRate(stats);
+    setText('[data-metric="queries"]', query === null ? '—' : fmt(query));
+    setText('[data-metric="blocked"]', blocked === null ? '—' : fmt(blocked));
+    setText('[data-metric="rate"]', rate === null ? '—' : rate.toFixed(1) + '%');
+    syncTopView();
   } else if (state.page === 'manage') {
     for (const [key, on] of [['takeover', s?.dns_takeover === 'on'], ['vpn-compat', s?.vpn_compat === 'on'], ['autostart', s?.autostart !== 'off'], ['auto-update', s?.auto_update !== 'off']]) {
       const input = $('[data-toggle="' + key + '"]');
@@ -2635,6 +2750,7 @@ function navigate(next) {
   if (typeof clearSubLongPress === 'function') clearSubLongPress();
   if (!pages[next] || next === state.page) return;
   state.openAppearanceMenu = '';
+  closeTopOverlays();
   closeSelectMenu();
   const host = $('#page-content');
   if (host) {
@@ -2716,6 +2832,8 @@ document.addEventListener('click', async event => {
   if (event.target.closest('[data-appearance-scrim]')) { closeAppearanceMenu(); return; }
   const appearanceOption = event.target.closest('[data-appearance-option]');
   if (appearanceOption) { selectAppearanceOption(appearanceOption.dataset.appearanceOption, appearanceOption.dataset.value); return; }
+  const layerClose = event.target.closest('[data-close-layer]');
+  if (layerClose) { closeTopLayer(layerClose.dataset.closeLayer); return; }
   const modalButton = event.target.closest('[data-modal]');
   if (modalButton) {
     const modal = $('#modal');
@@ -2761,6 +2879,29 @@ document.addEventListener('click', async event => {
     case 'ai-submit': { const domains = selectedAIResults(); if (domains.length) confirm('准备共享候选草稿？', '所选域名将写入 GitHub 草稿链接。请仅选择愿意公开的域名；需你手动提交，审核通过后才会进入共享规则。', '复制草稿链接', async () => { try { await copyText(communityIssueUrl(domains)); toast('草稿链接已复制，请在浏览器检查并手动提交'); } catch (e) { toast(e.message); } }); break; }
     case 'theme': setThemeMode(state.theme === 'dark' ? 'light' : 'dark'); break;
     case 'disable-private-dns': void disablePrivateDns(); break;
+    case 'resume-takeover': void perform('--takeover', 'on'); break;
+    case 'top-mode': state.topMode = button.dataset.mode === 'queried' ? 'queried' : 'blocked'; syncTopView(); break;
+    case 'top-more': openTopDrawer(); break;
+    case 'top-open': openTopSheet(button.dataset.domain || ''); break;
+    case 'top-copy': try { await copyText(button.dataset.domain || ''); toast('域名已复制'); } catch (e) { toast(e.message); } break;
+    case 'top-allow':
+    case 'top-block': {
+      const domain = button.dataset.domain || '';
+      if (!validObservedDomain(domain)) { toast('域名格式无效'); break; }
+      const allow = button.dataset.action === 'top-allow';
+      const kind = allow ? 'whitelist' : 'blacklist';
+      confirm(allow ? '放行该域名？' : '拉黑该域名？',
+        `${domain} 及其子域名${allow ? '将被放行' : '将被拦截'}，保存后立即应用，无需更新订阅。`,
+        allow ? '确认放行' : '确认拉黑',
+        async () => {
+          try {
+            await savePersonalDomain(`add-${kind}`, domain, kind);
+            closeTopLayer('top-sheet');
+            toast(allow ? `已放行 ${domain}` : `已拦截 ${domain}`);
+          } catch (error) { toast(error.message || '操作失败'); }
+        });
+      break;
+    }
     case 'clear-app-cache': {
       const app = state.selectedApp;
       if (!app) { toast('请先选择本机应用'); break; }
@@ -3248,6 +3389,21 @@ document.addEventListener('toggle', async event => {
 }, true);
 
 document.addEventListener('keydown', event => {
+  const openLayer = state.topSheet ? $('#top-sheet') : state.topOpen ? $('#top-drawer') : null;
+  if (openLayer && event.key === 'Tab') {
+    const focusables = $$('button:not(:disabled)', openLayer);
+    if (focusables.length) {
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      const inside = typeof openLayer.contains === 'function' ? openLayer.contains(document.activeElement) : true;
+      if (!inside || (event.shiftKey && document.activeElement === first)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+    return;
+  }
+  if ((state.topSheet || state.topOpen) && event.key === 'Escape') {
+    closeTopLayer(state.topSheet ? 'top-sheet' : 'top-drawer');
+    return;
+  }
   if (activeSelect) {
     if (event.key === 'Escape') {
       const prev = activeSelect;

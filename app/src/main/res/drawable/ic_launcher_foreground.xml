@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 108dp adaptive foreground: white "cut-grid shield" inside the 56dp core.
+     Three parallel 45° slots are real holes (evenOdd), so the monochrome layer
+     and the dark #111113 background show through identically. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M33,26H75L82,33V55L54,82L26,55V33Z M32.5,60.5L35.5,63.5L73,26H67Z M38.5,66.5L41.5,69.5L80,31L77,28Z M44.5,72.5L47.5,75.5L82,41V35Z" />
+</vector>
+
