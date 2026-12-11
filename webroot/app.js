@@ -1051,7 +1051,7 @@ async function setAppFilter(key, enabled) {
 }
 const PROJECT_URL = 'https://github.com/Ccmra404/AdBlock-Pro';
 const RELEASES_URL = `${PROJECT_URL}/releases`;
-const SUPPORT_URL = 'https://ccmra404.github.io/AdBlock-Pro/support/';
+const SUPPORT_URL = 'https://adblockpro.ccmra.top/support/';
 function installedModuleVersion() {
   const match = String(state.status?.module || '').match(/version=([^\s/]+)/);
   return match ? match[1] : '';

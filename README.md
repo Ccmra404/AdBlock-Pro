@@ -20,7 +20,7 @@
 
 <a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
 
-[安装与校验](#安装与校验) · [使用指南](docs/guide.md) · [更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [问题反馈](https://github.com/Ccmra404/AdBlock-Pro/issues)
+[项目官网](https://adblockpro.ccmra.top/) · [安装与校验](#安装与校验) · [使用指南](docs/guide.md) · [更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [问题反馈](https://github.com/Ccmra404/AdBlock-Pro/issues)
 
 </div>
 

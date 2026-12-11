@@ -64,7 +64,7 @@ test('openExternalUrl launches browser via am start and falls back to clipboard 
   assert.match(ok.commands[1], /^am start --user 0 -a android\.intent\.action\.VIEW -d 'https:\/\/github\.com\/Ccmra404\/AdBlock-Pro\/releases'$/);
 
   await vm.runInContext("openExternalUrl(SUPPORT_URL, '支持项目链接')", ok.context);
-  assert.match(ok.commands[2], /^am start --user 0 -a android\.intent\.action\.VIEW -d 'https:\/\/ccmra404\.github\.io\/AdBlock-Pro\/support\/'$/);
+  assert.match(ok.commands[2], /^am start --user 0 -a android\.intent\.action\.VIEW -d 'https:\/\/adblockpro\.ccmra\.top\/support\/'$/);
 
   const fallback = setup(true, async () => ({ errno: 1, stdout: '', stderr: 'Activity not found' }));
   await vm.runInContext("openExternalUrl(PROJECT_URL, '项目链接')", fallback.context);

@@ -20,7 +20,7 @@ An open-source DNS ad blocker, per-app filtering and domain analysis module for 
 
 <a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/download-dark.svg"><img src="docs/assets/download-light.svg" alt="下载正式版 / Download latest stable release" width="260"></picture></a>
 
-[Installation](#installation) · [User guide (Chinese)](docs/guide.md) · [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases) · [Issues](https://github.com/Ccmra404/AdBlock-Pro/issues)
+[Website](https://adblockpro.ccmra.top/en/) · [Installation](#installation) · [User guide (Chinese)](docs/guide.md) · [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases) · [Issues](https://github.com/Ccmra404/AdBlock-Pro/issues)
 
 </div>
 
