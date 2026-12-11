@@ -1,5 +1,6 @@
 package com.ccmra.adblockpro
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -25,14 +26,17 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.ccmra.adblockpro.notify.StatusNotificationManager
 import com.ccmra.adblockpro.web.KsuBridge
 import com.ccmra.adblockpro.web.ModuleWebAssets
 import com.ccmra.adblockpro.web.PackageNames
 import com.ccmra.adblockpro.web.RootShell
 import com.ccmra.adblockpro.web.WebAssetPath
+import com.ccmra.adblockpro.widget.AdBlockWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +62,18 @@ class MainActivity : ComponentActivity() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPrivateDnsPayload: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // The card's runtime prompt is opt-in and event-driven, so it is registered
+    // up front and launched only when the WebUI asks for the card.
+    private val statusNotificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                enableStatusNotification()
+            } else {
+                StatusNotificationManager.cancel(this)
+                publishStatusNotification(false)
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,10 +113,16 @@ class MainActivity : ComponentActivity() {
         // Re-arm on every foreground entry: the page may have reloaded while away.
         lastPrivateDnsPayload = null
         registerPrivateDnsWatch()
+        // The optional card follows the app open, and costs no root call when off.
+        StatusNotificationManager.refresh(this)
     }
 
     override fun onStop() {
         unregisterPrivateDnsWatch()
+        // WebUI actions (takeover, cache, filtering) have no callback, so resync
+        // the widget and card once the page goes away instead of polling.
+        AdBlockWidgetProvider.requestRefresh(this)
+        StatusNotificationManager.refresh(this)
         super.onStop()
     }
 
@@ -110,6 +132,36 @@ class MainActivity : ComponentActivity() {
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
         super.onDestroy()
+    }
+
+    /**
+     * Called by [KsuBridge] on the UI thread when the WebUI enables the status
+     * card and Android 13+ still needs POST_NOTIFICATIONS. Granting enables the
+     * card immediately; denying leaves it off.
+     */
+    fun requestStatusNotificationPermission() {
+        if (StatusNotificationManager.hasPermission(this)) {
+            enableStatusNotification()
+            return
+        }
+        statusNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun enableStatusNotification() {
+        StatusNotificationManager.setEnabled(this, true)
+        StatusNotificationManager.refresh(this)
+        publishStatusNotification(true)
+    }
+
+    /** The permission dialog answers later; keep the WebUI switch in step. */
+    private fun publishStatusNotification(enabled: Boolean) {
+        if (!::webView.isInitialized || isDestroyed) return
+        webView.post {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('abp:status-notification', {detail: {enabled: $enabled}}))",
+                null,
+            )
+        }
     }
 
     /**

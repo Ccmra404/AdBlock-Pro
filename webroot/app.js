@@ -94,6 +94,7 @@ const icons = {
   palette: '<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.6-3.2 1.7 1.7 0 0 1 1.4-2.8H19a2 2 0 0 0 2-2A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>',
   layout: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M7 9h4M15 9h2M7 13h2M13 13h4"/>',
   type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+  bell: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -105,6 +106,10 @@ const toast = message => { const node = $('#toast'); node.textContent = message;
 // other WebUI host keeps the plain text rows without errors.
 const haptic = kind => { try { if (typeof window !== 'undefined') window.ksu?.haptic?.(kind); } catch { /* optional */ } };
 const standaloneHost = () => typeof window !== 'undefined' && Boolean(window.ksu && typeof window.ksu.haptic === 'function');
+// The optional status card only exists in the standalone app: ordinary module
+// WebUI hosts keep the settings page without this row.
+const statusNotificationAvailable = () => typeof window !== 'undefined' && typeof window.ksu?.setStatusNotificationEnabled === 'function';
+const statusNotificationEnabled = () => { try { return Boolean(window.ksu?.getStatusNotificationEnabled?.()); } catch { return false; } };
 const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
 const appIcon = pkg => standaloneHost() && PACKAGE_NAME.test(pkg)
   ? `<img class="app-icon" src="/app-icon/${esc(pkg)}.png" loading="lazy" alt="" onerror="this.remove()">` : '';
@@ -1134,6 +1139,7 @@ function managePage() {
           ${row('shield', 'VPN/TUN 自动兼容', '检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管', toggle('vpn-compat', s?.vpn_compat === 'on', 'VPN/TUN 自动兼容'))}
           ${row('power', '开机启动 DNS 核心', '', toggle('autostart', s?.autostart !== 'off', '开机启动 DNS 核心'))}
           ${row('refresh', '每日更新规则', '下载已启用的规则，失败时重试', toggle('auto-update', s?.auto_update !== 'off', '每日更新规则'))}
+          ${statusNotificationAvailable() ? row('bell', '通知栏状态卡片', '可选，事件驱动零后台耗电', toggle('status-notification', statusNotificationEnabled(), '通知栏状态卡片')) : ''}
         </div>
         <div class="notice warn settings-warning">${icon('info')}<span>关闭自动兼容可能影响代理联网。</span></div>
         <details class="more-help"><summary>VPN/TUN 自动兼容说明</summary><p>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口、NetProxy TUN 或非 Direct 模式的 NetProxy eBPF 会旁路本模块的整机 DNS 接管，核心继续运行；仅已验证的 NetProxy eBPF（Direct）且无活动 TUN/WireGuard 接口时保持共存。代理停止稳定约 15 秒后恢复。分应用 VPN 也会旁路；启用 IPv6 DNS 接管/阻断时，对应规则会临时移除再重建。即使代理仍在运行，关闭自动兼容也会立即按 DNS 接管开关恢复重定向。私人 DNS 和应用内 DoH/DoT 仍可能绕过模块。</p></details>
@@ -3173,6 +3179,17 @@ document.addEventListener('change', async event => {
   if (input.matches('#observe-duration')) { state.observeDuration = input.value; return; }
   if (!input.matches('[data-toggle]') || state.busy) return;
   const key = input.dataset.toggle;
+  if (key === 'status-notification') {
+    // Handled by the native host, not the module config: no busy state, and the
+    // returned value is the real state (false while a permission dialog waits).
+    const want = input.checked;
+    let enabled = want;
+    try { enabled = Boolean(window.ksu?.setStatusNotificationEnabled?.(want)); }
+    catch { toast('通知设置失败'); }
+    input.checked = enabled;
+    toast(enabled ? '通知栏状态卡片已开启' : want ? '需要通知权限：请在系统弹窗中允许' : '通知栏状态卡片已关闭');
+    return;
+  }
   const value = input.checked ? 'on' : 'off';
   input.disabled = true;
   try {
@@ -3425,6 +3442,16 @@ window.addEventListener?.('abp:private-dns', event => {
   if (state.status.private_dns_mode === mode) return;
   state.status.private_dns_mode = mode;
   if (state.page === 'home') render();
+});
+
+// Android 13+ answers the POST_NOTIFICATIONS dialog after the toggle returned
+// false; keep the switch in step with the grant result.
+window.addEventListener?.('abp:status-notification', event => {
+  const input = $('[data-toggle="status-notification"]');
+  if (!input) return;
+  const enabled = Boolean(event?.detail?.enabled);
+  input.checked = enabled;
+  if (enabled) toast('通知栏状态卡片已开启');
 });
 
 // Swipe the dialog's top edge down to dismiss it. The drag only transforms and

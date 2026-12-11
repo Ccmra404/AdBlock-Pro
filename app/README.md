@@ -17,6 +17,8 @@
 | `web/RootShell` | 一次 `su -c` 调用：stdout/stderr 分流、硬超时；外部链接走 `am start` |
 | `web/KsuBridge` | `window.ksu.exec(command, optionsJson, callbackName)`，对齐 `webroot/kernelsu.js`；回调名仅允许 `^ksu_exec_[0-9_]+$` |
 | `TakeoverTileService` | 状态栏磁贴，`bindhosts.sh --takeover on\|off`，`Dispatchers.IO` + 1.5 s 超时 |
+| `widget/AdBlockWidgetProvider` | 2×1–4×1 桌面小组件，纯黑白 RemoteViews；`updatePeriodMillis=0`，仅在系统唤醒与自身广播时 `goAsync()` + 2 s 超时读一次状态 |
+| `notify/StatusNotificationManager` | 可选静默状态卡片（默认关闭、`IMPORTANCE_LOW`、零前台服务/零定时器），随 App/磁贴/小组件/快捷方式事件刷新 |
 
 `webroot/` 与 `module.prop` 由模块侧维护，本目录不改动它们；WebUI 依赖宿主提供 `window.ksu.exec`。
 
@@ -53,6 +55,7 @@ WebUI 通过 `window.ksu.exec` 执行全部命令，其余能力（状态、接�
 
 ## 安全边界
 
-- 无 `INTERNET` 权限、无导出 Receiver；导出组件仅为上述两个入口。
+- 无 `INTERNET` 权限；导出组件仅为 `MainActivity`、`ShortcutActionActivity` 与 `TakeoverTileService`。桌面小组件 Receiver 为 `exported="false"`，只执行 `ACTION_REFRESH`/`WIDGET_TOGGLE_TAKEOVER`/`WIDGET_CLEAR_CACHE`，其 PendingIntent 全部为显式 + `FLAG_IMMUTABLE`。
+- `POST_NOTIFICATIONS` 只服务于默认关闭的可选状态卡片；未开启时不会创建通知渠道，也不会发起 Root 读取。
 - WebView：`allowFileAccess = false`、`allowContentAccess = false`、仅允许虚拟源，外链一律 `am start` 交给系统处理。
 - JS 桥只暴露 `exec`，回调名严格校验后才拼进 `evaluateJavascript`，stdout/stderr 用 `JSONObject.quote` 转义。

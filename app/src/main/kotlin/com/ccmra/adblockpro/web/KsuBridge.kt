@@ -5,6 +5,8 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import com.ccmra.adblockpro.MainActivity
+import com.ccmra.adblockpro.notify.StatusNotificationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,6 +83,34 @@ class KsuBridge(private val webView: WebView) {
             else -> HapticFeedbackConstants.CLOCK_TICK
         }
         webView.post { webView.performHapticFeedback(feedback) }
+    }
+
+    /** Current state of the optional status card; the WebUI renders the row only if the setter exists. */
+    @JavascriptInterface
+    fun getStatusNotificationEnabled(): Boolean = StatusNotificationManager.isEnabled(webView.context)
+
+    /**
+     * Enables or disables the optional quiet status card. Turning it on without
+     * POST_NOTIFICATIONS (Android 13+) hands the runtime prompt to
+     * [MainActivity] on the UI thread and reports the still-off state; granting
+     * enables the card and announces the result back to the page.
+     */
+    @JavascriptInterface
+    fun setStatusNotificationEnabled(enabled: Boolean): Boolean {
+        val context = webView.context
+        if (!enabled) {
+            StatusNotificationManager.cancel(context)
+            return false
+        }
+        if (StatusNotificationManager.hasPermission(context)) {
+            StatusNotificationManager.setEnabled(context, true)
+            StatusNotificationManager.refresh(context)
+            return true
+        }
+        (context as? MainActivity)?.let { activity ->
+            activity.runOnUiThread { activity.requestStatusNotificationPermission() }
+        }
+        return StatusNotificationManager.isEnabled(context)
     }
 
     fun close() {

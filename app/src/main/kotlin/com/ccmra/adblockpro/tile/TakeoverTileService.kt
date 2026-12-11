@@ -5,6 +5,8 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.ccmra.adblockpro.R
 import com.ccmra.adblockpro.data.RootModuleClient
+import com.ccmra.adblockpro.notify.StatusNotificationManager
+import com.ccmra.adblockpro.widget.AdBlockWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +40,11 @@ class TakeoverTileService : TileService() {
             }
             val result = client.setTakeover(!current)
             render(if (result.ok) !current else null)
+            if (result.ok) {
+                // The widget and the optional card mirror the same takeover state.
+                AdBlockWidgetProvider.requestRefresh(applicationContext)
+                StatusNotificationManager.refresh(applicationContext)
+            }
         }
     }
 

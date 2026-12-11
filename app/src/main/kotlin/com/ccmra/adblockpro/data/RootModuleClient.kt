@@ -57,6 +57,29 @@ class RootModuleClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
         "DNS 核心已重启",
     )
 
+    /**
+     * Widget/card read: the takeover state file plus one `/status` call in a
+     * single `su` invocation, so one event costs one root round trip.
+     */
+    suspend fun widgetStatus(): WidgetStatus = withContext(io) {
+        val result = Shell.run(WIDGET_STATUS_COMMAND, WIDGET_TIMEOUT_MS)
+        if (!result.ok) return@withContext WidgetStatus()
+        val takeoverIndex = result.stdout.indexOf(WIDGET_TAKEOVER_MARKER)
+        val coreIndex = result.stdout.indexOf(WIDGET_CORE_MARKER)
+        if (takeoverIndex < 0 || coreIndex <= takeoverIndex) return@withContext WidgetStatus()
+        val takeover = result.stdout
+            .substring(takeoverIndex + WIDGET_TAKEOVER_MARKER.length, coreIndex)
+            .trim()
+        WidgetStatus(
+            takeover = when (takeover) {
+                "on" -> true
+                "off" -> false
+                else -> null
+            },
+            core = CoreStatusParser.parse(result.stdout.substring(coreIndex + WIDGET_CORE_MARKER.length)),
+        )
+    }
+
     /** Tile probe: one state file, so the QS panel never waits on `--status`. */
     suspend fun probeTakeover(): Boolean? = withContext(io) {
         val result = Shell.run("test -x $BINDHOSTS_SCRIPT && cat $TAKEOVER_STATE", TILE_TIMEOUT_MS)
@@ -166,7 +189,16 @@ private const val MODULE_STATUS_COMMAND =
 
 private const val CORE_STATUS_COMMAND = "$CURL $CURL_ARGS $API/status"
 
+// One root round trip for the widget/card: two markers fence the state file and
+// the JSON body, so both parse without a second `su`.
+private const val WIDGET_TAKEOVER_MARKER = "@abp-takeover"
+private const val WIDGET_CORE_MARKER = "@abp-core"
+private const val WIDGET_STATUS_COMMAND =
+    "echo $WIDGET_TAKEOVER_MARKER; cat $TAKEOVER_STATE 2>/dev/null; " +
+        "echo $WIDGET_CORE_MARKER; $CURL $CURL_ARGS $API/status"
+
 private const val READ_TIMEOUT_MS = 3_000L
+private const val WIDGET_TIMEOUT_MS = 2_000L
 private const val TILE_TIMEOUT_MS = 1_500L
 private const val SHORT_TIMEOUT_MS = 3_000L
 private const val TOGGLE_TIMEOUT_MS = 5_000L

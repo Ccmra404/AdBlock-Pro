@@ -67,5 +67,11 @@ data class Snapshot(
     val error: String?,
 )
 
+/** One compact read for the home-screen widget and the quiet status card. */
+data class WidgetStatus(
+    val takeover: Boolean? = null,
+    val core: CoreStatus? = null,
+)
+
 /** Outcome of one control action, already reduced to a user-facing message. */
 data class ActionResult(val ok: Boolean, val message: String)

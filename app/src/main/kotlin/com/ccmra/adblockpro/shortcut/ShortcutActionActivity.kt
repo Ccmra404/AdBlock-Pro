@@ -9,7 +9,9 @@ import android.os.Looper
 import android.service.quicksettings.TileService
 import android.widget.Toast
 import com.ccmra.adblockpro.data.RootModuleClient
+import com.ccmra.adblockpro.notify.StatusNotificationManager
 import com.ccmra.adblockpro.tile.TakeoverTileService
+import com.ccmra.adblockpro.widget.AdBlockWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +59,8 @@ internal object ShortcutRunner {
                     app,
                     ComponentName(app, TakeoverTileService::class.java),
                 )
+                AdBlockWidgetProvider.requestRefresh(app)
+                StatusNotificationManager.refresh(app)
             }
         }
     }

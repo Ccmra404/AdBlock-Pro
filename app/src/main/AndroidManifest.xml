@@ -5,16 +5,19 @@
     <!--
       Only one user-facing entry point (the LAUNCHER activity), one system entry
       point (the Quick Settings tile, protected by the framework-only
-      BIND_QUICK_SETTINGS_TILE permission) and the shortcut dispatcher, which
-      accepts two allowlisted actions and nothing else. No provider, receiver or
-      other exported component, and no INTERNET permission: the launcher is a
-      WebView shell whose pages come from the module webroot through su, and both
-      the WebUI and the tile reach the module control plane over su + its Unix
-      socket.
+      BIND_QUICK_SETTINGS_TILE permission), the shortcut dispatcher, which
+      accepts two allowlisted actions and nothing else, and the home-screen
+      widget receiver below, which is not exported and only runs its own three
+      actions. No provider, no other exported component, and no INTERNET
+      permission: the launcher is a WebView shell whose pages come from the
+      module webroot through su, and both the WebUI and the tile reach the
+      module control plane over su + its Unix socket.
 
       QUERY_ALL_PACKAGES only feeds the WebUI's app picker (window.ksu.listPackages);
       ACCESS_NETWORK_STATE only reads the default link's Private DNS flag locally.
-      The app still has no INTERNET, location or storage permission.
+      POST_NOTIFICATIONS only backs the optional, event-driven status card, which
+      is off by default. The app still has no INTERNET, location or storage
+      permission.
     -->
     <!--
       ACCESS_NETWORK_STATE is required by ConnectivityManager's default-network
@@ -23,6 +26,9 @@
       It only feeds the foreground Private DNS banner in the WebUI.
     -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Android 13+ runtime permission for the optional status card. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -76,6 +82,24 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- Home-screen widget. Not exported: the framework widget service and
+             this app's own immutable PendingIntents are the only senders, and
+             onReceive executes only ACTION_REFRESH / TOGGLE_TAKEOVER /
+             CLEAR_CACHE. updatePeriodMillis is 0 in the provider info, so it
+             never polls. -->
+        <receiver
+            android:name=".widget.AdBlockWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/adblock_widget_info" />
+        </receiver>
 
         <!-- Library leftovers: keep the exported component count at the entry
              points above. ProfileInstallReceiver is exported and only DUMP-guarded,

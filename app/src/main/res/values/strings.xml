@@ -12,4 +12,26 @@
     <string name="shortcut_takeover_long">切换 DNS 接管</string>
     <string name="shortcut_cache_short">清理缓存</string>
     <string name="shortcut_cache_long">清理 DNS 缓存</string>
+
+    <!-- Home-screen widget -->
+    <string name="widget_label">AdBlock Pro 状态</string>
+    <string name="widget_icon_description">AdBlock Pro</string>
+    <string name="widget_status_running">运行中</string>
+    <string name="widget_status_paused">已暂停</string>
+    <string name="widget_status_unavailable">模块不可用</string>
+    <string name="widget_counts">已拦 %1$d · 查询 %2$d</string>
+    <string name="widget_counts_unavailable">无法读取统计</string>
+    <string name="widget_toggle_takeover">接管</string>
+    <string name="widget_toggle_pause">暂停</string>
+
+    <!-- Optional quiet status card -->
+    <string name="status_channel_name">状态卡片</string>
+    <string name="status_channel_description">仅在应用、快捷方式、桌面小组件或磁贴操作时更新</string>
+    <string name="status_title_running">AdBlockPro DNS · 运行中</string>
+    <string name="status_title_paused">AdBlockPro DNS · 已暂停</string>
+    <string name="status_title_unavailable">AdBlockPro DNS · 状态未知</string>
+    <string name="status_text">已拦截 %1$d 次 · 总查询 %2$d 次 · 缓存 %3$d 条</string>
+    <string name="status_text_unavailable">无法读取模块状态</string>
+    <string name="status_action_toggle">切换接管</string>
+    <string name="status_action_clear">清理缓存</string>
 </resources>
