@@ -124,7 +124,8 @@ class MainActivity : ComponentActivity() {
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest,
-            ): WebResourceResponse {
+            ): WebResourceResponse? {
+                if (request.url.scheme == "data") return null
                 val path = WebAssetPath.normalize(request.url.toString()) ?: return refused()
                 val bytes = ModuleWebAssets.read(path) ?: return refused()
                 return WebResourceResponse(
