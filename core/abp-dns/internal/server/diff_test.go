@@ -127,7 +127,13 @@ func TestDiff01ARecordBlockAndPass(t *testing.T) {
 	srv := diffServer(t, addr, engineWith(t, "||ads.example^"))
 	udp := srv.UDPAddr().String()
 
-	wantA(t, exchange(t, "udp", udp, "ads.example", dns.TypeA), "0.0.0.0")
+	blocked := exchange(t, "udp", udp, "ads.example", dns.TypeA)
+	wantA(t, blocked, "0.0.0.0")
+	// TTL 0 keeps the synthesized answer out of the Android netd shared
+	// cache, so excluded apps and a paused filter are never poisoned.
+	if ttl := blocked.Answer[0].Header().Ttl; ttl != 0 {
+		t.Fatalf("blocked A TTL = %d, want 0", ttl)
+	}
 	// The whole subtree is covered, like AdGuard Home's ||domain^ rule.
 	wantA(t, exchange(t, "udp", udp, "sub.ads.example", dns.TypeA), "0.0.0.0")
 	wantA(t, exchange(t, "udp", udp, "ok.example", dns.TypeA), diffV4)
@@ -139,7 +145,11 @@ func TestDiff02AAAARecordBlockAndPass(t *testing.T) {
 	srv := diffServer(t, addr, engineWith(t, "||ads.example^"))
 	udp := srv.UDPAddr().String()
 
-	wantAAAA(t, exchange(t, "udp", udp, "ads.example", dns.TypeAAAA), "::")
+	blocked := exchange(t, "udp", udp, "ads.example", dns.TypeAAAA)
+	wantAAAA(t, blocked, "::")
+	if ttl := blocked.Answer[0].Header().Ttl; ttl != 0 {
+		t.Fatalf("blocked AAAA TTL = %d, want 0", ttl)
+	}
 	wantAAAA(t, exchange(t, "udp", udp, "ok.example", dns.TypeAAAA), diffV6)
 }
 

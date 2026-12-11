@@ -94,6 +94,9 @@ type QueryEvent struct {
 	// Upstream describes the configured upstream that handled the query
 	// (empty for blocked queries answered locally).
 	Upstream string
+	// ClientUID is the owner UID of the querying socket when the transport
+	// can identify it (per-app TPROXY). Nil when unknown.
+	ClientUID *uint32
 }
 
 // Config configures a Server.
@@ -122,6 +125,17 @@ type Config struct {
 	BlockIPv4 net.IP
 	// BlockIPv6 is returned for blocked AAAA queries (default ::).
 	BlockIPv6 net.IP
+	// BlockTTL is the TTL of the synthetic A/AAAA records in a blocked
+	// answer. The zero value (the default) keeps the answer out of the
+	// Android netd shared cache: a block cached under a shared resolver would
+	// leak into excluded apps and would survive a paused filter.
+	BlockTTL uint32
+	// PerAppMode marks the server as intercepting only selected applications.
+	// It forces block TTL 0 even when BlockTTL asks for a longer cache.
+	PerAppMode bool
+	// ClientUID, when set, resolves the owner UID of the querying socket.
+	// The per-app TPROXY listener uses it to fill QueryEvent.ClientUID.
+	ClientUID func(client, local net.Addr) (uint32, bool)
 	// Timeout bounds one upstream lookup. Defaults to 5s.
 	Timeout time.Duration
 	// OnQuery is an optional logging hook. It is called synchronously before
@@ -464,6 +478,11 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	if local := w.LocalAddr(); local != nil {
 		event.Proto = local.Network()
 	}
+	if s.cfg.ClientUID != nil {
+		if uid, ok := s.cfg.ClientUID(w.RemoteAddr(), w.LocalAddr()); ok {
+			event.ClientUID = &uid
+		}
+	}
 
 	name := strings.ToLower(event.QName)
 	engine := s.engine.Load()
@@ -546,7 +565,13 @@ func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
 		m.Rcode = dns.RcodeRefused
 		return m
 	}
-	const ttl = 60
+	ttl := uint32(0)
+	if !s.cfg.PerAppMode {
+		// netd caches answers per resolver, not per app: in per-app mode a
+		// cached block would leak into excluded apps and outlive a paused
+		// filter, so it always stays 0 there.
+		ttl = s.cfg.BlockTTL
+	}
 	switch q.Qtype {
 	case dns.TypeA:
 		if ip := s.cfg.BlockIPv4.To4(); ip != nil {

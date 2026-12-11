@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/socketmark"
 )
 
 const (
@@ -85,7 +87,9 @@ type cacheEntry struct {
 type Resolver struct {
 	servers []string
 	timeout time.Duration
-	client  *dns.Client
+	// mark is the SO_MARK of outgoing bootstrap lookups (0 disables it).
+	// SetSocketMark must run before the first lookup.
+	mark int
 
 	mu    sync.Mutex
 	cache map[string]cacheEntry
@@ -99,9 +103,17 @@ func New(configured []string, timeout time.Duration) *Resolver {
 	return &Resolver{
 		servers: Servers(configured),
 		timeout: timeout,
-		client:  &dns.Client{Timeout: timeout},
 		cache:   make(map[string]cacheEntry),
 	}
+}
+
+// SetSocketMark marks outgoing bootstrap sockets with SO_MARK so per-app
+// policy routing lets them reach the configured plain servers. 0 disables it.
+func (r *Resolver) SetSocketMark(mark int) {
+	if r == nil {
+		return
+	}
+	r.mark = mark
 }
 
 // Servers reports the normalized bootstrap servers in use.
@@ -144,7 +156,7 @@ func (r *Resolver) DialContext(ctx context.Context, network, address string) (ne
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: dial %q: %w", address, err)
 	}
-	dialer := &net.Dialer{Timeout: r.lookupTimeout()}
+	dialer := &net.Dialer{Timeout: r.lookupTimeout(), Control: socketmark.Control(r.mark)}
 	if ip := net.ParseIP(host); ip != nil {
 		return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
 	}
@@ -236,9 +248,10 @@ func (r *Resolver) query(ctx context.Context, name string, qtype uint16) (*dns.M
 	req := new(dns.Msg)
 	req.SetQuestion(name, qtype)
 	req.RecursionDesired = true
+	client := &dns.Client{Timeout: r.timeout, Dialer: &net.Dialer{Timeout: r.timeout, Control: socketmark.Control(r.mark)}}
 	var lastErr error
 	for _, server := range r.servers {
-		resp, _, err := r.client.ExchangeContext(ctx, req, server)
+		resp, _, err := client.ExchangeContext(ctx, req, server)
 		if err != nil {
 			lastErr = err
 			continue

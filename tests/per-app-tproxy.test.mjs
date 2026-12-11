@@ -1,0 +1,238 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, chmodSync, mkdtempSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { shellPath } from './shell-fixture.mjs';
+
+// Per-app DNS TPROXY: policy routing + mangle TPROXY when the kernel supports
+// it, with a smooth fallback to the stable nat REDIRECT chain otherwise.
+
+const original = readFileSync(new URL('../scripts/iptables.sh', import.meta.url), 'utf8');
+const iptablesMock = [
+  '#!/usr/bin/env node',
+  "const fs = require('node:fs');",
+  "const file = process.env.FIREWALL_TEST_STATE;",
+  "const data = JSON.parse(fs.readFileSync(file, 'utf8'));",
+  "const ipv6 = /[\\\\/]ip6tables$/.test(process.argv[1]);",
+  "let args = process.argv.slice(2);",
+  "if (args[0] === '--version') { console.log('iptables v1.8.10 (nf_tables)'); process.exit(0); }",
+  "if (args[0] === '-w') args = args.slice(2);",
+  "let table = 'filter';",
+  "if (args[0] === '-t') { table = args[1]; args = args.slice(2); }",
+  "const action = args.shift(), chain = args.shift();",
+  "const key = (ipv6 ? 'ip6:' : '') + table + ':' + chain;",
+  "const rule = args.join(' ');",
+  "const ok = () => { fs.writeFileSync(file, JSON.stringify(data)); process.exit(0); };",
+  "const fail = () => process.exit(1);",
+  "if (action === '-N') { if (data[key]) fail(); data[key] = []; ok(); }",
+  "if (action === '-L') { if (!data[key]) fail(); ok(); }",
+  "if (action === '-S') {",
+  "  if (!data[key]) fail();",
+  "  console.log('-P ' + chain + ' ACCEPT\\n' + data[key].map(r => '-A ' + chain + ' ' + r).join('\\n'));",
+  "  ok();",
+  "}",
+  "if (action === '-F') { if (!data[key]) fail(); data[key] = []; ok(); }",
+  "if (action === '-X') {",
+  "  if (!data[key]) fail();",
+  "  const sameFamily = k => k.startsWith('ip6:') === ipv6;",
+  "  if (Object.keys(data).filter(sameFamily).some(k => data[k].some(line => line === '-j ' + chain))) fail();",
+  "  delete data[key]; ok();",
+  "}",
+  "if (action === '-A' || action === '-I') {",
+  "  if (!data[key]) fail();",
+  "  if (process.env.FAIL_TPROXY === '1' && rule.includes('-j TPROXY')) fail();",
+  "  if (action === '-A') data[key].push(rule); else data[key].unshift(rule);",
+  "  ok();",
+  "}",
+  "if (action === '-D') {",
+  "  if (!data[key]) fail();",
+  "  const i = data[key].indexOf(rule); if (i < 0) fail();",
+  "  data[key].splice(i, 1); ok();",
+  "}",
+  "fail();",
+].join('\n') + '\n';
+
+const ipMock = [
+  '#!/usr/bin/env node',
+  "const fs = require('node:fs');",
+  "const stateFile = process.env.IP_TEST_STATE;",
+  "const logFile = process.env.IP_TEST_LOG;",
+  "const data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));",
+  "const args = process.argv.slice(2);",
+  "fs.appendFileSync(logFile, args.join(' ') + '\\n');",
+  "const save = () => fs.writeFileSync(stateFile, JSON.stringify(data));",
+  "const value = flag => args[args.indexOf(flag) + 1];",
+  "if (args[0] === 'rule' && args[1] === 'add') {",
+  "  if (process.env.FAIL_IP_RULE === '1') process.exit(1);",
+  "  data.rules.push({ priority: value('priority'), args: args.join(' ') });",
+  "  save(); process.exit(0);",
+  "}",
+  "if (args[0] === 'rule' && args[1] === 'del') {",
+  "  if (process.env.FAIL_IP_RULE_DEL === '1') process.exit(1);",
+  "  const priority = value('priority');",
+  "  const i = data.rules.findIndex(r => r.priority === priority);",
+  "  if (i < 0) process.exit(1);",
+  "  data.rules.splice(i, 1); save(); process.exit(0);",
+  "}",
+  "if (args[0] === 'route' && (args[1] === 'replace' || args[1] === 'add')) {",
+  "  if (process.env.FAIL_IP_ROUTE === '1') process.exit(1);",
+  "  data.routes.push(args.join(' ')); save(); process.exit(0);",
+  "}",
+  "if (args[0] === 'route' && args[1] === 'del') {",
+  "  const table = value('table');",
+  "  const i = data.routes.findIndex(r => r.includes('table ' + table));",
+  "  if (i < 0) process.exit(1);",
+  "  data.routes.splice(i, 1); save(); process.exit(0);",
+  "}",
+  "process.exit(0);",
+].join('\n') + '\n';
+
+function fixture(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'abp-tproxy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = {
+    'nat:OUTPUT': [], 'nat:PREROUTING': [],
+    'filter:OUTPUT': [], 'filter:PREROUTING': [],
+    'mangle:OUTPUT': [], 'mangle:PREROUTING': [],
+    'ip6:nat:OUTPUT': [], 'ip6:filter:OUTPUT': [],
+    'ip6:nat:PREROUTING': [], 'ip6:filter:PREROUTING': [],
+  };
+  const firewallState = path.join(dir, 'firewall.json');
+  const ipState = path.join(dir, 'ip.json');
+  const ipLog = path.join(dir, 'ip.log');
+  writeFileSync(firewallState, JSON.stringify(config));
+  writeFileSync(ipState, JSON.stringify({ rules: [], routes: [] }));
+  writeFileSync(ipLog, '');
+  const executable = path.join(dir, 'iptables');
+  writeFileSync(executable, iptablesMock);
+  chmodSync(executable, 0o755);
+  const ip6 = path.join(dir, 'ip6tables');
+  copyFileSync(executable, ip6);
+  chmodSync(ip6, 0o755);
+  const ip = path.join(dir, 'ip');
+  writeFileSync(ip, ipMock);
+  chmodSync(ip, 0o755);
+  const excluded = path.join(dir, 'app-exclusions.txt');
+  const helper = path.join(dir, 'app-filter');
+  const busybox = path.join(dir, 'busybox');
+  writeFileSync(busybox, '#!/bin/sh\nexec "$@"\n');
+  chmodSync(busybox, 0o755);
+  writeFileSync(helper, '#!/bin/sh\n[ "$1" = uids ] || exit 2\nprintf "%s" "$TEST_APP_UIDS"\n');
+  chmodSync(helper, 0o755);
+  const stateDir = path.join(dir, 'state');
+  mkdirSync(stateDir, { recursive: true });
+  const proc = path.join(dir, 'proc');
+  mkdirSync(path.join(proc, 'net'), { recursive: true });
+  writeFileSync(path.join(proc, 'net/udp6'), '');
+  const logFile = path.join(dir, 'firewall.log');
+  writeFileSync(logFile, '');
+  const tun = path.join(dir, 'tun');
+  writeFileSync(tun, '');
+  const wrapper = path.join(dir, 'run.sh');
+  writeFileSync(wrapper, [
+    '#!/usr/bin/env bash',
+    'adg_user=root',
+    'adg_group=net_raw',
+    'redir_port=5591',
+    'enable_ipv6_dns=${TEST_IPV6_ENABLED:-false}',
+    'block_ipv6_dns=${TEST_IPV6_BLOCK:-false}',
+    'block_dot_853=${TEST_BLOCK_DOT_853:-off}',
+    'per_app_tproxy=${TEST_PER_APP_TPROXY:-off}',
+    'ignore_dest_list=""',
+    'ignore_src_list=""',
+    'log() { printf "%s\\n" "$1" >> "$FIREWALL_LOG"; }',
+    original.replace(/^#![^\n]*\n/, '')
+      .replace(/^\. \/data\/adb\/adblockpro\/(?:settings.conf|scripts\/base.sh)\r?$/gm, ''),
+  ].join('\n'));
+  function run(command, extraEnv = {}) {
+    return spawnSync(process.env.ABP_FIREWALL_TEST_SHELL || 'bash', [shellPath(wrapper), command], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH,
+        FIREWALL_TEST_STATE: firewallState, IP_TEST_STATE: ipState, IP_TEST_LOG: ipLog,
+        FIREWALL_LOG: logFile, BB: shellPath(busybox), ABP_APP_FILTER: shellPath(helper),
+        ABP_APP_EXCLUSIONS: shellPath(excluded), ABP_STATE_DIR: shellPath(stateDir),
+        ABP_PROC_DIR: shellPath(proc), ABP_DEV_TUN: shellPath(tun),
+        ...extraEnv },
+    });
+  }
+  return {
+    run,
+    dir,
+    exclude: () => writeFileSync(excluded, '0:com.example.excluded\n'),
+    read: () => JSON.parse(readFileSync(firewallState, 'utf8')),
+    ipState: () => JSON.parse(readFileSync(ipState, 'utf8')),
+    ipLog: () => readFileSync(ipLog, 'utf8'),
+    log: () => readFileSync(logFile, 'utf8'),
+  };
+}
+
+const redirectJump = '-j ADGUARD_REDIRECT_DNS';
+
+test('per-app TPROXY installs policy routing and mangle rules when supported', t => {
+  const f = fixture(t);
+  f.exclude();
+  const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', TEST_APP_UIDS: '10123\n' });
+  assert.equal(r.status, 0, r.stderr);
+
+  const state = f.read();
+  // No nat REDIRECT takeover once TPROXY owns port 53.
+  assert.deepEqual(state['nat:OUTPUT'], []);
+  assert.equal(state['nat:ADGUARD_REDIRECT_DNS'], undefined);
+  assert.deepEqual(state['mangle:PREROUTING'], ['-j ADGUARD_TPROXY_DNS']);
+
+  const chain = state['mangle:ADGUARD_TPROXY_DNS'];
+  assert(chain.includes('-m owner --uid-owner root --gid-owner net_raw -j RETURN'));
+  assert(chain.includes('-m owner --uid-owner 10123 -j RETURN'));
+  assert(chain.some(x => x.includes('-p udp --dport 53 -j TPROXY')));
+  assert(chain.some(x => x.includes('-p tcp --dport 53 -j TPROXY')));
+
+  const ip = f.ipState();
+  assert.equal(ip.rules.length, 2, 'excluded uid and catch-all rules only: ' + JSON.stringify(ip.rules));
+  assert(ip.rules.some(r => r.args.includes('priority 11000 uidrange 10123-10123 dport 53 lookup main')));
+  assert(ip.rules.some(r => r.args.includes('priority 12000 uidrange 10000-4294967294 dport 53 lookup 100')));
+  assert(!ip.rules.some(r => r.args.includes('priority 32500')), 'capability probe rule must be removed');
+  assert(ip.routes.some(r => r.includes('local 0.0.0.0/0 dev lo table 100')));
+});
+
+test('default mode still uses nat REDIRECT', t => {
+  const f = fixture(t);
+  const r = f.run('enable');
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.equal(state['nat:OUTPUT'].filter(x => x === redirectJump).length, 1);
+  assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
+  assert.equal(f.ipState().rules.length, 0);
+});
+
+for (const [name, env] of [
+  ['iproute2 rejects uidrange+dport rules', { FAIL_IP_RULE: '1' }],
+  ['the TPROXY target is missing', { FAIL_TPROXY: '1' }],
+  ['/dev/net/tun is absent', { ABP_DEV_TUN: '/nonexistent/tun' }],
+]) {
+  test('falls back to nat REDIRECT when ' + name, t => {
+    const f = fixture(t);
+    const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ...env });
+    assert.equal(r.status, 0, r.stderr);
+    const state = f.read();
+    assert.equal(state['nat:OUTPUT'].filter(x => x === redirectJump).length, 1);
+    assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
+    assert.match(f.log(), /falling back|回退/);
+    assert.equal(f.ipState().rules.length, 0, 'no policy rule may survive a failed probe');
+  });
+}
+
+test('disable removes the TPROXY chain, policy rules and local route', t => {
+  const f = fixture(t);
+  f.exclude();
+  assert.equal(f.run('enable', { TEST_PER_APP_TPROXY: 'on', TEST_APP_UIDS: '10123\n' }).status, 0);
+  assert.equal(f.ipState().rules.length, 2);
+  const r = f.run('disable');
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.deepEqual(state['mangle:PREROUTING'], []);
+  assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
+  assert.equal(f.ipState().rules.length, 0);
+  assert.equal(f.ipState().routes.length, 0);
+});

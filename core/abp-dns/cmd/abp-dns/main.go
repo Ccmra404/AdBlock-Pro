@@ -9,6 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -23,6 +25,7 @@ import (
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/server"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/tproxy"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 )
 
@@ -118,6 +121,7 @@ func run(args []string) error {
 		mode      = fs.String("mode", "", "override upstream mode: load_balance|parallel|fastest_addr")
 		cacheSize = fs.Int("cache-size", -1, "override upstream response cache entries (0 disables)")
 		blockMode = fs.String("block-mode", "", "override block response: ip|nxdomain|refused")
+		perApp    = fs.Bool("per-app-tproxy", false, "recover the querying app UID via NETLINK_SOCK_DIAG (per-app TPROXY mode)")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -158,6 +162,19 @@ func run(args []string) error {
 
 	cfg := store.Snapshot()
 
+	// Per-app mode holds an unread TUN device for fail-open: when this process
+	// exits the kernel removes the interface (and any route through it), so a
+	// crashed resolver cannot keep policy-routed DNS pointed at a dead socket.
+	var tun *tproxy.TUN
+	if *perApp {
+		tun, err = tproxy.OpenTUN("")
+		if err != nil {
+			log.Printf("per-app mode: empty TUN unavailable: %v", err)
+		} else {
+			log.Printf("per-app mode: empty TUN %q held for fail-open", tun.Name())
+		}
+	}
+
 	client, err := newUpstreamClient(cfg.DNS)
 	if err != nil {
 		return err
@@ -185,6 +202,8 @@ func run(args []string) error {
 		Upstream:       client,
 		Engine:         store.Engine(),
 		BlockMode:      bm,
+		PerAppMode:     *perApp,
+		ClientUID:      clientUIDLookup(*perApp),
 		OnQuery: func(ev server.QueryEvent) {
 			verdict := querylog.VerdictAllowed
 			if ev.Blocked {
@@ -303,6 +322,9 @@ func run(args []string) error {
 	dnsErr := srv.Shutdown(dnsCtx)
 	cancelDNS()
 	client.Close()
+	if tun != nil {
+		_ = tun.Close()
+	}
 	return errors.Join(apiErr, dnsErr)
 }
 
@@ -335,6 +357,34 @@ func blockModeFrom(raw string) (server.BlockMode, error) {
 		return server.BlockModeRefused, nil
 	default:
 		return "", fmt.Errorf("unknown block mode %q", raw)
+	}
+}
+
+// clientUIDLookup returns a query hook that recovers the real sending UID
+// through NETLINK_SOCK_DIAG when per-app TPROXY is active. The lookup is a
+// local kernel dump, never a network request.
+func clientUIDLookup(enabled bool) func(client, local net.Addr) (uint32, bool) {
+	if !enabled {
+		return nil
+	}
+	return func(client, local net.Addr) (uint32, bool) {
+		if client == nil || local == nil {
+			return 0, false
+		}
+		src, err := netip.ParseAddrPort(client.String())
+		if err != nil {
+			return 0, false
+		}
+		dst, err := netip.ParseAddrPort(local.String())
+		if err != nil {
+			return 0, false
+		}
+		proto := "udp"
+		if strings.HasPrefix(client.Network(), "tcp") {
+			proto = "tcp"
+		}
+		uid, _, ok := tproxy.ClientUID(proto, src, dst)
+		return uid, ok
 	}
 }
 
