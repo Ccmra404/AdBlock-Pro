@@ -1,0 +1,276 @@
+// Package fetcher downloads remote filter subscriptions safely.
+//
+// The downloader is deliberately strict:
+//
+//   - only https:// URLs are accepted (plain http://127.0.0.1 is available as
+//     an explicit test option), so file:// and other schemes cannot pull
+//     arbitrary local files into the rule engine;
+//   - every redirect target is validated again with the same policy;
+//   - the default HTTP transport never uses a system proxy, because the module
+//     redirects port 53 locally and runs with "--noproxy '*'" (a proxy lookup
+//     could otherwise loop back into the resolver it is protecting);
+//   - host names are resolved through explicit bootstrap IP servers instead of
+//     net.DefaultResolver, because a root namespace without /etc/resolv.conf
+//     would otherwise resolve 127.0.0.1 and deadlock against the local DNS
+//     listener it is trying to protect;
+//   - bodies are bounded by MaxSize and an oversized body is rejected before
+//     anything reaches the cache directory;
+//   - successful downloads are written atomically (temporary file + fsync +
+//     rename), so a failed download keeps the previous cache intact.
+package fetcher
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/bootstrap"
+)
+
+const (
+	// MaxSize is the largest accepted subscription body (16 MiB).
+	MaxSize int64 = 16 << 20
+	// ConnectTimeout bounds dialing and the TLS handshake.
+	ConnectTimeout = 10 * time.Second
+	// Timeout bounds one complete download, headers and body included.
+	Timeout = 30 * time.Second
+
+	maxRedirects = 5
+	maxURLLength = 2048
+	userAgent    = "abp-dns/0.1 (subscription fetcher)"
+)
+
+// Errors returned by the fetcher. Callers use errors.Is to map them onto
+// control API responses.
+var (
+	ErrInvalidURL = errors.New("fetcher: invalid subscription URL")
+	ErrTooLarge   = errors.New("fetcher: subscription exceeds the size limit")
+)
+
+// Options configures a Fetcher.
+type Options struct {
+	// Client replaces the hardened default HTTP client. Tests inject the
+	// client of an httptest TLS server here.
+	Client *http.Client
+	// MaxSize overrides MaxSize (bytes).
+	MaxSize int64
+	// AllowLoopback permits http:// and loopback hosts. Tests only: the
+	// production policy is https-only and refuses to talk to localhost, so a
+	// subscription cannot address the local control API.
+	AllowLoopback bool
+	// Bootstrap lists the plain-IP DNS servers used to resolve subscription
+	// host names. Empty selects 223.5.5.5:53 and 119.29.29.29:53. The system
+	// resolver is never used: the module redirects port 53 to its own
+	// listener, and a missing /etc/resolv.conf would otherwise make every
+	// download resolve 127.0.0.1 and deadlock against it.
+	Bootstrap []string
+}
+
+// Fetcher downloads subscriptions.
+type Fetcher struct {
+	client        *http.Client
+	maxSize       int64
+	allowLoopback bool
+}
+
+// New builds a fetcher from opts.
+func New(opts Options) *Fetcher {
+	f := &Fetcher{maxSize: opts.MaxSize, allowLoopback: opts.AllowLoopback}
+	if f.maxSize <= 0 {
+		f.maxSize = MaxSize
+	}
+
+	base := opts.Client
+	if base == nil {
+		base = newClient(opts.Bootstrap, opts.AllowLoopback)
+	}
+	client := *base
+	previous := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("%w: too many redirects", ErrInvalidURL)
+		}
+		if err := f.ValidateURL(req.URL.String()); err != nil {
+			return err
+		}
+		if previous != nil {
+			return previous(req, via)
+		}
+		return nil
+	}
+	f.client = &client
+	return f
+}
+
+// Default returns a fetcher with the production policy.
+func Default() *Fetcher {
+	return New(Options{})
+}
+
+func newClient(servers []string, allowLoopback bool) *http.Client {
+	resolver := bootstrap.New(servers, ConnectTimeout)
+	dial := resolver.DialContext
+	if !allowLoopback {
+		guarded := dial
+		dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := guarded(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			// A hijacked bootstrap answer must not turn a subscription
+			// download into a request against the local control API.
+			if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok && addr.IP.IsLoopback() {
+				_ = conn.Close()
+				return nil, errors.New("fetcher: subscription host resolved to a loopback address")
+			}
+			return conn, nil
+		}
+	}
+	tr := &http.Transport{
+		// Proxy stays nil on purpose: the module redirects port 53 and runs
+		// with --noproxy '*', so honoring a system proxy could send the
+		// download back into the local filtering resolver.
+		Proxy:                 nil,
+		DialContext:           dial,
+		TLSHandshakeTimeout:   ConnectTimeout,
+		ResponseHeaderTimeout: Timeout,
+		ExpectContinueTimeout: time.Second,
+		MaxIdleConns:          4,
+		IdleConnTimeout:       30 * time.Second,
+		DisableKeepAlives:     true,
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   Timeout,
+	}
+}
+
+// ValidateURL reports whether rawURL may be downloaded with this fetcher.
+func (f *Fetcher) ValidateURL(rawURL string) error {
+	if rawURL == "" || len(rawURL) > maxURLLength {
+		return fmt.Errorf("%w: empty or longer than %d characters", ErrInvalidURL, maxURLLength)
+	}
+	if strings.ContainsAny(rawURL, " \t\r\n\x00") {
+		return fmt.Errorf("%w: contains whitespace or control characters", ErrInvalidURL)
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidURL, err)
+	}
+	if u.Opaque != "" || u.Hostname() == "" {
+		return fmt.Errorf("%w: missing host", ErrInvalidURL)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%w: credentials in the URL are not allowed", ErrInvalidURL)
+	}
+
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+	case "http":
+		if !f.allowLoopback || !isLoopbackHost(u.Hostname()) {
+			return fmt.Errorf("%w: scheme %q is not allowed, https is required", ErrInvalidURL, u.Scheme)
+		}
+	default:
+		return fmt.Errorf("%w: scheme %q is not supported", ErrInvalidURL, u.Scheme)
+	}
+	if !f.allowLoopback && isLoopbackHost(u.Hostname()) {
+		return fmt.Errorf("%w: loopback subscription hosts are not allowed", ErrInvalidURL)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(host), ".")
+	if h == "localhost" {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return addr.Unmap().IsLoopback()
+	}
+	return false
+}
+
+// Download fetches rawURL and stores its body at dest. The write is atomic:
+// on any error dest keeps its previous content.
+func (f *Fetcher) Download(ctx context.Context, rawURL, dest string) (int64, error) {
+	if err := f.ValidateURL(rawURL); err != nil {
+		return 0, err
+	}
+	if dest == "" {
+		return 0, errors.New("fetcher: empty destination path")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return 0, fmt.Errorf("fetcher: build request: %w", err)
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "text/plain, */*")
+
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("fetcher: download %s: %w", rawURL, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 0, fmt.Errorf("fetcher: download %s: unexpected status %s", rawURL, resp.Status)
+	}
+	if resp.ContentLength > f.maxSize {
+		return 0, fmt.Errorf("%w: %s announced %d bytes (limit %d)", ErrTooLarge, rawURL, resp.ContentLength, f.maxSize)
+	}
+
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return 0, fmt.Errorf("fetcher: create cache directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".abp-dns-fetch-*")
+	if err != nil {
+		return 0, fmt.Errorf("fetcher: create temporary file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return 0, fmt.Errorf("fetcher: chmod temporary file: %w", err)
+	}
+	n, err := io.Copy(tmp, io.LimitReader(resp.Body, f.maxSize+1))
+	if err != nil {
+		tmp.Close()
+		return 0, fmt.Errorf("fetcher: download %s: %w", rawURL, err)
+	}
+	if n > f.maxSize {
+		tmp.Close()
+		return 0, fmt.Errorf("%w: %s is larger than %d bytes", ErrTooLarge, rawURL, f.maxSize)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return 0, fmt.Errorf("fetcher: sync temporary file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return 0, fmt.Errorf("fetcher: close temporary file: %w", err)
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		return 0, fmt.Errorf("fetcher: replace %s: %w", dest, err)
+	}
+	// Persist the rename itself; a crash right after this call must not lose
+	// the cache file. Failures here are not fatal for the download.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return n, nil
+}

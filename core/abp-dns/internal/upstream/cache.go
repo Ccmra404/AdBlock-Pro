@@ -57,11 +57,37 @@ func keyFromQuestion(q dns.Question) cacheKey {
 	return cacheKey{name: stringLower(name), qtype: q.Qtype, qclass: q.Qclass}
 }
 
+// staleTTL is the TTL advertised for an expired entry served by the
+// optimistic cache while a background refresh is running. It is deliberately
+// tiny: Android netd adds its own long-lived cache on top of the resolver, so a
+// stale answer must not be pinned by a large TTL once the upstream recovers.
+const staleTTL uint32 = 5
+
+// optimisticEligible reports whether a response may be replayed by the
+// optimistic cache. Only NOERROR and NXDOMAIN describe data; SERVFAIL, REFUSED
+// and other error codes describe a transient failure and must never be served
+// stale.
+func optimisticEligible(msg *dns.Msg) bool {
+	if msg == nil {
+		return false
+	}
+	return msg.Rcode == dns.RcodeSuccess || msg.Rcode == dns.RcodeNameError
+}
+
 // Get returns a copy of the cached response with its TTLs aged by the time
 // spent in the cache. Expired entries are removed.
 func (c *Cache) Get(q dns.Question) (*dns.Msg, bool) {
+	msg, _, ok := c.lookup(q, 0)
+	return msg, ok
+}
+
+// lookup returns a cached response. When the entry is expired but still inside
+// grace, the response is returned with stale=true and every TTL is reduced to
+// staleTTL so clients do not pin the stale data. grace <= 0 disables stale
+// serving and expired entries are dropped instead.
+func (c *Cache) lookup(q dns.Question, grace time.Duration) (*dns.Msg, bool, bool) {
 	if c == nil {
-		return nil, false
+		return nil, false, false
 	}
 	key := keyFromQuestion(q)
 	now := time.Now()
@@ -70,28 +96,47 @@ func (c *Cache) Get(q dns.Question) (*dns.Msg, bool) {
 	el, ok := c.items[key]
 	if !ok {
 		c.mu.Unlock()
-		return nil, false
+		return nil, false, false
 	}
 	entry := el.Value.(*cacheEntry)
-	if !now.Before(entry.expires) {
-		c.order.Remove(el)
-		delete(c.items, key)
+	if now.Before(entry.expires) {
+		c.order.MoveToFront(el)
+		msg := entry.msg.Copy()
+		age := uint32(now.Sub(entry.stored) / time.Second)
 		c.mu.Unlock()
-		return nil, false
+		ageMessage(msg, age)
+		return msg, false, true
 	}
-	c.order.MoveToFront(el)
-	msg := entry.msg.Copy()
-	age := uint32(now.Sub(entry.stored) / time.Second)
+	if grace > 0 && now.Before(entry.expires.Add(grace)) {
+		if !optimisticEligible(entry.msg) {
+			// A cached failure must neither be replayed nor keep occupying
+			// the cache; drop it so the next query goes upstream.
+			c.order.Remove(el)
+			delete(c.items, key)
+			c.mu.Unlock()
+			return nil, false, false
+		}
+		c.order.MoveToFront(el)
+		msg := entry.msg.Copy()
+		c.mu.Unlock()
+		setTTLs(msg, staleTTL)
+		return msg, true, true
+	}
+	c.order.Remove(el)
+	delete(c.items, key)
 	c.mu.Unlock()
-
-	ageMessage(msg, age)
-	return msg, true
+	return nil, false, false
 }
 
 // Put stores a copy of msg if it carries a usable TTL. The boolean result
 // reports whether the response was cached.
 func (c *Cache) Put(q dns.Question, msg *dns.Msg) bool {
 	if c == nil || msg == nil {
+		return false
+	}
+	// Error responses are transient: caching them (or replaying them stale)
+	// would extend an upstream outage past its real duration.
+	if !optimisticEligible(msg) {
 		return false
 	}
 	ttl := responseTTL(msg)
@@ -143,6 +188,20 @@ func (c *Cache) Put(q dns.Question, msg *dns.Msg) bool {
 	return true
 }
 
+// Delete removes the cached entry for q, if any.
+func (c *Cache) Delete(q dns.Question) {
+	if c == nil {
+		return
+	}
+	key := keyFromQuestion(q)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		c.order.Remove(el)
+		delete(c.items, key)
+	}
+}
+
 // Clear drops every cached entry.
 func (c *Cache) Clear() {
 	if c == nil {
@@ -176,6 +235,22 @@ func clampTTLs(msg *dns.Msg, max uint32) {
 			if rr.Header().Ttl > max {
 				rr.Header().Ttl = max
 			}
+		}
+	}
+}
+
+// setTTLs overwrites every record TTL with ttl. It is used for stale responses
+// served by the optimistic cache.
+func setTTLs(msg *dns.Msg, ttl uint32) {
+	if msg == nil {
+		return
+	}
+	for _, section := range [][]dns.RR{msg.Answer, msg.Ns, msg.Extra} {
+		for _, rr := range section {
+			if rr == nil || rr.Header().Rrtype == dns.TypeOPT {
+				continue
+			}
+			rr.Header().Ttl = ttl
 		}
 	}
 }

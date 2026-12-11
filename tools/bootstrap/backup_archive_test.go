@@ -102,3 +102,27 @@ func TestBackupArchiveAcceptsCompleteSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBackupArchiveAcceptsDNSConfigSnapshot(t *testing.T) {
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	tw := tar.NewWriter(gz)
+	for _, name := range []string{"module-state/", "dns-core/admin.auth", "dns-core/settings.conf", "dns-core/abp-dns.json"} {
+		typ := byte(tar.TypeReg)
+		if name == "module-state/" {
+			typ = tar.TypeDir
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: typ, Mode: 0600}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBackupArchive(bytes.NewReader(b.Bytes()), true); err != nil {
+		t.Fatal(err)
+	}
+}

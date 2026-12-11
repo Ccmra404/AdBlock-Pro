@@ -18,7 +18,7 @@ print_size() {
   printf '%s=%s\n' "$1" "$(size_kb "$2")"
 }
 
-engine="$AGH_DIR/bin/AdGuardHome"
+engine="$AGH_DIR/bin/abp-dns"
 print_size diag_disk_module_kb "$MODULE_DIR"
 runtime_kb=$(size_kb "$AGH_DIR")
 state_kb=$(size_kb "$STATE_DIR")
@@ -32,7 +32,7 @@ fi
 printf 'diag_disk_runtime_kb=%s\n' "$runtime_kb"
 printf 'diag_disk_state_kb=%s\n' "$state_kb"
 print_size diag_disk_engine_binary_kb "$engine"
-print_size diag_disk_filter_cache_kb "$AGH_DIR/bin/data/filters"
+print_size diag_disk_filter_cache_kb "$AGH_DIR/dns-cache"
 print_size diag_disk_engine_data_kb "$AGH_DIR/bin/data"
 print_size diag_disk_history_log_kb "$AGH_DIR/history.log"
 print_size diag_disk_history_archive_kb "$AGH_DIR/history.log.1"

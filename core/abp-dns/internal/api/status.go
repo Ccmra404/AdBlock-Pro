@@ -1,0 +1,178 @@
+package api
+
+import (
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
+)
+
+type statusResponse struct {
+	DNSAddresses      []string `json:"dns_addresses"`
+	DNSPort           int      `json:"dns_port"`
+	HTTPPort          int      `json:"http_port"`
+	ProtectionEnabled bool     `json:"protection_enabled"`
+	FilteringEnabled  bool     `json:"filtering_enabled"`
+	QueryLogEnabled   bool     `json:"query_log_enabled"`
+	Running           bool     `json:"running"`
+	Version           string   `json:"version"`
+	Engine            string   `json:"engine"`
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	cfg := s.opts.Store.Snapshot()
+	host, port := splitHostPort(cfg.DNS.ListenUDP, 53)
+	_, httpPort := splitHostPort(s.opts.Listen, 3000)
+	writeJSON(w, http.StatusOK, statusResponse{
+		DNSAddresses:      []string{host},
+		DNSPort:           port,
+		HTTPPort:          httpPort,
+		ProtectionEnabled: cfg.FilteringEnabled,
+		FilteringEnabled:  cfg.FilteringEnabled,
+		QueryLogEnabled:   cfg.QueryLog.Enabled,
+		Running:           true,
+		Version:           s.opts.Version,
+		Engine:            EngineName,
+	})
+}
+
+type healthResponse struct {
+	Status  string `json:"status"`
+	Engine  string `json:"engine"`
+	Version string `json:"version"`
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Engine: EngineName, Version: s.opts.Version})
+}
+
+type nativeStatusResponse struct {
+	Engine           string          `json:"engine"`
+	DisplayName      string          `json:"display_name"`
+	Version          string          `json:"version"`
+	UptimeSeconds    int64           `json:"uptime_seconds"`
+	Rules            int             `json:"rules"`
+	CacheEntries     int             `json:"cache_entries"`
+	FilteringEnabled bool            `json:"filtering_enabled"`
+	QueryLogEnabled  bool            `json:"querylog_enabled"`
+	DNS              nativeDNSStatus `json:"dns"`
+	Queries          nativeQueryStat `json:"queries"`
+}
+
+type nativeDNSStatus struct {
+	ListenUDP    string   `json:"listen_udp"`
+	Upstream     []string `json:"upstream_dns"`
+	Bootstrap    []string `json:"bootstrap_dns"`
+	Fallback     []string `json:"fallback_dns"`
+	UpstreamMode string   `json:"upstream_mode"`
+}
+
+type nativeQueryStat struct {
+	Total         uint64  `json:"total"`
+	Blocked       uint64  `json:"blocked"`
+	Allowed       uint64  `json:"allowed"`
+	AvgDurationMS float64 `json:"avg_duration_ms"`
+}
+
+func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
+	cfg := s.opts.Store.Snapshot()
+	stats := s.opts.QueryLog.Stats()
+	writeJSON(w, http.StatusOK, nativeStatusResponse{
+		Engine:           EngineName,
+		DisplayName:      DisplayName,
+		Version:          s.opts.Version,
+		UptimeSeconds:    int64(time.Since(s.started) / time.Second),
+		Rules:            s.opts.Store.RuleCount(),
+		CacheEntries:     s.cacheLen(),
+		FilteringEnabled: cfg.FilteringEnabled,
+		QueryLogEnabled:  cfg.QueryLog.Enabled,
+		DNS: nativeDNSStatus{
+			ListenUDP:    cfg.DNS.ListenUDP,
+			Upstream:     cfg.DNS.Upstream,
+			Bootstrap:    cfg.DNS.Bootstrap,
+			Fallback:     cfg.DNS.Fallback,
+			UpstreamMode: cfg.DNS.UpstreamMode,
+		},
+		Queries: nativeQueryStat{
+			Total:         stats.Total,
+			Blocked:       stats.Blocked,
+			Allowed:       stats.Allowed,
+			AvgDurationMS: stats.AvgDurationMS,
+		},
+	})
+}
+
+type statsResponse struct {
+	TimeUnits               string   `json:"time_units"`
+	TopQueriedDomains       []any    `json:"top_queried_domains"`
+	TopBlockedDomains       []any    `json:"top_blocked_domains"`
+	TopClients              []any    `json:"top_clients"`
+	DNSQueries              []uint64 `json:"dns_queries"`
+	BlockedFiltering        []uint64 `json:"blocked_filtering"`
+	NumDNSQueries           uint64   `json:"num_dns_queries"`
+	NumBlockedFiltering     uint64   `json:"num_blocked_filtering"`
+	NumReplacedSafebrowsing int      `json:"num_replaced_safebrowsing"`
+	NumReplacedParental     int      `json:"num_replaced_parental"`
+	AvgProcessingTime       float64  `json:"avg_processing_time"`
+}
+
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	stats := s.opts.QueryLog.Stats()
+	// The WebUI sums the two series if the scalar fields are missing, so both
+	// are provided: a 24 bucket series and the cumulative totals.
+	series := make([]uint64, 24)
+	blockedSeries := make([]uint64, 24)
+	series[23] = stats.Total
+	blockedSeries[23] = stats.Blocked
+	writeJSON(w, http.StatusOK, statsResponse{
+		TimeUnits:               "seconds",
+		TopQueriedDomains:       domainCountsJSON(s.opts.QueryLog.TopQueried(20)),
+		TopBlockedDomains:       domainCountsJSON(s.opts.QueryLog.TopBlocked(20)),
+		TopClients:              []any{},
+		DNSQueries:              series,
+		BlockedFiltering:        blockedSeries,
+		NumDNSQueries:           stats.Total,
+		NumBlockedFiltering:     stats.Blocked,
+		NumReplacedSafebrowsing: 0,
+		NumReplacedParental:     0,
+		AvgProcessingTime:       stats.AvgDurationMS / 1000,
+	})
+}
+
+func (s *Server) handleCacheClear(w http.ResponseWriter, r *http.Request) {
+	if s.opts.ClearCache != nil {
+		s.opts.ClearCache()
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) cacheLen() int {
+	if s.opts.CacheLen == nil {
+		return 0
+	}
+	return s.opts.CacheLen()
+}
+
+// domainCountsJSON renders the top-domain ranking in the AdGuard Home wire
+// format: [{"example.com": 12}, ...].
+func domainCountsJSON(counts []querylog.DomainCount) []any {
+	out := make([]any, 0, len(counts))
+	for _, item := range counts {
+		out = append(out, map[string]uint64{item.Domain: item.Count})
+	}
+	return out
+}
+
+func splitHostPort(addr string, defaultPort int) (string, int) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr, defaultPort
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return host, defaultPort
+	}
+	return host, n
+}

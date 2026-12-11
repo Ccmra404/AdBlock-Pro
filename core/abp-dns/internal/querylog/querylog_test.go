@@ -1,0 +1,359 @@
+package querylog
+
+import (
+	"fmt"
+	"net"
+	"sync"
+	"testing"
+	"time"
+)
+
+func newTestLog(t *testing.T, capacity int) *Log {
+	t.Helper()
+	l := New(capacity)
+	l.Configure(Settings{Enabled: true})
+	return l
+}
+
+func TestDefaultCapacity(t *testing.T) {
+	l := New(0)
+	if got, want := l.Cap(), DefaultCapacity; got != want {
+		t.Fatalf("Cap() = %d, want %d", got, want)
+	}
+	if l.Len() != 0 {
+		t.Fatalf("Len() = %d, want 0", l.Len())
+	}
+}
+
+func TestAddAndNewestFirst(t *testing.T) {
+	l := newTestLog(t, 5)
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < 3; i++ {
+		if !l.Add(Entry{Time: base.Add(time.Duration(i) * time.Second), QName: fmt.Sprintf("d%d.example", i)}) {
+			t.Fatalf("Add(%d) = false", i)
+		}
+	}
+	got := l.Entries(Query{})
+	if len(got) != 3 {
+		t.Fatalf("len = %d, want 3", len(got))
+	}
+	for i, want := range []string{"d2.example", "d1.example", "d0.example"} {
+		if got[i].QName != want {
+			t.Errorf("entry %d = %q, want %q", i, got[i].QName, want)
+		}
+	}
+}
+
+func TestRingOverwritesOldest(t *testing.T) {
+	l := newTestLog(t, 3)
+	for i := 0; i < 10; i++ {
+		l.Add(Entry{QName: fmt.Sprintf("d%d.example", i)})
+	}
+	if l.Len() != 3 {
+		t.Fatalf("Len() = %d, want 3", l.Len())
+	}
+	got := l.Entries(Query{})
+	want := []string{"d9.example", "d8.example", "d7.example"}
+	for i := range want {
+		if got[i].QName != want[i] {
+			t.Fatalf("entry %d = %q, want %q", i, got[i].QName, want[i])
+		}
+	}
+	stats := l.Stats()
+	if stats.Total != 10 {
+		t.Errorf("Total = %d, want 10", stats.Total)
+	}
+}
+
+func TestDisabledDropsEntries(t *testing.T) {
+	l := New(4)
+	if l.Add(Entry{QName: "ads.example"}) {
+		t.Fatal("Add succeeded while disabled")
+	}
+	if l.Len() != 0 {
+		t.Fatalf("Len() = %d, want 0", l.Len())
+	}
+	if l.Stats().Dropped != 1 {
+		t.Fatalf("Dropped = %d, want 1", l.Stats().Dropped)
+	}
+
+	l.Configure(Settings{Enabled: true})
+	if !l.Add(Entry{QName: "ads.example"}) {
+		t.Fatal("Add failed after enabling")
+	}
+}
+
+func TestIgnoredDomains(t *testing.T) {
+	l := New(8)
+	l.Configure(Settings{Enabled: true, Ignored: []string{"Private.Example", "local."}})
+	if l.Add(Entry{QName: "host.private.example."}) {
+		t.Fatal("ignored subdomain was recorded")
+	}
+	if l.Add(Entry{QName: "local"}) {
+		t.Fatal("ignored exact domain was recorded")
+	}
+	if !l.Add(Entry{QName: "public.example"}) {
+		t.Fatal("unrelated domain was dropped")
+	}
+	if l.Len() != 1 {
+		t.Fatalf("Len() = %d, want 1", l.Len())
+	}
+}
+
+func TestAnonymizeClientIP(t *testing.T) {
+	l := New(4)
+	l.Configure(Settings{Enabled: true, AnonymizeClientIP: true})
+	if !l.Add(Entry{QName: "a.example", ClientIP: "192.168.10.42"}) {
+		t.Fatal("Add failed")
+	}
+	if !l.Add(Entry{QName: "b.example", ClientIP: "2001:db8:1:2:3:4:5:6"}) {
+		t.Fatal("Add failed")
+	}
+	got := l.Entries(Query{})
+	if got[1].ClientIP != "192.168.10.0" {
+		t.Errorf("IPv4 = %q, want 192.168.10.0", got[1].ClientIP)
+	}
+	if got[0].ClientIP != "2001:db8:1:2::" {
+		t.Errorf("IPv6 = %q, want 2001:db8:1:2::", got[0].ClientIP)
+	}
+	if AnonymizeIP("not-an-ip") != "" {
+		t.Error("AnonymizeIP accepted a non-IP value")
+	}
+	if ip := AnonymizeIP("127.0.0.1"); net.ParseIP(ip) == nil {
+		t.Errorf("AnonymizeIP returned unparsable %q", ip)
+	}
+}
+
+func TestSearchPaginationAndVerdict(t *testing.T) {
+	l := New(16)
+	l.Configure(Settings{Enabled: true})
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < 10; i++ {
+		verdict := VerdictAllowed
+		name := fmt.Sprintf("ok%d.example", i)
+		if i%2 == 1 {
+			verdict = VerdictBlocked
+			name = fmt.Sprintf("ads%d.example", i)
+		}
+		l.Add(Entry{Time: base.Add(time.Duration(i) * time.Second), QName: name, Verdict: verdict, ListID: "42"})
+	}
+
+	page := l.Entries(Query{Search: "ADS", Limit: 2, Offset: 1})
+	if len(page) != 2 {
+		t.Fatalf("len = %d, want 2", len(page))
+	}
+	if page[0].QName != "ads7.example" || page[1].QName != "ads5.example" {
+		t.Fatalf("page = %q,%q", page[0].QName, page[1].QName)
+	}
+
+	blocked := l.Entries(Query{Verdict: VerdictBlocked, Limit: 100})
+	if len(blocked) != 5 {
+		t.Fatalf("blocked len = %d, want 5", len(blocked))
+	}
+
+	byList := l.Entries(Query{Search: "42"})
+	if len(byList) != 10 {
+		t.Fatalf("search by ListID matched %d, want 10", len(byList))
+	}
+}
+
+func TestOlderThanCursor(t *testing.T) {
+	l := New(16)
+	l.Configure(Settings{Enabled: true})
+	base := time.Now().Add(-time.Minute)
+	for i := 0; i < 5; i++ {
+		l.Add(Entry{Time: base.Add(time.Duration(i) * time.Second), QName: fmt.Sprintf("d%d.example", i)})
+	}
+	cursor := base.Add(3 * time.Second)
+	got := l.Entries(Query{OlderThan: cursor})
+	if len(got) != 3 {
+		t.Fatalf("len = %d, want 3", len(got))
+	}
+	for _, e := range got {
+		if !e.Time.Before(cursor) {
+			t.Errorf("entry %s is not older than cursor", e.QName)
+		}
+	}
+}
+
+func TestClearKeepsStats(t *testing.T) {
+	l := New(4)
+	l.Configure(Settings{Enabled: true})
+	l.Add(Entry{QName: "a.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "b.example"})
+	l.Clear()
+	if l.Len() != 0 {
+		t.Fatalf("Len() = %d, want 0", l.Len())
+	}
+	stats := l.Stats()
+	if stats.Total != 2 || stats.Blocked != 1 || stats.Allowed != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestStatsAverageDuration(t *testing.T) {
+	l := New(4)
+	l.Configure(Settings{Enabled: true})
+	l.Add(Entry{QName: "a.example", DurationMS: 10})
+	l.Add(Entry{QName: "b.example", DurationMS: 30})
+	if got := l.Stats().AvgDurationMS; got < 19.9 || got > 20.1 {
+		t.Fatalf("AvgDurationMS = %f, want 20", got)
+	}
+}
+
+func TestZeroTimeIsFilled(t *testing.T) {
+	l := New(2)
+	l.Configure(Settings{Enabled: true})
+	before := time.Now()
+	l.Add(Entry{QName: "a.example"})
+	entry := l.Entries(Query{})[0]
+	if entry.Time.Before(before) || entry.Time.After(time.Now().Add(time.Second)) {
+		t.Fatalf("time = %v, want now", entry.Time)
+	}
+	if entry.Verdict != VerdictAllowed {
+		t.Fatalf("verdict = %q, want allowed", entry.Verdict)
+	}
+}
+
+func TestTopDomainsWhenQueryLogDisabled(t *testing.T) {
+	l := New(8)
+	l.Configure(Settings{Enabled: false})
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "tracker.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "ok.example"})
+	l.Add(Entry{QName: "ok.example"})
+	l.Add(Entry{QName: "ok.example"})
+	l.Add(Entry{QName: "other.example"})
+
+	stats := l.Stats()
+	if stats.Total != 7 || stats.Blocked != 3 {
+		t.Fatalf("stats = %+v, want total=7 blocked=3", stats)
+	}
+	if l.Len() != 0 {
+		t.Fatalf("entries were recorded while disabled: %d", l.Len())
+	}
+
+	queried := l.TopQueried(20)
+	wantQueried := []DomainCount{
+		{Domain: "ok.example", Count: 3},
+		{Domain: "ads.example", Count: 2},
+		{Domain: "other.example", Count: 1},
+		{Domain: "tracker.example", Count: 1},
+	}
+	if len(queried) != len(wantQueried) {
+		t.Fatalf("TopQueried = %+v", queried)
+	}
+	for i, want := range wantQueried {
+		if queried[i] != want {
+			t.Fatalf("TopQueried[%d] = %+v, want %+v (all %+v)", i, queried[i], want, queried)
+		}
+	}
+
+	blocked := l.TopBlocked(20)
+	wantBlocked := []DomainCount{
+		{Domain: "ads.example", Count: 2},
+		{Domain: "tracker.example", Count: 1},
+	}
+	if len(blocked) != len(wantBlocked) || blocked[0] != wantBlocked[0] || blocked[1] != wantBlocked[1] {
+		t.Fatalf("TopBlocked = %+v, want %+v", blocked, wantBlocked)
+	}
+	if got := l.TopBlocked(1); len(got) != 1 || got[0].Domain != "ads.example" {
+		t.Fatalf("TopBlocked(1) = %+v", got)
+	}
+
+	// Clearing the ring buffer keeps the cumulative rankings.
+	l.Clear()
+	if got := l.TopQueried(20); len(got) != len(wantQueried) {
+		t.Fatalf("TopQueried after Clear = %+v", got)
+	}
+}
+
+func TestDomainCountersAreBounded(t *testing.T) {
+	l := New(8)
+	l.Configure(Settings{Enabled: false})
+	for i := 0; i < MaxTrackedDomains+512; i++ {
+		l.Add(Entry{QName: fmt.Sprintf("d%d.example", i)})
+	}
+	top := l.TopQueried(0)
+	if len(top) > MaxTrackedDomains {
+		t.Fatalf("tracked domains = %d, want <= %d", len(top), MaxTrackedDomains)
+	}
+	// The oldest (count 1) entries are evicted; the most recent stay.
+	found := false
+	for _, item := range top {
+		if item.Domain == fmt.Sprintf("d%d.example", MaxTrackedDomains+511) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("recently queried domain was evicted")
+	}
+}
+
+func TestConcurrentAccess(t *testing.T) {
+	l := New(64)
+	l.Configure(Settings{Enabled: true, AnonymizeClientIP: true})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 500; j++ {
+				l.Add(Entry{
+					QName:    fmt.Sprintf("host%d.example", j%17),
+					ClientIP: "10.0.0.1",
+					Verdict:  VerdictAllowed,
+				})
+				_ = l.Entries(Query{Search: "example", Limit: 10})
+				if j%97 == 0 {
+					l.Len()
+					l.Stats()
+					l.Configure(Settings{Enabled: true, AnonymizeClientIP: j%2 == 0})
+					if j%291 == 0 {
+						l.Clear()
+					}
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	if l.Len() > l.Cap() {
+		t.Fatalf("Len() = %d exceeds Cap() = %d", l.Len(), l.Cap())
+	}
+}
+
+func TestConcurrentClearAndAdd(t *testing.T) {
+	l := New(8)
+	l.Configure(Settings{Enabled: true})
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 1000; j++ {
+				l.Add(Entry{QName: "ads.example"})
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 1000; j++ {
+				l.Clear()
+			}
+		}()
+	}
+	wg.Wait()
+	if l.Stats().Total != 4000 {
+		t.Fatalf("Total = %d, want 4000", l.Stats().Total)
+	}
+}
+
+func BenchmarkAdd(b *testing.B) {
+	l := New(DefaultCapacity)
+	l.Configure(Settings{Enabled: true})
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		l.Add(Entry{QName: "ads.example", ClientIP: "10.0.0.1", Verdict: VerdictBlocked, DurationMS: 1})
+	}
+}

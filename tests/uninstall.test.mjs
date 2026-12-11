@@ -77,6 +77,9 @@ case "$0" in *ip6tables)
 esac
 case "$*" in
   *"-L OUTPUT"*) [ "$IP6_PROBE_FAILURE" != 1 ] || exit 1; exit 0 ;;
+  *"-L PREROUTING"*) exit 2 ;;
+  *"-S PREROUTING"*) [ "$family" = IP4 ] || exit 2; echo '-P PREROUTING ACCEPT'; exit 0 ;;
+  *"-D PREROUTING"*) exit 1 ;;
   *"-S OUTPUT"*)
     if [ "$family" = IP4 ]; then
       [ -z "$IP4_QUERY_RESULT" ] || exit "$IP4_QUERY_RESULT"

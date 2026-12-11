@@ -10,7 +10,7 @@ function harness() {
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},window:{},
     exec:command=>new Promise(resolve=>pending.push({command,resolve})),setTimeout,clearTimeout,setInterval(){return 1;},requestAnimationFrame(){},cancelAnimationFrame(){} });
   vm.runInContext(source,context);
-  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,buildUnifiedSubscriptions,parseCatalogJson,externalSubscriptionsMarkup,updateExternalSubscriptionsView,sharedResultsMarkup,startObservation,savePersonalDomain,loadRuleCatalog,openRuleCatalog})',context)};
+  return {context,pending,handlers,...vm.runInContext('({state,parsePersonalImport,preparePersonalImport,importPersonalFile,importPastedRules,loadList,loadSharedRules,loadApplications,resolveApplication,applicationResults,observationPanel,observationRows,observationSelectionTools,selectedObservationDomains,observationExportText,exportObservedDomains,saveExportFile,observationAIPrompt,communityIssueUrl,parseObservationSnapshot,loadObservationResult,startJob,personalRulesPage,sharedRulesPage,logsPage,rulesPage,sourceRows,buildUnifiedSubscriptions,parseCatalogJson,externalSubscriptionsMarkup,updateExternalSubscriptionsView,sharedResultsMarkup,startObservation,savePersonalDomain,loadRuleCatalog,openRuleCatalog})',context)};
 }
 
 test('unified subscription model separates user subscriptions from unadded catalog entries and explains paired rules', () => {
@@ -287,7 +287,7 @@ test('rule page shows module and native AdGuard Home subscriptions in one unifie
 
 test('native subscription panel distinguishes unavailable status from empty or Go-null lists',()=>{
  const h=harness();
- assert.match(h.externalSubscriptionsMarkup(),/尚未读取 AdGuard Home 订阅/);
+ assert.match(h.externalSubscriptionsMarkup(),/尚未读取 AdBlockPro DNS 订阅/);
  h.state.status={dns_health:'api_failed',dns_filter_json:{}};
  assert.match(h.externalSubscriptionsMarkup(),/暂时无法读取/);
  h.state.status={dns_filter_json:{filters:[]}};
@@ -327,12 +327,12 @@ test('pending_remove retry always verifies via backend subscription-cleanup acro
  const retryUnreadable = { dataset: { action: 'pending-remove-retry', subKey: `pending-remove:${url}` } };
  const p1 = h.handlers.click({ target: { closest: s => s.includes('[data-action]') ? retryUnreadable : null } });
  assert.match(h.pending[0].command, /config subscription-cleanup 'https:\/\/deleted\.example\/rules\.txt'/);
- h.pending.shift().resolve({ errno: 1, stderr: 'AdGuard Home API is unavailable.' });
+ h.pending.shift().resolve({ errno: 1, stderr: 'DNS 核心 API is unavailable.' });
  await new Promise(setImmediate);
  for (const cmd of h.pending.splice(0)) cmd.resolve({ errno: 0, stdout: cmd.command.includes('list-sources') ? `mode\tbalanced\npending_remove\t${url}\n` : 'state=active\ndns_filter_json={}\n' });
  await p1;
  assert.deepEqual(Array.from(h.state.pendingSourceRemoves), [url]);
- assert.match(toast.textContent, /AdGuard Home API is unavailable/);
+ assert.match(toast.textContent, /DNS 核心 API is unavailable/);
 
  // 2. AGH already absent: retry still calls subscription-cleanup and clears tombstone on success.
  h.state.status = { dns_filter_json: { filters: [], whitelist_filters: [] } };
@@ -766,6 +766,47 @@ test('operation logs use recorded dates and handle unknown dates without fabrica
  const filtered=h.logsPage();
  assert.match(filtered,/Core stopped/);
  assert.doesNotMatch(filtered,/Rules updated/);
+});
+
+test('personal rules page offers a paste importer compatible with AdAway and bindhosts',()=>{
+  const h=harness();
+  const page=h.personalRulesPage();
+  assert.match(page,/导入规则（兼容 AdAway \/ bindhosts）/);
+  assert.match(page,/id="personal-import-target"/);
+  assert.match(page,/<option value="block">拦截黑名单<\/option>/);
+  assert.match(page,/<option value="allow">放行白名单<\/option>/);
+  assert.match(page,/id="personal-import-text"/);
+  assert.match(page,/data-action="personal-import-paste"/);
+});
+
+test('paste importer sends raw text to import-personal and reports added and skipped counts',async()=>{
+  const h=harness(),toast={textContent:'',hidden:true};
+  h.state.page='lists';
+  const fields={'#personal-import-target':{value:'block'},'#personal-import-text':{value:'0.0.0.0 ads.example\n||tracker.example^'},'#toast':toast};
+  h.context.document.querySelector=s=>fields[s]||null;
+  vm.runInContext('render = () => {}; applyPersonalRules = async () => { state.applied = true; };',h.context);
+  const importing=h.importPastedRules();
+  const call=h.pending.shift();
+  assert.match(call.command,/config import-personal 'block' '([A-Za-z0-9+/=]+)' \d+$/);
+  const encoded=call.command.match(/'([A-Za-z0-9+/=]+)' \d+$/)[1];
+  assert.equal(Buffer.from(encoded,'base64').toString('utf8'),'0.0.0.0 ads.example\n||tracker.example^');
+  call.resolve({errno:0,stdout:'imported=2 skipped=1\n[+] 已导入 2 条'});
+  await new Promise(setImmediate);
+  const reads=h.pending.splice(0);
+  assert.equal(reads.length,2);
+  for(const read of reads) read.resolve({errno:0,stdout:read.command.includes('list-blacklist')?'ads.example\ntracker.example\n':''});
+  await importing;
+  assert.match(h.state.personalImportMessage,/已导入 2 个域名到拦截黑名单/);
+  assert.match(h.state.personalImportMessage,/跳过 1 个/);
+  assert.equal(h.state.personalImportError,false);assert.equal(h.state.applied,true);
+  assert.match(toast.textContent,/已导入 2 个域名/);
+});
+
+test('paste importer rejects an empty paste without calling the backend',async()=>{
+  const h=harness();
+  h.context.document.querySelector=s=>s==='#personal-import-target'?{value:'allow'}:s==='#personal-import-text'?{value:'  \n# only comments\n'}:null;
+  await assert.rejects(h.importPastedRules(),/请粘贴要导入的规则文本/);
+  assert.equal(h.pending.length,0);
 });
 
 test('personal rules use flat grouped lists, icon delete buttons, and circular add button',()=>{

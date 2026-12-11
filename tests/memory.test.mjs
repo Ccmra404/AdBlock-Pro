@@ -11,8 +11,8 @@ function fixture(t, status = 'VmRSS: 2300 kB\n', rollup = 'Rss: 32768 kB\nPss: 2
   for (const dir of [path.join(agh, 'bin'), state, path.join(proc, '1234')]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(agh, 'bin/agh.pid'), '1234\n');
   const processDir = path.join(proc, '1234');
-  writeFileSync(path.join(processDir, 'cmdline'), shellPath(path.join(agh, 'bin/AdGuardHome')) + '\0-c\0');
-  writeFileSync(path.join(processDir, 'stat'), '1234 (AdGuardHome) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
+  writeFileSync(path.join(processDir, 'cmdline'), shellPath(path.join(agh, 'bin/abp-dns')) + '\0-c\0');
+  writeFileSync(path.join(processDir, 'stat'), '1234 (abp-dns) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
   writeFileSync(path.join(processDir, 'status'), status);
   writeFileSync(path.join(processDir, 'smaps_rollup'), rollup);
   const env = { ...root.env(), ABP_AGH_DIR: shellPath(agh), ABP_STATE_DIR: shellPath(state), ABP_PROC_DIR: shellPath(proc) };
@@ -36,7 +36,7 @@ test('explicit sample uses Rss and Pss from the same rollup, not Android VmRSS',
   assert(Number(result.mem_sampled_at) > 0);
 });
 
-for (const status of ['VmRSS: 0 kB\n', 'Name: AdGuardHome\n', 'VmRSS: nope kB\n', 'VmRSS: 100 MB\n']) {
+for (const status of ['VmRSS: 0 kB\n', 'Name: abp-dns\n', 'VmRSS: nope kB\n', 'VmRSS: 100 MB\n']) {
   test('quick poll does not fabricate RAM for ' + status.trim(), t => {
     const f = fixture(t, status);
     assert.equal(f.run('quick').mem_rss_kb, 'unavailable');
@@ -51,7 +51,7 @@ test('quick polling reuses a labelled sample without rescanning rollup, and reje
   const cached = f.run('quick');
   assert.equal(cached.mem_rss_kb, '32768');
   assert.equal(cached.mem_source, 'rollup_sample');
-  writeFileSync(path.join(f.processDir, 'stat'), '1234 (AdGuardHome) S ' + Array(18).fill('0').join(' ') + ' 99999\n');
+  writeFileSync(path.join(f.processDir, 'stat'), '1234 (abp-dns) S ' + Array(18).fill('0').join(' ') + ' 99999\n');
   const restarted = f.run('quick');
   assert.equal(restarted.mem_rss_kb, '2300');
   assert.equal(restarted.mem_source, 'status_estimate');
@@ -83,7 +83,7 @@ test('process replacement during memory reading invalidates the result and the c
 test('different or invalid expected PID never reads another process memory', t => {
   const f = fixture(t);
   for (const pid of ['2345', '0', '../1234']) assert.equal(f.run('sample', pid).mem_rss_kb, 'unavailable');
-  writeFileSync(path.join(f.processDir, 'cmdline'), '/another/AdGuardHome\0');
+  writeFileSync(path.join(f.processDir, 'cmdline'), '/another/abp-dns\0');
   assert.equal(f.run('sample').mem_rss_kb, 'unavailable');
 });
 

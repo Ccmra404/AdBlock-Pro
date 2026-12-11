@@ -46,7 +46,7 @@ test('changes to every installable file family trigger ARM64 package validation'
     'tools/bootstrap/**', 'customize.sh', 'post-fs-data.sh', 'module.prop', 'action.sh',
     'service.sh', 'uninstall.sh', 'bindhosts.sh', 'webui-config.sh',
     'webui-job.sh', 'scripts/**', 'rules/**', 'settings.conf', 'webroot/**',
-    'META-INF/**', 'bin/AdGuardHome', 'bin/data/filters/**', 'certs/**',
+    'META-INF/**', 'core/abp-dns/**', 'bin/data/filters/**', 'certs/**',
   ]) {
     assert(triggers.includes('"' + pattern + '"'), pattern + ' must trigger packaging');
   }
@@ -61,14 +61,6 @@ test('unprivileged packaging cannot publish and validates exact candidate conten
   assert.match(packageJob, /cp module\.prop[^\n]*post-fs-data\.sh/);
   assert.match(workflow, /sha256sum -c/);
   assert.match(workflow, /github.event.pull_request.head.sha/);
-});
-
-test('upstream automation stays on main and proposes Draft PRs only', () => {
-  const tracker = readFileSync(new URL('../.github/workflows/update-adguard-home.yml', import.meta.url), 'utf8');
-  assert.match(tracker, /github.ref == 'refs\/heads\/main'/);
-  assert.match(tracker, /gh pr create --draft/);
-  assert.doesNotMatch(tracker, /--clobber|gh release create|gh pr merge|push[^\n]*--force/);
-  assert.match(tracker, /git diff --quiet FETCH_HEAD -- bin\/AdGuardHome upstream\/adguard-home.json/);
 });
 
 const releaseStep = workflow.slice(workflow.indexOf('      - name: Create a new immutable '));

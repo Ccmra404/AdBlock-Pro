@@ -178,6 +178,27 @@ load_dns_settings() {
   dns_settings_loaded=1
 }
 
+# The network (or VPN) just came back and DNS takeover resumes. Answers cached
+# while the network was down may be stale, so ask the resolver for a silent
+# cache clear. This is best effort by design: a missing credential, curl or
+# control API must never block the restoration of DNS redirection.
+silent_cache_clear() {
+  local cache_url curl auth
+  [ -r "$AGH_DIR/admin.auth" ] || return 0
+  auth=$(cat "$AGH_DIR/admin.auth" 2>/dev/null) || return 0
+  cache_url=${ABP_CONTROL_CACHE_URL:-http://127.0.0.1:3000/control/cache_clear}
+  # Deliberately not abp_find_curl: sourcing compat.sh here would re-run
+  # BusyBox discovery in the middle of a takeover transition.
+  for curl in "${CURL:-}" /data/adb/adblockpro/bin/curl /system/bin/curl "$(command -v curl 2>/dev/null)"; do
+    [ -n "$curl" ] && [ -x "$curl" ] || continue
+    "$curl" --noproxy '*' --basic --silent --fail --connect-timeout 1 --max-time 2 \
+      --user "$auth" -H 'Content-Type: application/json' \
+      -X POST --data-binary '{}' "$cache_url" >/dev/null 2>&1 || true
+    return 0
+  done
+  return 0
+}
+
 dns_listener_ready() {
   local port_hex
   [ -r "$AGH_DIR/settings.conf" ] || return 1
@@ -197,7 +218,7 @@ core_ready() {
   pid=$(cat "$AGH_DIR/bin/agh.pid" 2>/dev/null)
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   [ -r "$PROC_ROOT/$pid/cmdline" ] || return 1
-  "$BB" tr '\000' ' ' < "$PROC_ROOT/$pid/cmdline" | "$BB" grep -Fq "$AGH_DIR/bin/AdGuardHome" || return 1
+  "$BB" tr '\000' ' ' < "$PROC_ROOT/$pid/cmdline" | "$BB" grep -Fq "$AGH_DIR/bin/abp-dns" || return 1
   dns_listener_ready
 }
 
@@ -225,6 +246,7 @@ apply_redirect() {
     describe_safely error
     return 1
   }
+  silent_cache_clear
   clear_pause "${1:-auto}"
   describe_safely active
 }

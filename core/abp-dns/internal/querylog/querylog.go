@@ -1,0 +1,416 @@
+// Package querylog implements the in-memory DNS query log used by abp-dns.
+//
+// The log is a fixed-size ring buffer: it never touches the disk and keeps the
+// newest entries, overwriting the oldest once the capacity is reached. It is
+// safe for concurrent use.
+package querylog
+
+import (
+	"net"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Verdict is the filtering outcome recorded for a query.
+type Verdict string
+
+const (
+	// VerdictAllowed marks a query that was not blocked.
+	VerdictAllowed Verdict = "allowed"
+	// VerdictBlocked marks a query that was blocked by a rule.
+	VerdictBlocked Verdict = "blocked"
+)
+
+// DefaultCapacity is the ring buffer size used when New receives no size.
+const DefaultCapacity = 2000
+
+// MaxTrackedDomains bounds the per-domain query/block counters. When the map
+// grows past this limit the least frequent domains are evicted.
+const MaxTrackedDomains = 4096
+
+// DomainCount is one entry of the top-domains ranking.
+type DomainCount struct {
+	Domain string
+	Count  uint64
+}
+
+// Entry is one query log record. It intentionally holds only primitives so
+// that callers can copy it freely.
+type Entry struct {
+	Time       time.Time `json:"time"`
+	QName      string    `json:"qname"`
+	QType      uint16    `json:"qtype"`
+	ClientIP   string    `json:"client_ip,omitempty"`
+	Proto      string    `json:"proto,omitempty"`
+	Verdict    Verdict   `json:"verdict"`
+	Rule       string    `json:"rule,omitempty"`
+	ListID     string    `json:"list_id,omitempty"`
+	CNAME      string    `json:"cname,omitempty"`
+	RCode      int       `json:"rcode"`
+	DurationMS int64     `json:"duration_ms"`
+	Upstream   string    `json:"upstream,omitempty"`
+}
+
+// Stats is a cumulative snapshot of the queries handled since the log was
+// created (Clear does not reset it).
+type Stats struct {
+	Total         uint64
+	Blocked       uint64
+	Allowed       uint64
+	Dropped       uint64
+	AvgDurationMS float64
+}
+
+// Settings controls recording. Capacity is fixed at construction time.
+type Settings struct {
+	Enabled           bool
+	AnonymizeClientIP bool
+	Ignored           []string
+}
+
+// Query selects and pages entries. Zero values mean "no restriction".
+type Query struct {
+	Search    string
+	Verdict   Verdict
+	OlderThan time.Time
+	Limit     int
+	Offset    int
+}
+
+// Log is a concurrency-safe in-memory query log.
+type Log struct {
+	mu sync.RWMutex
+
+	buf   []Entry
+	start int
+	n     int
+
+	enabled   bool
+	anonymize bool
+	ignored   []string
+
+	total       uint64
+	blocked     uint64
+	allowed     uint64
+	dropped     uint64
+	durationSum time.Duration
+
+	queried        map[string]uint64
+	blockedDomains map[string]uint64
+}
+
+// New creates a log with the given ring capacity. A capacity <= 0 selects
+// DefaultCapacity.
+func New(capacity int) *Log {
+	if capacity <= 0 {
+		capacity = DefaultCapacity
+	}
+	return &Log{
+		buf:            make([]Entry, capacity),
+		queried:        make(map[string]uint64),
+		blockedDomains: make(map[string]uint64),
+	}
+}
+
+// Configure updates the recording settings. Existing entries are kept.
+func (l *Log) Configure(s Settings) {
+	if l == nil {
+		return
+	}
+	ignored := make([]string, 0, len(s.Ignored))
+	for _, domain := range s.Ignored {
+		domain = normalizeDomain(domain)
+		if domain != "" {
+			ignored = append(ignored, domain)
+		}
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.enabled = s.Enabled
+	l.anonymize = s.AnonymizeClientIP
+	l.ignored = ignored
+}
+
+// Enabled reports whether recording is currently enabled.
+func (l *Log) Enabled() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.enabled
+}
+
+// Add records e. It returns false when the entry was dropped because logging
+// is disabled or its QNAME is ignored. The incoming entry is not modified.
+func (l *Log) Add(e Entry) bool {
+	if l == nil {
+		return false
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e.Verdict == "" {
+		e.Verdict = VerdictAllowed
+	}
+	l.total++
+	if e.Verdict == VerdictBlocked {
+		l.blocked++
+	} else {
+		l.allowed++
+	}
+	if l.queried == nil {
+		l.queried = make(map[string]uint64)
+	}
+	if l.blockedDomains == nil {
+		l.blockedDomains = make(map[string]uint64)
+	}
+	// Per-domain counters feed /control/stats and stay active even when the
+	// query log itself is disabled or the domain is ignored.
+	if name := normalizeDomain(e.QName); name != "" {
+		l.queried[name]++
+		trimDomainCounters(l.queried)
+		if e.Verdict == VerdictBlocked {
+			l.blockedDomains[name]++
+			trimDomainCounters(l.blockedDomains)
+		}
+	}
+	if e.DurationMS > 0 {
+		l.durationSum += time.Duration(e.DurationMS) * time.Millisecond
+	}
+	if !l.enabled {
+		l.dropped++
+		return false
+	}
+	if l.isIgnored(e.QName) {
+		l.dropped++
+		return false
+	}
+	if e.Time.IsZero() {
+		e.Time = time.Now()
+	}
+	if l.anonymize {
+		e.ClientIP = AnonymizeIP(e.ClientIP)
+	}
+
+	if l.n < len(l.buf) {
+		l.buf[(l.start+l.n)%len(l.buf)] = e
+		l.n++
+	} else {
+		l.buf[l.start] = e
+		l.start = (l.start + 1) % len(l.buf)
+	}
+	return true
+}
+
+// Entries returns matching entries newest first.
+func (l *Log) Entries(q Query) []Entry {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+
+	if q.Limit < 0 {
+		q.Limit = 0
+	}
+	if q.Offset < 0 {
+		q.Offset = 0
+	}
+	search := strings.ToLower(strings.TrimSpace(q.Search))
+	out := make([]Entry, 0)
+	skipped := 0
+	for i := 0; i < l.n; i++ {
+		idx := (l.start + l.n - 1 - i) % len(l.buf)
+		e := l.buf[idx]
+		if !q.OlderThan.IsZero() && !e.Time.Before(q.OlderThan) {
+			continue
+		}
+		if q.Verdict != "" && e.Verdict != q.Verdict {
+			continue
+		}
+		if search != "" && !matches(e, search) {
+			continue
+		}
+		if skipped < q.Offset {
+			skipped++
+			continue
+		}
+		out = append(out, e)
+		if q.Limit > 0 && len(out) >= q.Limit {
+			break
+		}
+	}
+	return out
+}
+
+// Len reports the number of stored entries.
+func (l *Log) Len() int {
+	if l == nil {
+		return 0
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.n
+}
+
+// Cap reports the fixed ring buffer capacity.
+func (l *Log) Cap() int {
+	if l == nil {
+		return 0
+	}
+	return len(l.buf)
+}
+
+// Clear removes every stored entry. Cumulative statistics are preserved.
+func (l *Log) Clear() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.start = 0
+	l.n = 0
+	for i := range l.buf {
+		l.buf[i] = Entry{}
+	}
+}
+
+// Stats returns a snapshot of the cumulative query counters.
+func (l *Log) Stats() Stats {
+	if l == nil {
+		return Stats{}
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	stats := Stats{
+		Total:   l.total,
+		Blocked: l.blocked,
+		Allowed: l.allowed,
+		Dropped: l.dropped,
+	}
+	if l.total > 0 {
+		stats.AvgDurationMS = float64(l.durationSum.Microseconds()) / 1000 / float64(l.total)
+	}
+	return stats
+}
+
+func (l *Log) isIgnored(qname string) bool {
+	if len(l.ignored) == 0 {
+		return false
+	}
+	name := normalizeDomain(qname)
+	if name == "" {
+		return false
+	}
+	for _, domain := range l.ignored {
+		if name == domain || strings.HasSuffix(name, "."+domain) {
+			return true
+		}
+	}
+	return false
+}
+
+// TopQueried returns the most frequently queried domains, limited to limit
+// entries (<= 0 means all tracked domains).
+func (l *Log) TopQueried(limit int) []DomainCount {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return topDomains(l.queried, limit)
+}
+
+// TopBlocked returns the most frequently blocked domains, limited to limit
+// entries (<= 0 means all tracked domains).
+func (l *Log) TopBlocked(limit int) []DomainCount {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return topDomains(l.blockedDomains, limit)
+}
+
+func topDomains(counters map[string]uint64, limit int) []DomainCount {
+	if len(counters) == 0 {
+		return []DomainCount{}
+	}
+	out := make([]DomainCount, 0, len(counters))
+	for domain, count := range counters {
+		out = append(out, DomainCount{Domain: domain, Count: count})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Domain < out[j].Domain
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// trimDomainCounters keeps the bounded domain maps from growing without limit
+// by dropping the least frequent entries once the hard cap is exceeded.
+func trimDomainCounters(counters map[string]uint64) {
+	if len(counters) <= MaxTrackedDomains {
+		return
+	}
+	target := MaxTrackedDomains - MaxTrackedDomains/8
+	keys := make([]string, 0, len(counters))
+	for domain := range counters {
+		keys = append(keys, domain)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if counters[keys[i]] != counters[keys[j]] {
+			return counters[keys[i]] < counters[keys[j]]
+		}
+		return keys[i] > keys[j]
+	})
+	for _, domain := range keys[:len(counters)-target] {
+		delete(counters, domain)
+	}
+}
+
+func matches(e Entry, search string) bool {
+	for _, field := range []string{e.QName, e.ClientIP, e.Rule, e.ListID, e.CNAME, e.Upstream} {
+		if field != "" && strings.Contains(strings.ToLower(field), search) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeDomain(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimSuffix(s, ".")
+	s = strings.TrimPrefix(s, ".")
+	return s
+}
+
+// AnonymizeIP masks the host part of an IP address so that the query log can
+// be exported safely: IPv4 keeps its /24 prefix, IPv6 keeps its /64 prefix.
+// Non-IP values intentionally yield an empty string.
+func AnonymizeIP(value string) string {
+	ip := net.ParseIP(strings.TrimSpace(value))
+	if ip == nil {
+		return ""
+	}
+	if v4 := ip.To4(); v4 != nil {
+		masked := net.IPv4(v4[0], v4[1], v4[2], 0)
+		return masked.String()
+	}
+	v6 := ip.To16()
+	if v6 == nil {
+		return ""
+	}
+	masked := make(net.IP, net.IPv6len)
+	copy(masked, v6[:8])
+	return masked.String()
+}

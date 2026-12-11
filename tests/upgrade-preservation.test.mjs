@@ -11,14 +11,14 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     const state = path.join(root.dir, 'state'), runtime = path.join(root.dir, 'runtime');
     const module = path.join(root.dir, 'module'), stage = path.join(root.dir, 'stage');
     const paths = [state, module, stage, path.join(state, 'profiles'), path.join(state, 'dns-history'),
-      path.join(runtime, 'bin/data/filters')];
+      path.join(runtime, 'bin'), path.join(runtime, 'dns-cache')];
     for (const directory of paths) mkdirSync(directory, { recursive: true });
     const privateFiles = new Map([
       [path.join(runtime, 'admin.auth'), 'admin:fixture-only-existing-secret\n'],
-      [path.join(runtime, 'bin/AdGuardHome.yaml'), 'native_rules: keep\nfiltering:\n  safe_fs_patterns:\n    - ' + shellPath(runtime) + '/bin/userfilters/*\n'],
+      [path.join(runtime, 'abp-dns.json'), '{"version":1,"filtering_enabled":true,"marker":"keep"}\n'],
       [path.join(runtime, 'settings.conf'), 'enable_ipv6_dns=false\nblock_ipv6_dns=false\n'],
-      [path.join(runtime, 'bin/data/filters/10007.txt'), 'existing-cache-10007\n'],
-      [path.join(runtime, 'bin/data/filters/1791638912.txt'), 'existing-cache-awa\n'],
+      [path.join(runtime, 'dns-cache/filter-10007.txt'), 'existing-cache-10007\n'],
+      [path.join(runtime, 'dns-cache/filter-1791638912.txt'), 'existing-cache-awa\n'],
       [path.join(state, 'blacklist.txt'), 'ads.personal.example\n'],
       [path.join(state, 'whitelist.txt'), 'login.personal.example\n'],
       [path.join(state, 'profiles/balanced.txt'), 'https://example.org/personal.txt\n'],
@@ -55,7 +55,7 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
       writeFileSync(target, remap(content));
     }
     mkdirSync(path.join(stage, 'bin/data/filters'), { recursive: true });
-    writeFileSync(path.join(stage, 'bin/AdGuardHome'), '#!/bin/sh\nexit 0\n');
+    writeFileSync(path.join(stage, 'bin/abp-dns'), '#!/bin/sh\nexit 0\n');
     writeFileSync(path.join(stage, 'bin/curl'), '#!/bin/sh\necho "curl fixture"\n');
     writeFileSync(path.join(stage, 'bin/adblock-apps.dex'), 'application-label-fixture');
     writeFileSync(path.join(stage, 'bin/adblock-bootstrap'), '#!/bin/sh\nexit 0\n');
@@ -77,7 +77,7 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     assert.equal(readFileSync(path.join(runtime, 'certs/cacert.pem'), 'utf8'), readFileSync(new URL('../certs/cacert.pem', import.meta.url), 'utf8'));
     for (const [file, content] of privateFiles) assert.equal(readFileSync(file, 'utf8'), content, file + ' changed during upgrade');
     assert.equal(readFileSync(path.join(state, 'root-family'), 'utf8').trim(), family);
-    assert.equal(readFileSync(path.join(runtime, 'bin/AdGuardHome'), 'utf8'), '#!/bin/sh\nexit 0\n');
+    assert.equal(readFileSync(path.join(runtime, 'bin/abp-dns'), 'utf8'), '#!/bin/sh\nexit 0\n');
     assert.equal(readFileSync(path.join(runtime, 'bin/adblock-apps.dex'), 'utf8'), 'application-label-fixture');
     assert.equal(readFileSync(path.join(runtime, 'scripts/compat.sh'), 'utf8'), readFileSync(path.join(module, 'scripts/compat.sh'), 'utf8'));
   });

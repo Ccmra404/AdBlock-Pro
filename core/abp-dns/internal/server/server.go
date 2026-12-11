@@ -8,7 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,17 +27,63 @@ import (
 type BlockMode string
 
 const (
-	// BlockModeIP answers A with 0.0.0.0 and AAAA with ::.
+	// BlockModeIP answers A with 0.0.0.0 and AAAA with ::. Other query types,
+	// including HTTPS (65) and SVCB (64), get an empty NOERROR answer so that
+	// no upstream HTTPS/SVCB/ECH/QUIC parameters leak to the client.
 	BlockModeIP BlockMode = "ip"
 	// BlockModeNXDOMAIN answers with NXDOMAIN.
 	BlockModeNXDOMAIN BlockMode = "nxdomain"
+	// BlockModeRefused answers with REFUSED.
+	BlockModeRefused BlockMode = "refused"
 )
+
+const (
+	// nat64ProbeName is the RFC 7050 NAT64 prefix-discovery name.
+	nat64ProbeName = "ipv4only.arpa"
+	// dohCanaryRule is the synthetic rule reported for canary NXDOMAINs.
+	dohCanaryRule = "dns.block_doh_canary"
+)
+
+// dohCanaryNames are the documented probes of application-level DoH: the
+// Firefox canary domain and the iCloud Private Relay masks.
+var dohCanaryNames = []string{
+	"use-application-dns.net",
+	"mask.icloud.com",
+	"mask-h2.icloud.com",
+}
+
+func isDoHCanary(name string) bool {
+	for _, canary := range dohCanaryNames {
+		if name == canary {
+			return true
+		}
+	}
+	return false
+}
+
+// exchangeUpstream resolves one query. For the NAT64 prefix probe it prefers
+// plaintext endpoints: on an IPv6-only network the configured DoH/DoT servers
+// may be unreachable, while the plaintext ones come from the network itself.
+// A configuration without plain servers still answers through the normal path.
+func exchangeUpstream(ctx context.Context, client *upstream.Client, req *dns.Msg, plainOnly bool) (*dns.Msg, error) {
+	if !plainOnly {
+		return client.Exchange(ctx, req)
+	}
+	resp, err := client.ExchangePlain(ctx, req)
+	if err != nil {
+		return client.Exchange(ctx, req)
+	}
+	return resp, nil
+}
 
 // QueryEvent is passed to Config.OnQuery after a query has been handled.
 type QueryEvent struct {
 	Time     time.Time
 	QName    string
 	QType    uint16
+	ClientIP string
+	// Proto is the transport the query arrived on ("udp" or "tcp").
+	Proto    string
 	Verdict  rules.Verdict
 	Blocked  bool
 	Rule     string
@@ -42,6 +91,9 @@ type QueryEvent struct {
 	CNAME    string
 	RCode    int
 	Duration time.Duration
+	// Upstream describes the configured upstream that handled the query
+	// (empty for blocked queries answered locally).
+	Upstream string
 }
 
 // Config configures a Server.
@@ -51,6 +103,14 @@ type Config struct {
 	// ListenTCP is the TCP listen address. When empty the same host and port
 	// as the UDP listener are used.
 	ListenTCP string
+	// Listen6 optionally binds an IPv6 UDP and TCP listener such as
+	// [::1]:5591. Binding problems never stop the IPv4 listeners.
+	Listen6 string
+	// BlockDoHCanary answers NXDOMAIN for use-application-dns.net and the
+	// iCloud Private Relay masks.
+	BlockDoHCanary bool
+	// OnWarn reports non-fatal listener problems. Defaults to the std logger.
+	OnWarn func(string)
 	// Upstream handles forwarded queries. When nil, non-blocked queries get
 	// SERVFAIL (useful for rule-only tests).
 	Upstream *upstream.Client
@@ -64,26 +124,36 @@ type Config struct {
 	BlockIPv6 net.IP
 	// Timeout bounds one upstream lookup. Defaults to 5s.
 	Timeout time.Duration
-	// OnQuery is an optional logging hook. It is called synchronously after
-	// the response has been written.
+	// OnQuery is an optional logging hook. It is called synchronously before
+	// the response is written so that every handled query is observed.
 	OnQuery func(QueryEvent)
 }
 
 // Server is a DNS filtering server listening on UDP and TCP.
 type Server struct {
-	cfg    Config
-	engine atomic.Pointer[rules.Engine]
+	cfg      Config
+	engine   atomic.Pointer[rules.Engine]
+	upstream atomic.Pointer[upstream.Client]
 
 	udpServer *dns.Server
 	tcpServer *dns.Server
 	udpConn   net.PacketConn
 	tcpLn     net.Listener
 
+	udp6Server *dns.Server
+	tcp6Server *dns.Server
+	udp6Conn   net.PacketConn
+	tcp6Ln     net.Listener
+
 	started      atomic.Bool
 	done         chan struct{}
 	shutdownOnce sync.Once
 	wg           sync.WaitGroup
 	errCh        chan error
+
+	// gcBusy/gcPending serialize and coalesce post-hot-swap memory releases.
+	gcBusy    atomic.Bool
+	gcPending atomic.Int32
 }
 
 // New validates cfg and returns a server. Call Start or ListenAndServe to
@@ -96,7 +166,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.BlockMode = BlockModeIP
 	}
 	switch cfg.BlockMode {
-	case BlockModeIP, BlockModeNXDOMAIN:
+	case BlockModeIP, BlockModeNXDOMAIN, BlockModeRefused:
 	default:
 		return nil, fmt.Errorf("server: unknown block mode %q", cfg.BlockMode)
 	}
@@ -110,16 +180,62 @@ func New(cfg Config) (*Server, error) {
 		cfg.Timeout = 5 * time.Second
 	}
 
-	s := &Server{cfg: cfg, done: make(chan struct{}), errCh: make(chan error, 2)}
+	s := &Server{cfg: cfg, done: make(chan struct{}), errCh: make(chan error, 4)}
 	if cfg.Engine != nil {
 		s.engine.Store(cfg.Engine)
+	}
+	if cfg.Upstream != nil {
+		s.upstream.Store(cfg.Upstream)
 	}
 	return s, nil
 }
 
-// SetEngine atomically swaps the rule engine used for new queries.
+// SetEngine atomically swaps the rule engine used for new queries and hands
+// the retired engine back to the runtime. The former rule tables are the
+// largest allocation of the process, so the release runs right after the swap
+// instead of waiting for an arbitrary GC cycle; it happens in a background
+// goroutine so a DNS query is never blocked behind it.
 func (s *Server) SetEngine(e *rules.Engine) {
-	s.engine.Store(e)
+	if s.engine.Swap(e) == e {
+		return
+	}
+	s.releaseMemory()
+}
+
+// releaseMemory coalesces engine releases: concurrent swaps while a release is
+// running collapse into a single trailing pass, so a rapid sequence of
+// configuration updates cannot trigger a GC storm.
+func (s *Server) releaseMemory() {
+	s.gcPending.Add(1)
+	if !s.gcBusy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		for {
+			for s.gcPending.Swap(0) > 0 {
+				runtime.GC()
+				debug.FreeOSMemory()
+			}
+			s.gcBusy.Store(false)
+			// A release that raced with the unlock above must not be lost.
+			if s.gcPending.Load() == 0 || !s.gcBusy.CompareAndSwap(false, true) {
+				return
+			}
+		}
+	}()
+}
+
+// SetUpstream atomically swaps the upstream client used for new queries.
+// In-flight lookups keep using the previous client.
+func (s *Server) SetUpstream(c *upstream.Client) {
+	s.upstream.Store(c)
+}
+
+func (s *Server) upstreamClient() *upstream.Client {
+	if c := s.upstream.Load(); c != nil {
+		return c
+	}
+	return s.cfg.Upstream
 }
 
 // Engine returns the currently installed rule engine (may be nil).
@@ -132,22 +248,35 @@ func (s *Server) Start() error {
 	if !s.started.CompareAndSwap(false, true) {
 		return errors.New("server: already started")
 	}
-	udpConn, err := net.ListenPacket("udp", s.cfg.ListenUDP)
-	if err != nil {
-		s.started.Store(false)
-		return fmt.Errorf("server: listen udp %s: %w", s.cfg.ListenUDP, err)
-	}
-	tcpAddr := s.cfg.ListenTCP
-	if tcpAddr == "" {
-		host, port, splitErr := net.SplitHostPort(udpConn.LocalAddr().String())
-		if splitErr != nil {
-			host, port = "127.0.0.1", "53"
+	// When the TCP address is derived from an ephemeral UDP port, the chosen
+	// port may already be taken by an unrelated TCP listener. Retry with a
+	// fresh ephemeral port in that case.
+	autoPort := s.cfg.ListenTCP == "" && portIsZero(s.cfg.ListenUDP)
+	var udpConn net.PacketConn
+	var tcpLn net.Listener
+	for attempt := 0; ; attempt++ {
+		var err error
+		udpConn, err = net.ListenPacket("udp", s.cfg.ListenUDP)
+		if err != nil {
+			s.started.Store(false)
+			return fmt.Errorf("server: listen udp %s: %w", s.cfg.ListenUDP, err)
 		}
-		tcpAddr = net.JoinHostPort(host, port)
-	}
-	tcpLn, err := net.Listen("tcp", tcpAddr)
-	if err != nil {
+		tcpAddr := s.cfg.ListenTCP
+		if tcpAddr == "" {
+			host, port, splitErr := net.SplitHostPort(udpConn.LocalAddr().String())
+			if splitErr != nil {
+				host, port = "127.0.0.1", "53"
+			}
+			tcpAddr = net.JoinHostPort(host, port)
+		}
+		tcpLn, err = net.Listen("tcp", tcpAddr)
+		if err == nil {
+			break
+		}
 		udpConn.Close()
+		if autoPort && attempt < 8 {
+			continue
+		}
 		s.started.Store(false)
 		return fmt.Errorf("server: listen tcp %s: %w", tcpAddr, err)
 	}
@@ -170,7 +299,53 @@ func (s *Server) Start() error {
 			s.reportError(fmt.Errorf("server: tcp serve: %w", err))
 		}
 	}()
+	s.startIPv6()
 	return nil
+}
+
+// startIPv6 binds the optional IPv6 listeners. Any failure is reported as a
+// warning only: an environment without IPv6 must keep its IPv4 DNS service.
+func (s *Server) startIPv6() {
+	if s.cfg.Listen6 == "" {
+		return
+	}
+	warn := s.cfg.OnWarn
+	if warn == nil {
+		warn = func(msg string) { log.Print(msg) }
+	}
+	udpConn, err := net.ListenPacket("udp", s.cfg.Listen6)
+	if err != nil {
+		warn(fmt.Sprintf("ipv6 udp listener %s unavailable: %v", s.cfg.Listen6, err))
+		return
+	}
+	host, port, err := net.SplitHostPort(udpConn.LocalAddr().String())
+	if err != nil {
+		_ = udpConn.Close()
+		warn(fmt.Sprintf("ipv6 udp listener %s unavailable: %v", s.cfg.Listen6, err))
+		return
+	}
+	tcpLn, err := net.Listen("tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		_ = udpConn.Close()
+		warn(fmt.Sprintf("ipv6 tcp listener on %s unavailable: %v", net.JoinHostPort(host, port), err))
+		return
+	}
+	s.udp6Conn, s.tcp6Ln = udpConn, tcpLn
+	s.udp6Server = &dns.Server{PacketConn: udpConn, Net: "udp", Handler: s}
+	s.tcp6Server = &dns.Server{Listener: tcpLn, Net: "tcp", Handler: s}
+	s.wg.Add(2)
+	go func() {
+		defer s.wg.Done()
+		if err := s.udp6Server.ActivateAndServe(); err != nil && !isClosedError(err) {
+			s.reportError(fmt.Errorf("server: ipv6 udp serve: %w", err))
+		}
+	}()
+	go func() {
+		defer s.wg.Done()
+		if err := s.tcp6Server.ActivateAndServe(); err != nil && !isClosedError(err) {
+			s.reportError(fmt.Errorf("server: ipv6 tcp serve: %w", err))
+		}
+	}()
 }
 
 // ListenAndServe starts the server and blocks until Shutdown is called.
@@ -193,7 +368,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		close(s.done)
 		var mu sync.Mutex
 		var wg sync.WaitGroup
-		for _, srv := range []*dns.Server{s.udpServer, s.tcpServer} {
+		for _, srv := range []*dns.Server{s.udpServer, s.tcpServer, s.udp6Server, s.tcp6Server} {
 			if srv == nil {
 				continue
 			}
@@ -211,11 +386,15 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		// ShutdownContext refuses to act when ActivateAndServe has not marked
 		// the server as started yet. Close the sockets ourselves so that a
 		// Shutdown immediately after Start cannot leave a listener behind.
-		if s.udpConn != nil {
-			_ = s.udpConn.Close()
+		for _, conn := range []net.PacketConn{s.udpConn, s.udp6Conn} {
+			if conn != nil {
+				_ = conn.Close()
+			}
 		}
-		if s.tcpLn != nil {
-			_ = s.tcpLn.Close()
+		for _, ln := range []net.Listener{s.tcpLn, s.tcp6Ln} {
+			if ln != nil {
+				_ = ln.Close()
+			}
 		}
 		s.wg.Wait()
 	})
@@ -236,6 +415,19 @@ func (s *Server) TCPAddr() net.Addr {
 		return nil
 	}
 	return s.tcpLn.Addr()
+}
+
+// IPv6Addrs returns the bound IPv6 UDP and TCP addresses. Both are nil when
+// the optional IPv6 listener is disabled or could not be bound.
+func (s *Server) IPv6Addrs() (net.Addr, net.Addr) {
+	var udp, tcp net.Addr
+	if s.udp6Conn != nil {
+		udp = s.udp6Conn.LocalAddr()
+	}
+	if s.tcp6Ln != nil {
+		tcp = s.tcp6Ln.Addr()
+	}
+	return udp, tcp
 }
 
 // Errors reports asynchronous serve errors.
@@ -262,28 +454,50 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 		QName: strings.TrimSuffix(q.Name, "."),
 		QType: q.Qtype,
 	}
+	if addr := w.RemoteAddr(); addr != nil {
+		if host, _, err := net.SplitHostPort(addr.String()); err == nil {
+			event.ClientIP = host
+		} else {
+			event.ClientIP = addr.String()
+		}
+	}
+	if local := w.LocalAddr(); local != nil {
+		event.Proto = local.Network()
+	}
 
 	name := strings.ToLower(event.QName)
 	engine := s.engine.Load()
+	// The RFC 7050 NAT64 prefix probe must never be filtered: a suppressed
+	// answer breaks IPv4-only applications on IPv6-only mobile networks.
+	nat64Probe := name == nat64ProbeName
+	canary := s.cfg.BlockDoHCanary && isDoHCanary(name)
 	var match rules.Result
-	if engine != nil {
+	if engine != nil && !nat64Probe && !canary {
 		match = engine.Match(name, q.Qtype)
 	}
 	event.Verdict = match.Verdict
 	event.Rule = match.Rule
 	event.ListID = match.ListID
 
+	upstreamClient := s.upstreamClient()
 	var resp *dns.Msg
 	switch {
+	case canary:
+		event.Blocked = true
+		event.Rule = dohCanaryRule
+		resp = new(dns.Msg)
+		resp.SetRcode(req, dns.RcodeNameError)
+		resp.Authoritative = true
 	case match.Verdict == rules.VerdictBlock:
 		event.Blocked = true
 		resp = s.blockedResponse(req, q)
-	case s.cfg.Upstream == nil:
+	case upstreamClient == nil:
 		resp = new(dns.Msg)
 		resp.SetRcode(req, dns.RcodeServerFailure)
 	default:
+		event.Upstream = upstreamClient.Describe()
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.Timeout)
-		upstreamResp, err := s.cfg.Upstream.Exchange(ctx, req)
+		upstreamResp, err := exchangeUpstream(ctx, upstreamClient, req, nat64Probe)
 		cancel()
 		switch {
 		case err != nil || upstreamResp == nil:
@@ -296,7 +510,7 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 				resp = upstreamResp
 				break
 			}
-			if target := blockedCNAME(engine, upstreamResp, q); target != "" {
+			if target := blockedCNAME(engine, upstreamResp, q); target != "" && !nat64Probe {
 				event.Blocked = true
 				event.CNAME = target
 				resp = s.blockedResponse(req, q)
@@ -308,11 +522,15 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 
 	if resp != nil {
 		event.RCode = resp.Rcode
-		_ = w.WriteMsg(resp)
 	}
 	event.Duration = time.Since(start)
+	// Report before writing so that observers see every handled query even if
+	// the client disconnects while reading the response.
 	if s.cfg.OnQuery != nil {
 		s.cfg.OnQuery(event)
+	}
+	if resp != nil {
+		_ = w.WriteMsg(resp)
 	}
 }
 
@@ -320,8 +538,12 @@ func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
 	m := new(dns.Msg)
 	m.SetReply(req)
 	m.Authoritative = true
-	if s.cfg.BlockMode == BlockModeNXDOMAIN {
+	switch s.cfg.BlockMode {
+	case BlockModeNXDOMAIN:
 		m.Rcode = dns.RcodeNameError
+		return m
+	case BlockModeRefused:
+		m.Rcode = dns.RcodeRefused
 		return m
 	}
 	const ttl = 60
@@ -340,6 +562,9 @@ func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
 				AAAA: ip,
 			})
 		}
+	case dns.TypeHTTPS, dns.TypeSVCB:
+		// Intentionally empty: an authoritative NOERROR with no answer hides
+		// the upstream HTTPS/SVCB/ECH/QUIC parameters entirely.
 	}
 	return m
 }
@@ -382,6 +607,11 @@ func blockedCNAME(engine *rules.Engine, resp *dns.Msg, q dns.Question) string {
 		}
 		current = next
 	}
+}
+
+func portIsZero(addr string) bool {
+	_, port, err := net.SplitHostPort(addr)
+	return err == nil && port == "0"
 }
 
 func isClosedError(err error) bool {

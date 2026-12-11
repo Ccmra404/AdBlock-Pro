@@ -5,14 +5,14 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
 
-function statusFixture(t, { takeover = 'on', vpnCompat = 'off', vpnState = '', listener = true, redirect = true, running = true, api = true, firewallOutput, firewallExit, networkDiagnostics = false, filtering = '{"enabled":true,"filters":[]}', appliedSources = '' } = {}) {
+function statusFixture(t, { takeover = 'on', vpnCompat = 'off', vpnState = '', listener = true, redirect = true, running = true, api = true, firewallOutput, firewallExit, networkDiagnostics = false, filtering = '{"enabled":true,"filters":[]}', appliedSources = '', cacheEntries = null, privateDns = null, settingsPutFails = false } = {}) {
   const root = rootFixture(t); root.addBusybox('Magisk');
   const runtime = path.join(root.dir, 'runtime'), state = path.join(root.dir, 'state'), proc = path.join(root.dir, 'proc');
   for (const dir of [path.join(runtime, 'bin'), path.join(runtime, 'scripts'), state, path.join(proc, 'net'), path.join(proc, '1234')]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(runtime, 'bin/agh.pid'), '1234\n');
   writeFileSync(path.join(runtime, 'admin.auth'), 'fixture-only\n');
-  writeFileSync(path.join(proc, '1234/cmdline'), shellPath(runtime) + '/bin/AdGuardHome\0');
-  writeFileSync(path.join(proc, '1234/stat'), '1234 (AdGuardHome) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
+  writeFileSync(path.join(proc, '1234/cmdline'), shellPath(runtime) + '/bin/abp-dns\0');
+  writeFileSync(path.join(proc, '1234/stat'), '1234 (abp-dns) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
   writeFileSync(path.join(proc, '1234/status'), 'VmRSS: 0 kB\n');
   writeFileSync(path.join(proc, '1234/smaps_rollup'), 'Rss: 32768 kB\nPss: 25484 kB\n');
   writeFileSync(path.join(proc, 'net/udp'), 'header\n0: 0100007F:15D7 00000000:0000 07\n');
@@ -36,9 +36,28 @@ function statusFixture(t, { takeover = 'on', vpnCompat = 'off', vpnState = '', l
       chmodSync(mock, 0o755);
     }
   }
+  const privateDnsFile = path.join(root.dir, 'private-dns-mode');
+  const settingsLog = path.join(root.dir, 'settings-calls');
+  writeFileSync(settingsLog, '');
+  if (privateDns !== null) {
+    writeFileSync(privateDnsFile, privateDns ? privateDns + '\n' : 'null\n');
+    writeFileSync(path.join(root.dir, 'settings'), [
+      '#!/bin/sh',
+      `printf '%s\\n' "$*" >> '${shellPath(settingsLog)}'`,
+      'case "$1 $2 $3" in',
+      `  'get global private_dns_mode') cat '${shellPath(privateDnsFile)}' 2>/dev/null; exit 0 ;;`,
+      settingsPutFails
+        ? "  'put global private_dns_mode') exit 1 ;;"
+        : `  'put global private_dns_mode') printf '%s\\n' "$4" > '${shellPath(privateDnsFile)}'; exit 0 ;;`,
+      'esac',
+      'exit 1',
+      '',
+    ].join('\n'));
+    chmodSync(path.join(root.dir, 'settings'), 0o755);
+  }
   const curl = path.join(root.dir, 'curl');
   const requests = path.join(root.dir, 'requests');
-  writeFileSync(curl, '#!/bin/sh\n' + (api ? '' : 'exit 1\n') + `printf '%s\\n' "$*" >> '${shellPath(requests)}'\n` + `case "$*" in */filtering/status*) printf '%s\\n' '${filtering}';; *) echo '{}';; esac\n`); chmodSync(curl, 0o755);
+  writeFileSync(curl, '#!/bin/sh\n' + (api ? '' : 'exit 1\n') + `printf '%s\\n' "$*" >> '${shellPath(requests)}'\n` + `case "$*" in */filtering/status*) printf '%s\\n' '${filtering}';; */api/v1/status*) printf '%s\\n' '${cacheEntries === null ? '{}' : JSON.stringify({ cache_entries: cacheEntries })}';; *) echo '{}';; esac\n`); chmodSync(curl, 0o755);
   const source = readFileSync(new URL('../bindhosts.sh', import.meta.url), 'utf8')
     .replaceAll('/data/adb/adblockpro', shellPath(runtime)).replaceAll('/data/adb/bindhosts_personal', shellPath(state))
     .replaceAll('/proc/', shellPath(proc) + '/');
@@ -54,28 +73,47 @@ function statusFixture(t, { takeover = 'on', vpnCompat = 'off', vpnState = '', l
       const index = row.indexOf('='); return [row.slice(0, index), row.slice(index + 1)];
     }));
   }
+  run.spawn = (command, ...args) => spawnSync('bash', [shellPath(script), command, ...args], { timeout: 15000, encoding: 'utf8', env: {
+    ...root.env('Magisk'), PATH: root.dir + path.delimiter + process.env.PATH,
+    CURL: shellPath(curl), ABP_AGH_DIR: shellPath(runtime), ABP_STATE_DIR: shellPath(state), ABP_PROC_DIR: shellPath(proc),
+  } });
+  run.settingsCalls = () => readFileSync(settingsLog, 'utf8');
   run.requests = () => readFileSync(requests, 'utf8');
   run.networkQueries = () => readFileSync(networkTrace, 'utf8');
   run.replaceCore = version => {
-    const replacement = path.join(runtime, 'bin/AdGuardHome.new');
-    writeFileSync(replacement, `#!/bin/sh\necho 'AdGuard Home, version ${version}'\n`);
+    const replacement = path.join(runtime, 'bin/abp-dns.new');
+    writeFileSync(replacement, `#!/bin/sh\necho 'abp-dns ${version}'\n`);
     chmodSync(replacement, 0o755);
-    renameSync(replacement, path.join(runtime, 'bin/AdGuardHome'));
+    renameSync(replacement, path.join(runtime, 'bin/abp-dns'));
   };
   return run;
 }
 
+test('status reports upstream cache entries and degrades safely when the native API is unavailable', t => {
+  assert.equal(statusFixture(t, { cacheEntries: 42 })().dns_cache_entries, '42');
+  assert.equal(statusFixture(t, { api: false })().dns_cache_entries, '0');
+  assert.equal(statusFixture(t, { running: false })().dns_cache_entries, '0');
+});
+
+test('clear-cache posts to the local control endpoint without a proxy', t => {
+  const run = statusFixture(t);
+  run('--clear-cache');
+  assert.match(run.requests(), /--noproxy ['"]?\*['"]?[\s\S]*--basic[\s\S]*--user[\s\S]*-X POST[\s\S]*\/control\/cache_clear/);});
+
 test('status updates its core version after the native updater replaces the binary', t => {
   const run = statusFixture(t);
-  run.replaceCore('v1.0.0');
-  assert.match(run().module, /AdGuard Home, version v1\.0\.0$/);
-  run.replaceCore('v1.0.1');
-  assert.match(run().module, /AdGuard Home, version v1\.0\.1$/);
+  run.replaceCore('0.1.0');
+  assert.match(run().module, /AdBlockPro DNS 0\.1\.0$/);
+  run.replaceCore('0.1.1');
+  assert.match(run().module, /AdBlockPro DNS 0\.1\.1$/);
 });
 
 test('network probes run only on explicit diagnosis and failed probes remain unknown', t => {
   const run = statusFixture(t, { networkDiagnostics: true });
-  run(); assert.equal(run.networkQueries(), '');
+  // Status may read the local Private DNS preference, but must not probe
+  // networks or dump other system state on every poll.
+  run();
+  assert.equal(run.networkQueries().replace(/settings\n/g, ''), '');
   const diagnosis = run('--diagnose');
   assert.equal(diagnosis.diag_private_dns, 'unknown');
   assert.equal(diagnosis.diag_global_http_proxy, 'unknown');
@@ -88,6 +126,54 @@ test('network probes run only on explicit diagnosis and failed probes remain unk
 test('status exposes module-applied source URLs for separating native subscriptions', t => {
   const run = statusFixture(t, { appliedSources: 'https://old.example/list.txt\nshared\nhttps://private.example/feed?token=fixture\n' });
   assert.equal(run().module_source_urls, 'https://old.example/list.txt|shared|https://private.example/feed?token=fixture');
+});
+
+for (const [stored, expected] of [['off', 'off'], ['opportunistic', 'opportunistic'], ['hostname', 'hostname'],
+  ['private.example', 'hostname'], ['', 'unknown']]) {
+  test('status reports the system private DNS mode: ' + JSON.stringify(stored), t => {
+    const run = statusFixture(t, { privateDns: stored });
+    assert.equal(run().private_dns_mode, expected);
+    assert.match(run.settingsCalls(), /get global private_dns_mode/);
+  });
+}
+
+test('status keeps the private DNS mode unknown without a settings command', t => {
+  const root = rootFixture(t); root.addBusybox('Magisk');
+  const runtime = path.join(root.dir, 'runtime'), state = path.join(root.dir, 'state'), proc = path.join(root.dir, 'proc');
+  for (const dir of [path.join(runtime, 'scripts'), state, path.join(proc, 'net')]) mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(root.dir, 'module.prop'), 'version=v0.15.0\n');
+  for (const file of ['memory.sh', 'footprint.sh']) writeFileSync(path.join(runtime, 'scripts', file), readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8'));
+  writeFileSync(path.join(runtime, 'scripts/iptables.sh'), '#!/bin/sh\necho absent\nexit 1\n');
+  const curl = path.join(root.dir, 'curl');
+  writeFileSync(curl, '#!/bin/sh\nexit 1\n'); chmodSync(curl, 0o755);
+  const source = readFileSync(new URL('../bindhosts.sh', import.meta.url), 'utf8')
+    .replaceAll('/data/adb/adblockpro', shellPath(runtime)).replaceAll('/data/adb/bindhosts_personal', shellPath(state))
+    .replaceAll('/proc/', shellPath(proc) + '/');
+  const script = path.join(root.dir, 'bindhosts.sh');
+  writeFileSync(script, 'kill() { return 1; }\n' + source);
+  // A PATH without `settings` is the only way to prove the fallback.
+  const result = spawnSync('bash', [shellPath(script), '--status'], { timeout: 15000, encoding: 'utf8', env: {
+    ...root.env('Magisk'), PATH: '/usr/bin:/bin', CURL: shellPath(curl),
+  } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /private_dns_mode=unknown\n/);
+});
+
+test('disable-private-dns turns the system setting off and verifies it', t => {
+  const run = statusFixture(t, { privateDns: 'opportunistic' });
+  const result = run.spawn('--disable-private-dns');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /已关闭系统私人 DNS/);
+  assert.match(run.settingsCalls(), /put global private_dns_mode off/);
+  assert.equal(run().private_dns_mode, 'off');
+});
+
+test('disable-private-dns fails loudly when the write is rejected', t => {
+  const run = statusFixture(t, { privateDns: 'hostname', settingsPutFails: true });
+  const result = run.spawn('--disable-private-dns');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /未能确认生效|失败/);
+  assert.equal(run().private_dns_mode, 'hostname');
 });
 
 for (const [name, filtering, expected] of [
@@ -162,8 +248,8 @@ test('status never inflates blocked count from cached filter files when core is 
     writeFileSync(path.join(runtime, 'bin/data/filters/stale.txt'), '||a.example^\n||b.example^\n||c.example^\n');
     writeFileSync(path.join(runtime, 'bin/agh.pid'), '1234\n');
     writeFileSync(path.join(runtime, 'admin.auth'), 'fixture-only\n');
-    writeFileSync(path.join(proc, '1234/cmdline'), shellPath(runtime) + '/bin/AdGuardHome\0');
-    writeFileSync(path.join(proc, '1234/stat'), '1234 (AdGuardHome) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
+    writeFileSync(path.join(proc, '1234/cmdline'), shellPath(runtime) + '/bin/abp-dns\0');
+    writeFileSync(path.join(proc, '1234/stat'), '1234 (abp-dns) S ' + Array(18).fill('0').join(' ') + ' 12345\n');
     writeFileSync(path.join(proc, '1234/status'), 'VmRSS: 0 kB\n');
     writeFileSync(path.join(proc, 'net/udp'), 'header\n0: 0100007F:15D7 00000000:0000 07\n');
     writeFileSync(path.join(proc, 'net/tcp'), 'header\n0: 0100007F:15D7 00000000:0000 0A\n');

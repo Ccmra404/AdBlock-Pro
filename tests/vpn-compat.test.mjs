@@ -30,7 +30,7 @@ function fixture(t, { vpn = false, paused = vpn, compat = 'on', takeover = 'on',
   writeFileSync(path.join(agh, 'settings.conf'), 'redir_port=5591\nenable_iptables=' + firewallEnabled + '\nreadonly VPN_TEST_SETTING=fixed\n');
   if (disabled) writeFileSync(path.join(mod, 'disable'), '');
   writeFileSync(path.join(agh, 'bin/agh.pid'), '777\n');
-  if (core) writeFileSync(path.join(proc, '777/cmdline'), Buffer.from(shellPath(agh) + '/bin/AdGuardHome\0'));
+  if (core) writeFileSync(path.join(proc, '777/cmdline'), Buffer.from(shellPath(agh) + '/bin/abp-dns\0'));
   const netInterfaces = interfaces ?? (vpn ? [['tun0', '0x1001']] : []);
   for (const [name, flags] of netInterfaces) {
     const interfaceDir = path.join(sys, name);

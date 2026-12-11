@@ -19,7 +19,7 @@ REQUIRED = {
     'rules/shared-app-domains.txt', 'rules/source-registry.tsv', 'rules/catalog.json',
     'scripts/footprint.sh', 'scripts/memory.sh', 'scripts/detach.sh', 'scripts/network-diagnostics.sh',
     'META-INF/com/google/android/update-binary',
-    'bin/AdGuardHome', 'bin/adblock-bootstrap',
+    'bin/abp-dns', 'bin/adblock-bootstrap',
     'bin/curl', 'bin/adblock-apps.dex', 'certs/cacert.pem',
     'bin/data/filters/10007.txt', 'bin/data/filters/1791638912.txt',
     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/AWAvenue-GPL-3.0.txt',
@@ -41,7 +41,7 @@ def validate(path, version, version_code, require_combined_helper=False):
             parts = name.split('/')
             if name.startswith('/') or '..' in parts or '\\' in name:
                 raise ValueError('unsafe ZIP path')
-            if re.search(r'(^|/)(admin\.auth|AdGuardHome\.yaml|[^/]+\.auth)$', name):
+            if re.search(r'(^|/)(admin\.auth|AdGuardHome\.yaml|abp-dns\.json|[^/]+\.auth)$', name):
                 raise ValueError('private credentials/configuration in ZIP')
             if 'ai' in parts[:-1]:
                 raise ValueError('private AI configuration/results in ZIP')
@@ -69,7 +69,7 @@ def validate(path, version, version_code, require_combined_helper=False):
             raise ValueError('incorrect candidate version metadata')
         if props.get('updateJson') != 'https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json':
             raise ValueError('incorrect Root-manager update URL')
-        binaries = ['bin/AdGuardHome', 'bin/adblock-bootstrap', 'bin/curl']
+        binaries = ['bin/abp-dns', 'bin/adblock-bootstrap', 'bin/curl']
         # The debug workflow can repackage a previous release.
         if 'bin/adblock-ai' in names:
             if require_combined_helper:

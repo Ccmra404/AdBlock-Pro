@@ -8,11 +8,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -469,6 +472,523 @@ func TestCacheExpiryAndLRU(t *testing.T) {
 	}
 }
 
+func boolPtr(v bool) *bool { return &v }
+
+func TestOptimisticCacheServesStaleThenRefreshes(t *testing.T) {
+	var h *mockHandler
+	h = &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		if h.count.Load() == 1 {
+			return answerA(req, "192.0.2.70", 1)
+		}
+		return answerA(req, "192.0.2.71", 300)
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: time.Second, OptimisticCache: boolPtr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	q := query("optimistic.example", dns.TypeA)
+	resp, err := c.Exchange(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.70" {
+		t.Fatalf("first A = %s", got)
+	}
+
+	time.Sleep(1100 * time.Millisecond)
+	resp, err = c.Exchange(ctx, q)
+	if err != nil {
+		t.Fatalf("stale Exchange: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.70" {
+		t.Fatalf("stale A = %s, want the expired value", got)
+	}
+	if ttl := resp.Answer[0].Header().Ttl; ttl != 5 {
+		t.Fatalf("stale TTL = %d, want 5 (netd must not re-pin stale data)", ttl)
+	}
+
+	// The background refresh eventually replaces the stale entry.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		resp, err = c.Exchange(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := firstA(t, resp); got == "192.0.2.71" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background refresh did not update the cache (hits=%d)", h.count.Load())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if hits := h.count.Load(); hits != 2 {
+		t.Fatalf("upstream lookups = %d, want 2 (initial + one refresh)", hits)
+	}
+}
+
+func TestOptimisticCacheSingleFlight(t *testing.T) {
+	h := &mockHandler{delay: 80 * time.Millisecond, fn: func(req *dns.Msg) *dns.Msg {
+		return answerA(req, "192.0.2.80", 1)
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	q := query("flight.example", dns.TypeA)
+	if _, err := c.Exchange(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := c.Exchange(ctx, q); err != nil {
+				t.Errorf("Exchange: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h.count.Load() >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if hits := h.count.Load(); hits != 2 {
+		t.Fatalf("upstream lookups = %d, want exactly 2 (single-flight refresh)", hits)
+	}
+}
+
+func TestOptimisticCacheCanBeDisabled(t *testing.T) {
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.90", 1) }}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: time.Second, OptimisticCache: boolPtr(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	q := query("disabled.example", dns.TypeA)
+	if _, err := c.Exchange(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := c.Exchange(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	if hits := h.count.Load(); hits != 2 {
+		t.Fatalf("upstream lookups = %d, want 2 without optimistic cache", hits)
+	}
+}
+
+func TestCloseCancelsBackgroundRefresh(t *testing.T) {
+	var calls atomic.Int64
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		if calls.Add(1) > 1 {
+			time.Sleep(2 * time.Second)
+		}
+		return answerA(req, "192.0.2.95", 1)
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	q := query("close.example", dns.TypeA)
+	if _, err := c.Exchange(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+
+	// Trigger a background refresh and close immediately; Close must cancel
+	// the lookup instead of waiting for the slow upstream.
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := c.Exchange(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Close waited %v for a cancelled refresh", elapsed)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if _, err := c.Exchange(context.Background(), q); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Exchange after Close = %v, want ErrClosed", err)
+	}
+}
+
+// TestOptimisticRefreshConcurrencyIsBounded locks the fixed 16-worker refresh
+// pool: a burst of distinct expired names must not spawn unbounded upstream
+// lookups (offline or weak networks would otherwise thrash).
+func TestOptimisticRefreshConcurrencyIsBounded(t *testing.T) {
+	var active, peak atomic.Int64
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		current := active.Add(1)
+		for {
+			observed := peak.Load()
+			if current <= observed || peak.CompareAndSwap(observed, current) {
+				break
+			}
+		}
+		time.Sleep(120 * time.Millisecond)
+		active.Add(-1)
+		return answerA(req, "192.0.2.100", 1)
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	const names = 48
+	ctx := context.Background()
+	for i := 0; i < names; i++ {
+		if _, err := c.Exchange(ctx, query(fmt.Sprintf("worker-%02d.example", i), dns.TypeA)); err != nil {
+			t.Fatalf("prime %d: %v", i, err)
+		}
+	}
+	// Every entry expires after one second; the next round of hits is served
+	// stale and triggers one background refresh per name.
+	time.Sleep(1100 * time.Millisecond)
+
+	var wg sync.WaitGroup
+	for i := 0; i < names; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := c.Exchange(ctx, query(fmt.Sprintf("worker-%02d.example", i), dns.TypeA)); err != nil {
+				t.Errorf("stale %d: %v", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if h.count.Load() >= 2*names && active.Load() == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := peak.Load(); got > refreshWorkers {
+		t.Fatalf("peak concurrent refreshes = %d, want <= %d", got, refreshWorkers)
+	}
+	if got := peak.Load(); got < 2 {
+		t.Fatalf("refreshes did not overlap (peak = %d); the bound was never exercised", got)
+	}
+}
+
+// TestOptimisticCacheSkipsErrorResponses ensures SERVFAIL/REFUSED answers are
+// neither cached nor replayed stale: only NOERROR and NXDOMAIN describe data.
+// TestOptimisticRefreshQueueFullDoesNotBlock locks the bounded refresh queue:
+// a burst of distinct expired names larger than workers+queue must drop the
+// excess refreshes immediately instead of blocking the stale answer or piling
+// up goroutines.
+func TestOptimisticRefreshQueueFullDoesNotBlock(t *testing.T) {
+	const names = refreshWorkers + refreshQueueSize + 6
+	var calls atomic.Int64
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		calls.Add(1)
+		time.Sleep(50 * time.Millisecond)
+		return answerA(req, "192.0.2.110", 1)
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	name := func(i int) string { return fmt.Sprintf("queue-%03d.example", i) }
+
+	var wg sync.WaitGroup
+	for i := 0; i < names; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := c.Exchange(ctx, query(name(i), dns.TypeA)); err != nil {
+				t.Errorf("prime %d: %v", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if got := calls.Load(); got != names {
+		t.Fatalf("prime lookups = %d, want %d", got, names)
+	}
+	time.Sleep(1100 * time.Millisecond)
+
+	// Every entry is now stale; each hit must answer from the cache even
+	// though there are more names than the queue can hold.
+	start := time.Now()
+	for i := 0; i < names; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := c.Exchange(ctx, query(name(i), dns.TypeA)); err != nil {
+				t.Errorf("stale %d: %v", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("stale round blocked for %v behind a full refresh queue", elapsed)
+	}
+
+	// Wait until the accepted refreshes drain, then count them.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		c.refreshMu.Lock()
+		pending := len(c.refreshing)
+		c.refreshMu.Unlock()
+		if pending == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	refreshes := calls.Load() - names
+	if low := int64(refreshWorkers); refreshes < low {
+		t.Fatalf("refreshes = %d, want at least %d", refreshes, low)
+	}
+	if high := int64(refreshWorkers + refreshQueueSize); refreshes > high {
+		t.Fatalf("refreshes = %d, want at most %d (bounded queue)", refreshes, high)
+	}
+}
+
+// waitRefreshIdle blocks until no refresh job is queued or running.
+func waitRefreshIdle(t *testing.T, c *Client) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		c.refreshMu.Lock()
+		pending := len(c.refreshing)
+		c.refreshMu.Unlock()
+		if pending == 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("refresh jobs did not settle")
+}
+
+// TestOptimisticRefreshBreakerPausesAndRecovers covers the offline breaker: a
+// run of failed refreshes pauses background refreshing, and one successful
+// query clears it again without waiting for the cooldown.
+func TestOptimisticRefreshBreakerPausesAndRecovers(t *testing.T) {
+	var failing atomic.Bool
+	var calls atomic.Int64
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		calls.Add(1)
+		m := new(dns.Msg)
+		m.SetReply(req)
+		m.Authoritative = true
+		if failing.Load() {
+			// A mismatched ID is rejected by the client, so the lookup fails
+			// fast instead of waiting for a timeout.
+			m.Id = req.Id ^ 0xFFFF
+			return m
+		}
+		m.Answer = append(m.Answer, &dns.A{
+			Hdr: dns.RR_Header{Name: req.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 1},
+			A:   net.ParseIP("192.0.2.120").To4(),
+		})
+		return m
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	const primed = 7
+	name := func(i int) string { return fmt.Sprintf("breaker-%d.example", i) }
+	for i := 0; i < primed; i++ {
+		if _, err := c.Exchange(ctx, query(name(i), dns.TypeA)); err != nil {
+			t.Fatalf("prime %d: %v", i, err)
+		}
+	}
+
+	failing.Store(true)
+	time.Sleep(1100 * time.Millisecond)
+
+	// Trip the breaker: one failed refresh per distinct name.
+	for i := 0; i < refreshFailLimit; i++ {
+		if _, err := c.Exchange(ctx, query(name(i), dns.TypeA)); err != nil {
+			t.Fatalf("stale %d: %v", i, err)
+		}
+		waitRefreshIdle(t, c)
+	}
+	c.refreshMu.Lock()
+	failures, cooldown := c.failures, c.cooldownUntil
+	c.refreshMu.Unlock()
+	if failures < refreshFailLimit {
+		t.Fatalf("failures = %d, want >= %d", failures, refreshFailLimit)
+	}
+	if !time.Now().Before(cooldown) {
+		t.Fatalf("breaker did not enter its cooldown (until %v)", cooldown)
+	}
+
+	// While cooling down no refresh reaches the upstream.
+	before := calls.Load()
+	if _, err := c.Exchange(ctx, query(name(refreshFailLimit), dns.TypeA)); err != nil {
+		t.Fatalf("stale while cooling down: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := calls.Load(); got != before {
+		t.Fatalf("cooling breaker queried the upstream %d times", got-before)
+	}
+	c.refreshMu.Lock()
+	pending := len(c.refreshing)
+	c.refreshMu.Unlock()
+	if pending != 0 {
+		t.Fatalf("cooling breaker queued %d refreshes", pending)
+	}
+
+	// The network comes back: one answered foreground query clears the breaker.
+	failing.Store(false)
+	resp, err := c.Exchange(ctx, query("recovered.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("foreground query after recovery: %v", err)
+	}
+	if a, ok := resp.Answer[0].(*dns.A); !ok || a.A.String() != "192.0.2.120" {
+		t.Fatalf("recovered answer = %v", resp.Answer)
+	}
+	c.refreshMu.Lock()
+	failures, cooldown = c.failures, c.cooldownUntil
+	c.refreshMu.Unlock()
+	if failures != 0 || !cooldown.IsZero() {
+		t.Fatalf("breaker not cleared: failures=%d cooldown=%v", failures, cooldown)
+	}
+
+	// Refreshing resumes immediately for the remaining stale name.
+	before = calls.Load()
+	if _, err := c.Exchange(ctx, query(name(primed-1), dns.TypeA)); err != nil {
+		t.Fatalf("stale after recovery: %v", err)
+	}
+	waitRefreshIdle(t, c)
+	if got := calls.Load(); got <= before {
+		t.Fatalf("refresh did not resume after recovery (calls %d -> %d)", before, got)
+	}
+}
+
+func TestOptimisticCacheSkipsErrorResponses(t *testing.T) {
+	for _, rcode := range []int{dns.RcodeServerFailure, dns.RcodeRefused} {
+		t.Run(dns.RcodeToString[rcode], func(t *testing.T) {
+			h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+				m := new(dns.Msg)
+				m.SetRcode(req, rcode)
+				return m
+			}}
+			addr := startUDP(t, h)
+			c, err := New(Config{Servers: []string{addr}, Timeout: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+
+			ctx := context.Background()
+			q := query("error.example", dns.TypeA)
+			resp, err := c.Exchange(ctx, q)
+			if err != nil {
+				t.Fatalf("Exchange: %v", err)
+			}
+			if resp.Rcode != rcode {
+				t.Fatalf("rcode = %d, want %d", resp.Rcode, rcode)
+			}
+			if c.CacheLen() != 0 {
+				t.Fatalf("error response was cached (%d entries)", c.CacheLen())
+			}
+			if _, err := c.Exchange(ctx, q); err != nil {
+				t.Fatalf("second Exchange: %v", err)
+			}
+			if hits := h.count.Load(); hits != 2 {
+				t.Fatalf("upstream lookups = %d, want 2 (no cached error)", hits)
+			}
+
+			// The cache itself must refuse error responses as well.
+			cache := NewCache(4, 0)
+			errMsg := new(dns.Msg)
+			errMsg.SetRcode(query("error.example", dns.TypeA), rcode)
+			if cache.Put(q.Question[0], errMsg) {
+				t.Fatalf("Put accepted a %s response", dns.RcodeToString[rcode])
+			}
+		})
+	}
+}
+
+// TestDoTExchangeUsesBootstrapHostname proves DoT host names are resolved by
+// the configured bootstrap servers (never the system resolver) and that the
+// TLS ServerName still validates the certificate.
+func TestDoTExchangeUsesBootstrapHostname(t *testing.T) {
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.31", 120) }}
+	tlsAddr, pool := startTLS(t, h)
+	_, port, err := net.SplitHostPort(tlsAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var bootstrapQueries atomic.Int64
+	bootstrapHandler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		bootstrapQueries.Add(1)
+		resp := new(dns.Msg)
+		resp.SetReply(req)
+		resp.Authoritative = true
+		if len(req.Question) > 0 && req.Question[0].Qtype == dns.TypeA && req.Question[0].Name == "dns.test." {
+			resp.Answer = append(resp.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: "dns.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+				A:   net.ParseIP("127.0.0.1").To4(),
+			})
+		}
+		_ = w.WriteMsg(resp)
+	})
+	bootstrapAddr := startUDP(t, bootstrapHandler)
+
+	c, err := New(Config{
+		Servers:   []string{"tls://" + net.JoinHostPort("dns.test", port)},
+		Timeout:   3 * time.Second,
+		Bootstrap: []string{bootstrapAddr},
+		TLSConfig: &tls.Config{RootCAs: pool, ServerName: "dns.test", MinVersion: tls.VersionTLS12},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	resp, err := c.Exchange(context.Background(), query("dot-bootstrap.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("Exchange: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.31" {
+		t.Fatalf("A = %s", got)
+	}
+	if bootstrapQueries.Load() == 0 {
+		t.Fatal("the bootstrap servers were not queried")
+	}
+}
+
 func TestNewValidation(t *testing.T) {
 	if _, err := New(Config{}); err == nil {
 		t.Fatalf("expected error for empty server list")
@@ -498,5 +1018,52 @@ func TestEnsurePort(t *testing.T) {
 		if got := ensurePort(in, "53"); got != want {
 			t.Errorf("ensurePort(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The NAT64 prefix probe must be answerable through a plaintext server even
+// when the first configured upstream is an unreachable encrypted endpoint.
+func TestExchangePlainSkipsEncryptedEndpoints(t *testing.T) {
+	plain := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.80", 60) }}
+	plainAddr := startUDP(t, plain)
+	doh := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.81", 60) }}
+	dohServer := startDoH(t, doh)
+
+	c, err := New(Config{
+		Mode:      ModeLoadBalance,
+		Servers:   []string{dohServer.URL, plainAddr},
+		Timeout:   time.Second,
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	resp, err := c.ExchangePlain(context.Background(), query("ipv4only.arpa", dns.TypeA))
+	if err != nil {
+		t.Fatalf("ExchangePlain: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.80" {
+		t.Fatalf("ExchangePlain answered %s, want the plaintext upstream", got)
+	}
+	if doh.count.Load() != 0 {
+		t.Fatalf("ExchangePlain used the DoH endpoint %d times", doh.count.Load())
+	}
+	if plain.count.Load() != 1 {
+		t.Fatalf("plaintext upstream received %d queries, want 1", plain.count.Load())
+	}
+}
+
+func TestExchangePlainWithoutPlainEndpoint(t *testing.T) {
+	doh := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.81", 60) }}
+	dohServer := startDoH(t, doh)
+	c, err := New(Config{Servers: []string{dohServer.URL}, Timeout: time.Second, CacheSize: -1})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+	if _, err := c.ExchangePlain(context.Background(), query("ipv4only.arpa", dns.TypeA)); !errors.Is(err, ErrNoPlainEndpoint) {
+		t.Fatalf("ExchangePlain error = %v, want ErrNoPlainEndpoint", err)
 	}
 }

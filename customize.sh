@@ -28,7 +28,7 @@ unzip -p "$ZIPFILE" certs/cacert.pem > "$ca_file" || fail "Module package is mis
 ui_print "[AdBlock Pro] Root family: $(abp_root_family); BusyBox: $BB"
 ROOT_FAMILY=$(abp_root_family)
 
-ui_print "[AdBlock Pro] Preparing the AdGuard Home DNS engine..."
+ui_print "[AdBlock Pro] Preparing the abp-dns DNS engine..."
 
 abi=$(getprop ro.product.cpu.abi)
 case "$abi" in
@@ -40,58 +40,25 @@ if [ -d /data/adb/modules/AdGuardHome ] && [ ! -f /data/adb/modules/AdGuardHome/
   fail "Another AdGuardHome module is enabled. Disable it before switching engines."
 fi
 
-installed_core="$DATA_DIR/bin/AdGuardHome"
-keep_installed_core=false
-checked_core_id=''
+installed_core="$DATA_DIR/bin/abp-dns"
 
-# Check the selected core against a private config copy before changing runtime data.
-if [ -e "$DATA_DIR/bin/AdGuardHome.yaml" ]; then
+# Validate an existing abp-dns configuration against the incoming core on a
+# private copy before changing any runtime data.
+if [ -e "$DATA_DIR/abp-dns.json" ]; then
   [ ! -L "$DATA_DIR" ] || fail "Runtime directory is a link; existing files were preserved."
   [ -n "$TMPDIR" ] && [ -d "$TMPDIR" ] || fail "Temporary directory is unavailable; existing files were preserved."
   preflight_dir="$TMPDIR/adblock-pro-core-check.$$"
   "$BB" mkdir "$preflight_dir" && chmod 700 "$preflight_dir" || fail "Cannot prepare a private DNS configuration check."
-  if ! unzip -p "$ZIPFILE" bin/AdGuardHome > "$preflight_dir/AdGuardHome" ||
-     ! chmod 700 "$preflight_dir/AdGuardHome" ||
+  if ! unzip -p "$ZIPFILE" bin/abp-dns > "$preflight_dir/abp-dns" ||
+     ! chmod 700 "$preflight_dir/abp-dns" ||
      ! unzip -p "$ZIPFILE" scripts/preflight-dns-config.sh > "$preflight_dir/preflight.sh"; then
     rm -rf "$preflight_dir"
     fail "Cannot prepare the incoming DNS core; existing files were preserved."
   fi
-  core_to_check="$preflight_dir/AdGuardHome"
-  checked_core_id=$("$BB" stat -c '%d:%i:%s:%Y:%Z' "$installed_core" 2>/dev/null)
-  if [ -x "$installed_core" ] && [ ! -L "$installed_core" ]; then
-    installed_version=$("$installed_core" --version 2>/dev/null)
-    bundled_version=$("$core_to_check" --version 2>/dev/null)
-    core_choice=$("$BB" awk -v have="$installed_version" -v bundle="$bundled_version" '
-      BEGIN {
-        stable = "^AdGuard Home, version v[0-9]+[.][0-9]+[.][0-9]+$"
-        if (have !~ stable || bundle !~ stable) exit
-        sub(/^AdGuard Home, version v/, "", have)
-        sub(/^AdGuard Home, version v/, "", bundle)
-        split(have, a, ".")
-        split(bundle, b, ".")
-        for (i = 1; i <= 3; i++) {
-          if (a[i] + 0 < b[i] + 0) exit
-          if (a[i] + 0 > b[i] + 0) {
-            print (i == 3 ? "keep" : "newer-series")
-            exit
-          }
-        }
-      }')
-    case "$core_choice" in
-      keep)
-        core_to_check="$installed_core"
-        keep_installed_core=true
-        ;;
-      newer-series)
-        rm -rf "$preflight_dir"
-        fail "The installed DNS core is from a newer release series. Use a matching AdBlock Pro package. Existing data was preserved."
-        ;;
-    esac
-  fi
-  if ! "$BB" sh "$preflight_dir/preflight.sh" "$core_to_check" \
-    "$DATA_DIR/bin/AdGuardHome.yaml" "$preflight_dir" "$DATA_DIR/backups/AdGuardHome.before-v1.yaml"; then
+  if ! "$BB" sh "$preflight_dir/preflight.sh" "$preflight_dir/abp-dns" \
+    "$DATA_DIR/abp-dns.json" "$preflight_dir"; then
     rm -rf "$preflight_dir"
-    fail "DNS core configuration check failed; existing files were preserved."
+    fail "DNS configuration check failed; existing files were preserved."
   fi
   rm -rf "$preflight_dir"
 fi
@@ -233,7 +200,7 @@ if unzip -l "$ZIPFILE" | grep -Eq '^[[:space:]]*[0-9]+[[:space:]].*[[:space:]]de
   unzip -oq "$ZIPFILE" "debug-build" -d "$MODPATH" || fail "Cannot enable the Debug build marker."
 fi
 : > "$MODPATH/skip_mount"
-abp_mkdir_p "$DATA_DIR/.install/bin" "$DATA_DIR/bin" || fail "Cannot prepare the AdGuard Home upgrade directory."
+abp_mkdir_p "$DATA_DIR/.install/bin" "$DATA_DIR/bin" || fail "Cannot prepare the abp-dns upgrade directory."
 cp "$CURL" "$DATA_DIR/bin/curl" || fail "Cannot install the bundled curl binary."
 chmod 755 "$DATA_DIR/bin/curl" || fail "Cannot make the bundled curl binary executable."
 unzip -oq "$ZIPFILE" "bin/adblock-bootstrap" -d "$DATA_DIR/.install" || fail "Missing per-device setup helper."
@@ -244,20 +211,14 @@ unzip -oq "$ZIPFILE" "bin/adblock-apps.dex" -d "$DATA_DIR/.install" || fail "Mis
 [ -s "$DATA_DIR/.install/bin/adblock-apps.dex" ] || fail "The application label helper is empty."
 chmod 600 "$DATA_DIR/.install/bin/adblock-apps.dex" || fail "Cannot protect application label helper."
 mv -f "$DATA_DIR/.install/bin/adblock-apps.dex" "$DATA_DIR/bin/adblock-apps.dex" || fail "Cannot install application label helper."
-if [ "$keep_installed_core" = false ]; then
-  unzip -oq "$ZIPFILE" "bin/AdGuardHome" -d "$DATA_DIR/.install" || fail "Cannot extract AdGuard Home files."
-  [ -s "$DATA_DIR/.install/bin/AdGuardHome" ] || fail "The extracted AdGuard Home binary is missing."
-fi
-# A native update may replace the core while the module is being installed.
-if [ -n "$checked_core_id" ] &&
-   [ "$checked_core_id" != "$("$BB" stat -c '%d:%i:%s:%Y:%Z' "$installed_core" 2>/dev/null)" ]; then
-  fail "The DNS core changed during installation. Wait for its update to finish and retry."
-fi
-if [ "$keep_installed_core" = true ]; then
-  ui_print "[AdBlock Pro] Keeping the newer installed DNS core: $installed_version."
-else
-  mv -f "$DATA_DIR/.install/bin/AdGuardHome" "$installed_core" || fail "Cannot replace the AdGuard Home binary."
-fi
+unzip -oq "$ZIPFILE" "bin/abp-dns" -d "$DATA_DIR/.install" || fail "Cannot extract the abp-dns engine."
+[ -s "$DATA_DIR/.install/bin/abp-dns" ] || fail "The extracted abp-dns binary is missing."
+mv -f "$DATA_DIR/.install/bin/abp-dns" "$installed_core" || fail "Cannot replace the abp-dns binary."
+chmod 700 "$installed_core" || fail "Cannot make the abp-dns binary executable."
+# The previous engine is no longer used. Removing it frees the largest
+# remaining file of the old installation.
+rm -f "$DATA_DIR/bin/AdGuardHome" 2>/dev/null || :
+
 # The executable may have changed; force a fresh one-time version lookup.
 rm -f "$STATE_DIR/engine-version"
 rm -rf "$DATA_DIR/.install"
@@ -272,53 +233,40 @@ if [ ! -f "$DATA_DIR/settings.conf" ]; then
 fi
 unzip -oq "$ZIPFILE" "config-blacklist.txt" "config-whitelist.txt" -d "$MODPATH" || fail "Cannot extract list defaults."
 
-# Create first-install defaults and a fresh bcrypt hash on the device.
-# Existing credentials are preserved; never archive runtime auth/config files.
-if [ ! -f "$DATA_DIR/bin/AdGuardHome.yaml" ] && [ ! -f "$DATA_DIR/admin.auth" ]; then
-  "$DATA_DIR/bin/adblock-bootstrap" "$DATA_DIR/bin/AdGuardHome.yaml" "$DATA_DIR/admin.auth" ||
-    fail "Failed to create local API credentials and DNS settings."
-else
-  [ -s "$DATA_DIR/bin/AdGuardHome.yaml" ] && [ -s "$DATA_DIR/admin.auth" ] ||
-    fail "Existing DNS settings or API credentials are incomplete; refusing to overwrite them."
+# The abp-dns control API reads a plain "user:password" file. Existing
+# credentials are preserved; a first install gets a per-device random secret.
+if [ ! -s "$DATA_DIR/admin.auth" ]; then
+  admin_password=$("$BB" head -c 24 /dev/urandom | "$BB" od -An -tx1 | "$BB" tr -d ' \n')
+  case "$admin_password" in
+    ''|*[!0-9a-f]*) fail "Failed to read random data for local API credentials." ;;
+  esac
+  [ ${#admin_password} -ge 48 ] || fail "Failed to read random data for local API credentials."
+  admin_auth_tmp="$DATA_DIR/.admin.auth.$$"
+  ( umask 077; printf 'admin:%s\n' "$admin_password" > "$admin_auth_tmp" ) &&
+    chmod 600 "$admin_auth_tmp" && mv -f "$admin_auth_tmp" "$DATA_DIR/admin.auth" || {
+      rm -f "$admin_auth_tmp"
+      fail "Failed to create local API credentials."
+    }
 fi
+chmod 600 "$DATA_DIR/admin.auth" || fail "Cannot protect local DNS credentials."
 
-# Keep module-managed allow/block rules in a separate AdGuard Home filter.
-# This migration only adds our path to the existing allow-list; it does not
-# rewrite unrelated AdGuard Home settings.
-ensure_user_filter_path() {
-  yaml="$DATA_DIR/bin/AdGuardHome.yaml"
-  pattern='/data/adb/adblockpro/bin/userfilters/*'
-  abp_mkdir_p "$DATA_DIR/bin/userfilters" || return 1
-  "$BB" grep -Fq "$pattern" "$yaml" && return 0
-  backup="$STATE_DIR/AdGuardHome.yaml.before-user-filter"
-  [ -f "$backup" ] || cp -p "$yaml" "$backup" || return 1
-  has_patterns=0
-  "$BB" grep -q '^  safe_fs_patterns:' "$yaml" && has_patterns=1
-  tmp="$yaml.tmp.$$"
-  "$BB" awk -v pattern="$pattern" -v has_patterns="$has_patterns" '
-    /^  safe_fs_patterns:[[:space:]]*\[\][[:space:]]*$/ {
-      print "  safe_fs_patterns:"; print "    - " pattern; seen=1; added=1; next
-    }
-    /^  safe_fs_patterns:[[:space:]]*$/ { print; seen=1; in_patterns=1; next }
-    in_patterns && /^    - / { print; next }
-    in_patterns { if (!added) print "    - " pattern; added=1; in_patterns=0 }
-    /^filtering:[[:space:]]*$/ { in_filtering=1 }
-    in_filtering && /^  [^[:space:]][^:]*:/ && !seen && !has_patterns {
-      print "  safe_fs_patterns:"; print "    - " pattern; seen=1; added=1; in_filtering=0
-    }
-    { print }
-    END {
-      if (in_patterns && !added) print "    - " pattern
-      if (!seen) exit 2
-    }
-  ' "$yaml" > "$tmp" || { rm -f "$tmp"; return 1; }
-  [ -s "$tmp" ] || { rm -f "$tmp"; return 1; }
-  chmod 644 "$tmp" && mv "$tmp" "$yaml"
-}
-ensure_user_filter_path || fail "Cannot safely allow the module's private rule file in AdGuard Home configuration."
-
-# Keep the generated API password in the root-only runtime directory.
-chmod 600 "$DATA_DIR/admin.auth" "$DATA_DIR/bin/AdGuardHome.yaml" || fail "Cannot protect local DNS credentials."
+# Create the first abp-dns.json on this device. Upgrades migrate the previous
+# AdGuard Home subscriptions, their rule caches and the native user rules.
+if [ ! -s "$DATA_DIR/abp-dns.json" ]; then
+  redir_port=$(sed -n 's/^redir_port=//p' "$DATA_DIR/settings.conf" 2>/dev/null | head -n 1)
+  case "$redir_port" in ''|*[!0-9]*) redir_port=5591 ;; esac
+  legacy_args=''
+  [ ! -s "$DATA_DIR/bin/AdGuardHome.yaml" ] || legacy_args="-legacy-yaml $DATA_DIR/bin/AdGuardHome.yaml"
+  # shellcheck disable=SC2086
+  "$DATA_DIR/bin/abp-dns" -migrate-legacy $legacy_args \
+    -legacy-cache "$DATA_DIR/bin/data/filters" -seed-defaults \
+    -cache-dir "$DATA_DIR/dns-cache" -cache-out "$DATA_DIR/dns-cache" \
+    -config "$DATA_DIR/abp-dns.json" -listen "127.0.0.1:$redir_port" \
+    -control-listen 127.0.0.1:3000 ||
+    fail "Cannot create or migrate the abp-dns configuration."
+fi
+[ -s "$DATA_DIR/abp-dns.json" ] || fail "The abp-dns configuration is missing or empty."
+abp_mkdir_p "$DATA_DIR/bin/userfilters" || fail "Cannot prepare the personal rule directory."
 
 if [ ! -f "$STATE_DIR/v3-installed" ]; then
   abp_mkdir_p "$STATE_DIR/legacy-hosts-v2"
@@ -346,7 +294,7 @@ if [ ! -f "$STATE_DIR/v3-installed" ]; then
 fi
 
 user_filter='/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt'
-if "$BB" grep -Fq "$user_filter" "$DATA_DIR/bin/AdGuardHome.yaml"; then
+if "$BB" grep -Fq "$user_filter" "$DATA_DIR/abp-dns.json"; then
   printf '%s\n' "$user_filter" > "$STATE_DIR/user-filter-applied"
 fi
 "$BB" sh "$MODPATH/bindhosts.sh" --render-user-rules || fail "Cannot build the personal rule filter."
@@ -357,11 +305,11 @@ ABP_MODULE_DIR="$MODPATH" "$BB" sh "$DATA_DIR/scripts/rule-store.sh" init || fai
 rm -f "$MODPATH/config-blacklist.txt" "$MODPATH/config-whitelist.txt"
 chmod 700 "$DATA_DIR/bin" || fail "Cannot protect local DNS working directory."
 chmod 700 "$DATA_DIR" "$DATA_DIR/scripts" "$DATA_DIR/bin/userfilters" 2>/dev/null
-chmod 600 "$DATA_DIR/admin.auth" "$DATA_DIR/settings.conf" "$STATE_DIR"/*.txt "$STATE_DIR"/blocking-mode "$STATE_DIR"/auto-update "$STATE_DIR"/autostart "$STATE_DIR"/dns-takeover "$STATE_DIR"/vpn-compat 2>/dev/null
+chmod 600 "$DATA_DIR/admin.auth" "$DATA_DIR/abp-dns.json" "$DATA_DIR/settings.conf" "$STATE_DIR"/*.txt "$STATE_DIR"/blocking-mode "$STATE_DIR"/auto-update "$STATE_DIR"/autostart "$STATE_DIR"/dns-takeover "$STATE_DIR"/vpn-compat 2>/dev/null
 chmod 700 "$STATE_DIR/profiles" 2>/dev/null
 chmod 600 "$STATE_DIR"/profiles/*.txt "$STATE_DIR"/profiles-initialized 2>/dev/null
-chmod 755 "$DATA_DIR/bin/AdGuardHome" "$DATA_DIR/bin/curl" "$DATA_DIR/scripts"/*.sh "$MODPATH"/*.sh
-chown root:net_raw "$DATA_DIR/bin/AdGuardHome"
+chmod 755 "$DATA_DIR/bin/abp-dns" "$DATA_DIR/bin/curl" "$DATA_DIR/scripts"/*.sh "$MODPATH"/*.sh
+chown root:net_raw "$DATA_DIR/bin/abp-dns"
 printf '%s\n' "$ROOT_FAMILY" > "$STATE_DIR/root-family.tmp" &&
   chmod 600 "$STATE_DIR/root-family.tmp" && mv "$STATE_DIR/root-family.tmp" "$STATE_DIR/root-family" ||
   fail "Cannot save the installed root family."

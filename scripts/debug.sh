@@ -5,7 +5,7 @@ LOG="$AGH_DIR/debug.log"
 . "$AGH_DIR/scripts/compat.sh" || exit 1
 
 {
-  echo "==== AdGuardHome Debug Log ===="
+  echo "==== abp-dns Debug Log ===="
   date
   echo
 
@@ -16,11 +16,11 @@ LOG="$AGH_DIR/debug.log"
   echo "Architecture: $(uname -m)"
   echo
 
-  echo "== AdGuardHome Version =="
-  if [ -f "$AGH_DIR/bin/AdGuardHome" ]; then
-    "$AGH_DIR/bin/AdGuardHome" --version
+  echo "== abp-dns Version =="
+  if [ -f "$AGH_DIR/bin/abp-dns" ]; then
+    "$AGH_DIR/bin/abp-dns" -version
   else
-    echo "AdGuardHome binary not found"
+    echo "abp-dns binary not found"
   fi
   echo
 
@@ -49,8 +49,8 @@ LOG="$AGH_DIR/debug.log"
   cat "$AGH_DIR/bin/agh.pid" 2>/dev/null
   echo
 
-  echo "== Running Processes (AdGuardHome) =="
-  ps -A | grep AdGuardHome
+  echo "== Running Processes (abp-dns) =="
+  ps -A | grep abp-dns
   echo
 
   echo "== iptables -t nat -L -n -v =="

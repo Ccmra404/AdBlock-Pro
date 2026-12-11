@@ -6,6 +6,13 @@ iptables_w="iptables -w 64"
 ip6tables_w="ip6tables -w 64"
 APP_FILTER=${ABP_APP_FILTER:-/data/adb/adblockpro/scripts/app-filter.sh}
 APP_EXCLUSIONS=${ABP_APP_EXCLUSIONS:-/data/adb/bindhosts_personal/app-exclusions.txt}
+# Keys added after a user installed keep their documented default here.
+block_dot_853=${block_dot_853:-off}
+STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
+PROC_DIR=${ABP_PROC_DIR:-/proc}
+BLOCK_DOT_CHAIN=ADGUARD_BLOCK_DOT
+# Removed before release; retained only so an earlier test build is cleaned up.
+HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 
 load_app_exclusions() {
   local uid uid_high uid_low
@@ -64,16 +71,16 @@ check_ipv6_filter_support() {
 }
 
 count_chain_jumps() {
-  local command=$1 table=$2 chain=$3 snapshot rule policy=0 count=0
-  snapshot=$($command -t "$table" -S OUTPUT 2>/dev/null) || return 1
-  # Require a complete, recognisable built-in OUTPUT listing, not empty output
+  local command=$1 table=$2 chain=$3 builtin=${4:-OUTPUT} snapshot rule policy=0 count=0
+  snapshot=$($command -t "$table" -S "$builtin" 2>/dev/null) || return 1
+  # Require a complete, recognisable built-in listing, not empty output
   # from a broken wrapper. -C exit codes cannot prove absence on every backend.
   while IFS= read -r rule; do
     case "$rule" in
-      '-P OUTPUT ACCEPT'|'-P OUTPUT DROP')
+      "-P $builtin ACCEPT"|"-P $builtin DROP")
         [ "$policy" = 0 ] || return 1
         policy=1 ;;
-      '-A OUTPUT '*)
+      "-A $builtin "*)
         # User-chain targets have no target options and are last in -S output.
         # Matching the suffix avoids mistaking quoted comments for jumps.
         case "$rule" in
@@ -205,22 +212,22 @@ redirect_status() {
 # Remove every jump before rewriting a chain. This also repairs older installs
 # that accidentally accumulated duplicate OUTPUT jumps.
 remove_chain_jumps() {
-  local command=$1 table=$2 chain=$3 count previous=
+  local command=$1 table=$2 chain=$3 builtin=${4:-OUTPUT} count previous=
   while :; do
-    count=$(count_chain_jumps "$command" "$table" "$chain") || return 1
+    count=$(count_chain_jumps "$command" "$table" "$chain" "$builtin") || return 1
     [ "$count" -ne 0 ] || return 0
     # Do not loop forever or claim cleanup if a wrapper reports a no-op delete.
     [ -z "$previous" ] || [ "$count" -lt "$previous" ] || return 1
     previous=$count
     # Delete only our exact unconditional jump. Conditional/goto leftovers
-    # require manual recovery; never delete an unrelated OUTPUT rule by index.
-    $command -t "$table" -D OUTPUT -j "$chain" >/dev/null 2>&1 || return 1
+    # require manual recovery; never delete an unrelated rule by index.
+    $command -t "$table" -D "$builtin" -j "$chain" >/dev/null 2>&1 || return 1
   done
 }
 
 disable_iptables_chain() {
-  local command=$1 chain=$2 table=${3:-nat}
-  remove_chain_jumps "$command" "$table" "$chain" || return 1
+  local command=$1 chain=$2 table=${3:-nat} builtin=${4:-OUTPUT}
+  remove_chain_jumps "$command" "$table" "$chain" "$builtin" || return 1
   if $command -t "$table" -L "$chain" >/dev/null 2>&1; then
     $command -t "$table" -F "$chain" >/dev/null 2>&1 || return 1
     $command -t "$table" -X "$chain" >/dev/null 2>&1 || return 1
@@ -300,13 +307,104 @@ enable_ipv6_iptables() {
   check_ipv6_nat_support
   case "$?" in
   1)
-    log "IPv6 NAT is not supported, skipping IPv6 DNS hijack" "IPv6 NAT 不支持，跳过 IPv6 DNS 劫持"
-    return 0 ;;
+    # The nat table cannot redirect. Blocking is only safe on a dual-stack
+    # device; on an IPv6-only network dropping port 53 removes every resolver.
+    if ! ipv4_default_route_present; then
+      log "IPv6 NAT is unavailable and there is no IPv4 route; IPv6 DNS left untouched" \
+        "IPv6 NAT 不可用且没有 IPv4 路由，IPv6 DNS 保持原样"
+      del_block_ipv6_dns >/dev/null 2>&1
+      return 0
+    fi
+    log "IPv6 NAT is unavailable; blocking IPv6 DNS on this dual-stack network" \
+      "IPv6 NAT 不可用；双栈网络下改为阻断 IPv6 DNS"
+    add_block_ipv6_dns
+    return $?
+    ;;
   0) ;;
   *) return 1 ;;
   esac
 
+  if ! ipv6_listener_ready; then
+    # Never point IPv6 DNS at a socket nobody listens on; also drop a stale jump.
+    disable_ipv6_iptables >/dev/null 2>&1
+    log "IPv6 listener is not ready; IPv6 DNS redirect skipped" \
+      "IPv6 监听尚未就绪，已跳过 IPv6 DNS 重定向"
+    return 0
+  fi
   enable_iptables_chain "$ip6tables_w" "ADGUARD_REDIRECT_DNS6"
+}
+
+# A stale or absent IPv6 listener would make the redirect a black hole, so the
+# redirect is installed only when the core really listens on $redir_port.
+ipv6_listener_ready() {
+  local port_hex
+  case "$redir_port" in ''|*[!0-9]*) return 1 ;; esac
+  [ ${#redir_port} -le 5 ] || return 1
+  port_hex=$(printf '%04X' "$redir_port")
+  [ -r "$PROC_DIR/net/udp6" ] || return 1
+  "$BB" awk -v port="$port_hex" '
+    NR > 1 { split($2, address, ":"); if (address[length(address)] == port && $4 == "07") found = 1 }
+    END { exit !found }' "$PROC_DIR/net/udp6"
+}
+
+# A default IPv4 route proves the device keeps an IPv4 resolver path, so
+# dropping IPv6 port 53 cannot cut the only way to resolve names.
+ipv4_default_route_present() {
+  command -v ip >/dev/null 2>&1 || return 1
+  ip -4 route show table all 2>/dev/null | "$BB" grep -Eq '^[[:space:]]*default[[:space:]]'
+}
+
+vpn_proxy_active() {
+  case "$(cat "$STATE_DIR/vpn-compat-state" 2>/dev/null)" in
+    vpn|netproxy_tun|netproxy_ebpf) return 0 ;;
+  esac
+  return 1
+}
+
+# Optional DoT block: only the resolver itself may still reach port 853.
+enable_block_dot_chain() {
+  local command=$1 udp_reject=$2
+  remove_chain_jumps "$command" filter "$BLOCK_DOT_CHAIN" || return 1
+  if $command -t filter -L "$BLOCK_DOT_CHAIN" >/dev/null 2>&1; then
+    $command -t filter -F "$BLOCK_DOT_CHAIN" >/dev/null 2>&1 || return 1
+  else
+    $command -t filter -N "$BLOCK_DOT_CHAIN" >/dev/null 2>&1 || return 1
+  fi
+  if ! $command -t filter -A "$BLOCK_DOT_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
+     ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p tcp --dport 853 -j REJECT --reject-with tcp-reset ||
+     ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p udp --dport 853 -j REJECT --reject-with "$udp_reject" ||
+     ! $command -t filter -I OUTPUT -j "$BLOCK_DOT_CHAIN"; then
+    disable_iptables_chain "$command" "$BLOCK_DOT_CHAIN" filter
+    return 1
+  fi
+  return 0
+}
+
+enable_block_dot() {
+  enable_block_dot_chain "$iptables_w" icmp-port-unreachable || return 1
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_filter_support
+  case "$?" in 1) return 0 ;; esac
+  if ! enable_block_dot_chain "$ip6tables_w" icmp6-port-unreachable; then
+    disable_iptables_chain "$ip6tables_w" "$BLOCK_DOT_CHAIN" filter >/dev/null 2>&1
+    disable_iptables_chain "$iptables_w" "$BLOCK_DOT_CHAIN" filter >/dev/null 2>&1
+    return 1
+  fi
+  return 0
+}
+
+disable_block_dot() {
+  disable_iptables_chain "$iptables_w" "$BLOCK_DOT_CHAIN" filter || return 1
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_filter_support
+  case "$?" in 1) return 0 ;; esac
+  disable_iptables_chain "$ip6tables_w" "$BLOCK_DOT_CHAIN" filter
+}
+
+# The hotspot filter was removed before release. Keep only a one-way cleanup so
+# an earlier test build can never leave a PREROUTING redirect black-holing DNS.
+disable_hotspot_dns() {
+  disable_iptables_chain "$iptables_w" "$HOTSPOT_CHAIN" nat PREROUTING
 }
 
 disable_ipv6_iptables() {
@@ -385,6 +483,17 @@ enable)
     disable_ipv6_iptables || { rollback_failed_enable; exit 1; }
     log "IPv6 DNS left unchanged" "IPv6 DNS 保持系统原样"
   fi
+
+  # Optional extras below never tear down the working takeover: a failure only
+  # removes their own chain and is reported in the history log.
+  if [ "$block_dot_853" = on ] && ! vpn_proxy_active; then
+    enable_block_dot || {
+      log "DoT block unavailable; its rules were removed again" "853 阻断未生效，已尝试撤销相关规则"
+    }
+  else
+    disable_block_dot || log "Cannot remove the DoT block" "无法移除 853 阻断规则"
+  fi
+  disable_hotspot_dns || log "Cannot remove a legacy hotspot DNS redirect" "无法移除旧版热点 DNS 重定向"
   ;;
 disable)
   log "Disabling iptables and ipv6 DNS blocking" "禁用 iptables 和 ipv6 DNS 阻断"
@@ -392,6 +501,8 @@ disable)
 
   del_block_ipv6_dns || exit 1
   disable_ipv6_iptables || exit 1
+  disable_block_dot || exit 1
+  disable_hotspot_dns || exit 1
   ;;
 *)
   echo "Usage: $0 {enable|disable|status|status-ipv4|diagnose-ipv4|diagnose-ipv6}"

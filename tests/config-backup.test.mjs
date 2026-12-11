@@ -17,7 +17,7 @@ function fixture(t, options = {}) {
   const agh = path.join(root.dir, 'agh'), state = path.join(root.dir, 'state');
   const download = path.join(root.dir, 'Download/AdBlock Pro');
   const put = (file, text) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); };
-  for (const dir of ['bin/data/filters', 'bin/userfilters', 'scripts', 'ai/jobs']) mkdirSync(path.join(agh, dir), { recursive: true });
+  for (const dir of ['dns-cache', 'bin/userfilters', 'scripts', 'ai/jobs']) mkdirSync(path.join(agh, dir), { recursive: true });
   mkdirSync(path.join(state, 'ai/jobs'), { recursive: true });
   put(path.join(state, 'blacklist.txt'), 'old.example\n');
   put(path.join(state, 'autostart'), 'on\n');
@@ -27,12 +27,12 @@ function fixture(t, options = {}) {
   put(path.join(state, 'ai/worker.lock'), '');
   put(path.join(agh, 'settings.conf'), runtimeSettings);
   put(path.join(agh, 'admin.auth'), 'admin:old-hash\n');
-  put(path.join(agh, 'bin/AdGuardHome.yaml'), 'compatible: true\n');
-  put(path.join(agh, 'bin/data/filters/cache.txt'), 'cache\n');
+  put(path.join(agh, 'abp-dns.json'), '{"version":1,"compatible":true}\n');
+  put(path.join(agh, 'dns-cache/filter-42.txt'), 'cache\n');
   put(path.join(agh, 'bin/userfilters/user.txt'), '||old.example^\n');
   put(path.join(root.dir, 'tool.sh'), `#!/bin/sh\nif [ "$1" = stop ] && [ "${options.holdStop ? '1' : '0'}" = 1 ]; then touch "$ABP_STOP_READY"; while [ ! -e "$ABP_RELEASE_STOP" ]; do sleep 0.05; done; fi\necho "$1" >> "$ABP_TRACE"\n[ "$1" != start ] || [ "${options.startFailure ? '1' : '0'}" = 0 ]\n`);
-  put(path.join(agh, 'bin/AdGuardHome'), `#!/bin/sh\nconfig=\nwork=\nwhile [ "$#" -gt 0 ]; do case "$1" in --config) config=$2; shift 2 ;; --work-dir) work=$2; shift 2 ;; *) shift ;; esac; done\nprintf checked > "$work/check-was-isolated"\ngrep -q 'compatible: true' "$config" || exit 1\n`);
-  put(path.join(agh, 'bin/adblock-bootstrap'), `#!/bin/sh\n[ "$1" = backup-check ] && [ -f "$2" ] || exit 2\nlist=$(tar -tzf "$2") || exit 4\nprintf '%s\\n' "$list" | grep -Fxq 'adguard-home/admin.auth' || exit 5\nprintf '%s\\n' "$list" | grep -Fxq 'adguard-home/settings.conf' || exit 6\nprintf '%s\\n' "$list" | grep -Fxq 'adguard-home/bin/AdGuardHome.yaml' || exit 7\n`);
+  put(path.join(agh, 'bin/abp-dns'), `#!/bin/sh\ncheck=0 migrate=0 config= out=\nwhile [ "$#" -gt 0 ]; do case "$1" in -check-config) check=1; shift ;; -migrate-legacy) migrate=1; shift ;; -config) config=$2; shift 2 ;; -cache-out) out=$2; shift 2 ;; -cache-dir|-legacy-yaml|-legacy-cache|-listen|-control-listen) shift 2 ;; *) shift ;; esac; done\nif [ "$migrate" = 1 ]; then mkdir -p "$out" && printf '{"version":1,"compatible":true}\\n' > "$config" && printf 'migrated cache\\n' > "$out/filter-42.txt" && exit 0; fi\n[ "$check" = 1 ] || exit 0\nprintf checked > "$config.checked"\ngrep -Eq '"compatible":[[:space:]]*true' "$config" || exit 1\n`);
+  put(path.join(agh, 'bin/adblock-bootstrap'), `#!/bin/sh\n[ "$1" = backup-check ] && [ -f "$2" ] || exit 2\nlist=$(tar -tzf "$2") || exit 4\nif printf '%s\\n' "$list" | grep -Fxq 'dns-core/abp-dns.json'; then\n  printf '%s\\n' "$list" | grep -Fxq 'dns-core/admin.auth' || exit 5\n  printf '%s\\n' "$list" | grep -Fxq 'dns-core/settings.conf' || exit 6\nelse\n  printf '%s\\n' "$list" | grep -Fxq 'adguard-home/admin.auth' || exit 5\n  printf '%s\\n' "$list" | grep -Fxq 'adguard-home/settings.conf' || exit 6\n  printf '%s\\n' "$list" | grep -Fxq 'adguard-home/bin/AdGuardHome.yaml' || exit 7\nfi\n`);
   const trace = path.join(root.dir, 'trace');
   const compat = path.join(root.dir, 'scripts/compat.sh');
   const script = path.join(root.dir, 'config-backup.sh');
@@ -40,7 +40,7 @@ function fixture(t, options = {}) {
   put(script, options.running ? contents.replace('  service_running && was_running=1', '  was_running=1') : contents);
   const env = { ...root.env('Magisk'), ABP_AGH_DIR: shPath(agh), ABP_STATE_DIR: shPath(state), ABP_TOOL: shPath(path.join(root.dir, 'tool.sh')),
     ABP_BOOTSTRAP: shPath(path.join(agh, 'bin/adblock-bootstrap')), ABP_COMPAT: shPath(compat), ABP_DOWNLOAD_DIR: shPath(download), ABP_TRACE: shPath(trace) };
-  chmodSync(path.join(root.dir, 'tool.sh'), 0o755); chmodSync(path.join(agh, 'bin/AdGuardHome'), 0o755); chmodSync(path.join(agh, 'bin/adblock-bootstrap'), 0o755);
+  chmodSync(path.join(root.dir, 'tool.sh'), 0o755); chmodSync(path.join(agh, 'bin/abp-dns'), 0o755); chmodSync(path.join(agh, 'bin/adblock-bootstrap'), 0o755);
   const run = args => spawnSync('bash', [shPath(script), ...args], { encoding: 'utf8', timeout: 15000, env });
   return { root, agh, state, download, trace, env, run, put };
 }
@@ -86,8 +86,9 @@ test('exports settings and offline rules without DNS histories, captures, sessio
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /module-state\/ai\/config.json/);
   assert.match(listed.stdout, /module-state\/sources-pending-replace.tsv/);
-  assert.match(listed.stdout, /adguard-home\/admin.auth/);
-  assert.match(listed.stdout, /bin\/data\/filters\/cache\.txt/);
+  assert.match(listed.stdout, /dns-core\/admin.auth/);
+  assert.match(listed.stdout, /dns-core\/abp-dns\.json/);
+  assert.match(listed.stdout, /dns-cache\/filter-42\.txt/);
   assert.doesNotMatch(listed.stdout, /worker\.lock|ai\/jobs|webui-jobs|runtime\.lock|querylog|sessions\.db|stats\.db|\/observations\/|\/debug\//);
 });
 
@@ -96,22 +97,22 @@ test('restores only a safe archive name, validates compatibility before stopping
   const name = 'AdBlock-Pro-config-20261129-123456.tar.gz';
   const input = path.join(f.root.dir, 'archive');
   const source = path.join(f.root.dir, 'source');
-  for (const dir of ['module-state/ai', 'adguard-home/bin/data', 'adguard-home/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
+  for (const dir of ['module-state/ai', 'dns-core/dns-cache', 'dns-core/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
   f.put(path.join(source, 'module-state/autostart'), 'off\n');
   f.put(path.join(source, 'module-state/blacklist.txt'), 'new.example\n');
   f.put(path.join(source, 'module-state/sources-pending-replace.tsv'), 'https://before.example/list.txt\thttps://after.example/list.txt\n');
   f.put(path.join(source, 'module-state/ai/config.json'), '{"key":"new-secret"}\n');
-  f.put(path.join(source, 'adguard-home/settings.conf'), runtimeSettings.replace('boot_network_wait=20', 'boot_network_wait=25 # seconds'));
-  f.put(path.join(source, 'adguard-home/admin.auth'), 'admin:new-hash\n');
-  f.put(path.join(source, 'adguard-home/bin/AdGuardHome.yaml'), 'compatible: true\n');
-  f.put(path.join(source, 'adguard-home/bin/data/filters/cache.txt'), 'new cache\n');
-  f.put(path.join(source, 'adguard-home/bin/data/querylog.json'), 'foreign queries\n');
-  f.put(path.join(source, 'adguard-home/bin/data/sessions.db'), 'foreign sessions\n');
+  f.put(path.join(source, 'dns-core/settings.conf'), runtimeSettings.replace('boot_network_wait=20', 'boot_network_wait=25 # seconds'));
+  f.put(path.join(source, 'dns-core/admin.auth'), 'admin:new-hash\n');
+  f.put(path.join(source, 'dns-core/abp-dns.json'), '{"version":1,"compatible":true}\n');
+  f.put(path.join(source, 'dns-core/dns-cache/filter-42.txt'), 'new cache\n');
+  f.put(path.join(source, 'dns-core/querylog.json'), 'foreign queries\n');
+  f.put(path.join(source, 'dns-core/sessions.db'), 'foreign sessions\n');
   f.put(path.join(source, 'module-state/observations/foreign.result'), 'foreign capture\n');
-  f.put(path.join(f.agh, 'bin/data/querylog.json'), 'local queries\n');
+  f.put(path.join(f.agh, 'querylog.json'), 'local queries\n');
   f.put(path.join(f.state, 'observations/local.result'), 'local capture\n');
-  f.put(path.join(source, 'adguard-home/bin/userfilters/user.txt'), '||new.example^\n');
-  assert.equal(spawnSync('tar', ['-czf', shPath(input), '-C', shPath(source), 'module-state', 'adguard-home']).status, 0);
+  f.put(path.join(source, 'dns-core/bin/userfilters/user.txt'), '||new.example^\n');
+  assert.equal(spawnSync('tar', ['-czf', shPath(input), '-C', shPath(source), 'module-state', 'dns-core']).status, 0);
   mkdirSync(f.download, { recursive: true });
   const publicCopy = path.join(f.download, name);
   writeFileSync(publicCopy, readFileSync(input));
@@ -127,9 +128,9 @@ test('restores only a safe archive name, validates compatibility before stopping
   assert.equal(readFileSync(path.join(f.state, 'ai/config.json'), 'utf8'), '{"key":"new-secret"}\n');
   assert.equal(existsSync(path.join(f.state, 'ai/worker.lock')), true);
   assert.equal(existsSync(path.join(f.state, 'ai/jobs/running/result.json')), true);
-  assert.equal(readFileSync(path.join(f.agh, 'bin/data/filters/cache.txt'), 'utf8'), 'new cache\n');
-  assert.equal(readFileSync(path.join(f.agh, 'bin/data/querylog.json'), 'utf8'), 'local queries\n');
-  assert.equal(existsSync(path.join(f.agh, 'bin/data/sessions.db')), false);
+  assert.equal(readFileSync(path.join(f.agh, 'dns-cache/filter-42.txt'), 'utf8'), 'new cache\n');
+  assert.equal(readFileSync(path.join(f.agh, 'querylog.json'), 'utf8'), 'local queries\n');
+  assert.equal(existsSync(path.join(f.agh, 'sessions.db')), false);
   assert.equal(existsSync(path.join(f.state, 'observations/foreign.result')), false);
   assert.equal(readFileSync(path.join(f.state, 'observations/local.result'), 'utf8'), 'local capture\n');
   assert.deepEqual(readFileSync(f.trace, 'utf8').trim().split('\n'), ['stop']);
@@ -139,15 +140,33 @@ test('rejects a core-incompatible archive without stopping DNS or changing insta
   const f = fixture(t);
   const name = 'AdBlock-Pro-config-20261129-123456.tar.gz';
   const source = path.join(f.root.dir, 'source');
-  for (const dir of ['module-state', 'adguard-home/bin/data', 'adguard-home/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
-  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'adguard-home/settings.conf': runtimeSettings, 'adguard-home/admin.auth': 'admin:new\n', 'adguard-home/bin/AdGuardHome.yaml': 'compatible: false\n' })) f.put(path.join(source, file), value);
-  assert.equal(spawnSync('tar', ['-czf', shPath(path.join(f.root.dir, 'archive')), '-C', shPath(source), 'module-state', 'adguard-home']).status, 0);
+  for (const dir of ['module-state', 'dns-core/dns-cache', 'dns-core/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
+  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'dns-core/settings.conf': runtimeSettings, 'dns-core/admin.auth': 'admin:new\n', 'dns-core/abp-dns.json': '{"version":1,"compatible":false}\n' })) f.put(path.join(source, file), value);
+  assert.equal(spawnSync('tar', ['-czf', shPath(path.join(f.root.dir, 'archive')), '-C', shPath(source), 'module-state', 'dns-core']).status, 0);
   mkdirSync(f.download, { recursive: true }); writeFileSync(path.join(f.download, name), readFileSync(path.join(f.root.dir, 'archive')));
   const result = f.run(['restore', name]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /不兼容/);
   assert.equal(existsSync(f.trace), false);
   assert.equal(readFileSync(path.join(f.agh, 'admin.auth'), 'utf8'), 'admin:old-hash\n');
+});
+
+test('migrates an older AdGuard Home backup into an abp-dns configuration on restore', t => {
+  const f = fixture(t);
+  const name = 'AdBlock-Pro-config-20261129-123456.tar.gz';
+  const source = path.join(f.root.dir, 'source');
+  for (const dir of ['module-state', 'adguard-home/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
+  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'adguard-home/settings.conf': runtimeSettings,
+    'adguard-home/admin.auth': 'admin:legacy\n', 'adguard-home/bin/AdGuardHome.yaml': 'filters:\n  - enabled: true\n    url: https://legacy.example/ads.txt\n    name: Legacy\n    id: 42\n',
+    'adguard-home/bin/userfilters/user.txt': '||legacy.example^\n' })) f.put(path.join(source, file), value);
+  assert.equal(spawnSync('tar', ['-czf', path.join(f.root.dir, 'archive'), '-C', source, 'module-state', 'adguard-home']).status, 0);
+  mkdirSync(f.download, { recursive: true }); writeFileSync(path.join(f.download, name), readFileSync(path.join(f.root.dir, 'archive')));
+  const result = f.run(['restore', name]);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(readFileSync(path.join(f.agh, 'admin.auth'), 'utf8'), 'admin:legacy\n');
+  assert.match(readFileSync(path.join(f.agh, 'abp-dns.json'), 'utf8'), /"compatible":true/);
+  assert.equal(readFileSync(path.join(f.agh, 'dns-cache/filter-42.txt'), 'utf8'), 'migrated cache\n');
+  assert.equal(readFileSync(path.join(f.agh, 'bin/userfilters/user.txt'), 'utf8'), '||legacy.example^\n');
 });
 
 test('a failed restore copy rolls back the original configuration', t => {
@@ -159,7 +178,7 @@ test('a failed restore copy rolls back the original configuration', t => {
   f.put(path.join(f.state, 'blacklist.txt'), 'current.example\n');
   const bin = path.join(f.root.dir, 'fault-bin'); mkdirSync(bin);
   const cp = path.join(bin, 'cp');
-  f.put(cp, '#!/bin/sh\ncase "$*" in */import/adguard-home/admin.auth*) exit 1 ;; esac\nexec /bin/cp "$@"\n');
+  f.put(cp, '#!/bin/sh\ncase "$*" in */import/dns-core/admin.auth*) exit 1 ;; esac\nexec /bin/cp "$@"\n');
   chmodSync(cp, 0o755); f.env.PATH = bin + path.delimiter + f.env.PATH;
   const result = f.run(['restore', name]);
   assert.notEqual(result.status, 0);
@@ -185,8 +204,8 @@ test('rejects an unsupported runtime setting in an imported backup before stoppi
   mkdirSync(source);
   const archive = shPath(path.join(f.download, name));
   assert.equal(spawnSync('tar', ['-xzf', archive, '-C', shPath(source)]).status, 0);
-  f.put(path.join(source, 'adguard-home/settings.conf'), runtimeSettings + '\nunsupported_setting=true\n');
-  assert.equal(spawnSync('tar', ['-czf', archive, '-C', shPath(source), 'module-state', 'adguard-home']).status, 0);
+  f.put(path.join(source, 'dns-core/settings.conf'), runtimeSettings + '\nunsupported_setting=true\n');
+  assert.equal(spawnSync('tar', ['-czf', archive, '-C', shPath(source), 'module-state', 'dns-core']).status, 0);
   const result = f.run(['restore', name]);
   assert.equal(result.status, 1, result.stderr + result.stdout);
   assert.match(result.stderr, /运行设置.*无效/);
@@ -220,10 +239,10 @@ test('restore gate rejects concurrent starts, permits its internal start, and un
   const real = installToolStart(f);
   const name = 'AdBlock-Pro-config-20261129-123456.tar.gz';
   const source = path.join(f.root.dir, 'source');
-  for (const dir of ['module-state', 'adguard-home/bin/data', 'adguard-home/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
-  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'adguard-home/settings.conf': runtimeSettings,
-    'adguard-home/admin.auth': 'admin:new\n', 'adguard-home/bin/AdGuardHome.yaml': 'compatible: true\n' })) f.put(path.join(source, file), value);
-  assert.equal(spawnSync('tar', ['-czf', path.join(f.root.dir, 'archive'), '-C', source, 'module-state', 'adguard-home']).status, 0);
+  for (const dir of ['module-state', 'dns-core/dns-cache', 'dns-core/bin/userfilters']) mkdirSync(path.join(source, dir), { recursive: true });
+  for (const [file, value] of Object.entries({ 'module-state/autostart': 'on\n', 'dns-core/settings.conf': runtimeSettings,
+    'dns-core/admin.auth': 'admin:new\n', 'dns-core/abp-dns.json': '{"version":1,"compatible":true}\n' })) f.put(path.join(source, file), value);
+  assert.equal(spawnSync('tar', ['-czf', path.join(f.root.dir, 'archive'), '-C', source, 'module-state', 'dns-core']).status, 0);
   mkdirSync(f.download, { recursive: true }); writeFileSync(path.join(f.download, name), readFileSync(path.join(f.root.dir, 'archive')));
 
   const restore = spawn('bash', [shPath(path.join(f.root.dir, 'config-backup.sh')), 'restore', name], { env: withWslEnv({ ...f.env,

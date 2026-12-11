@@ -1,17 +1,16 @@
 package main
 
 import (
-	"github.com/Ccmra404/AdBlock-Pro/tools/bootstrap/internal/ai"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/Ccmra404/AdBlock-Pro/tools/bootstrap/internal/ai"
 	"golang.org/x/crypto/bcrypt"
 )
-
-// Public first-install default; upgrades never replace an existing account.
-const initialPassword = "password"
 
 const initialConfig = `# Created on this device by AdBlock Pro. Do not upload this file.
 # Start at schema 34; AdGuard Home v1.0.0 migrates it to schema 35.
@@ -226,7 +225,11 @@ func createConfig(configFile, authFile string) error {
 		return err
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(initialPassword), bcrypt.DefaultCost)
+	password, err := generatePassword()
+	if err != nil {
+		return err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
@@ -239,11 +242,21 @@ func createConfig(configFile, authFile string) error {
 	if err := writeExclusive(configFile, []byte(fmt.Sprintf(initialConfig, string(hash)))); err != nil {
 		return err
 	}
-	if err := writeExclusive(authFile, []byte("admin:"+initialPassword+"\n")); err != nil {
+	if err := writeExclusive(authFile, []byte("admin:"+password+"\n")); err != nil {
 		_ = os.Remove(configFile)
 		return err
 	}
 	return nil
+}
+
+// generatePassword returns 48 hex characters (24 bytes of entropy) so a fresh
+// install never ships a guessable default credential.
+func generatePassword() (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
 
 func writeExclusive(path string, value []byte) error {

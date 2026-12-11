@@ -30,13 +30,22 @@ function installFixture(t, family, preference, failWrite = false, failPermission
     writeFileSync(target, remap(readFileSync(file === 'scripts/compat.sh' ? root.compatFile : new URL('../' + file, import.meta.url), 'utf8')));
   }
   mkdirSync(path.join(stage, 'bin/data/filters'), { recursive: true });
-  writeFileSync(path.join(stage, 'bin/AdGuardHome'), '#!/bin/sh\n[ "$1" != --version ] || echo "AdGuard Home, version v1.0.0"\n');
+  const personalUrl = shellPath(path.join(runtime, 'bin/userfilters/adblock-pro-user-rules.txt'));
+  writeFileSync(path.join(stage, 'bin/abp-dns'), `#!/bin/sh
+config=
+while [ "$#" -gt 0 ]; do
+  case "$1" in -config) config=$2; shift 2 ;; -legacy-yaml|-legacy-cache|-listen|-control-listen|-cache-dir) shift 2 ;; *) shift ;; esac
+done
+cat > "$config" <<'ABP_JSON'
+{"version":1,"filtering_enabled":true,"querylog":{"enabled":false,"interval":86400000,"anonymize_client_ip":false,"ignored":[],"size":2000},"filters":[{"url":"https://rules.example/ads.txt","id":10007,"name":"Example","enabled":true},{"url":"PERSONAL_URL","id":10001,"name":"Personal","enabled":true}]}
+ABP_JSON
+`);
+  const corePath = path.join(stage, 'bin/abp-dns');
+  writeFileSync(corePath, readFileSync(corePath, 'utf8').replaceAll('PERSONAL_URL', personalUrl));
   writeFileSync(path.join(stage, 'bin/curl'), '#!/bin/sh\necho "curl fixture"\n');
   for (const file of ['10007.txt', '1791638912.txt']) writeFileSync(path.join(stage, 'bin/data/filters', file), '||ads.cache.example^\n');
   writeFileSync(path.join(stage, 'bin/adblock-apps.dex'), 'application-label-fixture');
-  const config = readFileSync(new URL('../tools/bootstrap/main.go', import.meta.url), 'utf8').match(/const initialConfig = `([\s\S]*?)`/)[1];
-  // Fixture only: Linux ARM64 CI separately runs the real Go generator/core.
-  writeFileSync(path.join(stage, 'bin/adblock-bootstrap'), '#!/bin/sh\ncat > "$1" <<\'ABP_CONFIG\'\n' + remap(config.replace('%s', 'fixture-only-hash')) + '\nABP_CONFIG\nprintf "fixture-only-credential\\n" > "$2"\n');
+  writeFileSync(path.join(stage, 'bin/adblock-bootstrap'), '#!/bin/sh\nexit 0\n');
   const zip = path.join(root.dir, 'candidate.zip');
   const packed = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c',
     'from pathlib import Path\nimport sys,zipfile\np=Path(sys.argv[1])\nwith zipfile.ZipFile(sys.argv[2],"w") as z:\n for f in p.rglob("*"):\n  if f.is_file(): z.write(f,f.relative_to(p).as_posix())', stage, zip], { encoding: 'utf8' });
@@ -145,25 +154,20 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     assert.deepEqual(shared.trim().split('\n').sort(), expectedShared);
     assert.match(shared, /\|\|adsmind\.ugdtimg\.com\^/);
     assert.deepEqual(rules, [...new Set(defaults.map(domain => '||' + domain + '^'))].sort());
-    assert.match(readFileSync(path.join(f.runtime, 'bin/AdGuardHome.yaml'), 'utf8'), new RegExp('url: ' + shellPath(personal).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(readFileSync(path.join(f.runtime, 'abp-dns.json'), 'utf8'), new RegExp(shellPath(personal).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     assert.equal(readFileSync(path.join(f.state, 'user-filter-applied'), 'utf8').trim(), shellPath(personal));
     // Reinstall must neither re-add a deleted default nor overwrite a whitelist.
     writeFileSync(path.join(f.state, 'blacklist.txt'), 'custom.personal.example\ncustom.personal.example\n');
     writeFileSync(path.join(f.state, 'whitelist.txt'), 'login.personal.example\n');
     writeFileSync(path.join(f.state, 'dns-takeover'), 'off\n');
     writeFileSync(path.join(f.state, 'vpn-compat'), 'off\n');
-    const yaml = path.join(f.runtime, 'bin/AdGuardHome.yaml');
-    const customDns = readFileSync(yaml, 'utf8')
-      .replace('use_private_ptr_resolvers: false', 'use_private_ptr_resolvers: true')
-      .replace('local_ptr_upstreams: []', 'local_ptr_upstreams:\n    - 192.0.2.53')
-      .replace('    rdns: false', '    rdns: true');
-    assert.match(customDns, /use_private_ptr_resolvers: true/);
-    assert.match(customDns, /local_ptr_upstreams:\n    - 192\.0\.2\.53/);
-    assert.match(customDns, /    rdns: true/);
-    writeFileSync(yaml, customDns);
+    const json = path.join(f.runtime, 'abp-dns.json');
+    const customDns = readFileSync(json, 'utf8').replace('"filtering_enabled":true', '"filtering_enabled":false');
+    assert.match(customDns, /"filtering_enabled":false/);
+    writeFileSync(json, customDns);
     chmodSync(path.join(f.runtime, 'bin'), 0o755);
     const again = f.install(); assert.equal(again.status, 0, again.stderr + again.stdout);
-    assert.equal(readFileSync(yaml, 'utf8'), customDns, 'upgrade replaced custom reverse DNS settings');
+    assert.equal(readFileSync(json, 'utf8'), customDns, 'upgrade replaced custom DNS settings');
     if (process.platform !== 'win32') assert.equal(statSync(path.join(f.runtime, 'bin')).mode & 0o777, 0o700);
     assert.equal(readFileSync(path.join(f.state, 'blacklist.txt'), 'utf8'), 'custom.personal.example\ncustom.personal.example\n');
     assert.equal(readFileSync(path.join(f.runtime, 'bin/userfilters/adblock-pro-shared-app-rules.txt'), 'utf8'), shared);
@@ -176,27 +180,37 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
   });
 }
 
-for (const [version, configAccepted, installs] of [
-  ['1.0.1', true, true],
-  ['1.0.1', false, false],
-  ['1.1.0', true, false],
-]) {
-  test(`reinstall preserves self-updated core v${version} (checks config: ${configAccepted})`, t => {
-    const f = installFixture(t, 'KernelSU');
-    const installed = f.install();
-    assert.equal(installed.status, 0, installed.stderr + installed.stdout);
-    const core = path.join(f.runtime, 'bin/AdGuardHome');
-    const config = path.join(f.runtime, 'bin/AdGuardHome.yaml');
-    const original = readFileSync(config, 'utf8');
-    const newerCore = `#!/bin/sh\ncase "$1" in\n  --version) echo "AdGuard Home, version v${version}";;\n  --check-config) exit ${configAccepted ? 0 : 1};;\nesac\n`;
-    writeFileSync(core, newerCore);
+test('fresh installation generates a random API password and upgrades preserve it', t => {
+  const f = installFixture(t, 'KernelSU');
+  const installed = f.install();
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  const auth = path.join(f.runtime, 'admin.auth');
+  const content = readFileSync(auth, 'utf8');
+  assert.match(content, /^admin:[0-9a-f]{48}\n$/);
+  assert.notEqual(content, 'admin:password\n');
+  if (process.platform !== 'win32') assert.equal(statSync(auth).mode & 0o777, 0o600);
 
-    const upgraded = f.install();
-    assert.equal(upgraded.status, installs ? 0 : 1, upgraded.stderr + upgraded.stdout);
-    assert.equal(readFileSync(core, 'utf8'), newerCore);
-    assert.equal(readFileSync(config, 'utf8'), original);
-  });
-}
+  const upgraded = f.install();
+  assert.equal(upgraded.status, 0, upgraded.stderr + upgraded.stdout);
+  assert.equal(readFileSync(auth, 'utf8'), content, 'upgrade replaced existing credentials');
+});
+
+test('reinstall always installs the bundled engine and preserves its configuration', t => {
+  const f = installFixture(t, 'KernelSU');
+  const installed = f.install();
+  assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+  const core = path.join(f.runtime, 'bin/abp-dns');
+  const config = path.join(f.runtime, 'abp-dns.json');
+  const original = readFileSync(config, 'utf8');
+  const bundledCore = readFileSync(core, 'utf8');
+  writeFileSync(core, '#!/bin/sh\nexit 0\n');
+
+  const upgraded = f.install();
+  assert.equal(upgraded.status, 0, upgraded.stderr + upgraded.stdout);
+  assert.equal(readFileSync(core, 'utf8'), bundledCore);
+  assert.equal(readFileSync(config, 'utf8'), original);
+  assert.equal(existsSync(path.join(f.runtime, 'bin/AdGuardHome')), false);
+});
 
 test('a retained off preference is not overwritten even without an existing DNS installation', t => {
   const f = installFixture(t, 'Magisk', 'off\n');

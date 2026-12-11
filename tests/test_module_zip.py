@@ -34,7 +34,7 @@ class ModuleZipTests(unittest.TestCase):
                     data = bytearray(112)
                     data[:8] = b'dex\n038\0'
                     struct.pack_into('<II', data, 32, len(data), 112)
-                if name in ['bin/AdGuardHome', 'bin/adblock-bootstrap', 'bin/curl', 'bin/adblock-ai']:
+                if name in ['bin/abp-dns', 'bin/adblock-bootstrap', 'bin/curl', 'bin/adblock-ai']:
                     data = bytearray(64)
                     data[:6] = b'\x7fELF\x02\x01'
                     struct.pack_into('<H', data, 18, 183 if arm else 62)
@@ -64,7 +64,7 @@ class ModuleZipTests(unittest.TestCase):
             validator.validate(self.fixture(corrupt_dex=True), VERSION, 45)
 
     def test_credentials_and_unsafe_paths_are_rejected(self):
-        for name in ['admin.auth', 'bin/AdGuardHome.yaml', 'config/api.auth', '../other', 'ai/config.json', 'private/ai/jobs/123/result.json']:
+        for name in ['admin.auth', 'bin/AdGuardHome.yaml', 'abp-dns.json', 'config/api.auth', '../other', 'ai/config.json', 'private/ai/jobs/123/result.json']:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 validator.validate(self.fixture(extra=name), VERSION, 45)
 

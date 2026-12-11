@@ -84,6 +84,7 @@ case "$1" in
     case "$4" in on|off) ;; *) exit 1 ;; esac
     ;;
    import-lists) case "$3" in ''|*[!A-Za-z0-9+/=]*) exit 1 ;; esac; [ ${#3} -le 98304 ] || exit 1 ;;
+   import-personal) case "$3" in block|allow) ;; *) exit 1 ;; esac; case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1 ;; esac; [ ${#4} -le 1500000 ] || exit 1 ;;
    export-rules) case "$3" in local|shared) ;; *) exit 1 ;; esac ;;
    export-file) case "$3" in operation-logs|observed-domains) ;; *) exit 1 ;; esac; case "$4" in ''|*[!0-9]*) exit 1 ;; esac; [ ${#4} -le 20 ] || exit 1; case "$5" in ''|*[!A-Za-z0-9+/=]*) exit 1 ;; esac; [ ${#5} -le 90000 ] || exit 1 ;;
    list-sources) case "$3" in ''|light|balanced|strict) ;; *) exit 1;; esac ;;
@@ -135,7 +136,7 @@ case "$1" in
         rename_out=$(sh "$CONFIG" rename-source "$7" "$6" 2>&1)
         op_rc=$?
         if [ "$op_rc" -ne 0 ]; then
-          result=$(printf '%s\n[!] AdGuard Home 已改名为「%s」，但模块目录名称同步失败（可重试改名以完成同步）：%s' "$result" "$6" "$rename_out")
+          result=$(printf '%s\n[!] abp-dns 已改名为「%s」，但模块目录名称同步失败（可重试改名以完成同步）：%s' "$result" "$6" "$rename_out")
         fi ;;
       esac
     elif [ "$op_rc" -eq 0 ] && [ "$5" = enabled ]; then
@@ -145,7 +146,7 @@ case "$1" in
         sync_out=$(sh "$CONFIG" set-source "$7" "$desired_state" 2>&1)
         op_rc=$?
         if [ "$op_rc" -ne 0 ]; then
-          result=$(printf '%s\n[!] AdGuard Home 已更新订阅启停状态，但模块目录状态同步失败（可重试切换以完成同步）：%s' "$result" "$sync_out")
+          result=$(printf '%s\n[!] abp-dns 已更新订阅启停状态，但模块目录状态同步失败（可重试切换以完成同步）：%s' "$result" "$sync_out")
         fi ;;
       esac
     fi
@@ -165,7 +166,7 @@ case "$1" in
       fi ;;
     esac
     if [ "$tombstone_ready" != 1 ]; then
-      result='[!] 无法记录删除意图，未修改 AdGuard Home 订阅；请重试。'
+      result='[!] 无法记录删除意图，未修改 abp-dns 订阅；请重试。'
       op_rc=1
     else
       result=$(sh "$MODDIR/bindhosts.sh" --subscription-remove "$3" "$4" 2>&1)
@@ -175,7 +176,7 @@ case "$1" in
           rm_out=$(sh "$CONFIG" remove-source "$5" 2>&1)
           op_rc=$?
           if [ "$op_rc" -ne 0 ]; then
-            result=$(printf '%s\n[!] AdGuard Home 已移除，但模块目录清理失败（已记录待清理，可在规则页重试或下次更新自动补偿）：%s' "$result" "$rm_out")
+            result=$(printf '%s\n[!] abp-dns 已移除，但模块目录清理失败（已记录待清理，可在规则页重试或下次更新自动补偿）：%s' "$result" "$rm_out")
           fi ;;
         esac
       fi
@@ -189,13 +190,15 @@ case "$1" in
       rm_out=$(sh "$CONFIG" remove-source "$3" 2>&1)
       op_rc=$?
       if [ "$op_rc" -ne 0 ]; then
-        result=$(printf '%s\n[!] AdGuard Home 已确认移除，但模块目录清理失败（仍保留待清理记录，可重试）：%s' "$result" "$rm_out")
+        result=$(printf '%s\n[!] abp-dns 已确认移除，但模块目录清理失败（仍保留待清理记录，可重试）：%s' "$result" "$rm_out")
       fi
     fi
     [ "$op_rc" -eq 0 ] ;;
     set-source)
      case "$5" in ''|light|balanced|strict) result=$(sh "$CONFIG" "$2" "$3" "$4" "$5" 2>&1); event_id=$6 ;; *) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;; esac
      ;;
+   import-personal)
+    result=$(printf '%s' "$4" | "$BB" base64 -d | sh "$CONFIG" "$2" "$3" 2>&1); event_id=$5 ;;
    add-source|app-filter-set) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    rename-source) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    edit-source) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
@@ -208,7 +211,7 @@ case "$1" in
   code=$?
   printf '%s\n' "$result"
   case "$2" in
-   add-whitelist|add-blacklist|remove-whitelist|remove-blacklist|import-lists|export-rules|auto-update|autostart|vpn-compat|set-mode|set-source|add-source|remove-source|rename-source|edit-source|app-filter-set) loggable=1 ;;
+   add-whitelist|add-blacklist|remove-whitelist|remove-blacklist|import-lists|import-personal|export-rules|auto-update|autostart|vpn-compat|set-mode|set-source|add-source|remove-source|rename-source|edit-source|app-filter-set) loggable=1 ;;
    *) loggable=0 ;;
   esac
   case "$event_id" in ''|*[!0-9]*) loggable=0 ;; esac
@@ -320,26 +323,28 @@ case "$1" in
  start)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore|clear-app-cache) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
   case "$3" in --filtering|--takeover) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
   if [ "$3" = --observe ]; then case "$4" in 5|10|15|30|60|90) ;; *) exit 1;; esac; fi
   if [ "$3" = --rollback-history ]; then echo "$4" | "$BB" grep -Eq '^[0-9]{14}-[0-9]+$' || exit 1; fi
+  if [ "$3" = clear-app-cache ]; then case "$4" in android|com.android.systemui) exit 1;; esac; [ ${#4} -le 200 ] && printf '%s\n' "$4" | "$BB" grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || exit 1; fi
   abp_mkdir_p "$DIR" || exit 1
   # Atomic exclusive creation rejects a duplicate job ID.
   ( set -C; : > "$DIR/$2.log" ) 2>/dev/null || exit 1
   log_argument=$4
-  case "$3" in --dns-save|--dns-restore) log_argument='' ;; esac
+  # The selected package name never enters the operation log.
+  case "$3" in --dns-save|--dns-restore|clear-app-cache) log_argument='' ;; esac
   printf '%s\n%s\n' "$3" "$log_argument" > "$DIR/$2.action.tmp" && mv "$DIR/$2.action.tmp" "$DIR/$2.action" || exit 1
-  case "$3" in --apply-personal) echo "正在应用个人名单，无需下载订阅…" > "$DIR/$2.log" ;; --observe) echo "准备临时观察 $4 秒 DNS 域名…" > "$DIR/$2.log" ;; *) echo '任务已提交，正在等待下载或校验结果…' > "$DIR/$2.log" ;; esac
+  case "$3" in --apply-personal) echo "正在应用个人名单，无需下载订阅…" > "$DIR/$2.log" ;; --observe) echo "准备临时观察 $4 秒 DNS 域名…" > "$DIR/$2.log" ;; clear-app-cache) echo "正在清理应用缓存并强制停止该应用…" > "$DIR/$2.log" ;; *) echo '任务已提交，正在等待下载或校验结果…' > "$DIR/$2.log" ;; esac
   "$BB" nohup "$BB" sh "$0" worker "$2" "$3" "$4" "${5:-}" </dev/null >/dev/null 2>&1 &
   echo started
   ;;
  worker)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore|clear-app-cache) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
   case "$3" in --filtering|--takeover) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
@@ -365,11 +370,14 @@ case "$1" in
  execute)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore) ;; *) exit 1 ;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--backup-export|--backup-restore|clear-app-cache) ;; *) exit 1 ;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
+  if [ "$3" = clear-app-cache ]; then case "$4" in android|com.android.systemui) exit 1;; esac; [ ${#4} -le 200 ] && printf '%s\n' "$4" | "$BB" grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || exit 1; fi
   if [ "$3" = --observe ]; then
     exec /system/bin/sh "$MODDIR/bindhosts.sh" "$3" "$4" "$2" "${5:-}"
+  elif [ "$3" = clear-app-cache ]; then
+    exec /system/bin/sh "$MODDIR/bindhosts.sh" --clear-app-cache "$4"
   elif [ "$3" = --factory-reset ]; then
     exec /system/bin/sh "$MODDIR/bindhosts.sh" "$3" "$2"
   elif [ "$3" = --backup-export ]; then

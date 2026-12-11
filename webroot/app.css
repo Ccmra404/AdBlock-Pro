@@ -291,3 +291,5 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 :root[data-ui-style="miuix"] .log-filter{border-radius:9px}
 :root[data-ui-style="miuix"] .observation-icon{border-radius:14px}
 :root[data-ui-style="miuix"] .observation-card .field{background:var(--surface)}
+
+.paste-import>summary{cursor:pointer;font-weight:650;padding:2px 0}.paste-import .stack{margin-top:12px}.paste-import .field-label{display:grid;gap:7px}.paste-import textarea.field{min-height:120px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.dns-cache-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--card-border);margin-top:8px}.dns-cache-row .field-help{margin:2px 0 0}@media(max-width:500px){.dns-cache-row{align-items:flex-start;flex-direction:column}}
