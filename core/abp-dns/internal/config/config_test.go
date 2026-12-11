@@ -1,14 +1,16 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 
@@ -187,6 +189,10 @@ func TestStoreHotRebuildAndSwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.SetFetcher(&fakeFetcher{files: map[string]string{
+		"https://example.test/ads.txt":     "||ads.example^\n",
+		"https://example.test/tracker.txt": "||tracker.example^\n",
+	}})
 	store.SetEngineSink(func(e *rules.Engine) {
 		mu.Lock()
 		swaps = append(swaps, e)
@@ -205,11 +211,13 @@ func TestStoreHotRebuildAndSwap(t *testing.T) {
 		t.Errorf("ads verdict after add = %v", got)
 	}
 
-	// Rules become active once the download cache exists.
-	added := store.Snapshot().Filters[1]
-	writeFile(t, filepath.Join(cfg.CacheDir, "filter-"+itoa(added.ID)+".txt"), "||tracker.example^\n")
-	if _, err := store.RefreshFilters(false); err != nil {
+	// Rules become active once the download cache is refreshed.
+	report, err := store.RefreshRemote(context.Background(), false, 4)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if report.Updated != 2 || len(report.Failures) != 0 {
+		t.Fatalf("report = %+v", report)
 	}
 	if got := store.Engine().Match("tracker.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
 		t.Errorf("tracker verdict = %v, want block", got)
@@ -452,6 +460,263 @@ func TestConcurrentStoreAccess(t *testing.T) {
 	wg.Wait()
 }
 
-func itoa(v int64) string {
-	return strconv.FormatInt(v, 10)
+// fakeFetcher serves subscription bodies from memory so the store tests never
+// touch the network.
+type fakeFetcher struct {
+	mu     sync.Mutex
+	files  map[string]string
+	errs   map[string]error
+	delay  time.Duration
+	active int
+	peak   int
+}
+
+func (f *fakeFetcher) Download(ctx context.Context, rawURL, dest string) (int64, error) {
+	f.mu.Lock()
+	f.active++
+	if f.active > f.peak {
+		f.peak = f.active
+	}
+	body, hasBody := f.files[rawURL]
+	err := f.errs[rawURL]
+	delay := f.delay
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.active--
+		f.mu.Unlock()
+	}()
+
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !hasBody {
+		return 0, fmt.Errorf("fake fetcher: no body for %s", rawURL)
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return 0, err
+	}
+	if err := os.WriteFile(dest, []byte(body), 0o600); err != nil {
+		return 0, err
+	}
+	return int64(len(body)), nil
+}
+
+func (f *fakeFetcher) peakConcurrency() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.peak
+}
+
+func TestStoreAddRemoteFilter(t *testing.T) {
+	path, cfg := testConfig(t)
+	cfg.Filters = nil
+	cfg.WhitelistFilters = nil
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := &fakeFetcher{files: map[string]string{
+		"https://lists.test/ads.txt": "! comment\n||remoteads.example^\n# host comment\n",
+	}}
+	store.SetFetcher(files)
+
+	added, err := store.AddRemoteFilter(context.Background(), "ads", "https://lists.test/ads.txt", false)
+	if err != nil {
+		t.Fatalf("AddRemoteFilter: %v", err)
+	}
+	if added.ID == 0 || !added.Enabled {
+		t.Fatalf("added = %+v", added)
+	}
+	if added.RulesCount != 1 {
+		t.Fatalf("RulesCount = %d, want 1", added.RulesCount)
+	}
+	if added.LastUpdated.IsZero() {
+		t.Fatal("LastUpdated is zero")
+	}
+	cache := filepath.Join(cfg.CacheDir, fmt.Sprintf("filter-%d.txt", added.ID))
+	raw, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatalf("cache file: %v", err)
+	}
+	if !strings.Contains(string(raw), "||remoteads.example^") {
+		t.Fatalf("cache content = %q", raw)
+	}
+	if got := store.Engine().Match("sub.remoteads.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Fatalf("verdict = %v, want block", got)
+	}
+	snap := store.Snapshot()
+	if len(snap.Filters) != 1 || snap.Filters[0].RulesCount != 1 || !snap.Filters[0].LastUpdated.Equal(added.LastUpdated) {
+		t.Fatalf("stored filter = %+v", snap.Filters)
+	}
+
+	// A duplicate URL is rejected before any download happens.
+	if _, err := store.AddRemoteFilter(context.Background(), "dup", "https://lists.test/ads.txt", false); !errors.Is(err, ErrFilterExists) {
+		t.Fatalf("duplicate err = %v, want ErrFilterExists", err)
+	}
+
+	// A failed download must not register the subscription nor leave a file.
+	files.errs = map[string]error{"https://lists.test/broken.txt": errors.New("dial failure")}
+	if _, err := store.AddRemoteFilter(context.Background(), "broken", "https://lists.test/broken.txt", false); err == nil {
+		t.Fatal("failed download was registered")
+	}
+	if got := len(store.Snapshot().Filters); got != 1 {
+		t.Fatalf("filters after failed add = %d, want 1", got)
+	}
+	entries, err := os.ReadDir(cfg.CacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != fmt.Sprintf("filter-%d.txt", added.ID) {
+			t.Fatalf("unexpected cache file %s", entry.Name())
+		}
+	}
+}
+
+func TestStoreAddRemoteFilterWithoutFetcher(t *testing.T) {
+	path, cfg := testConfig(t)
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetFetcher(nil)
+	if _, err := store.AddRemoteFilter(context.Background(), "ads", "https://lists.test/x.txt", false); !errors.Is(err, ErrNoFetcher) {
+		t.Fatalf("err = %v, want ErrNoFetcher", err)
+	}
+	report, err := store.RefreshRemote(context.Background(), false, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Updated != 0 || len(report.Failures) != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestStoreRefreshRemote(t *testing.T) {
+	path, cfg := testConfig(t)
+	cfg.Filters = append(cfg.Filters, FilterList{ID: 1003, Name: "broken", URL: "https://lists.test/broken.txt", Enabled: true})
+	oldAllow := "good.example\n"
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1001.txt"), "||ads.example^\n")
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1002.txt"), oldAllow)
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1003.txt"), "||oldbroken.example^\n")
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := &fakeFetcher{
+		files: map[string]string{
+			"https://example.test/ads.txt":   "||ads.example^\n||newads.example^\n",
+			"https://example.test/allow.txt": "safe.example\n",
+		},
+		errs: map[string]error{"https://lists.test/broken.txt": errors.New("500 Internal Server Error")},
+	}
+	store.SetFetcher(files)
+
+	before := store.Snapshot()
+	report, err := store.RefreshRemote(context.Background(), false, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Updated != 1 {
+		t.Fatalf("Updated = %d, want 1", report.Updated)
+	}
+	if len(report.Failures) != 1 || !strings.Contains(report.Failures["https://lists.test/broken.txt"], "500") {
+		t.Fatalf("Failures = %+v", report.Failures)
+	}
+
+	// The failed list keeps its previous cache and its old rules.
+	brokenCache, err := os.ReadFile(filepath.Join(cfg.CacheDir, "filter-1003.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(brokenCache) != "||oldbroken.example^\n" {
+		t.Fatalf("broken cache = %q", brokenCache)
+	}
+	if got := store.Engine().Match("oldbroken.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Fatalf("old broken rules lost: %v", got)
+	}
+
+	// The refreshed list contributes its new rules immediately.
+	if got := store.Engine().Match("newads.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Fatalf("new rule not active: %v", got)
+	}
+	if got := store.Engine().Match("ads.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Fatalf("kept rule not active: %v", got)
+	}
+	snap := store.Snapshot()
+	if snap.Filters[0].RulesCount != 2 {
+		t.Fatalf("ads RulesCount = %d, want 2", snap.Filters[0].RulesCount)
+	}
+	if !snap.Filters[0].LastUpdated.After(before.Filters[0].LastUpdated) {
+		t.Fatalf("ads LastUpdated not refreshed: %v", snap.Filters[0].LastUpdated)
+	}
+	if !snap.Filters[1].LastUpdated.Equal(before.Filters[1].LastUpdated) {
+		t.Fatalf("failed list LastUpdated changed: %v", snap.Filters[1].LastUpdated)
+	}
+	if !snap.WhitelistFilters[0].LastUpdated.Equal(before.WhitelistFilters[0].LastUpdated) {
+		t.Fatalf("untouched whitelist LastUpdated changed: %v", snap.WhitelistFilters[0].LastUpdated)
+	}
+
+	// Whitelist subscription refresh is separate.
+	report, err = store.RefreshRemote(context.Background(), true, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Updated != 1 || len(report.Failures) != 0 {
+		t.Fatalf("whitelist report = %+v", report)
+	}
+	if got := store.Engine().Match("safe.example", dns.TypeA).Verdict; got != rules.VerdictAllow {
+		t.Fatalf("whitelist verdict = %v", got)
+	}
+}
+
+func TestStoreRefreshRemoteConcurrencyBound(t *testing.T) {
+	path, cfg := testConfig(t)
+	cfg.Filters = nil
+	for i := 0; i < 6; i++ {
+		id := int64(2000 + i)
+		url := fmt.Sprintf("https://lists.test/%d.txt", i)
+		cfg.Filters = append(cfg.Filters, FilterList{ID: id, Name: fmt.Sprintf("list-%d", i), URL: url, Enabled: true})
+		writeFile(t, filepath.Join(cfg.CacheDir, fmt.Sprintf("filter-%d.txt", id)), "||old.example^\n")
+	}
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := &fakeFetcher{files: map[string]string{}, delay: 20 * time.Millisecond}
+	for i := 0; i < 6; i++ {
+		files.files[fmt.Sprintf("https://lists.test/%d.txt", i)] = fmt.Sprintf("||list%d.example^\n", i)
+	}
+	store.SetFetcher(files)
+
+	report, err := store.RefreshRemote(context.Background(), false, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Updated != 6 {
+		t.Fatalf("Updated = %d, want 6", report.Updated)
+	}
+	if peak := files.peakConcurrency(); peak > 2 {
+		t.Fatalf("peak concurrency = %d, want <= 2", peak)
+	}
 }

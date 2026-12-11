@@ -9,6 +9,7 @@ package config
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/fetcher"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
 )
 
@@ -99,6 +101,7 @@ var (
 	ErrFilterNotFound = errors.New("config: filter was not found")
 	ErrFilterExists   = errors.New("config: filter URL already exists")
 	ErrNoCredentials  = errors.New("config: credentials required")
+	ErrNoFetcher      = errors.New("config: subscription fetcher is not configured")
 )
 
 // Default returns the configuration used for a fresh installation.
@@ -389,15 +392,29 @@ type QueryLogUpdate struct {
 	Size              *int
 }
 
+// IsRemoteURL reports whether rawURL addresses a remote subscription. Local
+// lists are stored as absolute paths.
+func IsRemoteURL(rawURL string) bool {
+	return !strings.HasPrefix(rawURL, "/")
+}
+
+// SubscriptionFetcher downloads one remote subscription into dest atomically.
+// It is implemented by internal/fetcher; tests may substitute a fake.
+type SubscriptionFetcher interface {
+	Download(ctx context.Context, rawURL, dest string) (int64, error)
+}
+
 // Store owns the configuration, the currently installed rule engine and the
 // atomic save/reload cycle. It is safe for concurrent use.
 type Store struct {
-	mu       sync.RWMutex
-	path     string
-	cfg      Config
-	engine   *rules.Engine
-	rules    int
-	onEngine func(*rules.Engine)
+	mu        sync.RWMutex
+	refreshMu sync.Mutex
+	path      string
+	cfg       Config
+	engine    *rules.Engine
+	rules     int
+	onEngine  func(*rules.Engine)
+	fetcher   SubscriptionFetcher
 }
 
 // Open loads path (or creates the default configuration when it is missing),
@@ -408,7 +425,7 @@ func Open(path string, onEngine func(*rules.Engine)) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{path: path, cfg: cfg, onEngine: onEngine}
+	s := &Store{path: path, cfg: cfg, onEngine: onEngine, fetcher: fetcher.Default()}
 	if !existed {
 		if err := Save(path, &cfg); err != nil {
 			return nil, err
@@ -439,6 +456,18 @@ func (s *Store) SetEngineSink(fn func(*rules.Engine)) {
 	}
 	s.mu.Lock()
 	s.onEngine = fn
+	s.mu.Unlock()
+}
+
+// SetFetcher replaces the subscription downloader. Tests use it to run
+// completely offline; the default is internal/fetcher with the production
+// https-only policy.
+func (s *Store) SetFetcher(f SubscriptionFetcher) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.fetcher = f
 	s.mu.Unlock()
 }
 
@@ -639,30 +668,195 @@ func (s *Store) SetQueryLog(update QueryLogUpdate) error {
 	})
 }
 
-// RefreshFilters records the refresh time of enabled lists and reloads their
-// rules. It returns the number of refreshed lists.
-func (s *Store) RefreshFilters(whitelist bool) (int, error) {
-	updated := 0
+// RefreshReport summarizes one subscription refresh run.
+type RefreshReport struct {
+	// Updated counts the subscriptions whose cache file was refreshed
+	// successfully in this run.
+	Updated int
+	// Failures maps the subscription URL to the download error. Lists that
+	// failed keep their previous cache file and stay active.
+	Failures map[string]string
+}
+
+// AddRemoteFilter registers a remote subscription, downloads the first copy
+// into the cache and rebuilds the rule engine. When the download fails the
+// configuration is left untouched, so no broken subscription is registered.
+func (s *Store) AddRemoteFilter(ctx context.Context, name, rawURL string, whitelist bool) (FilterList, error) {
+	if s == nil {
+		return FilterList{}, errors.New("config: nil store")
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+
+	if s.filterURLExists(rawURL, whitelist) {
+		return FilterList{}, ErrFilterExists
+	}
+	s.mu.RLock()
+	f := s.fetcher
+	cacheDir := s.cfg.CacheDir
+	id := nextFilterID(&s.cfg)
+	s.mu.RUnlock()
+
+	if f == nil {
+		return FilterList{}, ErrNoFetcher
+	}
+	dest := filepath.Join(cacheDir, fmt.Sprintf("filter-%d.txt", id))
+	if _, err := f.Download(ctx, rawURL, dest); err != nil {
+		return FilterList{}, err
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	var added FilterList
 	err := s.Update(func(c *Config) error {
-		updated = 0
-		target := &c.Filters
+		list := &c.Filters
 		if whitelist {
-			target = &c.WhitelistFilters
+			list = &c.WhitelistFilters
 		}
-		now := time.Now().UTC().Truncate(time.Second)
-		for i := range *target {
-			if !(*target)[i].Enabled {
+		for _, item := range *list {
+			if item.URL == rawURL {
+				return ErrFilterExists
+			}
+			if item.ID == id {
+				return fmt.Errorf("config: filter id %d is already in use", id)
+			}
+		}
+		added = FilterList{
+			ID:          id,
+			Name:        name,
+			URL:         rawURL,
+			Enabled:     true,
+			LastUpdated: now,
+		}
+		*list = append(*list, added)
+		return nil
+	})
+	if err != nil {
+		// Nothing references the download, do not leave it behind.
+		_ = os.Remove(dest)
+		return FilterList{}, err
+	}
+	return s.filterByID(added.ID), nil
+}
+
+func (s *Store) filterURLExists(rawURL string, whitelist bool) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list := s.cfg.Filters
+	if whitelist {
+		list = s.cfg.WhitelistFilters
+	}
+	for _, f := range list {
+		if f.URL == rawURL {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) filterByID(id int64) FilterList {
+	snap := s.Snapshot()
+	for _, f := range append(append([]FilterList{}, snap.Filters...), snap.WhitelistFilters...) {
+		if f.ID == id {
+			return f
+		}
+	}
+	return FilterList{}
+}
+
+// RefreshRemote downloads every enabled subscription of the selected kind and
+// atomically swaps in a freshly built rule engine afterwards. A subscription
+// whose download fails keeps its previous cache file. Local (absolute path)
+// subscriptions are not downloaded: they count as updated when the file is
+// readable. concurrency <= 0 uses 4 parallel downloads.
+func (s *Store) RefreshRemote(ctx context.Context, whitelist bool, concurrency int) (RefreshReport, error) {
+	if s == nil {
+		return RefreshReport{}, errors.New("config: nil store")
+	}
+	if concurrency <= 0 {
+		concurrency = 4
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+
+	snap := s.Snapshot()
+	s.mu.RLock()
+	f := s.fetcher
+	s.mu.RUnlock()
+
+	target := snap.Filters
+	if whitelist {
+		target = snap.WhitelistFilters
+	}
+
+	report := RefreshReport{Failures: make(map[string]string)}
+	updatedIDs := make(map[int64]bool)
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		sem = make(chan struct{}, concurrency)
+	)
+	recordUpdated := func(id int64) {
+		mu.Lock()
+		report.Updated++
+		updatedIDs[id] = true
+		mu.Unlock()
+	}
+	recordFailure := func(url string, err error) {
+		mu.Lock()
+		report.Failures[url] = err.Error()
+		mu.Unlock()
+	}
+
+	for _, list := range target {
+		if !list.Enabled {
+			continue
+		}
+		if !IsRemoteURL(list.URL) {
+			if _, err := os.Stat(list.URL); err != nil {
+				recordFailure(list.URL, err)
 				continue
 			}
-			if _, err := os.Stat(c.FilterSource((*target)[i])); err != nil {
-				continue
+			recordUpdated(list.ID)
+			continue
+		}
+		if f == nil {
+			recordFailure(list.URL, ErrNoFetcher)
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(list FilterList) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if _, err := f.Download(ctx, list.URL, snap.FilterSource(list)); err != nil {
+				recordFailure(list.URL, err)
+				return
 			}
-			(*target)[i].LastUpdated = now
-			updated++
+			recordUpdated(list.ID)
+		}(list)
+	}
+	wg.Wait()
+
+	if report.Updated == 0 {
+		return report, nil
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	err := s.Update(func(c *Config) error {
+		lists := &c.Filters
+		if whitelist {
+			lists = &c.WhitelistFilters
+		}
+		for i := range *lists {
+			if updatedIDs[(*lists)[i].ID] {
+				(*lists)[i].LastUpdated = now
+			}
 		}
 		return nil
 	})
-	return updated, err
+	if err != nil {
+		return report, err
+	}
+	return report, nil
 }
 
 func nextFilterID(c *Config) int64 {

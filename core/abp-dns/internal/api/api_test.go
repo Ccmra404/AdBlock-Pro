@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/fetcher"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
 )
 
@@ -345,8 +347,82 @@ func TestTestUpstreamDNS(t *testing.T) {
 	}
 }
 
+// fakeSubscriptions is an in-process subscription host used by the API tests.
+// It never touches the network from the test's point of view.
+type fakeSubscriptions struct {
+	mu       sync.Mutex
+	status   int
+	block    bool
+	files    map[string]string
+	requests int
+}
+
+func (f *fakeSubscriptions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	status, block := f.status, f.block
+	body, ok := f.files[r.URL.Path]
+	f.requests++
+	f.mu.Unlock()
+
+	if block {
+		<-r.Context().Done()
+		return
+	}
+	if status != 0 {
+		http.Error(w, "subscription failure", status)
+		return
+	}
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	fmt.Fprint(w, body)
+}
+
+func (f *fakeSubscriptions) setFile(path, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.files == nil {
+		f.files = make(map[string]string)
+	}
+	f.files[path] = body
+}
+
+func (f *fakeSubscriptions) setStatus(code int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status = code
+}
+
+func (f *fakeSubscriptions) setBlock(block bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.block = block
+}
+
+func (f *fakeSubscriptions) requestCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests
+}
+
+// serveSubscriptions starts an https host and makes the store use a fetcher
+// that trusts it. Loopback is allowed only through this test option.
+func (e *testEnv) serveSubscriptions(subs *fakeSubscriptions) *httptest.Server {
+	e.t.Helper()
+	ts := httptest.NewTLSServer(subs)
+	e.t.Cleanup(ts.Close)
+	e.store.SetFetcher(fetcher.New(fetcher.Options{Client: ts.Client(), AllowLoopback: true}))
+	return ts
+}
+
 func TestFilteringLifecycle(t *testing.T) {
 	env := newTestEnv(t, nil)
+	subs := &fakeSubscriptions{}
+	subs.setFile("/ads.txt", "||remoteads.example^\n")
+	remote := env.serveSubscriptions(subs)
+	remoteURL := remote.URL + "/ads.txt"
+
 	dir := t.TempDir()
 	localBlock := filepath.Join(dir, "local-block.txt")
 	if err := os.WriteFile(localBlock, []byte("||localads.example^\n"), 0o600); err != nil {
@@ -365,7 +441,7 @@ func TestFilteringLifecycle(t *testing.T) {
 		t.Fatalf("empty filter arrays must be []: %s", raw)
 	}
 
-	status, raw = env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Ads", URL: "https://example.test/ads.txt"})
+	status, raw = env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Ads", URL: remoteURL})
 	if status != http.StatusOK {
 		t.Fatalf("add remote = %d: %s", status, raw)
 	}
@@ -376,12 +452,23 @@ func TestFilteringLifecycle(t *testing.T) {
 	if added["id"] == nil || added["id"].(float64) <= 0 {
 		t.Fatalf("added = %+v", added)
 	}
-	if status, _ := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Dup", URL: "https://example.test/ads.txt"}); status != http.StatusConflict {
+	if added["rules_count"].(float64) != 1 {
+		t.Fatalf("rules_count = %v", added["rules_count"])
+	}
+	if added["last_updated"] == "" {
+		t.Fatalf("last_updated missing: %+v", added)
+	}
+	// The downloaded rules are active immediately.
+	if got := env.store.Engine().Match("remoteads.example", dns.TypeA).Verdict.String(); got != "block" {
+		t.Fatalf("remote verdict = %q, want block", got)
+	}
+	if status, _ := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Dup", URL: remoteURL}); status != http.StatusConflict {
 		t.Fatalf("duplicate add = %d, want 409", status)
 	}
 	for name, req := range map[string]addFilterRequest{
-		"empty name": {Name: "", URL: "https://example.test/other.txt"},
+		"empty name": {Name: "", URL: remote.URL + "/other.txt"},
 		"bad scheme": {Name: "Ftp", URL: "ftp://example.test/list.txt"},
+		"plain http": {Name: "Http", URL: "http://example.test/list.txt"},
 		"relative":   {Name: "Rel", URL: "list.txt"},
 	} {
 		if status, _ := env.json(http.MethodPost, "/control/filtering/add_url", req); status != http.StatusBadRequest {
@@ -414,7 +501,7 @@ func TestFilteringLifecycle(t *testing.T) {
 
 	enabled := false
 	if status, raw := env.json(http.MethodPost, "/control/filtering/set_url", setFilterRequest{
-		URL: "https://example.test/ads.txt",
+		URL: remoteURL,
 		Data: struct {
 			Name    string `json:"name"`
 			URL     string `json:"url"`
@@ -428,17 +515,11 @@ func TestFilteringLifecycle(t *testing.T) {
 		t.Fatalf("set_url not applied: %+v", filtering.Filters[0])
 	}
 
-	// Simulate a downloaded subscription and refresh it.
-	cacheFile := filepath.Join(env.store.Snapshot().CacheDir, fmt.Sprintf("filter-%d.txt", filtering.Filters[0].ID))
-	if err := os.MkdirAll(filepath.Dir(cacheFile), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cacheFile, []byte("||remoteads.example^\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// A refresh downloads the new subscription content and swaps the engine.
+	subs.setFile("/ads.txt", "||remoteads.example^\n||newremote.example^\n")
 	enabled = true
 	if status, raw := env.json(http.MethodPost, "/control/filtering/set_url", setFilterRequest{
-		URL: "https://example.test/ads.txt",
+		URL: remoteURL,
 		Data: struct {
 			Name    string `json:"name"`
 			URL     string `json:"url"`
@@ -447,14 +528,21 @@ func TestFilteringLifecycle(t *testing.T) {
 	}); status != http.StatusOK {
 		t.Fatalf("re-enable = %d: %s", status, raw)
 	}
-	var refreshed map[string]int
+	var refreshed refreshResponse
 	env.mustJSON(http.MethodPost, "/control/filtering/refresh", refreshFilterRequest{}, &refreshed)
-	if refreshed["updated"] < 1 {
-		t.Fatalf("updated = %d", refreshed["updated"])
+	// One remote download plus the local list whose file is readable.
+	if refreshed.Updated != 2 {
+		t.Fatalf("updated = %d, want 2 (errors: %+v)", refreshed.Updated, refreshed.Errors)
+	}
+	if len(refreshed.Errors) != 0 {
+		t.Fatalf("refresh errors = %+v", refreshed.Errors)
 	}
 	env.mustJSON(http.MethodGet, "/control/filtering/status", nil, &filtering)
-	if filtering.Filters[0].RulesCount != 1 || filtering.Filters[0].LastUpdated == "" {
+	if filtering.Filters[0].RulesCount != 2 || filtering.Filters[0].LastUpdated == "" {
 		t.Fatalf("refresh did not update metadata: %+v", filtering.Filters[0])
+	}
+	if got := env.store.Engine().Match("newremote.example", dns.TypeA).Verdict.String(); got != "block" {
+		t.Fatalf("refreshed rule verdict = %q, want block", got)
 	}
 
 	// Personal rules are hot-applied.
@@ -497,6 +585,139 @@ func TestFilteringLifecycle(t *testing.T) {
 	if status, _ := env.json(http.MethodPost, "/control/filtering/remove_url", filterURLRequest{URL: "https://missing.test/x"}); status != http.StatusNotFound {
 		t.Fatalf("missing remove = %d, want 404", status)
 	}
+}
+
+func TestFilteringAddRemoteRollback(t *testing.T) {
+	env := newTestEnv(t, nil)
+	subs := &fakeSubscriptions{}
+	subs.setFile("/ads.txt", "||remoteads.example^\n")
+	remote := env.serveSubscriptions(subs)
+	remoteURL := remote.URL + "/ads.txt"
+
+	// A 500 response must not register the subscription at all.
+	subs.setStatus(http.StatusInternalServerError)
+	status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Ads", URL: remoteURL})
+	if status != http.StatusBadRequest {
+		t.Fatalf("add failing remote = %d: %s", status, raw)
+	}
+	if !strings.Contains(string(raw), "download") {
+		t.Fatalf("error is not explicit: %s", raw)
+	}
+	var filtering filteringStatusJSON
+	env.mustJSON(http.MethodGet, "/control/filtering/status", nil, &filtering)
+	if len(filtering.Filters) != 0 {
+		t.Fatalf("failed add left a subscription: %+v", filtering.Filters)
+	}
+	entries, err := os.ReadDir(env.store.Snapshot().CacheDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed add left cache files: %v", entries)
+	}
+
+	// The same URL works as soon as the host recovers.
+	subs.setStatus(0)
+	if status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Ads", URL: remoteURL}); status != http.StatusOK {
+		t.Fatalf("add recovered remote = %d: %s", status, raw)
+	}
+	if got := env.store.Engine().Match("remoteads.example", dns.TypeA).Verdict.String(); got != "block" {
+		t.Fatalf("verdict = %q, want block", got)
+	}
+}
+
+func TestFilteringAddRemoteRejectsOversizedList(t *testing.T) {
+	env := newTestEnv(t, nil)
+	subs := &fakeSubscriptions{}
+	subs.setFile("/big.txt", strings.Repeat("||host.example^\n", 32))
+	remote := env.serveSubscriptions(subs)
+	env.store.SetFetcher(fetcher.New(fetcher.Options{
+		Client:        remote.Client(),
+		AllowLoopback: true,
+		MaxSize:       64,
+	}))
+
+	status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Big", URL: remote.URL + "/big.txt"})
+	if status != http.StatusBadRequest {
+		t.Fatalf("oversized add = %d: %s", status, raw)
+	}
+	if !strings.Contains(strings.ToLower(string(raw)), "size limit") {
+		t.Fatalf("error does not mention the size limit: %s", raw)
+	}
+	var filtering filteringStatusJSON
+	env.mustJSON(http.MethodGet, "/control/filtering/status", nil, &filtering)
+	if len(filtering.Filters) != 0 {
+		t.Fatalf("oversized list was registered: %+v", filtering.Filters)
+	}
+}
+
+func TestFilteringRefreshKeepsCacheOnFailure(t *testing.T) {
+	env := newTestEnv(t, nil)
+	subs := &fakeSubscriptions{}
+	subs.setFile("/ads.txt", "||remoteads.example^\n")
+	remote := env.serveSubscriptions(subs)
+	remoteURL := remote.URL + "/ads.txt"
+
+	if status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Ads", URL: remoteURL}); status != http.StatusOK {
+		t.Fatalf("add = %d: %s", status, raw)
+	}
+	var before filteringStatusJSON
+	env.mustJSON(http.MethodGet, "/control/filtering/status", nil, &before)
+
+	subs.setStatus(http.StatusInternalServerError)
+	var report refreshResponse
+	env.mustJSON(http.MethodPost, "/control/filtering/refresh", refreshFilterRequest{}, &report)
+	if report.Updated != 0 {
+		t.Fatalf("updated = %d, want 0", report.Updated)
+	}
+	if _, ok := report.Errors[remoteURL]; !ok {
+		t.Fatalf("failure summary = %+v, want %s", report.Errors, remoteURL)
+	}
+
+	// Old cache, rules and metadata survive the failed refresh.
+	if got := env.store.Engine().Match("remoteads.example", dns.TypeA).Verdict.String(); got != "block" {
+		t.Fatalf("verdict after failed refresh = %q, want block", got)
+	}
+	var after filteringStatusJSON
+	env.mustJSON(http.MethodGet, "/control/filtering/status", nil, &after)
+	if after.Filters[0].RulesCount != before.Filters[0].RulesCount {
+		t.Fatalf("rules_count changed: %d -> %d", before.Filters[0].RulesCount, after.Filters[0].RulesCount)
+	}
+	if after.Filters[0].LastUpdated != before.Filters[0].LastUpdated {
+		t.Fatalf("last_updated changed: %q -> %q", before.Filters[0].LastUpdated, after.Filters[0].LastUpdated)
+	}
+}
+
+func TestFilteringRefreshTimeoutKeepsCache(t *testing.T) {
+	env := newTestEnv(t, nil)
+	subs := &fakeSubscriptions{}
+	subs.setFile("/ads.txt", "||remoteads.example^\n")
+	remote := env.serveSubscriptions(subs)
+	remoteURL := remote.URL + "/ads.txt"
+
+	if status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Ads", URL: remoteURL}); status != http.StatusOK {
+		t.Fatalf("add = %d: %s", status, raw)
+	}
+
+	// The host stops answering; the fetcher client gives up quickly instead of
+	// waiting for the 30s production timeout.
+	subs.setBlock(true)
+	client := remote.Client()
+	client.Timeout = 150 * time.Millisecond
+	env.store.SetFetcher(fetcher.New(fetcher.Options{Client: client, AllowLoopback: true}))
+
+	var report refreshResponse
+	env.mustJSON(http.MethodPost, "/control/filtering/refresh", refreshFilterRequest{}, &report)
+	if report.Updated != 0 {
+		t.Fatalf("updated = %d, want 0", report.Updated)
+	}
+	if len(report.Errors) == 0 {
+		t.Fatal("timeout was not reported")
+	}
+	if got := env.store.Engine().Match("remoteads.example", dns.TypeA).Verdict.String(); got != "block" {
+		t.Fatalf("verdict after timeout = %q, want block", got)
+	}
+	subs.setBlock(false)
 }
 
 func (e *testEnv) addEntry(entry querylog.Entry) {

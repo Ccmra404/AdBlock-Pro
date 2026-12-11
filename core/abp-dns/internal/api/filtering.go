@@ -100,17 +100,49 @@ func (s *Server) handleFilteringAdd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "filter URL is invalid")
 		return
 	}
-	added, err := s.opts.Store.AddFilter(req.Name, req.URL, req.Whitelist)
+
+	var (
+		added config.FilterList
+		err   error
+	)
+	if config.IsRemoteURL(req.URL) {
+		// Remote subscriptions are downloaded before they are registered: the
+		// AdGuard Home contract is that a broken list is not added at all.
+		added, err = s.opts.Store.AddRemoteFilter(r.Context(), req.Name, req.URL, req.Whitelist)
+	} else {
+		added, err = s.opts.Store.AddFilter(req.Name, req.URL, req.Whitelist)
+	}
 	if err != nil {
-		writeStoreError(w, err)
+		if errors.Is(err, config.ErrFilterExists) {
+			writeStoreError(w, err)
+			return
+		}
+		if config.IsRemoteURL(req.URL) {
+			writeError(w, http.StatusBadRequest, "filter download failed: "+err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+
+	entry := filterJSON{
+		ID:         added.ID,
+		Name:       added.Name,
+		URL:        added.URL,
+		Enabled:    added.Enabled,
+		RulesCount: added.RulesCount,
+	}
+	if !added.LastUpdated.IsZero() {
+		entry.LastUpdated = added.LastUpdated.UTC().Format(time.RFC3339)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":        added.ID,
-		"name":      added.Name,
-		"url":       added.URL,
-		"enabled":   added.Enabled,
-		"whitelist": req.Whitelist,
+		"id":           entry.ID,
+		"name":         entry.Name,
+		"url":          entry.URL,
+		"enabled":      entry.Enabled,
+		"whitelist":    req.Whitelist,
+		"rules_count":  entry.RulesCount,
+		"last_updated": entry.LastUpdated,
 	})
 }
 
@@ -176,6 +208,14 @@ type refreshFilterRequest struct {
 	Whitelist *bool `json:"whitelist"`
 }
 
+// refreshConcurrency bounds parallel subscription downloads per refresh.
+const refreshConcurrency = 4
+
+type refreshResponse struct {
+	Updated int               `json:"updated"`
+	Errors  map[string]string `json:"errors,omitempty"`
+}
+
 func (s *Server) handleFilteringRefresh(w http.ResponseWriter, r *http.Request) {
 	var req refreshFilterRequest
 	if err := decodeOptional(w, r, &req, true); err != nil {
@@ -186,12 +226,12 @@ func (s *Server) handleFilteringRefresh(w http.ResponseWriter, r *http.Request) 
 	if req.Whitelist != nil {
 		whitelist = *req.Whitelist
 	}
-	updated, err := s.opts.Store.RefreshFilters(whitelist)
+	report, err := s.opts.Store.RefreshRemote(r.Context(), whitelist, refreshConcurrency)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"updated": updated})
+	writeJSON(w, http.StatusOK, refreshResponse{Updated: report.Updated, Errors: report.Failures})
 }
 
 type setRulesRequest struct {
@@ -234,15 +274,18 @@ func validFilterURL(rawURL string) bool {
 	if strings.ContainsAny(rawURL, " \t\r\n\x00") {
 		return false
 	}
-	// Local userfilter files are absolute paths.
+	// Local userfilter files are absolute paths and are never downloaded.
 	if strings.HasPrefix(rawURL, "/") {
 		return true
 	}
+	// Remote subscriptions must be https; plain http, file:// and friends are
+	// rejected. internal/fetcher re-checks the scheme and the host policy
+	// before anything is downloaded.
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Opaque != "" || u.Hostname() == "" || u.User != nil {
 		return false
 	}
-	return u.Scheme == "http" || u.Scheme == "https"
+	return strings.EqualFold(u.Scheme, "https")
 }
 
 func writeStoreError(w http.ResponseWriter, err error) {
