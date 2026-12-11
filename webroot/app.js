@@ -203,17 +203,19 @@ function positionDropdownMenu(trigger, menu) {
   if (!trigger?.getBoundingClientRect || !menu?.getBoundingClientRect) return;
   const rect = trigger.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
+  const menuWidth = menu.offsetWidth || menuRect.width;
+  const menuHeight = menu.offsetHeight || menuRect.height;
   const viewport = window.innerHeight || 0;
   const viewWidth = window.innerWidth || 0;
   const margin = 8;
   const spaceBelow = viewport - rect.bottom;
-  const openUp = spaceBelow < menuRect.height + margin && rect.top > spaceBelow;
+  const openUp = spaceBelow < menuHeight + margin && rect.top > spaceBelow;
   menu.classList?.toggle('dropdown-menu-up', openUp);
-  const top = openUp ? rect.top - menuRect.height - margin : rect.bottom + margin;
-  const maxTop = Math.max(margin, viewport - menuRect.height - margin);
-  const maxLeft = viewWidth ? Math.max(margin, viewWidth - menuRect.width - margin) : Infinity;
+  const top = openUp ? rect.top - menuHeight - margin : rect.bottom + margin;
+  const maxTop = Math.max(margin, viewport - menuHeight - margin);
+  const maxLeft = viewWidth ? Math.max(margin, viewWidth - menuWidth - margin) : Infinity;
   menu.style.top = `${Math.max(margin, Math.min(top, maxTop))}px`;
-  menu.style.left = `${Math.max(margin, Math.min(rect.right - menuRect.width, maxLeft))}px`;
+  menu.style.left = `${Math.max(margin, Math.min(rect.right - menuWidth, maxLeft))}px`;
 }
 function positionAppearanceMenu() {
   const key = state.openAppearanceMenu;
