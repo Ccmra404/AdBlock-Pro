@@ -512,10 +512,15 @@ test('port 853 blocking exports only the resolver and is removed on disable', t 
     '-p tcp --dport 853 -j REJECT --reject-with tcp-reset',
     '-p udp --dport 853 -j REJECT --reject-with icmp-port-unreachable',
   ];
+  const expectedV6 = [
+    '-m owner --uid-owner root --gid-owner net_raw -j RETURN',
+    '-p tcp --dport 853 -j REJECT --reject-with tcp-reset',
+    '-p udp --dport 853 -j REJECT --reject-with icmp6-port-unreachable',
+  ];
   assert.deepEqual(state['filter:OUTPUT'], ['-j ADGUARD_BLOCK_DOT']);
   assert.deepEqual(state['filter:ADGUARD_BLOCK_DOT'], expected);
   assert.deepEqual(state['ip6:filter:OUTPUT'], ['-j ADGUARD_BLOCK_DOT']);
-  assert.deepEqual(state['ip6:filter:ADGUARD_BLOCK_DOT'], expected);
+  assert.deepEqual(state['ip6:filter:ADGUARD_BLOCK_DOT'], expectedV6);
   assert.equal(f.run('disable').status, 0);
   assert.deepEqual(f.read()['filter:OUTPUT'], []);
   assert.equal(f.read()['filter:ADGUARD_BLOCK_DOT'], undefined);
