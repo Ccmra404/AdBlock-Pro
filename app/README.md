@@ -15,7 +15,8 @@
 | `web/WebAssetPath` | 虚拟源与路径白名单：仅 `https://adblockpro.local`，路径仅 `[A-Za-z0-9._/-]`，拒绝 `..`、空段、百分号编码；扩展名决定 MIME |
 | `web/ModuleWebAssets` | 通过 `su -c cat` 读 `webroot/` 原始字节 |
 | `web/RootShell` | 一次 `su -c` 调用：stdout/stderr 分流、硬超时；外部链接走 `am start` |
-| `web/KsuBridge` | `window.ksu.exec(command, optionsJson, callbackName)`，对齐 `webroot/kernelsu.js`；回调名仅允许 `^ksu_exec_[0-9_]+$` |
+| `web/KsuBridge` | `window.ksu.exec(command, optionsJson, callbackName)`，对齐 `webroot/kernelsu.js`；回调名仅允许 `^ksu_exec_[0-9_]+$`；另含 `openUrl`（仅 `https://`）与 `shareFile`（只看诊断包文件名，root 读取后复制到 `cacheDir/diag`） |
+| `web/DiagnosticShare` | 诊断包文件名白名单（`adblock-pro-diag-<时间戳>[-n].zip\|tar.gz`）、MIME 与 zip/gzip 魔数校验 |
 | `TakeoverTileService` | 状态栏磁贴，`bindhosts.sh --takeover on\|off`，`Dispatchers.IO` + 1.5 s 超时 |
 | `widget/AdBlockWidgetProvider` | 2×1–4×1 桌面小组件，纯黑白 RemoteViews；`updatePeriodMillis=0`，仅在系统唤醒与自身广播时 `goAsync()` + 2 s 超时读一次状态 |
 | `notify/StatusNotificationManager` | 可选静默状态卡片（默认关闭、`IMPORTANCE_LOW`、零前台服务/零定时器），随 App/磁贴/小组件/快捷方式事件刷新 |
@@ -50,12 +51,16 @@ WebUI 通过 `window.ksu.exec` 执行全部命令，其余能力（状态、接�
 | 清理缓存 | `curl -X POST /api/v1/cache/clear` |
 | 关闭私人 DNS | `bindhosts.sh --disable-private-dns` |
 | 重启核心 | `bindhosts.sh --restart` |
+| 维护公告 | `bindhosts.sh --notice list\|dismiss <id>`（抓取由 `scripts/notice.sh` 在 Root shell 内完成） |
+| 公告开关 | `bindhosts.sh --set-notice on\|off`（写入 `settings.conf` 的 `notice_enabled`） |
+| 诊断包 | `sh scripts/diag-export.sh`，末行输出 zip/tar.gz 路径 |
 
 `--status` 不输出 `enable_ipv6_dns`，客户端在一次 `su` 调用里追加读取 `/data/adb/adblockpro/settings.conf` 的该键。
 
 ## 安全边界
 
-- 无 `INTERNET` 权限；导出组件仅为 `MainActivity`、`ShortcutActionActivity` 与 `TakeoverTileService`。桌面小组件 Receiver 为 `exported="false"`，只执行 `ACTION_REFRESH`/`WIDGET_TOGGLE_TAKEOVER`/`WIDGET_CLEAR_CACHE`，其 PendingIntent 全部为显式 + `FLAG_IMMUTABLE`。
+- 无 `INTERNET` 权限；导出组件仅为 `MainActivity`、`ShortcutActionActivity` 与 `TakeoverTileService`；`FileProvider` 与小组件 Receiver 均为 `exported="false"`。桌面小组件只执行 `ACTION_REFRESH`/`WIDGET_TOGGLE_TAKEOVER`/`WIDGET_CLEAR_CACHE`，其 PendingIntent 全部为显式 + `FLAG_IMMUTABLE`。
+- `FileProvider`（`com.ccmra.adblockpro.fileprovider`）`exported="false"`，只暴露 `cacheDir/diag`，且需一次性 `FLAG_GRANT_READ_URI_PERMISSION`；诊断包先由 Root shell 读取并校验 zip/gzip 魔数，页面无法借用它分享任意文件。
 - `POST_NOTIFICATIONS` 只服务于默认关闭的可选状态卡片；未开启时不会创建通知渠道，也不会发起 Root 读取。
 - WebView：`allowFileAccess = false`、`allowContentAccess = false`、仅允许虚拟源，外链一律 `am start` 交给系统处理。
-- JS 桥只暴露 `exec`，回调名严格校验后才拼进 `evaluateJavascript`，stdout/stderr 用 `JSONObject.quote` 转义。
+- JS 桥只暴露 `exec`、只读的包名/通知查询、`openUrl`（仅 `https://`）与 `shareFile`（仅诊断包文件名）；回调名严格校验后才拼进 `evaluateJavascript`，stdout/stderr 用 `JSONObject.quote` 转义。

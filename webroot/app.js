@@ -3,6 +3,7 @@ import { exec, listApplications } from './kernelsu.js';
 const MODULE_DIR = '/data/adb/modules/bindhosts_personal';
 const COMMAND = `sh ${MODULE_DIR}/bindhosts.sh`;
 const JOB = `sh ${MODULE_DIR}/webui-job.sh`;
+const DIAG = `sh ${MODULE_DIR}/scripts/diag-export.sh`;
 const DEBUG_BUILD = window.ABP_DEBUG_BUILD === true;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -30,6 +31,7 @@ Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
+Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, diagOpen: false, diagExportBusy: false, diagExportPath: '', diagExportError: '', diagIssueBusy: false });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
 Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
 let domainCheckRequestId = 0;
@@ -448,6 +450,95 @@ function privateDnsBanner(s = state.status) {
     : '系统私人 DNS 处于自动模式，部分应用会改用加密解析，绕过本模块。';
   return `<div class="notice warn private-dns" role="alert">${icon('info')}<span><b>系统私人 DNS 已开启。</b>${esc(detail)}关闭后过滤才能覆盖全部应用。<button class="btn btn-plain" data-action="disable-private-dns" ${state.busy ? 'disabled' : ''}>一键关闭系统私人 DNS</button></span></div>`;
 }
+
+// ------------------------------------------------------------ notices ----
+// The channel itself lives in the module (scripts/notice.sh, fetched through
+// bin/curl inside the Root shell). The page only renders the already filtered
+// JSON and never performs a network request of its own.
+const NOTICE_MAX = 20;
+const NOTICE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const HTTPS_URL = /^https:\/\/[^\s"'`<>]+$/;
+
+function parseNoticeList(stdout) {
+  const lines = String(stdout ?? '').trim().split(/\r?\n/).filter(Boolean);
+  const last = lines[lines.length - 1] || '';
+  let doc;
+  try { doc = JSON.parse(last); } catch { return []; }
+  if (!doc || doc.schema_version !== 1 || !Array.isArray(doc.notices)) return [];
+  const seen = new Set();
+  const notices = [];
+  for (const item of doc.notices) {
+    if (!item || typeof item !== 'object') continue;
+    if (!NOTICE_ID.test(String(item.id ?? '')) || seen.has(item.id)) continue;
+    if (item.type !== 'maintenance' && item.type !== 'poll') continue;
+    if (typeof item.title !== 'string' || !item.title.trim() || item.title.length > 120) continue;
+    seen.add(item.id);
+    notices.push({
+      id: item.id,
+      type: item.type,
+      title: item.title.trim(),
+      url: typeof item.url === 'string' && item.url.length <= 300 ? item.url : '',
+    });
+    if (notices.length >= NOTICE_MAX) break;
+  }
+  return notices;
+}
+function noticeEnabled(status = state.status) {
+  return status?.notice_enabled !== 'off';
+}
+function noticeBannerMarkup(notices = state.notices) {
+  const list = Array.isArray(notices) ? notices.filter(item => item && NOTICE_ID.test(String(item.id ?? ''))) : [];
+  if (!list.length) return '';
+  const first = list[0];
+  const kind = first.type === 'poll' ? '投票' : '维护';
+  const title = HTTPS_URL.test(first.url)
+    ? `<a class="notice-banner-text" href="${esc(first.url)}" target="_blank" rel="noopener noreferrer" data-notice-url="${esc(first.url)}">${esc(first.title)}</a>`
+    : `<span class="notice-banner-text">${esc(first.title)}</span>`;
+  const more = list.length > 1 ? `<span class="notice-banner-more" title="还有 ${list.length - 1} 条公告">+${list.length - 1}</span>` : '';
+  return `<div class="notice-banner" role="status" data-notice-banner>${icon('bell')}<span class="notice-banner-tag">${kind}</span>${title}${more}<button type="button" class="notice-banner-dismiss" data-action="notice-dismiss" data-notice-id="${esc(first.id)}" aria-label="忽略这条公告" title="忽略">×</button></div>`;
+}
+function renderHomeNotice() {
+  const host = $('#notice-banner-host');
+  if (!host) {
+    // The Overview DOM is cached while another tab is open; force a fresh
+    // render next time so the banner matches the current notice list.
+    pageFragments.delete('home');
+    return;
+  }
+  const markup = noticeBannerMarkup();
+  if (host.innerHTML !== markup) host.innerHTML = markup;
+}
+let noticeRequestId = 0;
+async function loadNotices(force = false) {
+  const requestId = ++noticeRequestId;
+  state.noticeBusy = true;
+  try {
+    const result = await exec(`${COMMAND} --notice ${force ? 'refresh' : 'list'}`);
+    if (requestId !== noticeRequestId) return;
+    state.notices = Number(result?.errno) === 0 ? parseNoticeList(result.stdout) : [];
+    state.noticesLoaded = true;
+  } catch {
+    if (requestId === noticeRequestId) { state.notices = []; state.noticesLoaded = true; }
+  } finally {
+    if (requestId === noticeRequestId) state.noticeBusy = false;
+  }
+  if (requestId === noticeRequestId && state.page === 'home') renderHomeNotice();
+}
+async function dismissNotice(id) {
+  if (!NOTICE_ID.test(String(id ?? ''))) return;
+  const previous = state.notices;
+  state.notices = state.notices.filter(item => item.id !== id);
+  renderHomeNotice();
+  try {
+    const result = await exec(`${COMMAND} --notice dismiss ${shellArg(id)}`);
+    if (Number(result?.errno) === 0) state.notices = parseNoticeList(result.stdout);
+    else { state.notices = previous; toast('忽略公告失败，请稍后重试'); }
+  } catch {
+    state.notices = previous;
+    toast('忽略公告失败，请稍后重试');
+  }
+  renderHomeNotice();
+}
 function queryTotal(stats) {
   if (!stats) return null;
   if (Number.isFinite(Number(stats.num_dns_queries))) return Number(stats.num_dns_queries);
@@ -483,6 +574,7 @@ function homePage() {
   const chips = heroChipsMarkup(s);
   return `${heading('总览')}
     <div class="stack">
+      <div id="notice-banner-host">${noticeBannerMarkup()}</div>
       <section class="panel hero" data-tone="${tone}" aria-labelledby="overview-status">
         <span class="hero-symbol" data-kind="${kind}" aria-hidden="true">${heroCrest(kind)}</span>
         <div class="hero-top">
@@ -1205,6 +1297,163 @@ function syncUpdateCheckView() {
   const box = $('#about-update-status');
   if (box) box.innerHTML = aboutUpdateMarkup();
 }
+// ------------------------------------------------------- diagnostics ----
+// The export itself runs in scripts/diag-export.sh; this page only starts it,
+// shows the archive path and (in the standalone app) hands the file to the
+// Android share sheet. Nothing here reads credentials or query logs.
+const DIAG_ARCHIVE_NAME = /^adblock-pro-diag-\d{8}-\d{6}(?:-\d{1,4})?\.(?:zip|tar\.gz)$/;
+const FEEDBACK_URL = `${PROJECT_URL}/issues/new`;
+const shareFileAvailable = () => typeof window !== 'undefined' && typeof window.ksu?.shareFile === 'function';
+const openUrlAvailable = () => typeof window !== 'undefined' && typeof window.ksu?.openUrl === 'function';
+
+// Standalone app: the native bridge. KernelSU/APatch hosts: am start through
+// the Root shell, the same route used for the other external links. The last
+// resort copies the URL so nothing is ever lost.
+async function openInBrowser(url, label = '链接') {
+  if (!HTTPS_URL.test(String(url ?? ''))) throw new Error('不允许的外部链接');
+  if (openUrlAvailable()) {
+    try { if (window.ksu.openUrl(url) !== false) return; } catch { /* fall through */ }
+  }
+  try {
+    const result = await exec(`am start --user 0 -a android.intent.action.VIEW -d ${shellArg(url)}`);
+    if (Number(result?.errno) === 0) return;
+  } catch { /* fall through */ }
+  await copyText(url);
+  toast(`未能直接跳转浏览器，已复制${label}`);
+}
+
+function moduleVersions(status = state.status) {
+  const match = String(status?.module || '').match(/version=([^\s/]+)(?:\s*\/\s*(.+))?/);
+  return { module: (match?.[1] || '').trim(), core: (match?.[2] || '').trim() };
+}
+// Only non-sensitive facts reach the public issue form: versions, brand,
+// Android release, kernel release and the local run state.
+function feedbackIssueUrl(info = {}) {
+  const clean = value => String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const lines = [
+    '### 问题描述',
+    '',
+    '（请补充遇到的问题、复现步骤与期望结果）',
+    '',
+    '### 环境摘要',
+    '',
+    `- 模块版本：${clean(info.moduleVersion) || '未知'}`,
+    `- DNS 核心：${clean(info.coreVersion) || '未知'}`,
+    `- 设备：${clean(info.device) || '未知'}`,
+    `- Android：${clean(info.android) || '未知'}`,
+    `- 内核：${clean(info.kernel) || '未知'}`,
+    `- 运行状态：${clean(info.state) || '未知'}`,
+    `- 过滤模式：${clean(info.mode) || '未知'}`,
+    '',
+    '### 已做的排查',
+    '',
+    '- [ ] 已在设置页导出脱敏诊断包并查看日志',
+    '- [ ] 确认上述摘要不含账号、密钥、个人名单或 Wi-Fi 名称',
+    '',
+    '> 环境摘要由模块在本地生成，不含 admin.auth、AI Key、querylog、个人黑白名单或 Wi-Fi SSID。',
+  ];
+  const title = `[反馈] ${clean(info.title) || 'AdBlock Pro 使用问题'}`;
+  return `${FEEDBACK_URL}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(lines.join('\n'))}`;
+}
+async function collectSystemSummary() {
+  const summary = {};
+  try {
+    const result = await exec('getprop ro.build.version.release; getprop ro.product.model; uname -r');
+    if (Number(result?.errno) === 0) {
+      const [android, model, kernel] = String(result.stdout || '').split(/\r?\n/).map(line => line.trim());
+      summary.android = android || '';
+      summary.device = [state.status?.device_brand, model].filter(Boolean).join(' ').slice(0, 120);
+      summary.kernel = kernel || '';
+    }
+  } catch { /* the issue still opens without the optional lines */ }
+  return summary;
+}
+async function submitFeedback() {
+  if (state.diagIssueBusy) return;
+  state.diagIssueBusy = true;
+  renderDiagnostics();
+  try {
+    const versions = moduleVersions();
+    const summary = await collectSystemSummary();
+    const url = feedbackIssueUrl({
+      title: 'AdBlock Pro 使用问题',
+      moduleVersion: versions.module,
+      coreVersion: versions.core,
+      device: summary.device,
+      android: summary.android,
+      kernel: summary.kernel,
+      state: state.status?.state,
+      mode: state.status?.mode,
+    });
+    await openInBrowser(url, 'GitHub 反馈');
+  } catch (error) {
+    toast(error.message || '无法打开 GitHub 反馈页面');
+  } finally {
+    state.diagIssueBusy = false;
+    renderDiagnostics();
+  }
+}
+
+function diagResultMarkup() {
+  if (state.diagExportBusy) return '<p class="field-help" role="status">正在收集并脱敏设备信息…</p>';
+  if (state.diagExportError) return `<div class="notice warn" role="alert">${esc(state.diagExportError)}</div>`;
+  const path = state.diagExportPath;
+  if (!path) return '<p class="field-help">只写入 Download/AdBlock Pro，导出后可随时删除。</p>';
+  const share = shareFileAvailable()
+    ? `<div class="btn-row"><button type="button" class="btn" data-action="diag-share">${icon('external')} 分享诊断包</button></div>`
+    : '<p class="field-help">可在文件管理器的 Download/AdBlock Pro 中找到并手动分享。</p>';
+  return `<p class="field-help diag-path">已导出：<code>${esc(path)}</code></p>${share}`;
+}
+function diagnosticsMarkup() {
+  const panel = state.diagOpen ? `<div id="diag-export-panel" class="panel settings-editor">
+      <div class="diag-disclosure">
+        <div><strong>诊断包会包含</strong><ul><li>机型、系统版本与内核版本</li><li>Root 框架（KernelSU / Magisk / APatch）</li><li>模块与 DNS 核心版本</li><li>脱敏后的运行配置（不含任何密钥）</li><li>DNS 服务、防火墙与网络摘要</li><li>服务与解析日志尾部（已脱敏）</li></ul></div>
+        <div><strong>绝不会包含</strong><ul><li>admin.auth 内容</li><li>AI API Key</li><li>querylog 查询日志</li><li>个人黑白名单</li><li>Wi-Fi SSID</li></ul></div>
+      </div>
+      <div class="btn-row"><button type="button" class="btn btn-primary" data-action="diag-export"${state.diagExportBusy ? ' disabled' : ''}>导出诊断包</button><button type="button" class="btn" data-action="diag-close">收起</button></div>
+      <div id="diag-export-result" aria-live="polite">${diagResultMarkup()}</div>
+    </div>` : '';
+  return `<section>
+    <h2 class="section-title group-title">诊断与反馈</h2>
+    <div class="action-list m3-group">
+      ${actionRow('server', '导出脱敏诊断包', '先核对包含与排除的项目，再导出', `data-action="diag-open" aria-expanded="${state.diagOpen ? 'true' : 'false'}" aria-controls="diag-export-panel"`)}
+      ${actionRow('external', '提交 GitHub 反馈', '附带版本、设备与内核摘要，在浏览器中预览', 'data-action="diag-issue"' + (state.diagIssueBusy ? ' disabled' : ''))}
+    </div>${panel}</section>`;
+}
+function renderDiagnostics() {
+  const host = $('#diag-section');
+  if (host) host.innerHTML = diagnosticsMarkup();
+}
+async function exportDiagnostics() {
+  if (state.diagExportBusy) return;
+  state.diagExportBusy = true;
+  state.diagExportError = '';
+  state.diagExportPath = '';
+  renderDiagnostics();
+  try {
+    const result = await exec(DIAG);
+    const lines = String(result?.stdout || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const path = lines[lines.length - 1] || '';
+    const name = path.split('/').pop() || '';
+    if (Number(result?.errno) !== 0 || !DIAG_ARCHIVE_NAME.test(name)) {
+      throw new Error(textOf(result).split(/\r?\n/).filter(Boolean).join(' ').slice(0, 300) || '诊断包导出失败');
+    }
+    state.diagExportPath = path;
+    toast('诊断包已导出');
+  } catch (error) {
+    state.diagExportError = String(error?.message || error) || '诊断包导出失败';
+  } finally {
+    state.diagExportBusy = false;
+    renderDiagnostics();
+  }
+}
+function shareDiagnostics() {
+  if (!state.diagExportPath) { toast('请先导出诊断包'); return; }
+  let shared = false;
+  try { shared = window.ksu?.shareFile?.(state.diagExportPath) === true; } catch { shared = false; }
+  toast(shared ? '已打开系统分享面板' : '分享失败，请在文件管理器中手动分享诊断包');
+}
+
 function managePage() {
   const s = state.status;
   return `${heading('设置')}
@@ -1215,6 +1464,7 @@ function managePage() {
           ${row('shield', 'VPN/TUN 自动兼容', '检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管', toggle('vpn-compat', s?.vpn_compat === 'on', 'VPN/TUN 自动兼容'))}
           ${row('power', '开机启动 DNS 核心', '', toggle('autostart', s?.autostart !== 'off', '开机启动 DNS 核心'))}
           ${row('refresh', '每日更新规则', '下载已启用的规则，失败时重试', toggle('auto-update', s?.auto_update !== 'off', '每日更新规则'))}
+          ${row('bell', '接收维护公告与投票', '后台获取公告，不上传任何设备信息', toggle('notice', noticeEnabled(s), '接收维护公告与投票'))}
           ${statusNotificationAvailable() ? row('bell', '通知栏状态卡片', '可选，事件驱动零后台耗电', toggle('status-notification', statusNotificationEnabled(), '通知栏状态卡片')) : ''}
         </div>
         <div class="notice warn settings-warning">${icon('info')}<span>关闭自动兼容可能影响代理联网。</span></div>
@@ -1228,6 +1478,7 @@ function managePage() {
         ${actionRow('refresh', '重启 DNS 核心', '重新启动本机过滤服务', 'data-action="restart"')}
         ${actionRow('power', '紧急解除接管', '让系统 DNS 恢复原有路径', 'data-action="disable-takeover"', true)}
       </div></section>
+      <div id="diag-section">${diagnosticsMarkup()}</div>
       <div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
       <section>
         <h2 class="section-title group-title">DNS 引擎策略</h2>
@@ -1281,6 +1532,7 @@ function managePage() {
 }
 const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'import-personal': '导入规则', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--dns-policy': 'DNS 引擎策略', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', 'clear-app-cache': '清理应用缓存', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
 actionNames['app-filter-set'] = '应用过滤设置';
+actionNames['notice'] = '维护公告设置';
 actionNames['--backup-export'] = '导出完整备份';
 actionNames['--backup-restore'] = '恢复完整备份';
 function logDate(id) {
@@ -2724,6 +2976,7 @@ function schedulePageLoad(page) {
   requestAnimationFrame(() => {
     setTimeout(() => {
       if (epoch !== navigationEpoch || state.page !== page) return;
+      if (page === 'home' && !state.noticesLoaded) void loadNotices();
       if (page === 'rules') {
         void loadSources();
         if (((!state.status && state.error) || (state.status && !isFilterStatusReadable(state.status.dns_filter_json))) && !state.busy) {
@@ -2785,6 +3038,7 @@ function navigate(next) {
     const breadcrumb = $('.breadcrumb b');
     if (breadcrumb) breadcrumb.textContent = pages[next];
     syncStatusView();
+    if (next === 'home') renderHomeNotice();
     if (next === 'manage') { applyTheme(); syncUpdateCheckView(); }
     if (next === 'lists') syncListsView();
     if (next === 'logs' && logsDomDirty()) renderLogList();
@@ -2840,6 +3094,16 @@ document.addEventListener('click', async event => {
   }
   const navButton = event.target.closest('[data-nav]');
   if (navButton) { navigate(navButton.dataset.nav); return; }
+  const noticeLink = event.target.closest('[data-notice-url]');
+  if (noticeLink) {
+    // Standalone app and Root WebUI hosts both have a bridge; a plain browser
+    // keeps the anchor's own target="_blank" navigation.
+    if (window.ksu) {
+      event.preventDefault();
+      openInBrowser(noticeLink.dataset.noticeUrl, '公告链接').catch(() => toast('无法打开公告链接'));
+    }
+    return;
+  }
   const appearanceTrigger = event.target.closest('[data-appearance-trigger]');
   if (appearanceTrigger) { toggleAppearanceMenu(appearanceTrigger.dataset.appearanceTrigger); return; }
   if (event.target.closest('[data-appearance-scrim]')) { closeAppearanceMenu(); return; }
@@ -2937,6 +3201,12 @@ document.addEventListener('click', async event => {
     case 'apps-refresh':
     case 'apps-retry': void loadApplications(true); break;
     case 'open-project-link': try { await openExternalUrl(PROJECT_URL, '项目链接'); } catch (e) { toast(e.message); } break;
+    case 'notice-dismiss': void dismissNotice(button.dataset.noticeId || ''); break;
+    case 'diag-open': state.diagOpen = true; renderDiagnostics(); $('#diag-export-panel')?.scrollIntoView?.({ block: 'nearest' }); break;
+    case 'diag-close': state.diagOpen = false; renderDiagnostics(); break;
+    case 'diag-export': void exportDiagnostics(); break;
+    case 'diag-share': shareDiagnostics(); break;
+    case 'diag-issue': void submitFeedback(); break;
     case 'open-release-link': try { await openExternalUrl(RELEASES_URL, 'Release 链接'); } catch (e) { toast(e.message); } break;
     case 'open-support-link': try { await openExternalUrl(SUPPORT_URL, '支持项目链接'); } catch (e) { toast(e.message); } break;
     case 'check-module-update': void checkModuleUpdate(); break;
@@ -3320,6 +3590,12 @@ document.addEventListener('change', async event => {
     else {
       await runConfig(key, value);
       await refreshStatus(true, true);
+      if (key === 'notice') {
+        // Turning the channel off empties the list; turning it on repopulates.
+        state.notices = [];
+        renderHomeNotice();
+        void loadNotices();
+      }
     }
     toast(key === 'filtering' || key === 'takeover' ? '操作已提交，完成状态会自动刷新' : '设置已保存');
   } catch (error) {
@@ -3500,7 +3776,7 @@ async function init() {
   const aiPending = localStorage.getItem(AI_PENDING_KEY);
   if (/^\d{1,20}$/.test(aiPending || '')) { state.aiOpen = true; void monitorAI(aiPending); }
   else localStorage.removeItem(AI_PENDING_KEY);
-  await Promise.allSettled([refreshStatus(true)]);
+  await Promise.allSettled([refreshStatus(true), loadNotices()]);
   syncStatusView();
   const pending = localStorage.getItem('abp-pending-job');
   if (pending) {

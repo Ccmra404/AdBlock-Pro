@@ -736,8 +736,12 @@ status() {
   filtering_enabled=$(printf '%s' "$filter_json" | json_top_bool enabled)
   case "$filtering_enabled" in true|false) ;; *) filtering_enabled=unknown ;; esac
   autostart=$(cat "$STATE/autostart" 2>/dev/null); case "$autostart" in on|off) ;; *) autostart=on ;; esac
+  # Unlike the state files above, the notice switch lives in settings.conf so a
+  # backup keeps it; an absent key (older install) means enabled.
+  notice_setting=$(printf '%s' "${notice_enabled-}" | "$BB" tr -d '[:space:]"' | "$BB" tr 'A-Z' 'a-z')
+  case "$notice_setting" in off|no|false|0|disabled) notice_setting=off ;; *) notice_setting=on ;; esac
   printf 'state=%s blocked=%s mode=%s\n' "$state" "$count" "$mode"
-  printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nautostart=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$autostart"
+  printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nautostart=%s\nnotice_enabled=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$autostart" "$notice_setting"
   printf 'device_brand=%s\n' "$(device_brand)"
   printf 'dns_core_running=%s\ndns_health=%s\ndns_cache_entries=%s\n' "$running" "$health" "$dns_cache_entries"
   [ "$running" = 1 ] || pid=''
@@ -1989,6 +1993,22 @@ case "$1" in
     ;;
   --diagnose) diagnose ;;
   --storage-report) "$BB" sh "$AGH/scripts/footprint.sh" ;;
+  --notice)
+    # Thin pass-through for the WebUI: the channel's fetch stays in
+    # scripts/notice.sh (bin/curl), never in the App.
+    shift
+    exec "$BB" sh "$AGH/scripts/notice.sh" "$@"
+    ;;
+  --set-notice)
+    case "$2" in on|off) ;; *) echo '[!] Expected on or off.' >&2; exit 1 ;; esac
+    [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; exit 1; }
+    notice_tmp=$AGH/settings.conf.tmp.$$
+    "$BB" grep -v '^[[:blank:]]*notice_enabled=' "$AGH/settings.conf" > "$notice_tmp" 2>/dev/null || true
+    printf 'notice_enabled=%s\n' "$2" >> "$notice_tmp" &&
+      chmod 600 "$notice_tmp" && mv -f "$notice_tmp" "$AGH/settings.conf" ||
+      { rm -f "$notice_tmp"; echo '[!] Cannot save the notice setting.' >&2; exit 1; }
+    echo "[+] Maintenance notices and polls $2."
+    ;;
   --observe) observe_capture "$2" "$3" "${4:-}" ;;
   --recover-observation) recover_observation ;;
   --filtering)

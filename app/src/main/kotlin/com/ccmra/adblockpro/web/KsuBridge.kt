@@ -1,10 +1,14 @@
 package com.ccmra.adblockpro.web
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.net.Uri
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.core.content.FileProvider
 import com.ccmra.adblockpro.MainActivity
 import com.ccmra.adblockpro.notify.StatusNotificationManager
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * `window.ksu` for the embedded module WebUI: the `exec` subset defined by
@@ -85,6 +90,68 @@ class KsuBridge(private val webView: WebView) {
         webView.post { webView.performHapticFeedback(feedback) }
     }
 
+    /**
+     * Opens a notice or feedback link with the system browser. Only `https://`
+     * is accepted so the page can never turn this into an arbitrary intent.
+     */
+    @JavascriptInterface
+    fun openUrl(url: String?): Boolean {
+        val target = url?.trim().orEmpty()
+        if (target.length > MAX_URL_LENGTH || !target.startsWith("https://")) return false
+        val uri = try {
+            Uri.parse(target)
+        } catch (_: Exception) {
+            return false
+        }
+        if (uri.scheme != "https" || uri.host.isNullOrBlank()) return false
+        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            webView.context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Shares the exported diagnostic archive through `ACTION_SEND`. The WebUI
+     * only supplies the archive path: the bytes are read as root from the fixed
+     * export folder into `cacheDir/diag`, re-checked, then granted to the
+     * chooser as a one-shot read through [FileProvider]. No storage or INTERNET
+     * permission is involved.
+     */
+    @JavascriptInterface
+    fun shareFile(path: String?): Boolean {
+        val name = DiagnosticShare.archiveName(path) ?: return false
+        val context = webView.context
+        val source = File(DiagnosticShare.EXPORT_DIR, name)
+        val copy = RootShell.run("cat ${RootShell.quote(source.path)}", SHARE_TIMEOUT_MS)
+        if (copy.code != 0 || copy.stdout.isEmpty()) return false
+        if (!DiagnosticShare.hasArchiveMagic(name, copy.stdout)) return false
+        val targetDir = File(context.cacheDir, "diag")
+        val target = File(targetDir, name)
+        return try {
+            targetDir.mkdirs()
+            // One archive at a time is enough; drop stale copies first.
+            targetDir.listFiles()?.forEach { existing -> if (existing.name != name) existing.delete() }
+            target.writeBytes(copy.stdout)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = DiagnosticShare.mimeType(name)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(send, "分享诊断包")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Current state of the optional status card; the WebUI renders the row only if the setter exists. */
     @JavascriptInterface
     fun getStatusNotificationEnabled(): Boolean = StatusNotificationManager.isEnabled(webView.context)
@@ -150,3 +217,5 @@ class KsuBridge(private val webView: WebView) {
 
 private const val EXEC_TIMEOUT_MS = 30_000L
 private const val MAX_LABEL_LENGTH = 255
+private const val MAX_URL_LENGTH = 2048
+private const val SHARE_TIMEOUT_MS = 15_000L

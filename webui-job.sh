@@ -90,7 +90,7 @@ case "$1" in
    list-sources) case "$3" in ''|light|balanced|strict) ;; *) exit 1;; esac ;;
    rule-catalog) case "$3" in ''|refresh) ;; *) exit 1;; esac ;;
    add-whitelist|add-blacklist|remove-whitelist|remove-blacklist) echo "$3" | "$BB" grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || exit 1 ;;
-   auto-update|autostart|vpn-compat) case "$3" in on|off) ;; *) exit 1;; esac ;;
+   auto-update|autostart|vpn-compat|notice) case "$3" in on|off) ;; *) exit 1;; esac ;;
    set-mode) case "$3" in light|balanced|strict) ;; *) exit 1;; esac ;;
    set-source) case "$4" in on|off) ;; *) exit 1;; esac; case "$5" in ''|light|balanced|strict) ;; *[!0-9]*) exit 1;; esac; [ ${#5} -le 20 ] || exit 1; case "$3" in shared) ;; https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac ;;
    subscription-set)
@@ -211,7 +211,7 @@ case "$1" in
   code=$?
   printf '%s\n' "$result"
   case "$2" in
-   add-whitelist|add-blacklist|remove-whitelist|remove-blacklist|import-lists|import-personal|export-rules|auto-update|autostart|vpn-compat|set-mode|set-source|add-source|remove-source|rename-source|edit-source|app-filter-set) loggable=1 ;;
+   add-whitelist|add-blacklist|remove-whitelist|remove-blacklist|import-lists|import-personal|export-rules|auto-update|autostart|vpn-compat|notice|set-mode|set-source|add-source|remove-source|rename-source|edit-source|app-filter-set) loggable=1 ;;
    *) loggable=0 ;;
   esac
   case "$event_id" in ''|*[!0-9]*) loggable=0 ;; esac
