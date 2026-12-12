@@ -108,6 +108,9 @@ type Client struct {
 	bgCtx      context.Context
 	bgCancel   context.CancelFunc
 	bgWG       sync.WaitGroup
+	// resolver, when set, resolves encrypted endpoint host names through the
+	// bootstrap servers. ResetNetwork flushes its cached addresses.
+	resolver *bootstrap.Resolver
 	// refreshMu guards the single-flight keys and the refresh breaker state.
 	refreshMu  sync.Mutex
 	refreshing map[cacheKey]struct{}
@@ -193,6 +196,7 @@ func New(cfg Config) (*Client, error) {
 		cfg.resolver = bootstrap.New(cfg.Bootstrap, timeout)
 		cfg.resolver.SetSocketMark(cfg.SocketMark)
 	}
+	c.resolver = cfg.resolver
 	for _, raw := range cfg.Servers {
 		ep, err := newEndpoint(raw, cfg, timeout)
 		if err != nil {
@@ -535,6 +539,39 @@ func (c *Client) ClearCache() {
 	c.cache.Clear()
 }
 
+// ResetNetwork re-arms the client after a network switch (Wi-Fi <-> mobile,
+// captive portal, VPN teardown). It releases pooled connections that belong to
+// the previous network, invalidates cached answers and bootstrap addresses
+// resolved there, and resets the background-refresh breaker so recovery is
+// immediate instead of waiting for the cooldown.
+//
+// In-flight lookups keep using the connection they already established; only
+// idle pool entries are dropped, so no query is interrupted.
+func (c *Client) ResetNetwork() {
+	if c == nil {
+		return
+	}
+	for _, ep := range c.servers {
+		ep.resetConnections()
+	}
+	for _, ep := range c.fallbacks {
+		ep.resetConnections()
+	}
+	if c.resolver != nil {
+		c.resolver.Flush()
+	}
+	if c.cache != nil {
+		c.cache.BumpGeneration()
+	}
+	c.refreshMu.Lock()
+	c.failures = 0
+	c.cooldownUntil = time.Time{}
+	for key := range c.refreshing {
+		delete(c.refreshing, key)
+	}
+	c.refreshMu.Unlock()
+}
+
 // CacheLen reports the number of cached responses (0 when caching is off).
 func (c *Client) CacheLen() int {
 	if c == nil || c.cache == nil {
@@ -679,6 +716,19 @@ func newUDPEndpoint(raw, addr string, timeout time.Duration, dialer *net.Dialer)
 		dialer:  dialer,
 		udp:     &dns.Client{Net: "udp", Timeout: timeout, Dialer: dialer},
 	}
+}
+
+// resetConnections drops idle keep-alive connections held by the endpoint.
+// DoT and TCP exchanges dial a fresh connection for every query, so only the
+// DoH HTTP transport can keep a socket alive; closing its idle pool makes the
+// next exchange dial through the current network instead of a dead one.
+func (e *endpoint) resetConnections() {
+	if e == nil || e.http == nil {
+		return
+	}
+	// http.Client.CloseIdleConnections closes the idle connections of the
+	// client's transport, including a caller-supplied one.
+	e.http.CloseIdleConnections()
 }
 
 func (e *endpoint) exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {

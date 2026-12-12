@@ -188,6 +188,18 @@ func (r *Resolver) lookupTimeout() time.Duration {
 	return r.timeout
 }
 
+// Flush drops every cached bootstrap answer. A network switch invalidates the
+// addresses resolved on the previous network, so callers reset them instead of
+// dialing a stale encrypted upstream until the entry TTLs out.
+func (r *Resolver) Flush() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.cache = make(map[string]cacheEntry)
+	r.mu.Unlock()
+}
+
 func (r *Resolver) cached(host string) ([]net.IP, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

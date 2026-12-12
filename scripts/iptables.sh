@@ -246,7 +246,7 @@ disable_iptables_chain() {
 }
 
 enable_iptables_chain() {
-  local command=$1 chain=$2 subnet
+  local command=$1 chain=$2 subnet target
   # Always rebuild the chain. An existing chain may contain only a partial
   # rule set left by a failed installation or an interrupted command.
   remove_chain_jumps "$command" nat "$chain" || return 1
@@ -276,8 +276,16 @@ enable_iptables_chain() {
     fi
   done
 
-  if ! $command -t nat -A "$chain" -p udp --dport 53 -j REDIRECT --to-ports "$redir_port" ||
-     ! $command -t nat -A "$chain" -p tcp --dport 53 -j REDIRECT --to-ports "$redir_port" ||
+  # The IPv6 listener binds [::1]:$redir_port (tool.sh passes -listen6), so the
+  # IPv6 chain must send DNS there explicitly. REDIRECT would rewrite it to the
+  # interface address and miss that listener; DNAT to [::1] reaches it, and
+  # conntrack still restores the original source for the reply.
+  case "$command" in
+    *ip6tables*) target="DNAT --to-destination [::1]:$redir_port" ;;
+    *) target="REDIRECT --to-ports $redir_port" ;;
+  esac
+  if ! $command -t nat -A "$chain" -p udp --dport 53 -j $target ||
+     ! $command -t nat -A "$chain" -p tcp --dport 53 -j $target ||
      ! $command -t nat -I OUTPUT -j "$chain"; then
     disable_iptables_chain "$command" "$chain"
     return 1
@@ -381,6 +389,9 @@ add_block_ipv6_dns() {
     $ip6tables_w -t filter -F "$chain" >/dev/null 2>&1 || return 1
   else
     $ip6tables_w -t filter -N "$chain" >/dev/null 2>&1 || return 1
+  fi
+  if ! $ip6tables_w -t filter -A "$chain" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN; then
+    disable_iptables_chain "$ip6tables_w" "$chain" filter; return 1
   fi
   if ! add_app_exclusions "$ip6tables_w" filter "$chain"; then
     disable_iptables_chain "$ip6tables_w" "$chain" filter; return 1
