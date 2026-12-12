@@ -54,6 +54,9 @@ jobs:
           go mod download
           go vet ./...
           go test -race -count=1 ./...
+      - name: Cross-version upgrade and rollback regression tests
+        working-directory: ${{ github.workspace }}
+        run: node --test tests/cross-version-regression.test.mjs
       - name: Scan abp-dns for known vulnerabilities
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
