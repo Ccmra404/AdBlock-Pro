@@ -28,7 +28,7 @@ const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(i
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
-Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false, companionInstalled: null, companionGuideDismissed: typeof localStorage !== 'undefined' && localStorage.getItem('abp-companion-guide-dismissed') === '1' });
+Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false, companionInstalled: null, companionBundled: false, companionInstalling: false, companionGuideDismissed: typeof localStorage !== 'undefined' && localStorage.getItem('abp-companion-guide-dismissed') === '1' });
 
 const COMPANION_PKG = 'com.ccmra.adblockpro';
 const COMPANION_DISMISSED_KEY = 'abp-companion-guide-dismissed';
@@ -40,8 +40,10 @@ function companionGuideVisible(forHome = false) {
 }
 function companionHomeBannerMarkup() {
   if (!companionGuideVisible(true)) return '';
+  const btnText = state.companionInstalling ? '安装中…' : (state.companionBundled ? '一键安装' : '获取 ↗');
+  const actionAttr = state.companionBundled ? 'data-action="install-companion-app"' : 'data-action="open-companion-download"';
   return `<div class="companion-pill-card" data-companion-home-card role="region" aria-label="获取独立伴侣 App">
-    <div class="companion-main" data-action="open-companion-download">
+    <div class="companion-main" ${actionAttr}>
       <div class="companion-mini-icon" aria-hidden="true">${icon('shield')}</div>
       <div class="companion-copy">
         <span class="companion-title">独立伴侣 App</span>
@@ -49,26 +51,58 @@ function companionHomeBannerMarkup() {
       </div>
     </div>
     <div class="companion-actions">
-      <button type="button" class="link-chip" data-action="open-companion-download">获取 ↗</button>
+      <button type="button" class="link-chip" ${actionAttr}${state.companionInstalling ? ' disabled' : ''}>${btnText}</button>
       <button type="button" class="dismiss-x" data-action="dismiss-companion-guide" aria-label="不再提示">×</button>
     </div>
   </div>`;
 }
 function companionAboutRowMarkup() {
   if (!companionGuideVisible(false)) return '';
-  return actionRow('shield', '获取独立伴侣 App', '快捷磁贴 · 原生应用名与图标 · 零联网权限', 'data-action="open-companion-download"', false, '<span class="companion-about-tag">前往下载 ↗</span>');
+  const tagText = state.companionInstalling ? '安装中…' : (state.companionBundled ? '一键安装' : '前往下载 ↗');
+  const actionAttr = state.companionBundled ? 'data-action="install-companion-app"' : 'data-action="open-companion-download"';
+  return actionRow('shield', '获取独立伴侣 App', '快捷磁贴 · 原生应用名与图标 · 零联网权限', actionAttr, false, `<span class="companion-about-tag">${tagText}</span>`);
 }
 async function detectCompanionApp() {
   if (standaloneHost()) { state.companionInstalled = true; return; }
   try {
-    const out = await exec(`pm path ${COMPANION_PKG} 2>/dev/null || true`);
-    state.companionInstalled = /(^|\n)package:/.test(String(out || ''));
+    const out = await exec(`pm path ${COMPANION_PKG} 2>/dev/null || true; [ -s /data/adb/modules/bindhosts_personal/AdBlock-Pro.apk ] || [ -s /data/adb/modules/bindhosts_personal/bin/companion.apk ] && echo __ABP_BUNDLED__ || true`);
+    const text = String(out || '');
+    state.companionInstalled = /(^|\n)package:/.test(text);
+    state.companionBundled = text.includes('__ABP_BUNDLED__');
   } catch {
     state.companionInstalled = null;
   }
   pageFragments.delete('home');
   pageFragments.delete('manage');
   if (state.page === 'home' || state.page === 'manage') render();
+}
+async function installCompanionApp() {
+  if (state.companionInstalling) return;
+  state.companionInstalling = true;
+  pageFragments.delete('home');
+  pageFragments.delete('manage');
+  render();
+  try {
+    const raw = await exec('sh /data/adb/modules/bindhosts_personal/scripts/install-companion.sh');
+    let res = null;
+    try { res = JSON.parse(String(raw || '').trim().split('\n').pop() || '{}'); } catch { res = {}; }
+    if (res.ok) {
+      state.companionInstalled = true;
+      toast(res.message || '伴侣 App 安装成功');
+    } else if (res.error === 'missing') {
+      state.companionBundled = false;
+      await openExternalUrl(`${PROJECT_URL}/releases/latest`, '伴侣 App 下载');
+    } else {
+      toast(res.message || '安装失败，请尝试手动安装');
+    }
+  } catch (e) {
+    toast(e?.message || '安装失败');
+  } finally {
+    state.companionInstalling = false;
+    pageFragments.delete('home');
+    pageFragments.delete('manage');
+    render();
+  }
 }
 Object.assign(state, { trustedWifiOpen: false, trustedWifiLoaded: false, trustedWifiLoading: false, trustedWifiBusy: false, trustedWifiList: [], trustedWifiCurrent: '', trustedWifiError: '', trustedWifiInput: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
@@ -3862,6 +3896,7 @@ document.addEventListener('click', async event => {
     case 'feedback-copy-receipt': void copyFeedbackReceipt(); break;
     case 'open-release-link': try { await openExternalUrl(RELEASES_URL, 'Release 链接'); } catch (e) { toast(e.message); } break;
     case 'open-companion-download': try { await openExternalUrl(`${PROJECT_URL}/releases/latest`, '伴侣 App 下载'); } catch (e) { toast(e.message); } break;
+    case 'install-companion-app': void installCompanionApp(); break;
     case 'dismiss-companion-guide':
       state.companionGuideDismissed = true;
       try { localStorage.setItem(COMPANION_DISMISSED_KEY, '1'); } catch { /* ignore */ }
