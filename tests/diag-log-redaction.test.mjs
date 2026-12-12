@@ -37,7 +37,9 @@ function fixture(t) {
     '2026-12-12 10:00:08 resolved domain=' + SAMPLES.otherDomain + ' status=ok',
     '2026-12-12 10:00:09 engine started listen=127.0.0.1:5591',
     '2026-12-12 10:00:10 fetch https://lists.example/filters/ads.txt ok',
-    '2026-12-12 10:00:11 rule source https://sub.example/api/v1/client/tokenabc failed',
+    '2026-12-12 10:00:11 subscription_url=https://node.example/api/v1/client/tokenabc failed',
+    '2026-12-12 10:00:12 rule_source_url=https://src.example/rules/ads.txt timeout',
+    '2026-12-12 10:00:13 mirrored registry https://lists.example/registry/ads.txt ok',
     '',
   ].join('\n'));
   writeFileSync(path.join(dir, 'service.log'), 'service started\n');
@@ -82,17 +84,25 @@ test('log tails keep their structure while domains and subscription tokens are r
   const text = dump.stdout;
 
   assert.ok(text.includes('qname=[redacted] type=A'), 'the label and the matched rule stay readable');
-  assert.ok(text.includes('https://' + SAMPLES.host + '/[redacted-path]'), 'the URL keeps its scheme and host');
-  assert.ok(text.includes('[redacted]@cdn.example'), 'URL credentials never survive');
+  assert.ok(text.includes('https://[redacted-host]/[redacted-path]'), 'a sensitive URL keeps only its scheme');
+  assert.ok(!text.includes(SAMPLES.host), 'the per-user subscription host is gone');
+  assert.ok(!text.includes('cdn.example'), 'a URL with embedded credentials is fully stripped');
   assert.ok(text.includes('domain=[redacted] status=ok'), 'the domain label keeps its shape');
   assert.ok(text.includes('engine started listen=127.0.0.1:5591'), 'unrelated diagnostics are untouched');
   assert.ok(text.includes('fetch https://lists.example/filters/ads.txt ok'),
     'a public list URL keeps its path: support still sees which resource failed');
-  assert.ok(text.includes('rule source https://sub.example/[redacted-path] failed'),
-    'a token in a subscription path is dropped even without a query string');
+  assert.ok(text.includes('subscription_url=https://[redacted-host]/[redacted-path]'),
+    'an explicit subscription field loses host and path even without a query string');
+  assert.ok(text.includes('rule_source_url=https://[redacted-host]/[redacted-path]'),
+    'an explicit rule-source field is redacted');
+  assert.ok(text.includes('mirrored registry https://lists.example/registry/ads.txt ok'),
+    'a broad word such as registry must not trigger redaction (D7)');
   assert.ok(!text.includes('tokenabc'), 'the subscription path token never survives');
 
-  const leaked = { qname: SAMPLES.qname, otherDomain: SAMPLES.otherDomain, token: SAMPLES.token, password: SAMPLES.password };
+  const leaked = {
+    qname: SAMPLES.qname, otherDomain: SAMPLES.otherDomain, token: SAMPLES.token,
+    password: SAMPLES.password, host: SAMPLES.host,
+  };
   for (const [label, secret] of Object.entries(leaked)) {
     assert.ok(!text.includes(secret), 'the bundle leaks ' + label);
   }
@@ -106,6 +116,15 @@ test('the pre-flight scan aborts the export when a qname slips past redaction', 
   const r = f.run([], { ABP_DIAG_EXTRA_TEXT: shellPath(extra) });
   assert.equal(r.status, 3, r.stderr);
   assert.match(r.stderr, /qname-value/);
+});
+
+test('the pre-flight scan aborts the export when a subscription field keeps its host', t => {
+  const f = fixture(t);
+  const extra = path.join(f.dir, 'unredacted-sub.txt');
+  writeFileSync(extra, 'subscription_url=https://node.example/api/v1/client/abc timeout\n');
+  const r = f.run([], { ABP_DIAG_EXTRA_TEXT: shellPath(extra) });
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /subscription-url/);
 });
 
 test('the pre-flight scan aborts the export when a URL query slips past redaction', t => {

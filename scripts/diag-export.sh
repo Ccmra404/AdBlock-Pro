@@ -153,11 +153,11 @@ function escape_regex(s,   i, c, out, special) {
   }
   return out
 }
-# Keep the scheme and host of a URL and drop what can carry a subscription
-# token: path segments, query string and embedded credentials. Only URLs that
-# look like credentials (query string or userinfo) or that sit on a
-# subscription/fetcher line are rewritten; a public list or notice URL keeps
-# its full path so support can still see which resource failed.
+# A sensitive URL keeps only its scheme; host, path, query and embedded
+# credentials are all dropped, because a subscription host can be a per-user
+# node. Public list and notice URLs (no query string, no userinfo, not a
+# subscription field or fetch line) pass through untouched so support can still
+# see which public resource failed.
 function redact_urls(line, force,   out, pos, rest, token, sp, hostpart, cut, q, host, at) {
   out = ""
   while ((pos = match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\//)) > 0) {
@@ -177,8 +177,10 @@ function redact_urls(line, force,   out, pos, rest, token, sp, hostpart, cut, q,
     if (cut == 0 || (q > 0 && q < cut)) cut = q
     host = cut > 0 ? substr(hostpart, 1, cut - 1) : hostpart
     at = index(host, "@")
-    if (at > 0) host = "[redacted]@" substr(host, at + 1)
-    out = out substr(token, 1, sp) host (cut > 0 ? "/[redacted-path]" : "")
+    if (at > 0) host = substr(host, at + 1)
+    # A per-user subscription host is itself identifying, so a sensitive URL
+    # keeps neither the host nor the path.
+    out = out substr(token, 1, sp) "[redacted-host]" (cut > 0 ? "/[redacted-path]" : "")
   }
   return out line
 }
@@ -230,9 +232,11 @@ BEGIN {
   # Query names identify what the user browsed; the log keeps the label only.
   gsub(/[Qq][Nn][Aa][Mm][Ee][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "qname=[redacted]", line)
   gsub(/[Dd][Oo][Mm][Aa][Ii][Nn][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "domain=[redacted]", line)
-  # Subscription endpoints put the account token in the path, so any line that
-  # talks about fetching one is treated as sensitive regardless of its shape.
-  force_url = line ~ /[Ss]ubscri|[Ff]etcher|[Rr]ule[ -]?[Ss]ource/ ? 1 : 0
+  # Subscription endpoints carry an account token in the path, and their host may
+  # be a per-user node. Only explicit field identifiers and the engine fetch log
+  # line are treated as sensitive: a broad word such as "registry" would redact
+  # public rule URLs again, which the existing contract forbids.
+  force_url = line ~ /subscription_url|rule_source_url|fetcher_url|update_url|[Ff]etcher: download/ ? 1 : 0
   line = redact_urls(line, force_url)
   gsub(/:\/\/[^\/:[:space:]@]+:[^@[:space:]\/]+@/, "://[redacted]@", line)
   print line
@@ -443,6 +447,12 @@ verify_stage() {
         if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]+@/)) {
           token = substr(line, RSTART, RLENGTH)
           if (token !~ /\[redacted\]@$/) { print "url-credential"; exit }
+        }
+        if (line ~ /subscription_url|rule_source_url|fetcher_url|update_url|[Ff]etcher: download/) {
+          if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]+/)) {
+            token = substr(line, RSTART, RLENGTH)
+            if (token !~ /^[Hh][Tt][Tt][Pp][Ss]?:\/\/\[redacted-host\]/) { print "subscription-url"; exit }
+          }
         }
         for (i = 1; i <= ns; i++) {
           if (index(line, secrets[i]) > 0) { print "known-secret"; exit }

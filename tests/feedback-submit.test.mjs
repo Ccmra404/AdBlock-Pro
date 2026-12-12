@@ -302,6 +302,22 @@ test('a stdin description is decoded like an argv description', t => {
   assert.equal(JSON.parse(f.body()).description, description);
 });
 
+test('an undecodable stdin description is reported instead of sent', t => {
+  const f = feedbackFixture(t);
+  const r = f.run(['submit', '--kind', 'other', '--description', '-', '--diag', '0'], {}, { input: 'not-base64!!' });
+  assert.equal(r.status, 1);
+  assert.equal(lastJson(r.stdout).error, 'invalid_description');
+  assert.deepEqual(f.calls(), [], 'a broken stdin body must never reach the network');
+});
+
+test('an undecodable stdin description is reported instead of sent', t => {
+  const f = feedbackFixture(t);
+  const r = f.run(['submit', '--kind', 'other', '--description', '-', '--diag', '0'], {}, { input: 'not-base64!!' });
+  assert.equal(r.status, 1);
+  assert.equal(lastJson(r.stdout).error, 'invalid_description');
+  assert.deepEqual(f.calls(), [], 'a broken stdin body must never reach the network');
+});
+
 test('an empty stdin description is rejected before contacting the network', t => {
   const f = feedbackFixture(t);
   const r = f.run(['submit', '--kind', 'other', '--description', '-', '--diag', '0'], {}, { input: '' });
