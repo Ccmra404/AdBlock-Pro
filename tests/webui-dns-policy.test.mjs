@@ -48,8 +48,11 @@ const toggleInput = (name, checked) => ({
 });
 
 test('Settings expose block mode, optimistic cache and the collapsible DoH bypass controls', () => {
-  const h = harness(), settings = h.managePage();
-  assert.match(settings, /DNS 引擎策略/);
+  const h = harness();
+  h.state.dnsPolicyOpen = true;
+  const settings = h.managePage();
+  assert.match(settings, /拦截与缓存策略/);
+  assert.match(settings, /data-action="dns-policy-open"/);
   assert.match(settings, /拦截响应模式/);
   assert.match(settings, /data-policy-field="block_mode"/);
   assert.match(settings, /0\.0\.0\.0/);

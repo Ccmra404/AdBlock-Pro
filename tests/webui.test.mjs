@@ -181,8 +181,8 @@ test('memory labels distinguish approximate RSS from a dated exact diagnostic sa
   assert.match(h.memoryView().label, /估计/);
   h.state.status = { dns_rss_kb: '32768', dns_pss_kb: '25484', dns_mem_source: 'rollup_sample', dns_mem_sampled_at: '1791691200' };
   assert.equal(h.memoryView().value, '32.0');
-  assert.match(h.memoryView().label, /诊断采样/);
-  assert.match(h.memoryView().label, /PSS/);
+  assert.match(h.memoryView().label, /PSS 24\.9 MB/);
+  assert.match(h.memoryView().label, /采样/);
 });
 
 test('overview keeps the main status brief and preserves diagnostics below it', () => {
@@ -290,34 +290,49 @@ test('home hero always labels the filtering switch visibly across protection com
   }
 });
 
-test('syncStatusView preserves topbar status dot across wait, connected, error, and recovery', () => {
+test('syncStatusView keeps the topbar connection dot in sync across wait, connected, error, and recovery', () => {
   const h = harness();
-  const dot = { className: 'dot warn' };
-  const label = { textContent: '等待设备' };
-  const classes = new Set(['tag', 'device-tag']);
-  const tagEl = {
-    classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) },
-    querySelector: sel => sel === '.dot' ? dot : sel === '.device-tag-label' ? label : null,
+  const makeIndicator = () => {
+    const dot = { className: 'dot warn' };
+    const label = { textContent: '等待设备', hidden: false };
+    const classes = new Set(['conn-state', 'warn']);
+    const el = {
+      classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) },
+      querySelector: sel => sel === '.dot' ? dot : sel === '[data-conn-label]' ? label : null,
+    };
+    return { dot, label, classes, el };
   };
-  const prevDoc = h.context.document.querySelector;
-  h.context.document.querySelector = sel => sel === '#app .app' ? {} : sel === '.top-actions .tag' ? tagEl : prevDoc(sel);
+  const indicators = [makeIndicator(), makeIndicator()];
+  const prevQuery = h.context.document.querySelector;
+  h.context.document.querySelector = sel => sel === '#app .app' ? {} : prevQuery.call(h.context.document, sel);
+  h.context.document.querySelectorAll = sel => sel === '[data-conn-state]' ? indicators.map(item => item.el)
+    : sel === '#page-content [data-service-status] .rowitem' ? h.serviceRows : h.controls;
   h.state.status = { state: 'active' };
   h.state.error = '';
   h.syncStatusView();
-  assert.equal(dot.className, 'dot on');
-  assert.equal(label.textContent, '设备已连接');
-  assert.equal(classes.has('connected'), true);
+  for (const item of indicators) {
+    assert.equal(item.dot.className, 'dot on');
+    assert.equal(item.label.textContent, '');
+    assert.equal(item.label.hidden, true, 'connected state shows only the green dot');
+    assert.equal(item.classes.has('connected'), true);
+  }
 
   h.state.error = 'disconnected';
   h.syncStatusView();
-  assert.equal(dot.className, 'dot warn');
-  assert.equal(label.textContent, '连接异常');
-  assert.equal(classes.has('connected'), false);
+  for (const item of indicators) {
+    assert.equal(item.dot.className, 'dot warn');
+    assert.equal(item.label.textContent, '连接异常');
+    assert.equal(item.label.hidden, false);
+    assert.equal(item.classes.has('connected'), false);
+  }
 
   h.state.error = '';
   h.syncStatusView();
-  assert.equal(dot.className, 'dot on');
-  assert.equal(label.textContent, '设备已连接');
+  for (const item of indicators) {
+    assert.equal(item.dot.className, 'dot on');
+    assert.equal(item.label.textContent, '');
+    assert.equal(item.label.hidden, true);
+  }
 });
 
 test('home service status rows refresh after the initial unknown render', () => {
@@ -351,6 +366,9 @@ test('VPN compatibility is enabled by default and explains whole-device bypass a
 
 test('settings expose complete backup actions and clearly warn before reset', () => {
   const h = harness();
+  assert.match(h.managePage(), /data-action="backup-open"/);
+  assert.doesNotMatch(h.managePage(), /id="backup-filename"/, 'restore form stays inside the sub-page');
+  h.state.backupOpen = true;
   const markup = h.managePage();
   assert.match(markup, /data-action="backup-export"/);
   assert.match(markup, /id="backup-filename"/);
@@ -676,4 +694,32 @@ test('clear bumps log generation so an earlier in-flight recent read cannot rest
   await postClearRead;
   assert.deepEqual(Array.from(h.state.logs), []);
   assert.equal(vm.runInContext('logPaints', h.context), 1);
+});
+
+test('overview cards use a computed block rate and a single-line sampled PSS subtitle', () => {
+  const h = harness();
+  h.state.status = { state: 'active', dns_stats_json: { num_dns_queries: 1000, num_blocked_filtering: 123 } };
+  let html = h.homePage();
+  assert.match(html, /data-query-foot>拦截率 12\.3%</);
+  const css = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.metric\{[^}]*display:flex;flex-direction:column/);
+  assert.match(css, /\.metric-foot\{[^}]*margin-top:auto/);
+  h.state.status = { state: 'active', dns_stats_json: { num_dns_queries: 0, num_blocked_filtering: 0 } };
+  assert.match(h.homePage(), /data-query-foot>等待查询统计</);
+  h.state.status = { dns_rss_kb: '32768', dns_pss_kb: '25484', dns_mem_source: 'rollup_sample', dns_mem_sampled_at: '1791691200' };
+  html = h.homePage();
+  assert.match(html, /data-memory-foot>PSS 24\.9 MB · \d\d:\d\d 采样</);
+  assert.doesNotMatch(html, /诊断采样/);
+});
+
+test('settings reorganizes into five cohesive groups without duplicate maintenance entries', () => {
+  const h = harness();
+  const html = h.managePage();
+  for (const title of ['运行与接管', 'DNS 与分流', '外观与个性化', '维护与工具', '关于']) {
+    assert.match(html, new RegExp(`class="section-title group-title">${title}<`), title);
+  }
+  assert.doesNotMatch(html, /运行维护|更多工具|配置备份与恢复|DNS 引擎策略/);
+  assert.doesNotMatch(html, /data-nav="logs"/, 'the duplicate 运行日志 entry is gone');
+  assert.match(html, /data-action="backup-open"/);
+  assert.match(html, /data-action="dns-policy-open"/);
 });
