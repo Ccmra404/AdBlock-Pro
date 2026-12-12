@@ -6,6 +6,9 @@ iptables_w="iptables -w 64"
 ip6tables_w="ip6tables -w 64"
 APP_FILTER=${ABP_APP_FILTER:-/data/adb/adblockpro/scripts/app-filter.sh}
 APP_EXCLUSIONS=${ABP_APP_EXCLUSIONS:-/data/adb/bindhosts_personal/app-exclusions.txt}
+# The resolver installs the uidrange/dport policy rules itself over
+# NETLINK_ROUTE, because Android's iproute2 rejects `ip rule ... dport`.
+ABP_DNS_BIN=${ABP_DNS_BIN:-${AGH_DIR:-/data/adb/adblockpro}/bin/abp-dns}
 # Keys added after a user installed keep their documented default here.
 block_dot_853=${block_dot_853:-off}
 STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
@@ -13,6 +16,13 @@ PROC_DIR=${ABP_PROC_DIR:-/proc}
 BLOCK_DOT_CHAIN=ADGUARD_BLOCK_DOT
 # Removed before release; retained only so an earlier test build is cleaned up.
 HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
+# Per-app TPROXY is an experimental opt-in; any missing kernel/tool piece
+# falls back to the stable REDIRECT chain.
+per_app_tproxy=${per_app_tproxy:-off}
+DEV_NET_TUN=${ABP_DEV_TUN:-/dev/net/tun}
+TPROXY_CHAIN=ADGUARD_TPROXY_DNS
+TPROXY_TABLE=236
+TPROXY_MARK=0x1
 
 load_app_exclusions() {
   local uid uid_high uid_low
@@ -276,6 +286,93 @@ enable_iptables_chain() {
   return 0
 }
 
+# 0: the kernel and tools support per-app TPROXY, 1: fall back to REDIRECT.
+# Every probe cleans up after itself so a failed capability check never leaves
+# a chain or a policy rule behind.
+tproxy_capable() {
+  command -v ip >/dev/null 2>&1 || return 1
+  [ -e "$DEV_NET_TUN" ] || return 1
+  # The mangle table must know the TPROXY target.
+  if ! $iptables_w -t mangle -N "$TPROXY_CHAIN" >/dev/null 2>&1; then
+    return 1
+  fi
+  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -p udp --dport 53 \
+      -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" >/dev/null 2>&1; then
+    $iptables_w -t mangle -F "$TPROXY_CHAIN" >/dev/null 2>&1
+    $iptables_w -t mangle -X "$TPROXY_CHAIN" >/dev/null 2>&1
+    return 1
+  fi
+  $iptables_w -t mangle -F "$TPROXY_CHAIN" >/dev/null 2>&1
+  $iptables_w -t mangle -X "$TPROXY_CHAIN" >/dev/null 2>&1
+  # uidrange + dport policy rules carry locally generated queries. Android's
+  # iproute2 cannot add them, so the core adds them over NETLINK_ROUTE; probe
+  # that path through the installed binary. Without the binary the rules will
+  # simply be absent and DNS falls through to the system table (fail-open).
+  if [ -x "$ABP_DNS_BIN" ]; then
+    "$ABP_DNS_BIN" -probe-netlink-rule >/dev/null 2>&1 || return 1
+  fi
+  return 0
+}
+
+enable_per_app_tproxy() {
+  local uid
+  # Rebuild from a clean state so a partial earlier attempt cannot linger.
+  disable_per_app_tproxy >/dev/null 2>&1
+  disable_iptables_chain "$iptables_w" ADGUARD_REDIRECT_DNS >/dev/null 2>&1
+
+  # The mangle jump must exist before the proxy table carries any traffic,
+  # otherwise the first queries after the routing change are black-holed.
+  # Locally generated queries are looped back through lo by the core's policy
+  # rules, so only loopback DNS is proxied here; forwarded traffic keeps its
+  # normal path. The resolver's own sockets and excluded apps bypass it.
+  if ! $iptables_w -t mangle -N "$TPROXY_CHAIN"; then
+    disable_per_app_tproxy; return 1
+  fi
+  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN; then
+    disable_per_app_tproxy; return 1
+  fi
+  for uid in $app_excluded_uids; do
+    if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -m owner --uid-owner "$uid" -j RETURN; then
+      disable_per_app_tproxy; return 1
+    fi
+  done
+  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p udp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
+     ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p tcp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
+     ! $iptables_w -t mangle -I PREROUTING -j "$TPROXY_CHAIN"; then
+    disable_per_app_tproxy; return 1
+  fi
+
+  # The core routes third-party app UIDs into this table over NETLINK_ROUTE.
+  # A local route to lo re-injects those packets so PREROUTING can TPROXY
+  # them; without the route the table lookup fails open to the main table.
+  ip route replace local 0.0.0.0/0 dev lo src 127.0.0.1 table "$TPROXY_TABLE" || {
+    disable_per_app_tproxy; return 1; }
+  log "Applied per-app TPROXY DNS takeover" "已启用分应用 TPROXY DNS 接管"
+  return 0
+}
+
+disable_per_app_tproxy() {
+  local attempts=0
+  if command -v ip >/dev/null 2>&1; then
+    # Remove the route first: once DNS leaves the proxy table, the mangle jump
+    # can be removed without black-holing queries. Table 100 and the priority
+    # 11000/12000 rules come from older builds and must not survive upgrades.
+    ip route del local 0.0.0.0/0 dev lo src 127.0.0.1 table "$TPROXY_TABLE" >/dev/null 2>&1
+    ip route del local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" >/dev/null 2>&1
+    ip route del local 0.0.0.0/0 dev lo table 100 >/dev/null 2>&1
+    # Deletion by priority removes rules from removed exclusions too, but stays
+    # bounded if a wrapper reports no-op deletes.
+    ip rule del priority 12000 >/dev/null 2>&1
+    while [ "$attempts" -lt 64 ] && ip rule del priority 11000 >/dev/null 2>&1; do
+      attempts=$((attempts + 1))
+    done
+  fi
+  if $iptables_w -t mangle -L "$TPROXY_CHAIN" >/dev/null 2>&1; then
+    disable_iptables_chain "$iptables_w" "$TPROXY_CHAIN" mangle PREROUTING || return 1
+  fi
+  return 0
+}
+
 add_block_ipv6_dns() {
   local chain=ADGUARD_BLOCK_DNS
   # Legacy mode is opt-in. Avoid silently blocking IPv6 when incomplete.
@@ -419,6 +516,7 @@ disable_ipv6_iptables() {
 rollback_failed_enable() {
   del_block_ipv6_dns >/dev/null 2>&1
   disable_ipv6_iptables >/dev/null 2>&1
+  disable_per_app_tproxy >/dev/null 2>&1
   disable_iptables_chain "$iptables_w" ADGUARD_REDIRECT_DNS >/dev/null 2>&1
   return 1
 }
@@ -464,8 +562,17 @@ enable)
     echo '[!] 无法读取应用排除名单；保留当前 DNS 规则。' >&2
     exit 1
   fi
-  log "Enabling IPv4 DNS redirection" "启用 IPv4 DNS 重定向"
-  enable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || { rollback_failed_enable; exit 1; }
+  if [ "$per_app_tproxy" = on ] && tproxy_capable; then
+    log "Enabling per-app TPROXY DNS takeover" "启用分应用 TPROXY DNS 接管"
+    enable_per_app_tproxy || { rollback_failed_enable; exit 1; }
+  else
+    if [ "$per_app_tproxy" = on ]; then
+      log "Per-app TPROXY is unsupported by this kernel; falling back to DNS REDIRECT" \
+        "内核不支持分应用 TPROXY，已回退到 DNS REDIRECT"
+    fi
+    disable_per_app_tproxy >/dev/null 2>&1
+    enable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || { rollback_failed_enable; exit 1; }
+  fi
 
   if [ "$enable_ipv6_dns" = true ]; then
     if [ "$block_ipv6_dns" = true ]; then
@@ -498,6 +605,7 @@ enable)
 disable)
   log "Disabling iptables and ipv6 DNS blocking" "禁用 iptables 和 ipv6 DNS 阻断"
   disable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || exit 1
+  disable_per_app_tproxy || exit 1
 
   del_block_ipv6_dns || exit 1
   disable_ipv6_iptables || exit 1

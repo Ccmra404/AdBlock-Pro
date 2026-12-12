@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/tproxy"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 )
 
@@ -94,6 +96,9 @@ type QueryEvent struct {
 	// Upstream describes the configured upstream that handled the query
 	// (empty for blocked queries answered locally).
 	Upstream string
+	// ClientUID is the owner UID of the querying socket when the transport
+	// can identify it (per-app TPROXY). Nil when unknown.
+	ClientUID *uint32
 }
 
 // Config configures a Server.
@@ -106,6 +111,10 @@ type Config struct {
 	// Listen6 optionally binds an IPv6 UDP and TCP listener such as
 	// [::1]:5591. Binding problems never stop the IPv4 listeners.
 	Listen6 string
+	// TPROXYListen enables the transparent UDP and TCP listener on this
+	// address (Linux only), accepting TPROXY-redirected DNS traffic. An empty
+	// value disables it. Enabling it also forces PerAppMode.
+	TPROXYListen string
 	// BlockDoHCanary answers NXDOMAIN for use-application-dns.net and the
 	// iCloud Private Relay masks.
 	BlockDoHCanary bool
@@ -122,6 +131,17 @@ type Config struct {
 	BlockIPv4 net.IP
 	// BlockIPv6 is returned for blocked AAAA queries (default ::).
 	BlockIPv6 net.IP
+	// BlockTTL is the TTL of the synthetic A/AAAA records in a blocked
+	// answer. The zero value (the default) keeps the answer out of the
+	// Android netd shared cache: a block cached under a shared resolver would
+	// leak into excluded apps and would survive a paused filter.
+	BlockTTL uint32
+	// PerAppMode marks the server as intercepting only selected applications.
+	// It forces block TTL 0 even when BlockTTL asks for a longer cache.
+	PerAppMode bool
+	// ClientUID, when set, resolves the owner UID of the querying socket.
+	// The per-app TPROXY listener uses it to fill QueryEvent.ClientUID.
+	ClientUID func(client, local net.Addr) (uint32, bool)
 	// Timeout bounds one upstream lookup. Defaults to 5s.
 	Timeout time.Duration
 	// OnQuery is an optional logging hook. It is called synchronously before
@@ -144,6 +164,12 @@ type Server struct {
 	tcp6Server *dns.Server
 	udp6Conn   net.PacketConn
 	tcp6Ln     net.Listener
+
+	// tproxyUDP receives transparent UDP packets and tproxyTCPServer serves the
+	// transparent TCP listener. Both stay nil unless TPROXYListen is set.
+	tproxyUDP       *tproxy.UDPConn
+	tproxyTCPServer *dns.Server
+	tproxyTCPLn     net.Listener
 
 	started      atomic.Bool
 	done         chan struct{}
@@ -178,6 +204,11 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 5 * time.Second
+	}
+	// A transparent listener only serves selected apps, so blocked answers must
+	// stay out of the shared netd cache (TTL 0) whatever BlockTTL asks for.
+	if cfg.TPROXYListen != "" {
+		cfg.PerAppMode = true
 	}
 
 	s := &Server{cfg: cfg, done: make(chan struct{}), errCh: make(chan error, 4)}
@@ -300,7 +331,107 @@ func (s *Server) Start() error {
 		}
 	}()
 	s.startIPv6()
+	if s.cfg.TPROXYListen != "" {
+		if err := s.startTPROXY(); err != nil {
+			// TPROXY mode replaces the NAT REDIRECT chain, so a resolver
+			// without its transparent listener would black-hole DNS. Tear the
+			// normal listeners down again instead of reporting a false ready.
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = s.Shutdown(shutdownCtx)
+			cancel()
+			return err
+		}
+	}
 	return nil
+}
+
+// startTPROXY binds the transparent UDP and TCP listeners. The UDP socket
+// recovers the original destination of every packet from IP_ORIGDSTADDR; the
+// accepted TCP connection carries it in LocalAddr.
+func (s *Server) startTPROXY() error {
+	if _, _, err := net.SplitHostPort(s.cfg.TPROXYListen); err != nil {
+		return fmt.Errorf("server: tproxy listen address %q: %w", s.cfg.TPROXYListen, err)
+	}
+	udpConn, err := tproxy.ListenUDP(s.cfg.TPROXYListen)
+	if err != nil {
+		return fmt.Errorf("server: listen tproxy udp %s: %w", s.cfg.TPROXYListen, err)
+	}
+	// The TCP listener shares the UDP port, including an ephemeral one.
+	tcpAddr := s.cfg.TPROXYListen
+	if local := udpConn.LocalAddr(); local != nil {
+		tcpAddr = local.String()
+	}
+	tcpLn, err := tproxy.ListenTCP(tcpAddr)
+	if err != nil {
+		_ = udpConn.Close()
+		return fmt.Errorf("server: listen tproxy tcp %s: %w", tcpAddr, err)
+	}
+	s.tproxyUDP = udpConn
+	s.tproxyTCPLn = tcpLn
+	s.tproxyTCPServer = &dns.Server{Listener: tcpLn, Net: "tcp", Handler: s}
+
+	s.wg.Add(2)
+	go func() {
+		defer s.wg.Done()
+		if err := s.tproxyTCPServer.ActivateAndServe(); err != nil && !isClosedError(err) {
+			s.reportError(fmt.Errorf("server: tproxy tcp serve: %w", err))
+		}
+	}()
+	go func() {
+		defer s.wg.Done()
+		s.serveTPROXYUDP(udpConn)
+	}()
+	return nil
+}
+
+// serveTPROXYUDP reads transparent datagrams until the socket closes. Each
+// packet is handled in its own goroutine: an upstream lookup must never stall
+// the listener and make the kernel drop queued queries.
+func (s *Server) serveTPROXYUDP(conn *tproxy.UDPConn) {
+	buf := make([]byte, 64*1024)
+	oob := make([]byte, 256)
+	for {
+		n, _, src, dst, err := conn.ReadFrom(buf, oob)
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			s.reportError(fmt.Errorf("server: read tproxy udp: %w", err))
+			continue
+		}
+		if n == 0 {
+			continue
+		}
+		packet := make([]byte, n)
+		copy(packet, buf[:n])
+		go s.handleTPROXYUDP(conn, packet, src, dst)
+	}
+}
+
+// handleTPROXYUDP answers one transparent datagram. The reply is sent from a
+// socket bound to the original destination, so the client sees the response
+// coming from the address it queried and its connected socket accepts it.
+func (s *Server) handleTPROXYUDP(conn *tproxy.UDPConn, packet []byte, src, dst netip.AddrPort) {
+	req := new(dns.Msg)
+	if err := req.Unpack(packet); err != nil {
+		return
+	}
+	resp := s.handle(req, udpAddr(src), udpAddr(dst))
+	if resp == nil {
+		return
+	}
+	out, err := resp.Pack()
+	if err != nil {
+		s.reportError(fmt.Errorf("server: pack tproxy response: %w", err))
+		return
+	}
+	if err := conn.Reply(src, dst, out); err != nil {
+		s.reportError(fmt.Errorf("server: reply tproxy udp: %w", err))
+	}
+}
+
+func udpAddr(ap netip.AddrPort) net.Addr {
+	return net.UDPAddrFromAddrPort(ap)
 }
 
 // startIPv6 binds the optional IPv6 listeners. Any failure is reported as a
@@ -368,7 +499,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		close(s.done)
 		var mu sync.Mutex
 		var wg sync.WaitGroup
-		for _, srv := range []*dns.Server{s.udpServer, s.tcpServer, s.udp6Server, s.tcp6Server} {
+		for _, srv := range []*dns.Server{s.udpServer, s.tcpServer, s.udp6Server, s.tcp6Server, s.tproxyTCPServer} {
 			if srv == nil {
 				continue
 			}
@@ -391,7 +522,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 				_ = conn.Close()
 			}
 		}
-		for _, ln := range []net.Listener{s.tcpLn, s.tcp6Ln} {
+		// The transparent UDP socket is not a dns.Server; close it directly so
+		// its read loop exits.
+		if s.tproxyUDP != nil {
+			_ = s.tproxyUDP.Close()
+		}
+		for _, ln := range []net.Listener{s.tcpLn, s.tcp6Ln, s.tproxyTCPLn} {
 			if ln != nil {
 				_ = ln.Close()
 			}
@@ -447,6 +583,19 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	if req == nil || len(req.Question) == 0 {
 		return
 	}
+	if resp := s.handle(req, w.RemoteAddr(), w.LocalAddr()); resp != nil {
+		_ = w.WriteMsg(resp)
+	}
+}
+
+// handle filters one query and returns the response to write. client and local
+// are the transport addresses of the request. The TPROXY UDP path passes the
+// recovered original destination as local, so the UID lookup resolves the true
+// owner of the intercepted socket.
+func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
+	if req == nil || len(req.Question) == 0 {
+		return nil
+	}
 	start := time.Now()
 	q := req.Question[0]
 	event := QueryEvent{
@@ -454,15 +603,20 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 		QName: strings.TrimSuffix(q.Name, "."),
 		QType: q.Qtype,
 	}
-	if addr := w.RemoteAddr(); addr != nil {
-		if host, _, err := net.SplitHostPort(addr.String()); err == nil {
+	if client != nil {
+		if host, _, err := net.SplitHostPort(client.String()); err == nil {
 			event.ClientIP = host
 		} else {
-			event.ClientIP = addr.String()
+			event.ClientIP = client.String()
 		}
 	}
-	if local := w.LocalAddr(); local != nil {
+	if local != nil {
 		event.Proto = local.Network()
+	}
+	if s.cfg.ClientUID != nil {
+		if uid, ok := s.cfg.ClientUID(client, local); ok {
+			event.ClientUID = &uid
+		}
 	}
 
 	name := strings.ToLower(event.QName)
@@ -529,9 +683,7 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	if s.cfg.OnQuery != nil {
 		s.cfg.OnQuery(event)
 	}
-	if resp != nil {
-		_ = w.WriteMsg(resp)
-	}
+	return resp
 }
 
 func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
@@ -546,7 +698,13 @@ func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
 		m.Rcode = dns.RcodeRefused
 		return m
 	}
-	const ttl = 60
+	ttl := uint32(0)
+	if !s.cfg.PerAppMode {
+		// netd caches answers per resolver, not per app: in per-app mode a
+		// cached block would leak into excluded apps and outlive a paused
+		// filter, so it always stays 0 there.
+		ttl = s.cfg.BlockTTL
+	}
 	switch q.Qtype {
 	case dns.TypeA:
 		if ip := s.cfg.BlockIPv4.To4(); ip != nil {

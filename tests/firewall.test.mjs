@@ -75,6 +75,7 @@ function fixture(t, overrides = {}) {
   const config = {
     'nat:OUTPUT': [], 'nat:PREROUTING': [],
     'filter:OUTPUT': [], 'filter:PREROUTING': [],
+    'mangle:OUTPUT': [], 'mangle:PREROUTING': [],
     'ip6:nat:OUTPUT': [], 'ip6:filter:OUTPUT': [],
     'ip6:nat:PREROUTING': [], 'ip6:filter:PREROUTING': [],
   };
@@ -93,8 +94,10 @@ function fixture(t, overrides = {}) {
   writeFileSync(busybox, '#!/bin/sh\nexec "$@"\n');
   chmodSync(busybox, 0o755);
   const ipStub = path.join(dir, 'ip');
-  writeFileSync(ipStub, '#!/bin/sh\n[ "$*" = "-4 route show table all" ] && printf \'%s\\n\' "$IP_ROUTE_OUTPUT"\nexit 0\n');
+  writeFileSync(ipStub, '#!/bin/sh\ncase "$*" in rule*) exit 1 ;; esac\n[ "$*" = "-4 route show table all" ] && printf \'%s\\n\' "$IP_ROUTE_OUTPUT"\nexit 0\n');
   chmodSync(ipStub, 0o755);
+  const tun = path.join(dir, 'tun');
+  writeFileSync(tun, '');
   const stateDir = path.join(dir, 'state');
   mkdirSync(stateDir, { recursive: true });
   // The IPv6 redirect target must show a real UDP listener in /proc/net/udp6.
@@ -117,6 +120,7 @@ function fixture(t, overrides = {}) {
     'enable_ipv6_dns=${TEST_IPV6_ENABLED:-false}',
     'block_ipv6_dns=${TEST_IPV6_BLOCK:-false}',
     'block_dot_853=${TEST_BLOCK_DOT_853:-off}',
+    'per_app_tproxy=${TEST_PER_APP_TPROXY:-off}',
     'ignore_dest_list=""',
     'ignore_src_list=""',
     'log() { :; }',
@@ -138,6 +142,7 @@ function fixture(t, overrides = {}) {
     dir,
     exclude: () => writeFileSync(excluded, '0:com.example.excluded\n'),
     vpn: state => writeFileSync(path.join(stateDir, 'vpn-compat-state'), state + '\n'),
+    tun: () => shellPath(tun),
     lookups: () => { try { return readFileSync(lookups, 'utf8'); } catch { return ''; } },
     read: () => JSON.parse(readFileSync(stateFile, 'utf8')),
     write: obj => writeFileSync(stateFile, JSON.stringify(obj)),
@@ -589,4 +594,30 @@ test('IPv6 redirection needs a live local listener and drops a stale jump', t =>
   assert.equal(stale.status, 0, stale.stderr);
   assert.equal(f.read()['ip6:nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS6').length, 0);
   assert.equal(f.read()['ip6:nat:ADGUARD_REDIRECT_DNS6'], undefined);
+});
+
+test('per-app TPROXY capability no longer depends on ip rule dport support', t => {
+  const f = fixture(t);
+  // The ip stub fails every `ip rule` call: Android's iproute2 cannot add
+  // dport rules, so the probe must not rely on that syntax at all.
+  const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ABP_DEV_TUN: f.tun() });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.deepEqual(state['nat:OUTPUT'], []);
+  assert.equal(state['nat:ADGUARD_REDIRECT_DNS'], undefined);
+  assert.deepEqual(state['mangle:PREROUTING'], ['-j ADGUARD_TPROXY_DNS']);
+  const chain = state['mangle:ADGUARD_TPROXY_DNS'];
+  assert(chain.includes('-m owner --uid-owner root --gid-owner net_raw -j RETURN'));
+  assert(chain.includes('-i lo -p udp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port 5592 --tproxy-mark 0x1/0x1'));
+  assert(chain.includes('-i lo -p tcp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port 5592 --tproxy-mark 0x1/0x1'));
+});
+
+test('per-app TPROXY falls back to REDIRECT when the fail-open TUN is missing', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ABP_DEV_TUN: '/nonexistent/tun' });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1);
+  assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
+  assert.deepEqual(state['mangle:PREROUTING'], []);
 });

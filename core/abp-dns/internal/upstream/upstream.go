@@ -21,6 +21,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/bootstrap"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/socketmark"
 )
 
 // Mode selects how multiple upstream servers are used.
@@ -83,6 +84,10 @@ type Config struct {
 	TLSConfig *tls.Config
 	// HTTPClient overrides the client used for DoH. Useful for tests.
 	HTTPClient *http.Client
+	// SocketMark is the SO_MARK applied to every outgoing resolver socket so
+	// per-app policy routing lets the resolver's own upstream bypass the
+	// takeover. 0 disables it.
+	SocketMark int
 
 	// resolver is built once in New when an encrypted endpoint needs it.
 	resolver *bootstrap.Resolver
@@ -186,6 +191,7 @@ func New(cfg Config) (*Client, error) {
 	c.bgCtx, c.bgCancel = context.WithCancel(context.Background())
 	if needsBootstrap(cfg.Servers, cfg.Fallback) {
 		cfg.resolver = bootstrap.New(cfg.Bootstrap, timeout)
+		cfg.resolver.SetSocketMark(cfg.SocketMark)
 	}
 	for _, raw := range cfg.Servers {
 		ep, err := newEndpoint(raw, cfg, timeout)
@@ -574,6 +580,9 @@ type endpoint struct {
 	udp     *dns.Client
 	stream  *dns.Client
 	http    *http.Client
+	// dialer is the marked dialer of the endpoint (Control is nil when the
+	// SO_MARK option is disabled).
+	dialer *net.Dialer
 	// dialContext resolves encrypted endpoint host names through the
 	// bootstrap servers instead of the system resolver.
 	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
@@ -582,15 +591,15 @@ type endpoint struct {
 
 // directDialer is the fallback for endpoints without a bootstrap resolver
 // (plain IP literals never need one).
-func directDialer(timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
-	return (&net.Dialer{Timeout: timeout}).DialContext
+func directDialer(timeout time.Duration, mark int) func(context.Context, string, string) (net.Conn, error) {
+	return (&net.Dialer{Timeout: timeout, Control: socketmark.Control(mark)}).DialContext
 }
 
 func (cfg Config) dialContext(timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
 	if cfg.resolver != nil {
 		return cfg.resolver.DialContext
 	}
-	return directDialer(timeout)
+	return directDialer(timeout, cfg.SocketMark)
 }
 
 func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, error) {
@@ -599,6 +608,7 @@ func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, erro
 		return nil, errors.New("upstream: empty server address")
 	}
 	lower := strings.ToLower(raw)
+	dialer := &net.Dialer{Timeout: timeout, Control: socketmark.Control(cfg.SocketMark)}
 
 	switch {
 	case strings.HasPrefix(lower, "https://"):
@@ -618,7 +628,7 @@ func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, erro
 			}
 			hc = &http.Client{Transport: transport, Timeout: timeout}
 		}
-		return &endpoint{raw: raw, kind: endpointHTTPS, url: u.String(), timeout: timeout, http: hc}, nil
+		return &endpoint{raw: raw, kind: endpointHTTPS, url: u.String(), timeout: timeout, http: hc, dialer: dialer}, nil
 
 	case strings.HasPrefix(lower, "tls://"):
 		addr := ensurePort(raw[len("tls://"):], "853")
@@ -634,6 +644,7 @@ func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, erro
 			kind:        endpointTLS,
 			addr:        addr,
 			timeout:     timeout,
+			dialer:      dialer,
 			tlsConfig:   tlsCfg,
 			dialContext: cfg.dialContext(timeout),
 		}, nil
@@ -644,27 +655,29 @@ func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, erro
 			kind:    endpointTCP,
 			addr:    ensurePort(raw[len("tcp://"):], "53"),
 			timeout: timeout,
-			stream:  &dns.Client{Net: "tcp", Timeout: timeout},
+			dialer:  dialer,
+			stream:  &dns.Client{Net: "tcp", Timeout: timeout, Dialer: dialer},
 		}, nil
 
 	case strings.HasPrefix(lower, "udp://"):
-		return newUDPEndpoint(raw, ensurePort(raw[len("udp://"):], "53"), timeout), nil
+		return newUDPEndpoint(raw, ensurePort(raw[len("udp://"):], "53"), timeout, dialer), nil
 
 	case strings.Contains(raw, "://"):
 		return nil, fmt.Errorf("upstream: unsupported scheme in %q", raw)
 
 	default:
-		return newUDPEndpoint(raw, ensurePort(raw, "53"), timeout), nil
+		return newUDPEndpoint(raw, ensurePort(raw, "53"), timeout, dialer), nil
 	}
 }
 
-func newUDPEndpoint(raw, addr string, timeout time.Duration) *endpoint {
+func newUDPEndpoint(raw, addr string, timeout time.Duration, dialer *net.Dialer) *endpoint {
 	return &endpoint{
 		raw:     raw,
 		kind:    endpointUDP,
 		addr:    addr,
 		timeout: timeout,
-		udp:     &dns.Client{Net: "udp", Timeout: timeout},
+		dialer:  dialer,
+		udp:     &dns.Client{Net: "udp", Timeout: timeout, Dialer: dialer},
 	}
 }
 
@@ -679,7 +692,7 @@ func (e *endpoint) exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error)
 			return nil, err
 		}
 		if resp != nil && resp.Truncated {
-			tcpClient := &dns.Client{Net: "tcp", Timeout: e.timeout}
+			tcpClient := &dns.Client{Net: "tcp", Timeout: e.timeout, Dialer: e.dialer}
 			if retry, _, retryErr := tcpClient.ExchangeContext(ctx, req, e.addr); retryErr == nil {
 				return retry, nil
 			}
@@ -704,7 +717,11 @@ func (e *endpoint) exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error)
 func (e *endpoint) exchangeTLS(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 	dial := e.dialContext
 	if dial == nil {
-		dial = directDialer(e.timeout)
+		if e.dialer != nil {
+			dial = e.dialer.DialContext
+		} else {
+			dial = directDialer(e.timeout, 0)
+		}
 	}
 	rawConn, err := dial(ctx, "tcp", e.addr)
 	if err != nil {

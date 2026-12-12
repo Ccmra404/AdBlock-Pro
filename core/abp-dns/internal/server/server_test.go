@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -597,5 +598,129 @@ func TestIPv6ListenerServesBothTransports(t *testing.T) {
 		if len(resp.Answer) != 1 {
 			t.Fatalf("%s IPv6 answer = %+v, want the upstream answer", network, resp)
 		}
+	}
+}
+
+func blockedAnswerTTL(t *testing.T, cfg Config) uint32 {
+	t.Helper()
+	if cfg.ListenUDP == "" {
+		cfg.ListenUDP = "127.0.0.1:0"
+	}
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := new(dns.Msg)
+	req.SetQuestion("ads.example.", dns.TypeA)
+	m := srv.blockedResponse(req, req.Question[0])
+	if len(m.Answer) != 1 {
+		t.Fatalf("blocked answer = %v, want one A record", m.Answer)
+	}
+	return m.Answer[0].Header().Ttl
+}
+
+func TestBlockedResponseTTLZero(t *testing.T) {
+	// Default: TTL 0 so netd never shares a cached block across apps.
+	if ttl := blockedAnswerTTL(t, Config{}); ttl != 0 {
+		t.Fatalf("default blocked TTL = %d, want 0", ttl)
+	}
+	// A configured positive TTL is honored outside per-app mode.
+	if ttl := blockedAnswerTTL(t, Config{BlockTTL: 45}); ttl != 45 {
+		t.Fatalf("configured blocked TTL = %d, want 45", ttl)
+	}
+	// Per-app mode always forces 0, whatever the configuration says.
+	if ttl := blockedAnswerTTL(t, Config{BlockTTL: 60, PerAppMode: true}); ttl != 0 {
+		t.Fatalf("per-app blocked TTL = %d, want 0", ttl)
+	}
+}
+
+func TestClientUIDHookFillsQueryEvent(t *testing.T) {
+	upstreamAddr := startMockUpstream(t, allA("93.184.216.34"))
+	var mu sync.Mutex
+	var uid *uint32
+	srv := startServer(t, Config{
+		ListenUDP: "127.0.0.1:0",
+		Upstream:  newUpstream(t, upstreamAddr),
+		ClientUID: func(net.Addr, net.Addr) (uint32, bool) { return 10123, true },
+		OnQuery: func(ev QueryEvent) {
+			mu.Lock()
+			uid = ev.ClientUID
+			mu.Unlock()
+		},
+	})
+	exchange(t, "udp", srv.UDPAddr().String(), "ok.example", dns.TypeA)
+	mu.Lock()
+	defer mu.Unlock()
+	if uid == nil || *uid != 10123 {
+		t.Fatalf("ClientUID = %v, want 10123", uid)
+	}
+}
+
+func TestTPROXYModeForcesPerAppBlockedTTLZero(t *testing.T) {
+	// A transparent listener only serves selected apps, so it must force the
+	// per-app TTL-0 rule even when the stored config asks for a longer TTL.
+	srv, err := New(Config{
+		ListenUDP:    "127.0.0.1:0",
+		TPROXYListen: "127.0.0.1:5592",
+		BlockTTL:     300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !srv.cfg.PerAppMode {
+		t.Fatal("TPROXY listener did not force per-app mode")
+	}
+	req := new(dns.Msg)
+	req.SetQuestion("ads.example.", dns.TypeA)
+	m := srv.blockedResponse(req, req.Question[0])
+	if len(m.Answer) != 1 {
+		t.Fatalf("blocked answer = %v, want one A record", m.Answer)
+	}
+	if ttl := m.Answer[0].Header().Ttl; ttl != 0 {
+		t.Fatalf("TPROXY blocked TTL = %d, want 0", ttl)
+	}
+}
+
+func TestTPROXYHandlerPropagatesClientUIDAndZeroTTL(t *testing.T) {
+	// The transparent UDP path recovers src/dst from the kernel and must pass
+	// them to the UID lookup and the query event with a TTL-0 block answer.
+	var got QueryEvent
+	hookSrc, hookDst := netip.MustParseAddrPort("192.0.2.10:40000"), netip.MustParseAddrPort("223.5.5.5:53")
+	srv, err := New(Config{
+		ListenUDP:    "127.0.0.1:0",
+		TPROXYListen: "127.0.0.1:5592",
+		Engine:       engineWith(t, "||ads.example^"),
+		BlockTTL:     120,
+		ClientUID: func(client, local net.Addr) (uint32, bool) {
+			if client == nil || client.String() != hookSrc.String() {
+				t.Errorf("UID hook client = %v, want %s", client, hookSrc)
+			}
+			if local == nil || local.String() != hookDst.String() {
+				t.Errorf("UID hook local = %v, want %s", local, hookDst)
+			}
+			return 10234, true
+		},
+		OnQuery: func(ev QueryEvent) { got = ev },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := new(dns.Msg)
+	req.SetQuestion("ads.example.", dns.TypeA)
+	resp := srv.handle(req, udpAddr(hookSrc), udpAddr(hookDst))
+	if resp == nil || len(resp.Answer) != 1 {
+		t.Fatalf("blocked response = %v, want one A record", resp)
+	}
+	if ttl := resp.Answer[0].Header().Ttl; ttl != 0 {
+		t.Fatalf("TPROXY blocked TTL = %d, want 0", ttl)
+	}
+	if got.ClientUID == nil || *got.ClientUID != 10234 {
+		t.Fatalf("event ClientUID = %v, want 10234", got.ClientUID)
+	}
+	if got.ClientIP != "192.0.2.10" {
+		t.Fatalf("event ClientIP = %q, want 192.0.2.10", got.ClientIP)
+	}
+	if got.Proto != "udp" {
+		t.Fatalf("event Proto = %q, want udp", got.Proto)
 	}
 }
