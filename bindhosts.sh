@@ -177,6 +177,165 @@ restore_querylog_config() {
   chmod 600 "$tmp" && mv "$tmp" "$json"
 }
 
+# DNS engine policy stays owned by abp-dns (abp-dns.json) and the firewall
+# settings (settings.conf). The WebUI only needs these four documented keys;
+# never round-trip the rest of the configuration through the UI.
+dns_policy_json=$AGH/abp-dns.json
+dns_policy_settings=$AGH/settings.conf
+
+read_dns_policy() {
+  dns_block_mode=ip
+  dns_optimistic_cache=on
+  dns_block_doh_canary=off
+  dns_block_dot_853=off
+  if [ -s "$dns_policy_json" ]; then
+    value=$("$BB" grep -Eo '"block_mode"[[:space:]]*:[[:space:]]*"[^"]*"' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]"')
+    case "$value" in ip|nxdomain|refused) dns_block_mode=$value ;; esac
+    value=$("$BB" grep -Eo '"optimistic_cache"[[:space:]]*:[[:space:]]*(true|false)' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
+    case "$value" in false) dns_optimistic_cache=off ;; esac
+    value=$("$BB" grep -Eo '"block_doh_canary"[[:space:]]*:[[:space:]]*(true|false)' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
+    case "$value" in true) dns_block_doh_canary=on ;; esac
+  fi
+  if [ -r "$dns_policy_settings" ]; then
+    value=$("$BB" sed -n 's/^block_dot_853=//p' "$dns_policy_settings" 2>/dev/null | "$BB" tail -n 1)
+    case "$value" in on) dns_block_dot_853=on ;; esac
+  fi
+}
+
+print_dns_policy() {
+  available=0
+  [ -s "$dns_policy_json" ] && available=1
+  printf 'available=%s\nblock_mode=%s\noptimistic_cache=%s\nblock_doh_canary=%s\nblock_dot_853=%s\n' \
+    "$available" "$dns_block_mode" "$dns_optimistic_cache" "$dns_block_doh_canary" "$dns_block_dot_853"
+}
+
+# Replace or insert the three DNS policy keys inside the "dns" object. The
+# generated abp-dns.json has one property per line; buffering one line keeps
+# commas valid when a key has to be appended before the closing brace.
+write_dns_policy_json() {
+  mode=$1 optimistic=$2 canary=$3 destination=$4
+  "$BB" awk -v mode="$mode" -v optimistic="$optimistic" -v canary="$canary" '
+    function flush_pending() { if (pending != "") { print pending; pending="" } }
+    BEGIN { in_dns=0; seen_mode=0; seen_optimistic=0; seen_canary=0; pending="" }
+    {
+      line=$0
+      if (!in_dns) {
+        if (line ~ /^[[:space:]]*"dns"[[:space:]]*:[[:space:]]*\{/) { in_dns=1; flush_pending(); pending=line; next }
+        flush_pending(); print line; next
+      }
+      if (line ~ /^[[:space:]]*"block_mode"[[:space:]]*:/) { seen_mode=1; flush_pending(); pending="    \"block_mode\": \"" mode "\","; next }
+      if (line ~ /^[[:space:]]*"optimistic_cache"[[:space:]]*:/) { seen_optimistic=1; flush_pending(); pending="    \"optimistic_cache\": " optimistic ","; next }
+      if (line ~ /^[[:space:]]*"block_doh_canary"[[:space:]]*:/) { seen_canary=1; flush_pending(); pending="    \"block_doh_canary\": " canary ","; next }
+      if (line ~ /^[[:space:]]*\},?[[:space:]]*$/) {
+        missing=0
+        if (!seen_mode) missing++
+        if (!seen_optimistic) missing++
+        if (!seen_canary) missing++
+        if (missing > 0 && pending != "" && pending !~ /,[[:space:]]*$/ && pending !~ /[{[]$/) pending=pending ","
+        if (missing == 0 && pending ~ /,[[:space:]]*$/) sub(/,[[:space:]]*$/, "", pending)
+        flush_pending()
+        count=0
+        if (!seen_mode) added[++count]="    \"block_mode\": \"" mode "\""
+        if (!seen_optimistic) added[++count]="    \"optimistic_cache\": " optimistic
+        if (!seen_canary) added[++count]="    \"block_doh_canary\": " canary
+        for (i=1; i<=count; i++) print added[i] (i < count ? "," : "")
+        print line
+        in_dns=0
+        next
+      }
+      flush_pending(); pending=line; next
+    }
+    END { flush_pending() }
+  ' "$dns_policy_json" > "$destination"
+}
+
+write_dns_policy_settings() {
+  value=$1 destination=$2
+  "$BB" awk -v value="$value" '
+    BEGIN { done=0 }
+    /^block_dot_853=/ { if (!done) { print "block_dot_853=" value; done=1 }; next }
+    { print }
+    END { if (!done) print "block_dot_853=" value }
+  ' "$dns_policy_settings" > "$destination"
+}
+
+dns_core_running() {
+  pid=''
+  [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null)
+  is_our_process "$pid"
+}
+
+apply_dns_policy() {
+  mode=$1 optimistic=$2 canary=$3 dot=$4
+  case "$mode" in ip|nxdomain|refused) ;; *) echo '[!] 拦截响应模式无效。' >&2; return 1 ;; esac
+  case "$optimistic" in on|off) ;; *) echo '[!] 乐观缓存设置无效。' >&2; return 1 ;; esac
+  case "$canary" in on|off) ;; *) echo '[!] DoH Canary 设置无效。' >&2; return 1 ;; esac
+  case "$dot" in on|off) ;; *) echo '[!] DoT 阻断设置无效。' >&2; return 1 ;; esac
+  [ -s "$dns_policy_json" ] || { echo '[!] 找不到 DNS 配置，策略未更改。' >&2; return 1; }
+  [ -r "$dns_policy_settings" ] || { echo '[!] 找不到运行设置，策略未更改。' >&2; return 1; }
+  optimistic_json=false
+  [ "$optimistic" != on ] || optimistic_json=true
+  canary_json=false
+  [ "$canary" != on ] || canary_json=true
+
+  work=$AGH/.dns-policy.$$
+  rm -rf "$work"
+  mkdir "$work" || { echo '[!] 无法创建策略临时目录。' >&2; return 1; }
+  trap 'rm -rf "$work"' EXIT INT TERM HUP
+  cp -p "$dns_policy_json" "$work/abp-dns.json.before" &&
+    cp -p "$dns_policy_settings" "$work/settings.conf.before" || {
+      echo '[!] 无法备份当前策略，未做任何更改。' >&2
+      return 1
+    }
+  write_dns_policy_json "$mode" "$optimistic_json" "$canary_json" "$work/abp-dns.json" &&
+    write_dns_policy_settings "$dot" "$work/settings.conf" || {
+      echo '[!] 无法写入新策略，未做任何更改。' >&2
+      return 1
+    }
+  chmod 600 "$work/abp-dns.json" "$work/settings.conf" || return 1
+  # Round-trip the four values instead of trusting a text edit. A hand-written
+  # or minified file that this one-line-per-key editor cannot patch must fail
+  # closed rather than report a save that did not happen.
+  "$BB" grep -Eq "\"block_mode\"[[:space:]]*:[[:space:]]*\"$mode\"" "$work/abp-dns.json" &&
+    "$BB" grep -Eq "\"optimistic_cache\"[[:space:]]*:[[:space:]]*$optimistic_json(,|[[:space:]]*$)" "$work/abp-dns.json" &&
+    "$BB" grep -Eq "\"block_doh_canary\"[[:space:]]*:[[:space:]]*$canary_json(,|[[:space:]]*$)" "$work/abp-dns.json" &&
+    "$BB" grep -Eq "^block_dot_853=$dot$" "$work/settings.conf" || {
+      echo '[!] 无法把策略写入当前配置，未做任何更改。' >&2
+      return 1
+    }
+  if [ -x "$AGH/bin/abp-dns" ]; then
+    "$AGH/bin/abp-dns" -check-config -config "$work/abp-dns.json" >/dev/null 2>&1 || {
+      echo '[!] 新的 DNS 配置无效，未做任何更改。' >&2
+      return 1
+    }
+  fi
+
+  restart=0
+  dns_core_running && restart=1
+  if [ "$restart" = 1 ]; then
+    "$AGH/scripts/tool.sh" stop >/dev/null 2>&1 || {
+      echo '[!] 无法停止 DNS 核心，策略未更改。' >&2
+      return 1
+    }
+  fi
+  if ! mv "$work/abp-dns.json" "$dns_policy_json" ||
+    ! mv "$work/settings.conf" "$dns_policy_settings"; then
+    cp -p "$work/abp-dns.json.before" "$dns_policy_json" 2>/dev/null
+    cp -p "$work/settings.conf.before" "$dns_policy_settings" 2>/dev/null
+    [ "$restart" != 1 ] || "$AGH/scripts/tool.sh" start >/dev/null 2>&1 || :
+    echo '[!] 无法安装新策略，已恢复原策略。' >&2
+    return 1
+  fi
+  if [ "$restart" = 1 ] && ! "$AGH/scripts/tool.sh" start >/dev/null 2>&1; then
+    cp -p "$work/abp-dns.json.before" "$dns_policy_json" 2>/dev/null
+    cp -p "$work/settings.conf.before" "$dns_policy_settings" 2>/dev/null
+    "$AGH/scripts/tool.sh" start >/dev/null 2>&1 || :
+    echo '[!] DNS 核心未能使用新策略启动，已恢复原策略。' >&2
+    return 1
+  fi
+  echo '[+] DNS 引擎策略已保存；解析服务运行时会自动重启以生效。'
+}
+
 observe_restore() {
   local observe_id=$1 observe_meta observe_interval observe_enabled observe_anonymize pid
   case "$observe_id" in ''|*[!0-9]*) return 1 ;; esac
@@ -1734,6 +1893,25 @@ case "$1" in
       exec "$BB" flock -n "$STATE/update.lock" /system/bin/sh "$0" --sync-shared
     fi
     sync_shared_rules
+    ;;
+  --dns-policy-info)
+    read_dns_policy
+    print_dns_policy
+    ;;
+  --dns-policy)
+    if [ "${ABP_UPDATE_LOCKED:-0}" != 1 ]; then
+      export ABP_UPDATE_LOCKED=1
+      exec "$BB" flock -n "$STATE/update.lock" "$BB" sh "$0" "$@"
+    fi
+    printf '%s\n' "$2" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)$' || {
+      echo '[!] Invalid DNS policy payload.' >&2
+      exit 1
+    }
+    old_ifs=$IFS
+    IFS=:
+    set -- $2
+    IFS=$old_ifs
+    apply_dns_policy "$1" "$2" "$3" "$4"
     ;;
   --status) status ;;
   --get-trusted-wifi) printf '%s\n' "${trusted_wifi_ssids-}" ;;
