@@ -410,3 +410,9 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .feedback-receipt-code code{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8125rem;text-align:left}
 .feedback-receipt-code .btn{flex:none;min-height:40px}
 .feedback-receipt-back{width:100%;min-height:48px}
+
+/* 5-tab UX polish */
+.settings-stack>:is(#dns-settings-panel,#ai-settings-panel,#app-filter-panel,#dns-policy-panel,#backup-panel):empty{display:none}
+.dns-policy-page{display:grid;gap:.5rem;margin-top:var(--group-gap)}
+.dns-policy-page>.section-title{margin-bottom:0}
+.dns-policy-page .dns-policy-fields{margin-top:.25rem}

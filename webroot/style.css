@@ -223,6 +223,11 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .theme-btn:hover{background:var(--primary-container);color:var(--on-primary-container)}
 .theme-btn svg{width:20px;height:20px}
 .mobile-brand{display:none}
+.conn-state{display:inline-flex;align-items:center;gap:.375rem;vertical-align:middle;margin-inline-start:.4rem}
+.conn-state .conn-label{font-size:.6875rem;font-weight:600;color:var(--amber);line-height:1.4;white-space:nowrap}
+.conn-state.connected .conn-label{color:var(--muted)}
+.conn-state .dot{height:8px;width:8px}
+.mobile-brand .conn-state{margin-inline-start:.375rem}
 
 .demo-pill{border:1px solid var(--warning-container);color:var(--amber);background:var(--warning-surface);font-size:.6875rem;border-radius:999px;padding:var(--space-1) var(--space-2);font-weight:600;white-space:nowrap}
 .heading{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:var(--space-3);margin:0 0 var(--section-gap)}
@@ -364,14 +369,14 @@ button:disabled{cursor:not-allowed;opacity:.45}
 
 /* HOME: 2 live metrics that collapse naturally under large text/narrow width. */
 .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--group-gap);border-radius:var(--radius-group);overflow:hidden;background:transparent;min-width:0}
-.metric{min-width:0;padding:var(--space-4);background:var(--subtle);border:1px solid var(--card-border);box-shadow:var(--card-shadow);border-radius:var(--radius-join)}
+.metric{min-width:0;padding:var(--space-4);background:var(--subtle);border:1px solid var(--card-border);box-shadow:var(--card-shadow);border-radius:var(--radius-join);display:flex;flex-direction:column}
 .metrics>.metric:first-child{border-radius:var(--radius-group) var(--radius-join) var(--radius-join) var(--radius-group)}
 .metrics>.metric:last-child{border-radius:var(--radius-join) var(--radius-group) var(--radius-group) var(--radius-join)}
 .metric-label{font-size:var(--support-size);color:var(--muted);margin-bottom:var(--space-1);line-height:1.4;overflow-wrap:anywhere}
 .metric-label svg{color:var(--primary)}
 .metric-value{font-size:clamp(1.5rem,5vw,2rem);font-weight:650;letter-spacing:-.02em;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .metric-unit{font-size:.875rem;font-weight:500}
-.metric-foot{font-size:.6875rem;color:var(--muted);margin-top:var(--space-1);line-height:1.45;overflow-wrap:anywhere}
+.metric-foot{font-size:.6875rem;color:var(--muted);margin-top:auto;padding-top:var(--space-1);line-height:1.45;overflow-wrap:anywhere;min-height:1.45em}
 .home-shortcuts{min-width:0}
 @container (max-width:20em){
   .metrics{grid-template-columns:minmax(0,1fr)}
@@ -578,3 +583,20 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 :root[data-ui-style="miuix"] .theme-btn{border-radius:12px}
 :root[data-ui-style="miuix"] .dialog-backdrop{border-radius:22px}
 :root[data-ui-style="miuix"] .toast{border-radius:14px}
+
+/* 5-tab UX polish: connection dot, grouped service card, segmented lists. */
+.service-card{gap:1px;background:var(--card-border);border:1px solid var(--card-border);border-radius:var(--radius-group);overflow:hidden;box-shadow:var(--card-shadow)}
+.service-card .rowitem{border:0!important;border-radius:0!important;box-shadow:none!important;background:var(--surface);padding-block:.7rem}
+.service-card .rowitem+.rowitem{border-top:1px solid var(--card-border)}
+.service-updated{font-size:var(--support-size);color:var(--muted);text-align:end;line-height:1.45;max-width:48%;overflow-wrap:anywhere}
+.segmented{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;padding:3px;background:var(--surface-high);border:1px solid var(--card-border);border-radius:999px;min-width:0}
+.segment{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-height:calc(var(--touch) - 6px);padding:0 var(--space-3);border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:.8125rem;font-weight:600;line-height:1.3;cursor:pointer;transition:background var(--motion-fast) var(--motion-ease),color var(--motion-fast) var(--motion-ease)}
+.segment .segment-count{font-size:.6875rem;font-weight:600;color:inherit;opacity:.75;font-variant-numeric:tabular-nums}
+.segment.selected{background:var(--primary-container);color:var(--on-primary-container)}
+.segment.selected .segment-count{opacity:.9}
+.observation-entry .action-row{background:var(--primary-container);color:var(--on-primary-container);border-color:color-mix(in srgb,var(--primary) 18%,transparent)}
+.observation-entry .action-row small{color:var(--on-primary-container);opacity:.78}
+.list-tab-panel{min-width:0}
+.settings-subpage{margin-top:var(--group-gap)}
+:root[data-ui-style="miuix"] .segmented{border-radius:12px}
+:root[data-ui-style="miuix"] .segment{border-radius:10px}

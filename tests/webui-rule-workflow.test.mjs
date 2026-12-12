@@ -230,14 +230,17 @@ test('observation failure shows its real cause rather than the generic worker-lo
 });
 
 
-test('domain observation leads personal lists and is absent from the operation log page',()=>{
+test('domain observation leads personal lists and stays out of the operation log page',()=>{
  const h=harness(), lists=h.personalRulesPage();
- assert(lists.indexOf('>域名观察</h2>')<lists.indexOf('class="personal-summary"'));
- assert(lists.indexOf('class="personal-summary"')<lists.indexOf('data-action="shared-open"'));
- assert(lists.indexOf('data-list-results="whitelist"')<lists.indexOf('data-action="shared-open"'));
- assert.equal((lists.match(/id="observe-app"/g)||[]).length,1);
+ assert(lists.indexOf('data-action="observe-open"')<lists.indexOf('class="personal-summary"'));
+ assert(lists.indexOf('class="personal-summary"')<lists.indexOf('class="segmented"'));
+ assert(lists.indexOf('class="segmented"')<lists.indexOf('data-action="shared-open"'));
+ assert(lists.indexOf('data-list-results="blacklist"')<lists.indexOf('data-action="shared-open"'));
+ h.state.observationOpen=true;
+ const opened=h.personalRulesPage();
+ assert.equal((opened.match(/id="observe-app"/g)||[]).length,1);
  h.state.logs=['1000\tsuccess\t--observe\t10\tObservation completed'];
- const logs=h.logsPage();assert.match(logs,/域名观察/);assert.match(logs,/Observation completed/);
+ const logs=h.logsPage();assert.match(logs,/域名观察/);assert.match(logs,/域名观察完成/);assert.doesNotMatch(logs,/Observation completed/);
  assert.doesNotMatch(logs,/id="observe-app"|id="observe-duration"|data-action="observe-start"/);
 });
 
@@ -274,7 +277,7 @@ test('rule page shows module and native AdGuard Home subscriptions in one unifie
  assert.match(external,/42 条规则/);
  assert.match(external,/放行订阅/);
  assert.match(external,/<code class="sub-full-url">https:\/\/module\.example\/list\.txt<\/code>/);
- assert.match(external,/已停用/);
+ assert.doesNotMatch(external,/已停用|已启用/,'enabled state lives only in the M3 toggle');
  assert.doesNotMatch(external,/adblock-pro-user-rules|adblock-pro-shared-app-rules/);
  assert.doesNotMatch(external,/<small>[^<]*adblock-pro-source-/,'module cache paths are not shown as the subscription address');
  assert.match(external,/data-sub-toggle=/);
@@ -479,10 +482,12 @@ test('operation log page can copy recent detailed task output',async()=>{
 test('results start collapsed, preserve the user toggle across renders, and offer safe allow actions',async()=>{
  const h=harness();h.state.observation={id:'123',active:false,appLabel:'酷安'};
  h.state.observationDomains=[{domain:'ads.example',count:2,reason:'FilteredBlackList',filterId:123}];
+ assert.match(h.personalRulesPage(),/data-action="observe-open"/,'observation starts as a compact entry');
  assert.match(h.observationPanel(),/<details id="observe-results" class="observe-results" >/);
  assert.doesNotMatch(h.observationPanel(),/<details[^>]*\sopen(?:\s|>)/);
  assert.match(h.observationPanel(),/data-action="observe-allow"/);assert.doesNotMatch(h.observationRows(),/data-action="observe-add"/);
  await h.handlers.toggle({target:{matches:s=>s==='#observe-results',open:true}});
+ h.state.observationOpen=true;
  assert.match(h.personalRulesPage(),/<details id="observe-results" class="observe-results" open>/);
  assert.equal(h.pending.length,0,'opening results does not run another native command');
  h.state.lists.whitelist=['ads.example'];assert.doesNotMatch(h.observationRows(),/data-action="observe-allow"/);
@@ -762,10 +767,12 @@ test('operation logs use recorded dates and handle unknown dates without fabrica
  assert.match(page,/datetime="/);
  assert.match(page,/class="log-day-rows m3-group"/);
  assert.match(page,/class="search-field"/);
+ assert.doesNotMatch(page,/Rules updated|Diagnostic complete|Core stopped/,'raw English log summaries are hidden in the list');
+ assert.doesNotMatch(page,/log-tag">成功</,'success rows rely on the green check instead of a text badge');
  h.state.logFilter='failure';
  const filtered=h.logsPage();
- assert.match(filtered,/Core stopped/);
- assert.doesNotMatch(filtered,/Rules updated/);
+ assert.match(filtered,/DNS 核心已停止/);
+ assert.doesNotMatch(filtered,/规则更新完成/);
 });
 
 test('personal rules page offers a paste importer compatible with AdAway and bindhosts',()=>{
@@ -976,4 +983,51 @@ test('consecutive subscription URL edits chain from pendingReplaceTo and hide du
  await submitPromise;
  assert.equal(modal.open, false);
  assert.match(toast.textContent, /订阅链接已保存/);
+});
+
+test('personal lists use a segmented 2-tab switch and render only the active list', () => {
+  const h = harness();
+  h.state.lists = { blacklist: ['ads.example.com'], whitelist: ['ok.example.com'] };
+  const blocked = h.personalRulesPage();
+  assert.match(blocked, /class="segmented" role="tablist"/);
+  assert.match(blocked, /data-action="list-tab" data-kind="blacklist" aria-selected="true"/);
+  assert.match(blocked, /data-action="list-tab" data-kind="whitelist" aria-selected="false"/);
+  assert.equal((blocked.match(/class="list-section"/g) || []).length, 1);
+  assert.match(blocked, /data-list-results="blacklist"/);
+  assert.doesNotMatch(blocked, /data-list-results="whitelist"/);
+  assert.doesNotMatch(blocked, /data-action="personal-rules-apply"/, 'apply stays hidden unless it previously failed');
+  h.state.listTab = 'whitelist';
+  const allowed = h.personalRulesPage();
+  assert.match(allowed, /data-action="list-tab" data-kind="whitelist" aria-selected="true"/);
+  assert.match(allowed, /data-list-results="whitelist"/);
+  assert.doesNotMatch(allowed, /data-list-results="blacklist"/);
+});
+
+test('rules header summarizes enabled subscriptions and falls back without an update time', () => {
+  const h = harness();
+  h.state.sources = [{ id: 'a', label: 'A', url: 'https://a.example/rules.txt', enabled: 'enabled' }];
+  h.state.status = { dns_filter_json: { filters: [{ name: 'A', url: 'https://a.example/rules.txt', enabled: true, rules_count: 5 }], whitelist_filters: [] }, last_update: '1796443200' };
+  const page = h.rulesPage();
+  assert.match(page, /已启用 1 \/ 1 个订阅/);
+  assert.match(page, /更新于 \d\d\/\d\d \d\d:\d\d/);
+  h.state.status = { dns_filter_json: { filters: [], whitelist_filters: [] } };
+  assert.match(h.rulesPage(), /已启用 0 \/ 0 个订阅/);
+  assert.doesNotMatch(h.rulesPage(), /规则加载总量/);
+});
+
+test('log list translates debug output and strips redundant success prefixes while details stay raw', () => {
+  const h = harness();
+  h.state.logs = [
+    '1\tsuccess\t--diagnose\t\tdiag_mem_pid=13069',
+    '2\tsuccess\t--update\t\t[成功] 规则更新完成，规则数：14741',
+    '3\tsuccess\t--filtering\t\tDNS filtering on; DNS resolver remains available.',
+    '4\tsuccess\t--observe\t100\tObservation completed',
+  ];
+  const page = h.logsPage();
+  assert.match(page, /环境诊断完成/);
+  assert.match(page, /规则更新完成，规则数：14741/);
+  assert.match(page, /已开启广告过滤/);
+  assert.match(page, /域名观察完成/);
+  assert.doesNotMatch(page, /diag_mem_pid|DNS filtering on|\[成功\]|Observation completed/);
+  assert.doesNotMatch(page, /log-tag">成功</);
 });
