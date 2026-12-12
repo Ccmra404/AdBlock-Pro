@@ -192,8 +192,7 @@ test('per-app TPROXY installs the mangle chain and leaves policy rules to abp-dn
   assert.deepEqual(state['mangle:PREROUTING'], ['-j ADGUARD_TPROXY_DNS']);
 
   const chain = state['mangle:ADGUARD_TPROXY_DNS'];
-  assert(chain.includes('-m owner --uid-owner root --gid-owner net_raw -j RETURN'));
-  assert(chain.includes('-m owner --uid-owner 10123 -j RETURN'));
+  assert(!chain.some(rule => rule.includes('-m owner')), 'PREROUTING chain must not contain xt_owner rules');
   assert(chain.includes('-i lo -p udp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port 5592 --tproxy-mark 0x1/0x1'));
   assert(chain.includes('-i lo -p tcp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port 5592 --tproxy-mark 0x1/0x1'));
 

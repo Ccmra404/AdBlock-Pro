@@ -338,19 +338,12 @@ enable_per_app_tproxy() {
   # The mangle jump must exist before the proxy table carries any traffic,
   # otherwise the first queries after the routing change are black-holed.
   # Locally generated queries are looped back through lo by the core's policy
-  # rules, so only loopback DNS is proxied here; forwarded traffic keeps its
-  # normal path. The resolver's own sockets and excluded apps bypass it.
+  # Only loopback DNS is proxied here; forwarded traffic keeps its normal path.
+  # UID exclusions are enforced by abp-dns (-tproxy-exclude-uids) / ip rule;
+  # xt_owner (-m owner) is invalid in mangle PREROUTING.
   if ! $iptables_w -t mangle -N "$TPROXY_CHAIN"; then
     disable_per_app_tproxy; return 1
   fi
-  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN; then
-    disable_per_app_tproxy; return 1
-  fi
-  for uid in $app_excluded_uids; do
-    if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -m owner --uid-owner "$uid" -j RETURN; then
-      disable_per_app_tproxy; return 1
-    fi
-  done
   if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p udp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
      ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p tcp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
      ! $iptables_w -t mangle -I PREROUTING -j "$TPROXY_CHAIN"; then
