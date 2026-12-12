@@ -56,6 +56,7 @@ func startUnixServer(t *testing.T, socket string) *Server {
 		t.Fatalf("api.Start: %v", err)
 	}
 	t.Cleanup(func() {
+		http.DefaultClient.CloseIdleConnections()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
