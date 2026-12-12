@@ -7,6 +7,12 @@ DNS_TRANSITION_LOCK=/data/adb/bindhosts_personal/dns-transition.lock
 # An upgrade keeps the user's existing settings.conf, so a key added to that
 # file after the user installed is simply missing here and arrives empty.
 startup_timeout="${startup_timeout:-120}"
+# Per-app DNS interception mode. "redirect" keeps the stable NAT REDIRECT
+# chain; "tproxy" opts into transparent interception (the core then holds the
+# transparent listener and installs the policy rules itself). Missing keys in an
+# upgraded settings.conf fall back to the safe default.
+per_app_dns_mode="${per_app_dns_mode:-redirect}"
+tproxy_port="${tproxy_port:-5592}"
 RUNTIME_STATE=/data/adb/bindhosts_personal
 RUNTIME_REQUEST=$RUNTIME_STATE/runtime-request
 RUNTIME_REQUEST_LOCK=$RUNTIME_STATE/runtime-request.lock
@@ -140,6 +146,39 @@ wait_for_adguardhome() {
   return 1
 }
 
+# Emit the extra abp-dns arguments for per-app TPROXY, or nothing at all.
+# The kernel probe and -tproxy-listen are always produced together: announcing
+# the transparent port without a working dport policy rule would route DNS at
+# a socket the kernel never delivers to. Excluded UIDs are forwarded so the
+# core skips the same apps the mangle chain bypasses.
+tproxy_listen_options() {
+  local options excluded uids uid uid_high uid_low
+  [ "$per_app_dns_mode" = tproxy ] || return 0
+  case "$tproxy_port" in ''|*[!0-9]*) tproxy_port=5592 ;; esac
+  [ ${#tproxy_port} -le 5 ] || tproxy_port=5592
+  "$BIN_DIR/abp-dns" -probe-netlink-rule >/dev/null 2>&1 || return 0
+  options="-tproxy-listen 127.0.0.1:$tproxy_port"
+  excluded=${per_app_exclude_uids:-}
+  if [ -z "$excluded" ] && [ -x "$SCRIPT_DIR/app-filter.sh" ]; then
+    excluded=$("$SCRIPT_DIR/app-filter.sh" uids 2>/dev/null) || excluded=
+  fi
+  uids=
+  for uid in $(printf '%s' "$excluded" | "$BB" tr ',' ' '); do
+    case "$uid" in ''|*[!0-9]*) continue ;; esac
+    [ ${#uid} -le 10 ] || continue
+    # Android mksh uses signed 32-bit arithmetic; compare five digits at a
+    # time so the intended unsigned UID bound cannot overflow.
+    if [ ${#uid} -eq 10 ]; then
+      uid_high=${uid%?????}
+      uid_low=${uid#?????}
+      { [ "$uid_high" -lt 42949 ] || { [ "$uid_high" -eq 42949 ] && [ "$uid_low" -le 67294 ]; }; } || continue
+    fi
+    uids=${uids:+$uids,}$uid
+  done
+  [ -z "$uids" ] || options="$options -tproxy-exclude-uids $uids"
+  printf '%s\n' "$options"
+}
+
 ensure_service_watchdog() {
   [ -r "$MOD_PATH/service.sh" ] || return 0
   "$BB" grep -Fq -- '--watchdog' "$MOD_PATH/service.sh" 2>/dev/null || return 0
@@ -167,9 +206,14 @@ start_adguardhome() {
     [ ${#redir_port} -le 5 ] || redir_port=5591
     listen6_opt=''
     [ "$enable_ipv6_dns" != true ] || listen6_opt="-listen6 [::1]:$redir_port"
+    tproxy_opt=$(tproxy_listen_options)
+    if [ "$per_app_dns_mode" = tproxy ] && [ -z "$tproxy_opt" ]; then
+      log "Per-app TPROXY is unavailable; using DNS REDIRECT" \
+        "内核不支持分应用 TPROXY，已回退到 DNS REDIRECT"
+    fi
     "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" setuidgid "$adg_user:$adg_group" \
       "$BIN_DIR/abp-dns" -config "$AGH_DIR/abp-dns.json" -auth-file "$AGH_DIR/admin.auth" \
-      -control-unix "$AGH_DIR/run/abp-dns.sock" $listen6_opt >"$AGH_DIR/bin.log" 2>&1 &
+      -control-unix "$AGH_DIR/run/abp-dns.sock" $listen6_opt $tproxy_opt >"$AGH_DIR/bin.log" 2>&1 &
     adg_pid=$!
     if ! wait_for_adguardhome "$adg_pid"; then
       log "abp-dns failed to start" "abp-dns 启动失败"

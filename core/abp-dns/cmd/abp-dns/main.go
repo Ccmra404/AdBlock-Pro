@@ -125,7 +125,7 @@ func run(args []string) error {
 		blockMode = fs.String("block-mode", "", "override block response: ip|nxdomain|refused")
 		perApp    = fs.Bool("per-app-tproxy", false, "recover the querying app UID via NETLINK_SOCK_DIAG (per-app TPROXY mode)")
 
-		tproxyListen  = fs.String("tproxy-listen", "", "enable per-app TPROXY policy rules and report this transparent listen address (Linux only)")
+		tproxyListen  = fs.String("tproxy-listen", "", "serve transparent UDP/TCP DNS on this address and install per-app TPROXY policy rules (Linux only)")
 		tproxyExclude = fs.String("tproxy-exclude-uids", "", "comma-separated UIDs excluded from per-app TPROXY policy rules")
 		tproxyTable   = fs.Uint("tproxy-table", tproxy.DefaultRouteTable, "policy routing table for per-app TPROXY")
 		tproxyPref    = fs.Uint("tproxy-pref", tproxy.DefaultRulePriority, "policy routing rule priority for per-app TPROXY")
@@ -173,6 +173,13 @@ func run(args []string) error {
 	// Per-app TPROXY is active as soon as the transparent listener is
 	// configured; -per-app-tproxy remains the UID-lookup-only switch.
 	perAppMode := *perApp || *tproxyListen != ""
+	// The resolver's own upstream sockets are marked so the FRA_FWMARK=0 /
+	// FRA_FWMASK=bypass rule keeps them out of per-app intercept. The mark is
+	// only meaningful when the transparent listener is active.
+	bypassMark := 0
+	if *tproxyListen != "" {
+		bypassMark = int(*tproxyMark)
+	}
 	var ruleCfg tproxy.RuleConfig
 	var ruleRanges []tproxy.UIDRange
 	if *tproxyListen != "" {
@@ -213,7 +220,7 @@ func run(args []string) error {
 		}
 	}
 
-	client, err := newUpstreamClient(cfg.DNS)
+	client, err := newUpstreamClient(cfg.DNS, bypassMark)
 	if err != nil {
 		return err
 	}
@@ -236,6 +243,7 @@ func run(args []string) error {
 		ListenUDP:      cfg.DNS.ListenUDP,
 		ListenTCP:      cfg.DNS.ListenTCP,
 		Listen6:        listen6Runtime,
+		TPROXYListen:   *tproxyListen,
 		BlockDoHCanary: cfg.DNS.BlockDoHCanary,
 		Upstream:       client,
 		Engine:         store.Engine(),
@@ -303,7 +311,7 @@ func run(args []string) error {
 		QueryLog:    qlog,
 		Version:     version,
 		ApplyDNS: func(d config.DNS) error {
-			next, err := newUpstreamClient(d)
+			next, err := newUpstreamClient(d, bypassMark)
 			if err != nil {
 				return err
 			}
@@ -403,7 +411,7 @@ func run(args []string) error {
 	return errors.Join(apiErr, dnsErr)
 }
 
-func newUpstreamClient(d config.DNS) (*upstream.Client, error) {
+func newUpstreamClient(d config.DNS, socketMark int) (*upstream.Client, error) {
 	mode, err := upstream.ParseMode(d.UpstreamMode)
 	if err != nil {
 		return nil, err
@@ -419,6 +427,7 @@ func newUpstreamClient(d config.DNS) (*upstream.Client, error) {
 		Bootstrap:       d.Bootstrap,
 		CacheSize:       cache,
 		OptimisticCache: d.OptimisticCache,
+		SocketMark:      socketMark,
 	})
 }
 

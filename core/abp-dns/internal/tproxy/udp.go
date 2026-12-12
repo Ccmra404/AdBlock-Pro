@@ -38,6 +38,14 @@ func (c *UDPConn) ReadFrom(b, oob []byte) (n, oobn int, src, dst netip.AddrPort,
 	return n, oobn, src, dst, err
 }
 
+// LocalAddr reports the bound address (nil when the socket is not open).
+func (c *UDPConn) LocalAddr() net.Addr {
+	if c == nil || c.conn == nil {
+		return nil
+	}
+	return c.conn.LocalAddr()
+}
+
 // Close closes the underlying socket.
 func (c *UDPConn) Close() error {
 	if c == nil || c.conn == nil {

@@ -245,6 +245,69 @@ test('a route that cannot be installed rolls the takeover back instead of black-
   assert.deepEqual(f.ipState().routes, []);
 });
 
+// tool.sh: in `tproxy` mode the resolver must receive -tproxy-listen only when
+// the kernel probe succeeds, so default `redirect` installs stay untouched.
+const toolSource = readFileSync(new URL('../scripts/tool.sh', import.meta.url), 'utf8');
+function tproxyOptions(t, options = {}) {
+  const { mode = 'tproxy', probe = 0, exclude = '', port = '', helperUids = '' } = options;
+  const dir = mkdtempSync(path.join(tmpdir(), 'abp-tproxy-opt-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'bin');
+  const scripts = path.join(dir, 'scripts');
+  mkdirSync(bin);
+  mkdirSync(scripts);
+  const engine = path.join(bin, 'abp-dns');
+  writeFileSync(engine, '#!/bin/sh\n[ "$1" = -probe-netlink-rule ] || exit 2\nexit ' + probe + '\n');
+  chmodSync(engine, 0o755);
+  const helper = path.join(scripts, 'app-filter.sh');
+  writeFileSync(helper, '#!/bin/sh\n[ "$1" = uids ] || exit 2\nprintf "%s" "$HELPER_UIDS"\n');
+  chmodSync(helper, 0o755);
+  const busybox = path.join(dir, 'busybox');
+  writeFileSync(busybox, '#!/bin/sh\nexec "$@"\n');
+  chmodSync(busybox, 0o755);
+  const start = toolSource.indexOf('tproxy_listen_options() {');
+  const end = toolSource.indexOf('\n}\n', start) + 3;
+  assert(start >= 0 && end > start, 'tproxy_listen_options moved');
+  const script = path.join(dir, 'run.sh');
+  writeFileSync(script, [
+    '#!/usr/bin/env bash',
+    `BIN_DIR='${shellPath(bin)}'`,
+    `SCRIPT_DIR='${shellPath(scripts)}'`,
+    `BB='${shellPath(busybox)}'`,
+    `per_app_dns_mode='${mode}'`,
+    `tproxy_port='${port}'`,
+    `per_app_exclude_uids='${exclude}'`,
+    toolSource.slice(start, end),
+    'tproxy_listen_options',
+  ].join('\n'));
+  chmodSync(script, 0o755);
+  const r = spawnSync('bash', [shellPath(script)], { encoding: 'utf8', env: { ...process.env, HELPER_UIDS: helperUids } });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+}
+
+test('tool.sh keeps redirect mode free of TPROXY flags', t => {
+  assert.equal(tproxyOptions(t, { mode: 'redirect', helperUids: '10123\n' }), '');
+});
+
+test('tool.sh passes -tproxy-listen only after a successful kernel probe', t => {
+  assert.equal(tproxyOptions(t, { mode: 'tproxy', probe: 0 }), '-tproxy-listen 127.0.0.1:5592');
+  assert.equal(tproxyOptions(t, { mode: 'tproxy', probe: 1 }), '', 'failed probe must not announce a transparent port');
+});
+
+test('tool.sh forwards excluded UIDs and sanitizes them', t => {
+  assert.equal(
+    tproxyOptions(t, { mode: 'tproxy', port: '5599', exclude: '10123, 10124 ,bogus' }),
+    '-tproxy-listen 127.0.0.1:5599 -tproxy-exclude-uids 10123,10124');
+  assert.equal(
+    tproxyOptions(t, { mode: 'tproxy', helperUids: '10001\n10002\n' }),
+    '-tproxy-listen 127.0.0.1:5592 -tproxy-exclude-uids 10001,10002');
+});
+
+test('tool.sh falls back to the default port for invalid values', t => {
+  assert.equal(tproxyOptions(t, { mode: 'tproxy', port: 'nodigits' }), '-tproxy-listen 127.0.0.1:5592');
+});
+
 test('disable removes the TPROXY chain, legacy policy rules and local route', t => {
   const f = fixture(t);
   f.exclude();

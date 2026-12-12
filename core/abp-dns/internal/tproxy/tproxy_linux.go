@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -54,4 +55,35 @@ func rawControl(opts func(uintptr) error) func(string, string, syscall.RawConn) 
 		}
 		return sockErr
 	}
+}
+
+// Reply sends b to src as if it came from dst. A TPROXY client receives the
+// response on a socket connected to the original destination, so the reply
+// source must equal dst: an IP_TRANSPARENT socket bound to dst provides it.
+// The socket is short-lived: DNS traffic is bursty and a cached socket per
+// destination would need revalidation the kernel does not offer.
+func (c *UDPConn) Reply(src, dst netip.AddrPort, b []byte) error {
+	if !src.Addr().Is4() || !dst.Addr().Is4() {
+		return fmt.Errorf("tproxy: reply supports IPv4 only")
+	}
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, unix.IPPROTO_UDP)
+	if err != nil {
+		return fmt.Errorf("tproxy: reply socket: %w", err)
+	}
+	defer unix.Close(fd)
+	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
+		return fmt.Errorf("tproxy: reply SO_REUSEADDR: %w", err)
+	}
+	if err := unix.SetsockoptInt(fd, unix.SOL_IP, unix.IP_TRANSPARENT, 1); err != nil {
+		return fmt.Errorf("tproxy: reply IP_TRANSPARENT: %w", err)
+	}
+	bound := &unix.SockaddrInet4{Port: int(dst.Port()), Addr: dst.Addr().As4()}
+	if err := unix.Bind(fd, bound); err != nil {
+		return fmt.Errorf("tproxy: reply bind %s: %w", dst, err)
+	}
+	peer := &unix.SockaddrInet4{Port: int(src.Port()), Addr: src.Addr().As4()}
+	if err := unix.Sendto(fd, b, 0, peer); err != nil {
+		return fmt.Errorf("tproxy: reply send %s: %w", src, err)
+	}
+	return nil
 }
