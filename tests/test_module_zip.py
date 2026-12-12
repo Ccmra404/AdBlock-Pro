@@ -1,4 +1,5 @@
 import importlib.util
+import io
 from pathlib import Path
 import struct
 import tempfile
@@ -14,6 +15,7 @@ VERSION = 'v0.13.0-rc.3-dev.abcdef0'
 
 class ModuleZipTests(unittest.TestCase):
     def fixture(self, extra=None, missing='', arm=True, version=VERSION, corrupt_ca=False, corrupt_dex=False,
+                companion_apk=None,
                 update_url='https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json'):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -41,7 +43,33 @@ class ModuleZipTests(unittest.TestCase):
                 archive.writestr(info, data)
             if extra:
                 archive.writestr(extra, b'fixture-only')
+            if companion_apk is not None:
+                archive.writestr('AdBlock-Pro.apk', companion_apk)
         return target
+
+    def test_companion_apk_is_optional_unless_the_release_requires_it(self):
+        validator.validate(self.fixture(), VERSION, 45)
+        with self.assertRaisesRegex(ValueError, 'missing the bundled companion APK'):
+            validator.validate(self.fixture(), VERSION, 45, require_companion_apk=True)
+
+    def test_bundled_companion_apk_must_be_a_signed_zip(self):
+        unsigned = self.companion(sign=True, signed_block=False)
+        with self.assertRaisesRegex(ValueError, 'not signed'):
+            validator.validate(self.fixture(companion_apk=unsigned), VERSION, 45, require_companion_apk=True)
+        unreadable = b'not a zip' + b'APK Sig Block 42'
+        with self.assertRaisesRegex(ValueError, 'not a readable ZIP'):
+            validator.validate(self.fixture(companion_apk=unreadable), VERSION, 45, require_companion_apk=True)
+        validator.validate(self.fixture(companion_apk=self.companion()), VERSION, 45, require_companion_apk=True)
+
+    @staticmethod
+    def companion(sign=True, signed_block=True):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as apk:
+            apk.writestr('AndroidManifest.xml', b'manifest')
+            if sign:
+                apk.writestr('classes.dex', b'dex\n038\0')
+        blob = buffer.getvalue()
+        return blob + (b'\0' * 8 + b'APK Sig Block 42') if signed_block else blob
 
     def test_complete_arm64_candidate(self):
         validator.validate(self.fixture(), VERSION, 45, require_combined_helper=True)
