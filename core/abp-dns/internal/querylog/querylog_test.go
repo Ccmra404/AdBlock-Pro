@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -527,6 +528,301 @@ func TestConcurrentClearAndAdd(t *testing.T) {
 	wg.Wait()
 	if l.Stats().Total != 4000 {
 		t.Fatalf("Total = %d, want 4000", l.Stats().Total)
+	}
+}
+
+func TestWeekRolloverClearsDomainCounters(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "ok.example"})
+
+	// Simulate the log having been written in a previous ISO week.
+	l.mu.Lock()
+	l.week = "2000-W01"
+	l.savedWeek = l.week
+	l.savedTotal = l.total
+	l.mu.Unlock()
+
+	// A stale week is hidden from readers even before the next write.
+	if got := l.Stats(); got != (Stats{}) {
+		t.Fatalf("stats for stale week = %+v, want zero", got)
+	}
+	if got := l.TopQueried(0); len(got) != 0 {
+		t.Fatalf("TopQueried for stale week = %+v, want empty", got)
+	}
+	if got := l.TopBlocked(0); len(got) != 0 {
+		t.Fatalf("TopBlocked for stale week = %+v, want empty", got)
+	}
+
+	// The next query rolls the week over and must rebuild both maps.
+	if !l.Add(Entry{QName: "fresh.example"}) {
+		t.Fatal("Add after rollover failed")
+	}
+	if got := l.Stats(); got.Total != 1 || got.Blocked != 0 || got.Allowed != 1 || got.Dropped != 0 {
+		t.Fatalf("stats after rollover = %+v", got)
+	}
+	l.mu.RLock()
+	queried, blocked := len(l.queried), len(l.blockedDomains)
+	l.mu.RUnlock()
+	if queried != 1 || blocked != 0 {
+		t.Fatalf("domain maps after rollover: queried=%d blocked=%d, want 1/0", queried, blocked)
+	}
+	if got := l.TopQueried(0); len(got) != 1 || got[0] != (DomainCount{Domain: "fresh.example", Count: 1}) {
+		t.Fatalf("TopQueried after rollover = %+v", got)
+	}
+	if got := l.TopBlocked(0); len(got) != 0 {
+		t.Fatalf("TopBlocked after rollover = %+v, want empty", got)
+	}
+}
+
+func TestWeekRolloverOnSaveRebuildsRankings(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "ok.example"})
+
+	l.mu.Lock()
+	l.week = "2000-W01"
+	l.savedWeek = l.week
+	l.savedTotal = l.total
+	l.mu.Unlock()
+
+	path := filepath.Join(t.TempDir(), "stats.json")
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("SaveStats across week rollover: %v", err)
+	}
+
+	l.mu.RLock()
+	queried, blocked := len(l.queried), len(l.blockedDomains)
+	l.mu.RUnlock()
+	if queried != 0 || blocked != 0 {
+		t.Fatalf("domain maps after save rollover: queried=%d blocked=%d, want 0/0", queried, blocked)
+	}
+	if got := l.Stats(); got != (Stats{}) {
+		t.Fatalf("stats after save rollover = %+v, want zero", got)
+	}
+	var persisted persistedStats
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read stats file: %v", err)
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode stats file: %v", err)
+	}
+	if persisted != (persistedStats{Week: isoWeekNow()}) {
+		t.Fatalf("persisted stats after rollover = %+v, want zero for current week", persisted)
+	}
+}
+
+func TestSaveStatsWriteFailureKeepsStateDirty(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+
+	root := t.TempDir()
+	path := filepath.Join(root, "missing", "stats.json")
+	if err := l.SaveStats(path); err == nil {
+		t.Fatal("SaveStats succeeded with a missing parent directory")
+	}
+	l.mu.RLock()
+	savedTotal, savedWeek := l.savedTotal, l.savedWeek
+	l.mu.RUnlock()
+	if savedTotal != 0 || savedWeek != "" {
+		t.Fatalf("failed save was recorded as persisted: total=%d week=%q", savedTotal, savedWeek)
+	}
+
+	// Once the directory exists the same state must be retried and persisted.
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create stats directory: %v", err)
+	}
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("SaveStats after creating directory: %v", err)
+	}
+	var persisted persistedStats
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read stats file: %v", err)
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode stats file: %v", err)
+	}
+	if persisted.Total != 1 || persisted.Blocked != 1 || persisted.Allowed != 0 {
+		t.Fatalf("persisted stats after retry = %+v", persisted)
+	}
+}
+
+func TestSaveStatsRenameFailureCleansTemporaryFile(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "ok.example"})
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "stats.json")
+	// A directory at the target path makes the final rename fail while the
+	// temporary file can still be written.
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatalf("create blocking directory: %v", err)
+	}
+	if err := l.SaveStats(target); err == nil {
+		t.Fatal("SaveStats succeeded while the target is a directory")
+	}
+	if _, err := os.Stat(target + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("temporary stats file was left behind: %v", err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatalf("remove blocking directory: %v", err)
+	}
+	if err := l.SaveStats(target); err != nil {
+		t.Fatalf("SaveStats after removing blocking directory: %v", err)
+	}
+}
+
+// TestConcurrentSaveStatsKeepsNewestSnapshot holds an older snapshot in the
+// write phase while a newer save is requested. The newest snapshot must be the
+// one left on disk.
+func TestConcurrentSaveStatsKeepsNewestSnapshot(t *testing.T) {
+	l := newTestLog(t, 8)
+	path := filepath.Join(t.TempDir(), "stats.json")
+	if !l.Add(Entry{QName: "first.example"}) {
+		t.Fatal("first Add failed")
+	}
+
+	firstSnapshot := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var once sync.Once
+	l.beforeWrite = func(s persistedStats) {
+		if s.Total == 1 {
+			once.Do(func() {
+				close(firstSnapshot)
+				<-releaseFirst
+			})
+		}
+	}
+
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- l.SaveStats(path) }()
+	<-firstSnapshot
+
+	if !l.Add(Entry{QName: "second.example"}) {
+		t.Fatal("second Add failed")
+	}
+	secondDone := make(chan error, 1)
+	go func() { secondDone <- l.SaveStats(path) }()
+	// If snapshots were written without serialization, the newer save would
+	// finish before the older one is released. Give it the chance to do so.
+	var secondErr error
+	secondFinished := false
+	for i := 0; i < 200 && !secondFinished; i++ {
+		select {
+		case secondErr = <-secondDone:
+			secondFinished = true
+		default:
+			runtime.Gosched()
+		}
+	}
+	close(releaseFirst)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first SaveStats: %v", err)
+	}
+	if !secondFinished {
+		secondErr = <-secondDone
+	}
+	if secondErr != nil {
+		t.Fatalf("second SaveStats: %v", secondErr)
+	}
+
+	var persisted persistedStats
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read stats file: %v", err)
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode stats file: %v", err)
+	}
+	if persisted.Total != 2 || persisted.Blocked != 0 || persisted.Allowed != 2 {
+		t.Fatalf("persisted stats = %+v, want total=2 allowed=2", persisted)
+	}
+}
+
+func TestConcurrentSaveStatsFinalFileMatchesState(t *testing.T) {
+	l := newTestLog(t, 64)
+	path := filepath.Join(t.TempDir(), "stats.json")
+
+	stop := make(chan struct{})
+	readerErr := make(chan error, 1)
+	go func() {
+		var last uint64
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				if os.IsNotExist(err) {
+					runtime.Gosched()
+					continue
+				}
+				readerErr <- fmt.Errorf("read stats file: %w", err)
+				return
+			}
+			var p persistedStats
+			if err := json.Unmarshal(raw, &p); err != nil {
+				readerErr <- fmt.Errorf("decode stats file %q: %w", raw, err)
+				return
+			}
+			if p.Total != p.Blocked+p.Allowed {
+				readerErr <- fmt.Errorf("inconsistent snapshot: %+v", p)
+				return
+			}
+			if p.Total < last {
+				readerErr <- fmt.Errorf("stats went backwards: %d < %d", p.Total, last)
+				return
+			}
+			last = p.Total
+			runtime.Gosched()
+		}
+	}()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+				if j%25 == 0 {
+					if err := l.SaveStats(path); err != nil {
+						t.Errorf("SaveStats: %v", err)
+						return
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("final SaveStats: %v", err)
+	}
+	close(stop)
+	select {
+	case err := <-readerErr:
+		t.Fatal(err)
+	default:
+	}
+
+	var persisted persistedStats
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read stats file: %v", err)
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode stats file: %v", err)
+	}
+	stats := l.Stats()
+	if persisted.Total != stats.Total || persisted.Blocked != stats.Blocked || persisted.Allowed != stats.Allowed {
+		t.Fatalf("persisted %+v does not match stats %+v", persisted, stats)
+	}
+	if persisted.Total != 6*200 || persisted.Blocked != 6*200 {
+		t.Fatalf("persisted total = %d, want %d", persisted.Total, 6*200)
 	}
 }
 
