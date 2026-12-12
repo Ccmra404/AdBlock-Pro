@@ -12,10 +12,7 @@
         android:scaleY="0.625">
         <path
             android:pathData="M64,22 L100,36 V62 C100,86.5 84.6,102.2 64,110 C43.4,102.2 28,86.5 28,62 V36 L64,22 Z"
-            android:fillColor="#202124" />
-        <path
-            android:pathData="M64,31 L91,41.5 V62 C91,80.8 79.4,93.2 64,99.8 C48.6,93.2 37,80.8 37,62 V41.5 L64,31 Z"
-            android:fillColor="#24FFFFFF" />
+            android:fillColor="#111113" />
         <path
             android:pathData="M49,64 L59.5,74.5 L80,54"
             android:strokeColor="#FFFFFF"
