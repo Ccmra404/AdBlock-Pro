@@ -156,7 +156,7 @@ make_summary() {
 payload=$TMP/payload.json
 build_payload() {
   {
-    printf '{"schema_version":1,"kind":"%s","description":"' "$KIND"
+    printf '{"schema_version":1,"category":"%s","description":"' "$KIND"
     json_escape_file "$TMP/description.txt"
     printf '","contact":"'
     json_escape_file "$TMP/contact.txt"
