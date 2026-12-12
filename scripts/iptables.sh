@@ -297,7 +297,7 @@ tproxy_capable() {
     return 1
   fi
   if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -p udp --dport 53 \
-      -j TPROXY --on-port "$redir_port" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" >/dev/null 2>&1; then
+      -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" >/dev/null 2>&1; then
     $iptables_w -t mangle -F "$TPROXY_CHAIN" >/dev/null 2>&1
     $iptables_w -t mangle -X "$TPROXY_CHAIN" >/dev/null 2>&1
     return 1
@@ -336,8 +336,8 @@ enable_per_app_tproxy() {
       disable_per_app_tproxy; return 1
     fi
   done
-  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p udp --dport 53 -j TPROXY --on-port "$redir_port" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
-     ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p tcp --dport 53 -j TPROXY --on-port "$redir_port" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
+  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p udp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
+     ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p tcp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
      ! $iptables_w -t mangle -I PREROUTING -j "$TPROXY_CHAIN"; then
     disable_per_app_tproxy; return 1
   fi
@@ -345,7 +345,7 @@ enable_per_app_tproxy() {
   # The core routes third-party app UIDs into this table over NETLINK_ROUTE.
   # A local route to lo re-injects those packets so PREROUTING can TPROXY
   # them; without the route the table lookup fails open to the main table.
-  ip route replace local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" || {
+  ip route replace local 0.0.0.0/0 dev lo src 127.0.0.1 table "$TPROXY_TABLE" || {
     disable_per_app_tproxy; return 1; }
   log "Applied per-app TPROXY DNS takeover" "已启用分应用 TPROXY DNS 接管"
   return 0
@@ -357,6 +357,7 @@ disable_per_app_tproxy() {
     # Remove the route first: once DNS leaves the proxy table, the mangle jump
     # can be removed without black-holing queries. Table 100 and the priority
     # 11000/12000 rules come from older builds and must not survive upgrades.
+    ip route del local 0.0.0.0/0 dev lo src 127.0.0.1 table "$TPROXY_TABLE" >/dev/null 2>&1
     ip route del local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" >/dev/null 2>&1
     ip route del local 0.0.0.0/0 dev lo table 100 >/dev/null 2>&1
     # Deletion by priority removes rules from removed exclusions too, but stays

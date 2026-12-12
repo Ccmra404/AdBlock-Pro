@@ -194,13 +194,13 @@ test('per-app TPROXY installs the mangle chain and leaves policy rules to abp-dn
   const chain = state['mangle:ADGUARD_TPROXY_DNS'];
   assert(chain.includes('-m owner --uid-owner root --gid-owner net_raw -j RETURN'));
   assert(chain.includes('-m owner --uid-owner 10123 -j RETURN'));
-  assert(chain.includes('-i lo -p udp --dport 53 -j TPROXY --on-port 5591 --tproxy-mark 0x1/0x1'));
-  assert(chain.includes('-i lo -p tcp --dport 53 -j TPROXY --on-port 5591 --tproxy-mark 0x1/0x1'));
+  assert(chain.includes('-i lo -p udp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port 5592 --tproxy-mark 0x1/0x1'));
+  assert(chain.includes('-i lo -p tcp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port 5592 --tproxy-mark 0x1/0x1'));
 
   const ip = f.ipState();
   // Android's iproute2 rejects `ip rule ... dport`; the core owns these rules.
   assert.deepEqual(ip.rules, [], 'the script must not install policy rules');
-  assert(ip.routes.includes('route replace local 0.0.0.0/0 dev lo table 236'));
+  assert(ip.routes.includes('route replace local 0.0.0.0/0 dev lo src 127.0.0.1 table 236'));
   assert(!f.ipLog().includes(' dport '), 'no iprule dport syntax may be used: ' + f.ipLog());
 });
 
