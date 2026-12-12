@@ -2,10 +2,13 @@ package com.ccmra.adblockpro
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -22,6 +25,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -316,28 +320,101 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun createEmptyState(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        val padding = (32 * resources.displayMetrics.density).toInt()
-        setPadding(padding, padding, padding, padding)
+    private fun createEmptyState(): View {
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val bgColor = Color.parseColor(if (night) "#0B0B0D" else "#F4F5F7")
+        val cardColor = Color.parseColor(if (night) "#17171A" else "#FFFFFF")
+        val borderColor = Color.parseColor(if (night) "#1FFFFFFF" else "#0F000000")
+        val badgeColor = Color.parseColor(if (night) "#242429" else "#F0F1F4")
+        val titleColor = Color.parseColor(if (night) "#F5F5F7" else "#111113")
+        val bodyColor = Color.parseColor(if (night) "#A1A1AA" else "#5F6368")
+        val btnBg = Color.parseColor(if (night) "#F5F5F7" else "#111113")
+        val btnText = Color.parseColor(if (night) "#111113" else "#FFFFFF")
 
-        addView(TextView(context).apply {
-            text = getString(R.string.empty_title)
-            textSize = 20f
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(28), dp(32), dp(28), dp(28))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 24f * d
+                setColor(cardColor)
+                setStroke(dp(1).coerceAtLeast(1), borderColor)
+            }
+
+            addView(FrameLayout(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(badgeColor)
+                }
+                addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_tile)
+                    imageTintList = ColorStateList.valueOf(titleColor)
+                    val iconSize = dp(28)
+                    layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
+                })
+                layoutParams = LinearLayout.LayoutParams(dp(60), dp(60)).apply {
+                    bottomMargin = dp(20)
+                }
+            })
+
+            addView(TextView(context).apply {
+                text = getString(R.string.empty_title)
+                textSize = 19f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(titleColor)
+                gravity = Gravity.CENTER
+            })
+
+            addView(TextView(context).apply {
+                text = getString(R.string.empty_message)
+                textSize = 14f
+                setTextColor(bodyColor)
+                setLineSpacing(0f, 1.45f)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = dp(10)
+                    bottomMargin = dp(24)
+                }
+            })
+
+            addView(Button(context).apply {
+                text = getString(R.string.empty_retry)
+                textSize = 15f
+                isAllCaps = false
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(btnText)
+                stateListAnimator = null
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 24f * d
+                    setColor(btnBg)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(48),
+                )
+                setOnClickListener { load() }
+            })
+        }
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-        })
-        addView(TextView(context).apply {
-            text = getString(R.string.empty_message)
-            gravity = Gravity.CENTER
-            val spacing = (12 * resources.displayMetrics.density).toInt()
-            setPadding(0, spacing, 0, spacing)
-        })
-        addView(Button(context).apply {
-            text = getString(R.string.empty_retry)
-            setOnClickListener { load() }
-        })
+            visibility = View.GONE
+            setBackgroundColor(bgColor)
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            addView(card, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
     }
 
     /**
