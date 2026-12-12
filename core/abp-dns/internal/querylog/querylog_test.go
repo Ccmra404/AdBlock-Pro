@@ -306,8 +306,8 @@ func TestResetStats(t *testing.T) {
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatalf("decode stats file %q: %v", raw, err)
 	}
-	if persisted != (persistedStats{}) {
-		t.Fatalf("persisted stats = %+v, want zero", persisted)
+	if persisted != (persistedStats{Week: isoWeekNow()}) {
+		t.Fatalf("persisted stats = %+v, want zero for current week", persisted)
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
 		t.Fatalf("temporary stats file was left behind: %v", err)
