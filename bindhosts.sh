@@ -7,6 +7,10 @@ AUTH_FILE=$AGH/admin.auth
 BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}
 HISTORY=$STATE/dns-history
 OBS_DIR=$STATE/observations
+# Experimental on-demand SNI observation: 5353 is the NFQUEUE number shared
+# with scripts/iptables.sh and the resolver's observe endpoint.
+SNI_NFQUEUE_NUM=5353
+sni_observe_state=$STATE/sni-observe
 . "$MODDIR/scripts/compat.sh" || exit 1
 if [ "${ABP_ASH_REEXEC:-0}" != 1 ] && [ -n "${KSH_VERSION:-}" ] && [ -x "${BB:-}" ]; then
   export ABP_ASH_REEXEC=1
@@ -66,6 +70,17 @@ native_api() {
   [ -r "$AUTH_FILE" ] || return 1
   "$CURL" --noproxy '*' --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
     --user "$(cat "$AUTH_FILE")" "${API%/control}/api/v1$path"
+}
+
+# Native control API mutation. The SNI observe endpoint lives under /api/v1,
+# not the AdGuard-compatible /control prefix, and accepts a JSON body.
+native_api_post() {
+  path=$1; body=$2; timeout=${3:-8}
+  if [ -z "${CURL:-}" ]; then CURL=$(abp_find_curl) || return 1; fi
+  [ -r "$AUTH_FILE" ] || return 1
+  "$CURL" --noproxy '*' --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
+    --user "$(cat "$AUTH_FILE")" -H 'Content-Type: application/json' -X POST \
+    --data-binary "$body" "${API%/control}/api/v1$path"
 }
 
 json_cache_entries() {
@@ -336,6 +351,43 @@ apply_dns_policy() {
   echo '[+] DNS 引擎策略已保存；解析服务运行时会自动重启以生效。'
 }
 
+sni_observe_on() {
+  # API first so the resolver is ready to drain the queue, then install the
+  # firewall jump. A firewall failure rolls the API state back immediately.
+  if ! native_api_post /sni-observe "{\"enabled\":true,\"queue\":$SNI_NFQUEUE_NUM}" 8 >/dev/null; then
+    echo '[!] 无法通知 DNS 核心开启 SNI 观察。' >&2
+    return 1
+  fi
+  if ! "$BB" sh "$AGH/scripts/iptables.sh" enable-sni-nfqueue >/dev/null 2>&1; then
+    native_api_post /sni-observe '{"enabled":false}' 5 >/dev/null 2>&1 || true
+    echo '[!] 当前内核不支持 SNI 观察（NFQUEUE 不可用）。' >&2
+    return 1
+  fi
+  printf '%s\n' "$SNI_NFQUEUE_NUM" > "$sni_observe_state.tmp.$$" 2>/dev/null &&
+    chmod 600 "$sni_observe_state.tmp.$$" 2>/dev/null &&
+    mv -f "$sni_observe_state.tmp.$$" "$sni_observe_state" 2>/dev/null ||
+    rm -f "$sni_observe_state.tmp.$$"
+  echo '[+] SNI 观察已开启。'
+}
+
+sni_observe_off() {
+  # Firewall cleanup comes first: stop queueing before telling the core to stop
+  # observing, so no packet is left waiting on a queue nobody drains.
+  "$BB" sh "$AGH/scripts/iptables.sh" disable-sni-nfqueue >/dev/null 2>&1 || true
+  rm -f "$sni_observe_state"
+  if ! native_api_post /sni-observe '{"enabled":false}' 5 >/dev/null; then
+    echo '[!] 已移除 SNI 防火墙规则，但未能通知 DNS 核心停止观察。' >&2
+    return 1
+  fi
+  echo '[+] SNI 观察已关闭。'
+}
+
+# Idempotent guard used by observation teardown and crash recovery. Only runs
+# when sni_observe_on left a marker, so normal DNS observation is untouched.
+sni_observe_cleanup() {
+  [ ! -f "$sni_observe_state" ] || sni_observe_off >/dev/null 2>&1 || true
+}
+
 observe_restore() {
   local observe_id=$1 observe_meta observe_interval observe_enabled observe_anonymize pid
   case "$observe_id" in ''|*[!0-9]*) return 1 ;; esac
@@ -355,8 +407,11 @@ observe_restore() {
 }
 
 observe_abort() {
-  [ "${observe_restored:-0}" = 1 ] || observe_restore "${observe_id:-}" || return 1
-  rm -f "$OBS_DIR/active" "$OBS_DIR/${observe_id:-}.result" "$OBS_DIR/${observe_id:-}.result.tmp" "$OBS_DIR/${observe_id:-}.page.tmp" "$OBS_DIR/${observe_id:-}.meta"
+  local observe_abort_status=0
+  [ "${observe_restored:-0}" = 1 ] || observe_restore "${observe_id:-}" || observe_abort_status=1
+  rm -f "$OBS_DIR/active" "$OBS_DIR/${observe_id:-}.result" "$OBS_DIR/${observe_id:-}.result.tmp" "$OBS_DIR/${observe_id:-}.page.tmp" "$OBS_DIR/${observe_id:-}.meta" || observe_abort_status=1
+  sni_observe_cleanup
+  return "$observe_abort_status"
 }
 
 observe_capture() (
@@ -491,6 +546,7 @@ observe_capture_locked() (
   observe_restore "$observe_id" || { echo '[!] Query-log restoration failed; it will be retried after service startup.' >&2; return 1; }
   observe_restored=1
   rm -f "$OBS_DIR/active"
+  sni_observe_cleanup
   trap - EXIT HUP INT TERM
   echo '[结果] DNS 域名观察完成；原查询日志设置已恢复。'
   [ "$observe_truncated" = 0 ] || echo '[提醒] 查询记录已达读取上限或后续分页失败；本次结果可能不完整。'
@@ -508,6 +564,7 @@ recover_observation_locked() {
   case "$observe_id" in ''|*[!0-9]*) rm -f "$OBS_DIR/active"; return 1 ;; esac
   observe_restore "$observe_id" || { echo '[!] Could not restore DNS query-log settings after an interrupted observation.' >&2; return 1; }
   rm -f "$OBS_DIR/active" "$OBS_DIR/$observe_id.meta" "$OBS_DIR/$observe_id.result" "$OBS_DIR/$observe_id.result.tmp" "$OBS_DIR/$observe_id.page.tmp" || return 1
+  sni_observe_cleanup
   job_log="$STATE/webui-jobs/$observe_id.log"
   if [ -f "$job_log" ] && [ ! -f "$STATE/webui-jobs/$observe_id.done" ]; then
     echo '[!] Observation was interrupted; original query-log settings were restored.' >> "$job_log"
@@ -795,6 +852,29 @@ status() {
     fi
   fi
   printf 'per_app_tproxy=%s\nper_app_dns_mode=%s\ntproxy_supported=%s\n' "$per_app_tproxy_setting" "$per_app_dns_setting" "$tproxy_supported"
+  # SNI observation capability is kernel state; cache it per boot so the 30s
+  # status poll never rebuilds a probe chain repeatedly.
+  sni_supported=0
+  sni_cap_cache="$STATE/sni-capability"
+  sni_boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+  case "$sni_boot_id" in ''|*[!A-Za-z0-9._-]*) sni_boot_id=unknown ;; esac
+  sni_cached=0
+  if [ -r "$sni_cap_cache" ]; then
+    {
+      IFS= read -r sni_cached_key
+      IFS= read -r sni_cached_value
+    } < "$sni_cap_cache"
+    if [ "$sni_cached_key" = "$sni_boot_id" ]; then
+      case "$sni_cached_value" in 0|1) sni_supported=$sni_cached_value; sni_cached=1 ;; esac
+    fi
+  fi
+  if [ "$sni_cached" != 1 ]; then
+    sni_supported=0
+    "$BB" sh "$AGH/scripts/iptables.sh" sni-capable >/dev/null 2>&1 && sni_supported=1
+    printf '%s\n%s\n' "$sni_boot_id" "$sni_supported" > "$sni_cap_cache.tmp.$$" 2>/dev/null &&
+      mv -f "$sni_cap_cache.tmp.$$" "$sni_cap_cache" 2>/dev/null || rm -f "$sni_cap_cache.tmp.$$"
+  fi
+  printf 'sni_supported=%s\n' "$sni_supported"
   printf 'private_dns_mode=%s\n' "$(read_private_dns_mode)"
 }
 
@@ -2085,6 +2165,13 @@ case "$1" in
     "$AGH/scripts/tool.sh" start
     ;;
   --observe) observe_capture "$2" "$3" "${4:-}" ;;
+  --sni-observe)
+    case "$2" in
+      on) sni_observe_on ;;
+      off) sni_observe_off ;;
+      *) echo '[!] Expected on or off.' >&2; exit 1 ;;
+    esac
+    ;;
   --recover-observation) recover_observation ;;
   --filtering)
     case "$2" in on) enabled=true ;; off) enabled=false ;; *) echo '[!] Expected on or off.' >&2; exit 1 ;; esac

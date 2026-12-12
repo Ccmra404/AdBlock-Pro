@@ -436,6 +436,15 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .app-badge>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .app-badge .app-icon{width:18px;height:18px;border-radius:5px}
 .app-badge-uid{font-variant-numeric:tabular-nums}
+.observe-sni{margin:.5rem 0 0}
+.observe-sni-label{display:flex;align-items:center;gap:8px;min-height:var(--touch);font-size:var(--label-size);cursor:pointer}
+.observe-sni-label input{width:20px;height:20px;accent-color:var(--primary)}
+.observe-sni-label input:disabled{cursor:not-allowed}
+.observe-sni-label input:disabled+span{color:var(--muted)}
+.observe-sni-hint{margin:.25rem 0 0 28px}
+.source-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:.6875rem;font-weight:600;line-height:1.5;letter-spacing:.02em}
+.source-badge-sni{background:var(--primary-container);color:var(--on-primary-container)}
+.source-badge-dns{background:var(--surface-high);color:var(--muted)}
 
 /* Trusted Wi-Fi sub-page */
 #trusted-wifi-editor .trusted-wifi-add{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}

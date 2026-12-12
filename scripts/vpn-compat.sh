@@ -38,6 +38,12 @@ PAUSE_DIR=${ABP_PAUSE_DIR:-$AGH_DIR/run}
 WIFI_STATE_FILE=$PAUSE_DIR/wifi-pause
 WIFI_COUNT_FILE=$PAUSE_DIR/wifi-clear-count
 FIREWALL=$AGH_DIR/scripts/iptables.sh
+# Experimental SNI observation must never survive a DNS pause. iptables.sh
+# disable already removes it, but pause paths call this first so a partial
+# disable failure cannot leave ADGUARD_SNI_OBS behind.
+sni_firewall_cleanup() {
+  "$BB" sh "$FIREWALL" disable-sni-nfqueue >/dev/null 2>&1 || true
+}
 HISTORY=$AGH_DIR/history.log
 
 read_switch() {
@@ -295,6 +301,7 @@ set_wifi_pause() {
   previous=$(wifi_state)
   if ! write_wifi_atomic "$WIFI_STATE_FILE" wifi; then
     log_transition '无法保存可信 Wi-Fi 暂停状态；未确认 DNS 重定向状态。'
+    sni_firewall_cleanup
     "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
     describe_safely error
     return 1
@@ -303,6 +310,7 @@ set_wifi_pause() {
   if [ "$previous" = wifi ] && firewall_absent; then
     return 0
   fi
+  sni_firewall_cleanup
   if ! "$BB" sh "$FIREWALL" disable >/dev/null; then
     write_wifi_atomic "$WIFI_STATE_FILE" error || true
     [ "$previous" = error ] || log_transition '移除 DNS 重定向失败（可信 Wi-Fi 暂停）；兼容状态异常，请检查防火墙。'
@@ -377,10 +385,12 @@ set_pause() {
   write_atomic "$COUNT_FILE" 0 || return 1
   if ! write_atomic "$STATE_FILE" "$reason"; then
     log_transition '无法保存自动暂停状态；未确认 DNS 重定向状态。'
+    sni_firewall_cleanup
     "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
     describe_safely error
     return 1
   fi
+  sni_firewall_cleanup
   if ! "$BB" sh "$FIREWALL" disable >/dev/null; then
     write_atomic "$STATE_FILE" error || true
     [ "$previous" = error ] || log_transition '移除 DNS 重定向失败；兼容状态异常，请检查防火墙。'
