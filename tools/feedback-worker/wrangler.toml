@@ -19,6 +19,6 @@ DAILY_LIMIT = "80"
 # 1. In the Cloudflare DNS for zone ccmra.top add a PROXIED record for
 #    `feedback.adblockpro` (AAAA 100:: works for a Worker-only route).
 # 2. Uncomment and redeploy:
-# routes = [
-#   { pattern = "feedback.adblockpro.ccmra.top/*", zone_name = "ccmra.top" },
-# ]
+routes = [
+  { pattern = "feedback.adblockpro.ccmra.top", custom_domain = true },
+]
