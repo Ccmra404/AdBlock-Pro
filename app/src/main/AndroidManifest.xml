@@ -101,6 +101,21 @@
                 android:resource="@xml/adblock_widget_info" />
         </receiver>
 
+        <!-- Shares exactly one exported diagnostic archive with another app.
+             The provider exposes only cacheDir/diag (never the module folder),
+             is not exported, and grants one-shot read URIs. The archive itself
+             comes from the Root shell and is already sanitized by
+             scripts/diag-export.sh. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.ccmra.adblockpro.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- Library leftovers: keep the exported component count at the entry
              points above. ProfileInstallReceiver is exported and only DUMP-guarded,
              and this app ships no baseline profile. -->

@@ -13,6 +13,7 @@ for (const action of ['--factory-reset', '--update', '--observe', '--invalid']) 
       state, AI_PENDING_KEY:'ai-pending', OBSERVE_SESSION_KEY:'observation',
       localStorage:{getItem:k => storage.get(k), removeItem:k => storage.delete(k)},
       render() {}, syncStatusView() {}, refreshStatus() {},
+      loadNotices() {},
       loadSources() { loads.push('sources'); },
       loadList(kind) { loads.push('list:' + kind); },
       monitorAI() {},

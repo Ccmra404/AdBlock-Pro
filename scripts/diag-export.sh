@@ -227,7 +227,7 @@ build_scrub_list
   if [ -r "$SETTINGS" ]; then
     "$BB" awk '
       BEGIN {
-        n = split("enable_iptables block_ipv6_dns enable_ipv6_dns block_dot_853 redir_port startup_timeout boot_start_delay boot_network_wait adg_user adg_group timezone ignore_dest_list ignore_src_list", keys, " ")
+        n = split("enable_iptables block_ipv6_dns enable_ipv6_dns block_dot_853 notice_enabled redir_port startup_timeout boot_start_delay boot_network_wait adg_user adg_group timezone ignore_dest_list ignore_src_list", keys, " ")
         for (i = 1; i <= n; i++) allowed[keys[i]] = 1
       }
       { sub(/\r$/, "") }

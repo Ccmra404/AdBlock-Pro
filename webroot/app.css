@@ -319,3 +319,23 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
   .app-filter-row:active,.observe-row:active,.action-row:active{transform:scale(.98)}
   :is(.nav-btn,.choice,.dropdown-option,.log-filter,.app-match,.source-more summary,.more-help summary,.group-disclosure>summary,.observe-results-head,.log-detail-button,.diagnostic-details summary,.paste-import>summary):active{transform:scale(.97)}
 }
+
+/* Maintenance notice banner on the Overview page: one line, hidden entirely
+   when the notice list is empty (channel off, nothing unread or all dismissed). */
+.notice-banner{display:flex;align-items:center;gap:.5rem;min-width:0;min-height:var(--touch);padding:.35rem .4rem .35rem .75rem;border:1px solid var(--card-border);border-radius:var(--radius-small);background:var(--surface-high);color:var(--sub);font-size:.8125rem;line-height:1.3}
+.notice-banner>svg{width:18px;height:18px;flex:none;color:var(--primary)}
+.notice-banner-tag{flex:none;padding:0 .4rem;border-radius:999px;background:var(--tonal);color:var(--on-secondary-container);font-size:.6875rem;font-weight:650;line-height:1.7}
+.notice-banner-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;text-decoration:none}
+a.notice-banner-text:hover{text-decoration:underline}
+a.notice-banner-text:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:6px}
+.notice-banner-more{flex:none;color:var(--muted);font-size:.75rem;font-variant-numeric:tabular-nums}
+.notice-banner-dismiss{flex:none;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);font-size:1.05rem;line-height:1;cursor:pointer}
+.notice-banner-dismiss:is(:hover,:focus-visible){background:var(--surface);color:var(--ink)}
+
+/* Settings: sanitized diagnostic export disclosure. */
+.diag-disclosure{display:grid;gap:.75rem;margin:0 0 .75rem}
+.diag-disclosure strong{display:block;font-size:var(--label-size);font-weight:600;color:var(--ink)}
+.diag-disclosure ul{margin:.25rem 0 0;padding-inline-start:1.15rem;color:var(--muted);font-size:.8125rem;line-height:1.6}
+.diag-disclosure li{margin:.1rem 0}
+.diag-path{margin:.25rem 0 0;overflow-wrap:anywhere}
+.diag-path code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.75rem;color:var(--sub);word-break:break-all}
