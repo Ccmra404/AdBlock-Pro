@@ -36,6 +36,8 @@ function fixture(t) {
     '2026-12-12 10:00:07 fetcher: download https://user:' + SAMPLES.password + '@cdn.example/file.txt failed',
     '2026-12-12 10:00:08 resolved domain=' + SAMPLES.otherDomain + ' status=ok',
     '2026-12-12 10:00:09 engine started listen=127.0.0.1:5591',
+    '2026-12-12 10:00:10 fetch https://lists.example/filters/ads.txt ok',
+    '2026-12-12 10:00:11 rule source https://sub.example/api/v1/client/tokenabc failed',
     '',
   ].join('\n'));
   writeFileSync(path.join(dir, 'service.log'), 'service started\n');
@@ -84,6 +86,11 @@ test('log tails keep their structure while domains and subscription tokens are r
   assert.ok(text.includes('[redacted]@cdn.example'), 'URL credentials never survive');
   assert.ok(text.includes('domain=[redacted] status=ok'), 'the domain label keeps its shape');
   assert.ok(text.includes('engine started listen=127.0.0.1:5591'), 'unrelated diagnostics are untouched');
+  assert.ok(text.includes('fetch https://lists.example/filters/ads.txt ok'),
+    'a public list URL keeps its path: support still sees which resource failed');
+  assert.ok(text.includes('rule source https://sub.example/[redacted-path] failed'),
+    'a token in a subscription path is dropped even without a query string');
+  assert.ok(!text.includes('tokenabc'), 'the subscription path token never survives');
 
   const leaked = { qname: SAMPLES.qname, otherDomain: SAMPLES.otherDomain, token: SAMPLES.token, password: SAMPLES.password };
   for (const [label, secret] of Object.entries(leaked)) {

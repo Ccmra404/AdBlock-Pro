@@ -153,16 +153,23 @@ function escape_regex(s,   i, c, out, special) {
   }
   return out
 }
-# Keep the scheme and host of an absolute URL and drop everything that carries
-# a subscription token: path segments, query string and embedded credentials.
-# The engine logs print `fetcher: download %s` with the raw subscription URL.
-function redact_urls(line,   out, pos, rest, token, sp, hostpart, cut, q, host, at) {
+# Keep the scheme and host of a URL and drop what can carry a subscription
+# token: path segments, query string and embedded credentials. Only URLs that
+# look like credentials (query string or userinfo) or that sit on a
+# subscription/fetcher line are rewritten; a public list or notice URL keeps
+# its full path so support can still see which resource failed.
+function redact_urls(line, force,   out, pos, rest, token, sp, hostpart, cut, q, host, at) {
   out = ""
   while ((pos = match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\//)) > 0) {
     out = out substr(line, 1, pos - 1)
     rest = substr(line, pos)
     match(rest, /[^[:space:]]+/)
     token = substr(rest, RSTART, RLENGTH)
+    line = substr(rest, RSTART + RLENGTH)
+    if (force == 0 && index(token, "?") == 0 && index(token, "@") == 0) {
+      out = out token
+      continue
+    }
     sp = index(token, "//") + 1
     hostpart = substr(token, sp + 1)
     cut = index(hostpart, "/")
@@ -172,7 +179,6 @@ function redact_urls(line,   out, pos, rest, token, sp, hostpart, cut, q, host, 
     at = index(host, "@")
     if (at > 0) host = "[redacted]@" substr(host, at + 1)
     out = out substr(token, 1, sp) host (cut > 0 ? "/[redacted-path]" : "")
-    line = substr(rest, RSTART + RLENGTH)
   }
   return out line
 }
@@ -224,7 +230,10 @@ BEGIN {
   # Query names identify what the user browsed; the log keeps the label only.
   gsub(/[Qq][Nn][Aa][Mm][Ee][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "qname=[redacted]", line)
   gsub(/[Dd][Oo][Mm][Aa][Ii][Nn][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "domain=[redacted]", line)
-  line = redact_urls(line)
+  # Subscription endpoints put the account token in the path, so any line that
+  # talks about fetching one is treated as sensitive regardless of its shape.
+  force_url = line ~ /[Ss]ubscri|[Ff]etcher|[Rr]ule[ -]?[Ss]ource/ ? 1 : 0
+  line = redact_urls(line, force_url)
   gsub(/:\/\/[^\/:[:space:]@]+:[^@[:space:]\/]+@/, "://[redacted]@", line)
   print line
 }
