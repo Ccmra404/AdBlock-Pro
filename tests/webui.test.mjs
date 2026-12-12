@@ -696,11 +696,11 @@ test('clear bumps log generation so an earlier in-flight recent read cannot rest
   assert.equal(vm.runInContext('logPaints', h.context), 1);
 });
 
-test('overview cards use a computed block rate and a single-line sampled PSS subtitle', () => {
+test('overview cards show the cumulative query label and a single-line sampled PSS subtitle', () => {
   const h = harness();
   h.state.status = { state: 'active', dns_stats_json: { num_dns_queries: 1000, num_blocked_filtering: 123 } };
   let html = h.homePage();
-  assert.match(html, /data-query-foot>拦截率 12\.3%</);
+  assert.match(html, /data-query-foot>累计 DNS 解析请求</);
   const css = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.metric\{[^}]*display:flex;flex-direction:column/);
   assert.match(css, /\.metric-foot\{[^}]*margin-top:auto/);
@@ -722,4 +722,31 @@ test('settings reorganizes into five cohesive groups without duplicate maintenan
   assert.doesNotMatch(html, /data-nav="logs"/, 'the duplicate 运行日志 entry is gone');
   assert.match(html, /data-action="backup-open"/);
   assert.match(html, /data-action="dns-policy-open"/);
+});
+
+test('maintenance tools offer a manual stats reset that refreshes the overview', async () => {
+  const h = harness();
+  const html = h.managePage();
+  assert.match(html, /data-action="stats-reset"/);
+  assert.match(html, /重置统计数据/);
+  assert.match(html, /清零累计 DNS 查询与拦截计数/);
+
+  const reset = vm.runInContext('resetStats()', h.context);
+  const call = h.pending.shift();
+  assert.match(call.command, /bindhosts\.sh --reset-stats$/);
+  call.resolve({ errno: 0, stdout: '[+] 统计数据已重置。' });
+  await new Promise(setImmediate);
+  const status = h.pending.shift();
+  assert.match(status.command, /--status$/);
+  status.resolve({ errno: 0, stdout: 'state=active\ndns_stats_json={}\n' });
+  await reset;
+  assert.equal(vm.runInContext("document.querySelector('#toast').textContent", h.context), '统计数据已重置');
+});
+
+test('a failed stats reset surfaces the shell error instead of claiming success', async () => {
+  const h = harness();
+  const reset = vm.runInContext('resetStats()', h.context);
+  h.pending.shift().resolve({ errno: 1, stderr: '[!] 统计数据重置失败：本地 API 不可用。' });
+  await reset;
+  assert.match(vm.runInContext("document.querySelector('#toast').textContent", h.context), /统计数据重置失败/);
 });

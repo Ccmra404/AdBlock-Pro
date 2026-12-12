@@ -150,6 +150,19 @@ func (s *Server) handleCacheClear(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// handleStatsReset zeroes the cumulative query counters. Unlike the query log
+// clear endpoint it also resets the persisted stats.json so a restart does not
+// bring the old totals back.
+func (s *Server) handleStatsReset(w http.ResponseWriter, r *http.Request) {
+	if s.opts.StatsReset != nil {
+		if err := s.opts.StatsReset(); err != nil {
+			writeError(w, http.StatusInternalServerError, "reset statistics: "+err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) cacheLen() int {
 	if s.opts.CacheLen == nil {
 		return 0

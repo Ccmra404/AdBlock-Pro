@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -266,6 +268,117 @@ func TestStatsAverageDuration(t *testing.T) {
 	l.Add(Entry{QName: "b.example", DurationMS: 30})
 	if got := l.Stats().AvgDurationMS; got < 19.9 || got > 20.1 {
 		t.Fatalf("AvgDurationMS = %f, want 20", got)
+	}
+}
+
+func TestResetStats(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked, DurationMS: 10})
+	l.Add(Entry{QName: "ok.example", DurationMS: 20})
+	l.Add(Entry{QName: "ignored.example", Verdict: VerdictBlocked, DurationMS: 30})
+	if got := l.Stats(); got.Total != 3 || got.Blocked != 2 || got.Allowed != 1 || got.AvgDurationMS != 20 {
+		t.Fatalf("stats before reset = %+v", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "stats.json")
+	if err := l.ResetStats(path); err != nil {
+		t.Fatalf("ResetStats: %v", err)
+	}
+	if got := l.Stats(); got.Total != 0 || got.Blocked != 0 || got.Allowed != 0 || got.Dropped != 0 || got.AvgDurationMS != 0 {
+		t.Fatalf("stats after reset = %+v, want all zero", got)
+	}
+	if got := l.TopQueried(0); len(got) != 0 {
+		t.Fatalf("TopQueried after reset = %+v, want empty", got)
+	}
+	if got := l.TopBlocked(0); len(got) != 0 {
+		t.Fatalf("TopBlocked after reset = %+v, want empty", got)
+	}
+	// The query log itself is not part of the statistics and survives the reset.
+	if l.Len() != 3 {
+		t.Fatalf("Len() after reset = %d, want 3", l.Len())
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read stats file: %v", err)
+	}
+	var persisted persistedStats
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode stats file %q: %v", raw, err)
+	}
+	if persisted != (persistedStats{}) {
+		t.Fatalf("persisted stats = %+v, want zero", persisted)
+	}
+	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("temporary stats file was left behind: %v", err)
+	}
+
+	// New queries start counting from zero again, and the next save keeps the
+	// reset file instead of restoring an older snapshot.
+	l.Add(Entry{QName: "fresh.example"})
+	if got := l.Stats().Total; got != 1 {
+		t.Fatalf("Total after reset + Add = %d, want 1", got)
+	}
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("SaveStats after reset: %v", err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read stats file after save: %v", err)
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode stats file after save: %v", err)
+	}
+	if persisted.Total != 1 || persisted.Blocked != 0 || persisted.Allowed != 1 {
+		t.Fatalf("persisted stats after save = %+v", persisted)
+	}
+}
+
+func TestResetStatsWithoutPathAndNilLog(t *testing.T) {
+	l := newTestLog(t, 4)
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+	if err := l.ResetStats(""); err != nil {
+		t.Fatalf("ResetStats(\"\"): %v", err)
+	}
+	if got := l.Stats(); got.Total != 0 || got.Blocked != 0 {
+		t.Fatalf("stats = %+v after pathless reset", got)
+	}
+
+	var nilLog *Log
+	if err := nilLog.ResetStats("stats.json"); err != nil {
+		t.Fatalf("nil ResetStats: %v", err)
+	}
+}
+
+func TestConcurrentResetAndSaveStats(t *testing.T) {
+	l := newTestLog(t, 16)
+	path := filepath.Join(t.TempDir(), "stats.json")
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+				l.Stats()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				_ = l.ResetStats(path)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				_ = l.SaveStats(path)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := l.Stats(); got.Total != got.Blocked+got.Allowed {
+		t.Fatalf("inconsistent counters after concurrent reset: %+v", got)
 	}
 }
 

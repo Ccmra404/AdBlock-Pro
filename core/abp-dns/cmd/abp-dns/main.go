@@ -391,6 +391,9 @@ func run(args []string) error {
 		},
 		Reload:       reloadRules,
 		NetworkReset: networkReset,
+		StatsReset: func() error {
+			return qlog.ResetStats(statsPath)
+		},
 		SNIStart: func(queue int) error {
 			if err := sniObserver.Start(uint16(queue)); err != nil {
 				return err

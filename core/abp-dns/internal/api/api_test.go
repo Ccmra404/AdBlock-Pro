@@ -896,6 +896,40 @@ func TestStatsAndCacheClear(t *testing.T) {
 	}
 }
 
+func TestStatsReset(t *testing.T) {
+	calls := 0
+	env := newTestEnv(t, func(o *Options) {
+		o.StatsReset = func() error { calls++; return nil }
+	})
+	var resp map[string]bool
+	env.mustJSON(http.MethodPost, "/api/v1/stats-reset", map[string]any{}, &resp)
+	if !resp["ok"] {
+		t.Fatalf("stats-reset response = %+v", resp)
+	}
+	if calls != 1 {
+		t.Fatalf("StatsReset calls = %d, want 1", calls)
+	}
+
+	// A server without the callback still succeeds; the endpoint only reports
+	// what the core did.
+	plain := newTestEnv(t, nil)
+	if status, raw := plain.json(http.MethodPost, "/api/v1/stats-reset", map[string]any{}); status != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) {
+		t.Fatalf("stats-reset without callback = %d: %s", status, raw)
+	}
+
+	failing := newTestEnv(t, func(o *Options) {
+		o.StatsReset = func() error { return errors.New("disk full") }
+	})
+	status, raw := failing.json(http.MethodPost, "/api/v1/stats-reset", map[string]any{})
+	if status != http.StatusInternalServerError || !strings.Contains(string(raw), "disk full") {
+		t.Fatalf("failing stats-reset = %d: %s", status, raw)
+	}
+
+	if status, _, _ := env.request(http.MethodGet, "/api/v1/stats-reset", nil, env.auth); status != http.StatusMethodNotAllowed && status != http.StatusNotFound {
+		t.Fatalf("GET stats-reset = %d, want method not allowed or not found", status)
+	}
+}
+
 func topCount(entries []any, domain string) float64 {
 	for _, entry := range entries {
 		if values, ok := entry.(map[string]any); ok {

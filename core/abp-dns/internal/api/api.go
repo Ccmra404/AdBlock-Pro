@@ -75,6 +75,10 @@ type Options struct {
 	// resolver and returns the new rule count. On failure the previous engine
 	// stays active. It backs POST /api/v1/reload and the SIGHUP handler.
 	Reload func() (int, error)
+	// StatsReset zeroes the cumulative query counters and persists the reset
+	// statistics file. It backs POST /api/v1/stats-reset and the WebUI
+	// maintenance action.
+	StatsReset func() error
 	// NetworkReset re-arms the upstream client after a network switch. It
 	// backs POST /api/v1/network-reset and the SIGUSR1 handler.
 	NetworkReset func()
@@ -218,6 +222,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/v1/filtering", s.handleNativeFiltering)
 	mux.HandleFunc("POST /api/v1/cache/clear", s.handleCacheClear)
 	mux.HandleFunc("POST /api/v1/reload", s.handleReload)
+	mux.HandleFunc("POST /api/v1/stats-reset", s.handleStatsReset)
 	mux.HandleFunc("POST /api/v1/network-reset", s.handleNetworkReset)
 	mux.HandleFunc("GET /api/v1/sni-observe", s.handleSNIObserveGet)
 	mux.HandleFunc("POST /api/v1/sni-observe", s.handleSNIObservePost)

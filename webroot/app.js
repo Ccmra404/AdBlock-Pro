@@ -1383,6 +1383,20 @@ async function clearDNSCache() {
     state.dnsBusy = false; renderDNSSettings();
   }
 }
+// Zeroes the cumulative DNS counters in the core. The reset also rewrites
+// stats.json so a restart does not restore the old totals; the query log and
+// rule engine stay untouched.
+async function resetStats() {
+  if (state.busy) return;
+  try {
+    const result = await exec(`${COMMAND} --reset-stats`);
+    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '重置统计数据失败');
+    await refreshStatus(true, true);
+    toast('统计数据已重置');
+  } catch (error) {
+    toast(error.message || '重置统计数据失败');
+  }
+}
 function validAppFilterKey(key) { return typeof key === 'string' && key.length <= 265 && /^(0|[1-9][0-9]{0,4}):[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(key) && Number(key.split(':')[0]) <= 21473; }
 let appFilterCache = null;
 function appFilterEntries() {
@@ -1971,6 +1985,7 @@ function managePage() {
           ${actionRow('download', '备份与恢复', '导出、恢复与恢复默认设置', `data-action="backup-open" aria-expanded="${state.backupOpen}" aria-controls="backup-panel"`)}
           ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', 'data-action="ai-settings"')}
           ${actionRow('refresh', '重启 DNS 核心', '重新启动本机过滤服务', 'data-action="restart"')}
+          ${actionRow('activity', '重置统计数据', '清零累计 DNS 查询与拦截计数', 'data-action="stats-reset"')}
           ${actionRow('power', '紧急解除接管', '让系统 DNS 恢复原有路径', 'data-action="disable-takeover"', true)}
         </div>
         <div id="backup-panel">${backupMarkup()}</div>
@@ -3880,6 +3895,7 @@ document.addEventListener('click', async event => {
     case 'dns-restore': await saveDNS(true); break;
     case 'update': perform('--update'); break;
     case 'restart': confirm('重启 DNS 核心', '会重启本模块的 AdBlockPro DNS 服务，可能短暂中断 DNS 解析。', '重启', () => perform('--restart')); break;
+    case 'stats-reset': confirm('重置统计数据？', '将清零累计 DNS 查询与拦截计数，查询日志与规则保持不变。', '重置统计', () => resetStats()); break;
     case 'backup-export': perform('--backup-export'); break;
     case 'backup-restore': {
       const filename = $('#backup-filename')?.value.trim() || '';

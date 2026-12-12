@@ -346,14 +346,16 @@ func (l *Log) LoadStats(path string) error {
 	return nil
 }
 
-// SaveStats atomically writes cumulative counters to path if changed since last save.
+// SaveStats atomically writes cumulative counters to path if changed since last
+// save. The write happens under the lock so a concurrent ResetStats can never
+// be undone by a snapshot taken before the reset.
 func (l *Log) SaveStats(path string) error {
 	if l == nil || path == "" {
 		return nil
 	}
-	l.mu.RLock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.total == l.savedTotal {
-		l.mu.RUnlock()
 		return nil
 	}
 	s := persistedStats{
@@ -361,7 +363,39 @@ func (l *Log) SaveStats(path string) error {
 		Blocked: l.blocked,
 		Allowed: l.allowed,
 	}
-	l.mu.RUnlock()
+	if err := writeStatsFile(path, s); err != nil {
+		return err
+	}
+	l.savedTotal = s.Total
+	return nil
+}
+
+// ResetStats zeroes the cumulative counters (and the per-domain rankings) and
+// atomically writes the zeroed snapshot to path when path is non-empty. Query
+// log entries are kept: only the counters shown on the overview are reset.
+func (l *Log) ResetStats(path string) error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.total = 0
+	l.blocked = 0
+	l.allowed = 0
+	l.dropped = 0
+	l.savedTotal = 0
+	l.durationSum = 0
+	clear(l.queried)
+	clear(l.blockedDomains)
+	if path == "" {
+		return nil
+	}
+	return writeStatsFile(path, persistedStats{})
+}
+
+// writeStatsFile commits s to path through a temporary file so readers never
+// observe a partially written stats.json.
+func writeStatsFile(path string, s persistedStats) error {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -374,11 +408,6 @@ func (l *Log) SaveStats(path string) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	l.mu.Lock()
-	if s.Total > l.savedTotal {
-		l.savedTotal = s.Total
-	}
-	l.mu.Unlock()
 	return nil
 }
 

@@ -2084,6 +2084,10 @@ case "$1" in
     api POST /cache_clear '{}' 8 >/dev/null || { echo '[!] DNS 缓存清理失败：本地 API 不可用。' >&2; exit 1; }
     echo '[+] DNS 缓存已清理。'
     ;;
+  --reset-stats)
+    native_api_post /stats-reset '{}' 5 >/dev/null || { echo '[!] 统计数据重置失败：本地 API 不可用。' >&2; exit 1; }
+    echo '[+] 统计数据已重置。'
+    ;;
   --subscription-set) subscription_set_action "$2" "$3" "$4" "$5" ;;
   --subscription-remove) subscription_remove_action "$2" "$3" ;;
   --subscription-cleanup) subscription_cleanup_action "$2" ;;
