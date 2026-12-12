@@ -6,6 +6,12 @@ export const shellPath = value => process.platform === 'win32'
   ? value.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_, drive) => '/' + drive.toLowerCase())
   : value;
 
+// Inverse of shellPath for values that a shell printed back to Node, so fs
+// calls can reopen the same file on Windows (Git Bash prints /d/... paths).
+export const nativePath = value => (/^\/[A-Za-z]\//.test(value)
+  ? (process.platform === 'win32' ? value[1].toUpperCase() + ':' + value.slice(2) : value)
+  : value);
+
 export function rootFixture(t, incomplete = '') {
   const dir = mkdtempSync(path.join(tmpdir(), 'abp-root-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -700,7 +700,7 @@ test('overview cards show the cumulative query label and a single-line sampled P
   const h = harness();
   h.state.status = { state: 'active', dns_stats_json: { num_dns_queries: 1000, num_blocked_filtering: 123 } };
   let html = h.homePage();
-  assert.match(html, /data-query-foot>累计 DNS 解析请求</);
+  assert.match(html, /data-query-foot>本周累计 DNS 解析请求</);
   const css = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.metric\{[^}]*display:flex;flex-direction:column/);
   assert.match(css, /\.metric-foot\{[^}]*margin-top:auto/);
@@ -724,29 +724,15 @@ test('settings reorganizes into five cohesive groups without duplicate maintenan
   assert.match(html, /data-action="dns-policy-open"/);
 });
 
-test('maintenance tools offer a manual stats reset that refreshes the overview', async () => {
+test('maintenance tools no longer offer a manual stats reset', () => {
+  // 5a8cd39 removed the entry on request: the weekly counters roll over on the
+  // ISO week, so a manual reset only invited accidental data loss. The shell
+  // command keeps working for CLI users; the WebUI entry and handler must not
+  // come back by accident.
   const h = harness();
   const html = h.managePage();
-  assert.match(html, /data-action="stats-reset"/);
-  assert.match(html, /重置统计数据/);
-  assert.match(html, /清零累计 DNS 查询与拦截计数/);
-
-  const reset = vm.runInContext('resetStats()', h.context);
-  const call = h.pending.shift();
-  assert.match(call.command, /bindhosts\.sh --reset-stats$/);
-  call.resolve({ errno: 0, stdout: '[+] 统计数据已重置。' });
-  await new Promise(setImmediate);
-  const status = h.pending.shift();
-  assert.match(status.command, /--status$/);
-  status.resolve({ errno: 0, stdout: 'state=active\ndns_stats_json={}\n' });
-  await reset;
-  assert.equal(vm.runInContext("document.querySelector('#toast').textContent", h.context), '统计数据已重置');
+  assert.doesNotMatch(html, /data-action="stats-reset"/);
+  assert.doesNotMatch(html, /重置统计数据/);
+  assert.equal(vm.runInContext('typeof resetStats', h.context), 'undefined', 'the dead handler is gone');
 });
 
-test('a failed stats reset surfaces the shell error instead of claiming success', async () => {
-  const h = harness();
-  const reset = vm.runInContext('resetStats()', h.context);
-  h.pending.shift().resolve({ errno: 1, stderr: '[!] 统计数据重置失败：本地 API 不可用。' });
-  await reset;
-  assert.match(vm.runInContext("document.querySelector('#toast').textContent", h.context), /统计数据重置失败/);
-});

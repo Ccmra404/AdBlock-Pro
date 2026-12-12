@@ -7,12 +7,14 @@
 # performs network requests itself.
 #
 # Usage:
-#   feedback-submit.sh submit  --kind KIND --description B64 [--contact B64] [--diag 0|1]
-#   feedback-submit.sh preview --kind KIND --description B64 [--contact B64] [--diag 0|1]
-#   feedback-submit.sh export  --kind KIND --description B64 [--contact B64]
+#   feedback-submit.sh submit  --kind KIND --description B64|- [--contact B64] [--diag 0|1]
+#   feedback-submit.sh preview --kind KIND --description B64|- [--contact B64] [--diag 0|1]
+#   feedback-submit.sh export  --kind KIND --description B64|- [--contact B64]
 #
 # --description and --contact are base64-encoded UTF-8 so quotes, newlines and
-# shell metacharacters never reach the shell parser.
+# shell metacharacters never reach the shell parser. `--description -` reads the
+# base64 body from stdin, which keeps very long reports off the argv limit
+# (Windows caps a command line at 32 KB; long feedback can exceed it).
 #
 # Output: one JSON line on stdout.
 #   submit  -> {"ok":true,"id":"FB-..."} or {"ok":false,"error":"...","message":"..."}
@@ -42,7 +44,7 @@ DIAG=1
 TMP=''
 
 usage() {
-  printf 'usage: %s [submit|preview|export] --kind KIND --description B64 [--contact B64] [--diag 0|1]\n' "${0##*/}"
+  printf 'usage: %s [submit|preview|export] --kind KIND --description B64|- [--contact B64] [--diag 0|1]\n' "${0##*/}"
 }
 
 cleanup() {
@@ -89,10 +91,15 @@ TMP=$("$BB" mktemp -d "$TMP_BASE/abp-feedback.XXXXXX" 2>/dev/null) || {
   exit 1
 }
 
-# Decode one base64 field into a file. Empty input produces an empty file.
+# Decode one base64 field into a file. Empty input produces an empty file; a
+# lone "-" reads the base64 body from stdin instead of argv.
 decode_field() {
   local value=$1 target=$2
   : > "$target" || return 1
+  if [ "$value" = '-' ]; then
+    "$BB" base64 -d > "$target" 2>/dev/null || return 1
+    return 0
+  fi
   [ -z "$value" ] || printf '%s' "$value" | "$BB" base64 -d > "$target" 2>/dev/null || return 1
   return 0
 }

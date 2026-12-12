@@ -5,7 +5,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { rootFixture, shellPath } from './shell-fixture.mjs';
+import { rootFixture, shellPath, nativePath } from './shell-fixture.mjs';
 
 const feedbackSource = readFileSync(new URL('../scripts/feedback-submit.sh', import.meta.url), 'utf8');
 const diagSource = readFileSync(new URL('../scripts/diag-export.sh', import.meta.url), 'utf8');
@@ -144,9 +144,9 @@ printf '%s' "\${CURL_HTTP:-200}"
     settings: text => writeFileSync(settings, text),
     body: () => existsSync(bodyCopy) ? readFileSync(bodyCopy, 'utf8') : '',
     calls: () => existsSync(trace) ? readFileSync(trace, 'utf8').split('\n').filter(Boolean) : [],
-    run(args = [], extra = {}) {
+    run(args = [], extra = {}, spawnOptions = {}) {
       return spawnSync('bash', [shellPath(entry), ...args], {
-        encoding: 'utf8', timeout: 120000, env: baseEnv(extra),
+        encoding: 'utf8', timeout: 120000, env: baseEnv(extra), ...spawnOptions,
       });
     },
     runDiag(args = [], extra = {}) {
@@ -221,7 +221,7 @@ test('submit posts JSON through bin/curl and returns the receipt id', t => {
   assert.equal(calls.length, 1);
   const call = calls[0];
   for (const needle of [
-    '--connect-timeout 5', '--max-time 12',
+    '--connect-timeout 8', '--max-time 15',
     '-H Content-Type: application/json', '-H X-ABP-Client: abp-feedback/1',
     '--data-binary @', 'https://feedback.invalid/submit',
   ]) {
@@ -230,11 +230,13 @@ test('submit posts JSON through bin/curl and returns the receipt id', t => {
 
   const body = JSON.parse(f.body());
   assert.equal(body.schema_version, 1);
-  assert.equal(body.kind, 'ad_leak');
+  assert.equal(body.category, 'ad_leak');
   assert.equal(body.description, description);
   assert.equal(body.contact, contact);
   assert.equal(body.include_diag, true);
-  assert.match(body.summary, /module_version=v0\.15\.0/);
+  assert.match(body.diag_summary, /module_version=v0\.15\.0/);
+  assert.equal(body.kind, undefined, 'the retired kind field is gone');
+  assert.equal(body.summary, undefined, 'the retired summary field is gone');
   assertNoSecrets(JSON.stringify(body), f.secrets);
   assert.ok(Buffer.byteLength(f.body(), 'utf8') <= 65536, 'payload stays within 64 KB');
 });
@@ -280,12 +282,32 @@ test('HTTP 429 is reported as rate_limited without clearing the request', t => {
 test('submit refuses a payload above 64 KB before calling curl', t => {
   const f = feedbackFixture(t);
   const huge = 'a'.repeat(70000);
-  const r = f.run(['submit', '--kind', 'other', '--description', b64(huge), '--diag', '1']);
+  // The base64 body travels on stdin: a 93 KB argument cannot be spawned on
+  // Windows (ENAMETOOLONG), and very long reports would hit argv limits elsewhere.
+  const r = f.run(['submit', '--kind', 'other', '--description', '-', '--diag', '1'], {}, { input: b64(huge) });
   assert.equal(r.status, 1);
   const reply = lastJson(r.stdout);
   assert.equal(reply.ok, false);
   assert.equal(reply.error, 'payload_too_large');
   assert.deepEqual(f.calls(), [], 'the oversized request must never reach the network');
+});
+
+test('a stdin description is decoded like an argv description', t => {
+  const f = feedbackFixture(t);
+  writeFileSync(f.response, JSON.stringify({ ok: true, id: 'FB-20261212-STDIN' }) + '\n');
+  const description = '从标准输入传入的反馈内容';
+  const r = f.run(['submit', '--kind', 'other', '--description', '-', '--diag', '0'], {}, { input: b64(description) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(lastJson(r.stdout), { ok: true, id: 'FB-20261212-STDIN' });
+  assert.equal(JSON.parse(f.body()).description, description);
+});
+
+test('an empty stdin description is rejected before contacting the network', t => {
+  const f = feedbackFixture(t);
+  const r = f.run(['submit', '--kind', 'other', '--description', '-', '--diag', '0'], {}, { input: '' });
+  assert.equal(r.status, 1);
+  assert.equal(lastJson(r.stdout).error, 'description_too_short');
+  assert.deepEqual(f.calls(), []);
 });
 
 test('an invalid kind or a too-short description is rejected early', t => {
@@ -309,7 +331,7 @@ test('export packages the description into a local diagnostic archive', t => {
   assert.equal(r.status, 0, r.stderr);
   const reply = lastJson(r.stdout);
   assert.equal(reply.ok, true);
-  assert.ok(existsSync(reply.path), 'archive exists: ' + reply.path);
+  assert.ok(existsSync(nativePath(reply.path)), 'archive exists: ' + reply.path);
   assert.match(path.basename(reply.path), /^adblock-pro-diag-20261212-101112(-\d+)?\.tar\.gz$/);
 
   const listing = spawnSync('tar', ['-tzf', shellPath(reply.path)], { encoding: 'utf8' });

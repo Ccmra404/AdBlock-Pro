@@ -490,7 +490,7 @@ test('the notice channel and the in-app feedback form are wired through Root she
   assert.match(diagExport, /block_dot_853 notice_enabled redir_port/);
   assert.match(defaultSettings, /^notice_enabled=on$/m);
   assert.match(feedbackSubmit, /feedback\.adblockpro\.ccmra\.top\/submit/);
-  assert.match(feedbackSubmit, /--connect-timeout 5 --max-time 12/);
+  assert.match(feedbackSubmit, /--connect-timeout 8 --max-time 15/);
   assert.match(feedbackSubmit, /Content-Type: application\/json/);
   assert.match(feedbackSubmit, /X-ABP-Client: abp-feedback\/1/);
   assert.match(feedbackSubmit, /--data-binary "@\$payload"/);
