@@ -1553,6 +1553,28 @@ diagnose() {
   [ ! -f "$AGH/scripts/footprint.sh" ] || "$BB" sh "$AGH/scripts/footprint.sh" "$pid"
 }
 
+# Root-side trusted Wi-Fi management. The Android app never needs location
+# permission: SSIDs live in settings.conf, and vpn-compat.sh reads them from
+# the existing five-second watchdog. Commas or newlines separate entries.
+normalize_trusted_wifi() {
+  printf '%s' "$1" | "$BB" tr '\n' ',' | "$BB" awk -F ',' '
+    {
+      out = ""
+      for (i = 1; i <= NF; i++) {
+        entry = $i
+        sub(/^[ \t]+/, "", entry); sub(/[ \t]+$/, "", entry)
+        if (length(entry) >= 2) {
+          first = substr(entry, 1, 1); last = substr(entry, length(entry), 1)
+          if ((first == "\"" && last == "\"") || (first == "\047" && last == "\047")) entry = substr(entry, 2, length(entry) - 2)
+        }
+        if (entry == "") continue
+        if (out != "") out = out ","
+        out = out entry
+      }
+      print out
+    }'
+}
+
 case "$1" in
   --render-user-rules)
     write_personal_filter || exit 1
@@ -1574,6 +1596,22 @@ case "$1" in
     sync_shared_rules
     ;;
   --status) status ;;
+  --get-trusted-wifi) printf '%s\n' "${trusted_wifi_ssids-}" ;;
+  --current-wifi-ssid)
+    ABP_AGH_DIR=$AGH ABP_STATE_DIR=$STATE "$BB" sh "$AGH/scripts/vpn-compat.sh" current-wifi-ssid
+    ;;
+  --set-trusted-wifi)
+    [ "$#" -ge 2 ] || { echo '[!] Usage: bindhosts.sh --set-trusted-wifi <ssids>' >&2; exit 1; }
+    [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; exit 1; }
+    trusted_list=$(normalize_trusted_wifi "$2")
+    trusted_escaped=$(printf '%s' "$trusted_list" | "$BB" sed 's/[\\"$`]/\\&/g')
+    trusted_tmp=$AGH/settings.conf.tmp.$$
+    "$BB" grep -v '^trusted_wifi_ssids=' "$AGH/settings.conf" > "$trusted_tmp" 2>/dev/null || true
+    printf 'trusted_wifi_ssids="%s"\n' "$trusted_escaped" >> "$trusted_tmp" &&
+      chmod 600 "$trusted_tmp" && mv -f "$trusted_tmp" "$AGH/settings.conf" ||
+      { rm -f "$trusted_tmp"; echo '[!] Cannot save the trusted Wi-Fi list.' >&2; exit 1; }
+    echo '[+] Trusted Wi-Fi list saved; the DNS watchdog applies it without location permission.'
+    ;;
   --disable-private-dns) disable_private_dns ;;
   --clear-app-cache) clear_app_cache "$2" ;;
   --clear-cache)

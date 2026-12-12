@@ -172,7 +172,9 @@ fi
       cleanup_warning=0
       if [ "$(cat /data/adb/bindhosts_personal/vpn-compat-state 2>/dev/null)" = error ] ||
          [ "$(cat /data/adb/bindhosts_personal/vpn-compat 2>/dev/null)" = on ] ||
-         [ "$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null)" = off ]; then
+         [ "$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null)" = off ] ||
+         [ -f "$AGH/run/wifi-pause" ] ||
+         { [ -r "$AGH/settings.conf" ] && "$BB" grep -Eq '^trusted_wifi_ssids="?[^"[:space:]]' "$AGH/settings.conf"; }; then
         "$BB" sh "$AGH/scripts/vpn-compat.sh" watch >/dev/null 2>&1 || true
       fi
       # A short-lived successful launch must not reset a crash-loop budget.

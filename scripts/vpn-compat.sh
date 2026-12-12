@@ -14,7 +14,13 @@ fi
 
 # Serialize takeover transitions with tool.sh start/stop and explicit user
 # changes. The five-second service monitor must never wait behind boot startup.
-if [ "$1" != netproxy-status ] && [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ]; then
+# Pure read-only queries bypass the transition lock so WebUI/App helpers stay
+# responsive while a slow start is still holding it.
+case "$1" in
+  netproxy-status|current-wifi-ssid) readonly_query=1 ;;
+  *) readonly_query=0 ;;
+esac
+if [ "$readonly_query" != 1 ] && [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ]; then
   export ABP_DNS_TRANSITION_LOCKED=1
   if [ "$1" = watch ]; then
     "$BB" flock -n "$STATE_DIR/dns-transition.lock" "$BB" sh "$0" "$@" >/dev/null 2>&1 || exit 0
@@ -25,6 +31,12 @@ fi
 
 STATE_FILE=$STATE_DIR/vpn-compat-state
 COUNT_FILE=$STATE_DIR/vpn-clear-count
+# Trusted Wi-Fi is an independent pause reason. Keep it in its own state file
+# so a VPN/proxy transition can never overwrite it (and vice versa). The run
+# directory is runtime-only, like the local control socket.
+PAUSE_DIR=${ABP_PAUSE_DIR:-$AGH_DIR/run}
+WIFI_STATE_FILE=$PAUSE_DIR/wifi-pause
+WIFI_COUNT_FILE=$PAUSE_DIR/wifi-clear-count
 FIREWALL=$AGH_DIR/scripts/iptables.sh
 HISTORY=$AGH_DIR/history.log
 
@@ -44,6 +56,35 @@ current_state() {
   local state
   state=$(cat "$STATE_FILE" 2>/dev/null)
   case "$state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) printf '%s' "$state" ;; *) printf 'none' ;; esac
+}
+
+# Independent pause reason: trusted Wi-Fi. An unreadable/absent file means the
+# reason is clear; vpn and wifi never share a state file.
+wifi_state() {
+  local state
+  state=$(cat "$WIFI_STATE_FILE" 2>/dev/null)
+  case "$state" in wifi|resume_wait|error) printf '%s' "$state" ;; *) printf 'none' ;; esac
+}
+
+ensure_pause_dir() {
+  [ -d "$PAUSE_DIR" ] || "$BB" mkdir -p "$PAUSE_DIR" 2>/dev/null
+}
+
+write_wifi_atomic() {
+  local file value
+  file=$1 value=$2
+  ensure_pause_dir || return 1
+  printf '%s\n' "$value" > "$file.tmp.$$" && chmod 600 "$file.tmp.$$" && mv -f "$file.tmp.$$" "$file"
+}
+
+clear_wifi_pause() {
+  rm -f "$WIFI_STATE_FILE" "$WIFI_COUNT_FILE"
+}
+
+# Strictly confirm the module redirect chain is gone before skipping a rebuild.
+firewall_absent() {
+  "$BB" sh "$FIREWALL" status >/dev/null 2>&1
+  [ $? -eq 1 ]
 }
 
 log_transition() {
@@ -66,6 +107,7 @@ describe_state() (
     netproxy_tun|netproxy_ebpf) update_description '🟡 DNS running (NetProxy bypass)' '🟡 DNS 运行中（NetProxy 旁路）' ;;
     unknown) update_description '🟡 DNS running (proxy state unknown)' '🟡 DNS 运行中（代理状态未知）' ;;
     resume_wait) update_description '🟡 DNS running (waiting for proxy)' '🟡 DNS 运行中（等待代理稳定停止）' ;;
+    wifi) update_description '🟡 DNS running (trusted Wi-Fi pause)' '🟡 DNS 运行中（可信 Wi-Fi 暂停）' ;;
     off) update_description '🟡 DNS running (takeover OFF)' '🟡 DNS 运行中（接管关闭）' ;;
     active)
       pid=$(cat "$AGH_DIR/bin/agh.pid")
@@ -135,6 +177,188 @@ detect_proxy() {
   esac
 }
 
+# Android exposes the connected SSID through `cmd wifi status`; no location
+# permission is needed because the query runs as root. Prefer the platform
+# binary but allow an injected command for tests and diagnostics.
+wifi_status_output() {
+  local bin=${ABP_CMD_WIFI:-/system/bin/cmd}
+  [ -n "$bin" ] && [ -x "$bin" ] || return 1
+  "$bin" wifi status 2>/dev/null
+}
+
+# Parse the first `SSID:` field. Quoted SSIDs may contain spaces and UTF-8;
+# backslash-escaped quotes are unescaped. Disconnected states expose
+# <unknown ssid> or an empty value and must never match a trusted entry.
+parse_wifi_ssid() {
+  "$BB" awk '
+    { sub(/\r$/, "") }
+    {
+      field = index($0, "SSID:")
+      if (field == 0) next
+      rest = substr($0, field + 5)
+      sub(/^[ \t]+/, "", rest)
+      if (substr(rest, 1, 1) == "\"") {
+        rest = substr(rest, 2)
+        out = ""
+        length_rest = length(rest)
+        for (i = 1; i <= length_rest; i++) {
+          c = substr(rest, i, 1)
+          if (c == "\\") {
+            escaped = substr(rest, i + 1, 1)
+            if (escaped == "\"" || escaped == "\\") { out = out escaped; i++; continue }
+            out = out c
+            continue
+          }
+          if (c == "\"") break
+          out = out c
+        }
+        print out
+        exit
+      }
+      comma = index(rest, ",")
+      if (comma > 0) rest = substr(rest, 1, comma - 1)
+      sub(/[ \t]+$/, "", rest)
+      print rest
+      exit
+    }
+  '
+}
+
+current_wifi_ssid() {
+  local output ssid
+  output=$(wifi_status_output) || return 1
+  [ -n "$output" ] || return 1
+  ssid=$(printf '%s\n' "$output" | parse_wifi_ssid)
+  case "$ssid" in ''|'<unknown ssid>'|'<unknown>'|'unknown') return 1 ;; esac
+  printf '%s' "$ssid"
+}
+
+trusted_wifi_list() {
+  [ -r "$AGH_DIR/settings.conf" ] || return 1
+  load_dns_settings || return 1
+  printf '%s' "${trusted_wifi_ssids-}"
+}
+
+# Empty (or quotes-only) list means the feature is disabled: no SSID query and
+# no extra state files, so a default install pays nothing for this feature.
+trusted_wifi_configured() {
+  local list
+  list=$(trusted_wifi_list) || return 1
+  [ -n "$list" ] || return 1
+  printf '%s' "$list" | "$BB" awk '
+    {
+      gsub(/\r/, "")
+      count = split($0, entries, ",")
+      for (i = 1; i <= count; i++) {
+        entry = entries[i]
+        sub(/^[ \t]+/, "", entry); sub(/[ \t]+$/, "", entry)
+        if (length(entry) >= 2) {
+          first = substr(entry, 1, 1); last = substr(entry, length(entry), 1)
+          if ((first == "\"" && last == "\"") || (first == "\047" && last == "\047")) entry = substr(entry, 2, length(entry) - 2)
+        }
+        if (entry != "") { found = 1; exit }
+      }
+    }
+    END { exit !found }
+  '
+}
+
+# Comma or newline separated entries; surrounding whitespace and optional
+# shell-style quotes are trimmed before an exact, case-sensitive comparison.
+trusted_wifi_contains() {
+  local ssid=$1 list
+  [ -n "$ssid" ] || return 1
+  list=$(trusted_wifi_list) || return 1
+  [ -n "$list" ] || return 1
+  printf '%s' "$list" | "$BB" awk -v target="$ssid" '
+    {
+      gsub(/\r/, "")
+      count = split($0, entries, ",")
+      for (i = 1; i <= count; i++) {
+        entry = entries[i]
+        sub(/^[ \t]+/, "", entry); sub(/[ \t]+$/, "", entry)
+        if (length(entry) >= 2) {
+          first = substr(entry, 1, 1); last = substr(entry, length(entry), 1)
+          if ((first == "\"" && last == "\"") || (first == "\047" && last == "\047")) entry = substr(entry, 2, length(entry) - 2)
+        }
+        if (entry == target) { found = 1; exit }
+      }
+    }
+    END { exit !found }
+  '
+}
+
+# Pause takeover because the device joined a trusted network. Mirrors
+# set_pause(): only touch the firewall when it is not confirmed absent.
+set_wifi_pause() {
+  local previous
+  previous=$(wifi_state)
+  if ! write_wifi_atomic "$WIFI_STATE_FILE" wifi; then
+    log_transition '无法保存可信 Wi-Fi 暂停状态；未确认 DNS 重定向状态。'
+    "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
+    describe_safely error
+    return 1
+  fi
+  rm -f "$WIFI_COUNT_FILE"
+  if [ "$previous" = wifi ] && firewall_absent; then
+    return 0
+  fi
+  if ! "$BB" sh "$FIREWALL" disable >/dev/null; then
+    write_wifi_atomic "$WIFI_STATE_FILE" error || true
+    [ "$previous" = error ] || log_transition '移除 DNS 重定向失败（可信 Wi-Fi 暂停）；兼容状态异常，请检查防火墙。'
+    [ "$previous" = error ] || describe_safely error
+    return 1
+  fi
+  case "$previous" in
+    wifi|resume_wait) ;;
+    *)
+      describe_safely wifi
+      log_transition '已进入可信 Wi-Fi，已暂停本模块 DNS 重定向；过滤核心继续运行。'
+      ;;
+  esac
+  return 0
+}
+
+# Advance the trusted-Wi-Fi pause state once per watchdog tick.
+# 0 = Wi-Fi keeps takeover paused, 1 = not involved, 3 = pause just cleared and
+# the caller may resume once no other reason is active.
+evaluate_wifi_pause() {
+  local previous ssid count
+  previous=$(wifi_state)
+  if ! trusted_wifi_configured; then
+    case "$previous" in
+      none) return 1 ;;
+      *) clear_wifi_pause; log_transition '已离开可信 Wi-Fi，可信 Wi-Fi 暂停已解除。'; return 3 ;;
+    esac
+  fi
+  ssid=$(current_wifi_ssid 2>/dev/null) || ssid=''
+  if [ -n "$ssid" ] && trusted_wifi_contains "$ssid"; then
+    set_wifi_pause || true
+    return 0
+  fi
+  case "$previous" in
+    wifi)
+      write_wifi_atomic "$WIFI_COUNT_FILE" 1 || return 0
+      write_wifi_atomic "$WIFI_STATE_FILE" resume_wait || return 0
+      firewall_absent || "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
+      return 0
+      ;;
+    resume_wait|error)
+      count=$(cat "$WIFI_COUNT_FILE" 2>/dev/null)
+      case "$count" in ''|*[!0-9]*) count=0 ;; esac
+      count=$((count + 1))
+      if [ "$count" -ge 3 ]; then
+        clear_wifi_pause
+        log_transition '已离开可信 Wi-Fi，可信 Wi-Fi 暂停已解除。'
+        return 3
+      fi
+      write_wifi_atomic "$WIFI_COUNT_FILE" "$count" || return 0
+      return 0
+      ;;
+  esac
+  return 1
+}
+
 set_pause() {
   local reason previous firewall_state count
   reason=$1
@@ -174,10 +398,14 @@ set_pause() {
 }
 
 clear_pause() {
-  local reason previous
+  local reason previous wifi_previous
   reason=${1:-auto}
   previous=$(current_state)
-  rm -f "$STATE_FILE" "$COUNT_FILE"
+  wifi_previous=$(wifi_state)
+  rm -f "$STATE_FILE" "$COUNT_FILE" "$WIFI_STATE_FILE" "$WIFI_COUNT_FILE"
+  case "$reason:$wifi_previous" in
+    auto:wifi|auto:resume_wait|wifi:wifi|wifi:resume_wait) log_transition '可信 Wi-Fi 已离开，已按用户偏好恢复 DNS 重定向。' ;;
+  esac
   case "$reason:$previous" in
     auto:vpn|auto:netproxy_*|auto:unknown|auto:resume_wait|auto:error) log_transition '代理状态已连续稳定，已按用户偏好恢复 DNS 重定向。' ;;
     manual:vpn|manual:netproxy_*|manual:unknown|manual:resume_wait|manual:error) log_transition '已按用户设置关闭 VPN 自动旁路，并按 DNS 接管偏好应用规则。' ;;
@@ -239,6 +467,20 @@ core_ready() {
 apply_redirect() {
   [ ! -f "$MOD_PATH/disable" ] && [ ! -f "$MOD_PATH/remove" ] || return 1
   load_dns_settings || { describe_safely error; return 1; }
+  # An independent pause reason outranks the saved takeover preference. Return
+  # 3 so callers can distinguish "left paused" from a firewall failure.
+  case "$(wifi_state)" in
+    wifi|resume_wait)
+      firewall_absent || "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
+      describe_safely wifi
+      return 3
+      ;;
+    error)
+      firewall_absent || "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
+      describe_safely error
+      return 3
+      ;;
+  esac
   case "${enable_iptables:-true}" in
     true) ;;
     false)
@@ -267,8 +509,10 @@ apply_redirect() {
 
 start_guard() {
   local detected previous pause_reason
-  [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ] || { echo ready; return 0; }
   [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ] || { echo ready; return 0; }
+  evaluate_wifi_pause
+  [ "$?" = 0 ] && { echo paused-wifi; return 0; }
+  [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ] || { echo ready; return 0; }
   detect_proxy; detected=$?
   case "$detected" in
     0)
@@ -292,19 +536,28 @@ start_guard() {
 }
 
 watch() {
-  local detected previous count pause_reason
+  local detected previous count pause_reason wifi_result wifi_previous
   [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ] || {
     previous=$(current_state)
+    wifi_previous=$(wifi_state)
     if [ "$("$BB" sh "$FIREWALL" status 2>/dev/null)" != absent ]; then
       "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || { describe_safely error; exit 1; }
     fi
     clear_pause takeover-off
-    [ "$previous" = none ] || describe_safely off
+    if [ "$previous" != none ] || [ "$wifi_previous" != none ]; then describe_safely off; fi
     exit 0
   }
+  evaluate_wifi_pause
+  wifi_result=$?
+  # Trusted Wi-Fi keeps takeover paused while VPN/proxy reasons are tracked
+  # independently. Never resume here just because the proxy is absent.
+  [ "$wifi_result" != 0 ] || return 0
   if [ "$(read_switch "$STATE_DIR/vpn-compat")" != on ]; then
-    [ "$(current_state)" = error ] || return 0
-    apply_redirect retry
+    if [ "$(current_state)" = error ]; then
+      apply_redirect retry
+      return
+    fi
+    [ "$wifi_result" != 3 ] || apply_redirect wifi
     return
   fi
   detect_proxy; detected=$?
@@ -325,13 +578,16 @@ watch() {
           [ "$previous" = resume_wait ] || describe_safely resume_wait
         fi
         ;;
+      *)
+        [ "$wifi_result" != 3 ] || apply_redirect wifi
+        ;;
       esac
       ;;
   esac
 }
 
 set_mode() {
-  local mode
+  local mode redirect_result
   mode=$1
   case "$mode" in on|off) ;; *) echo '[!] Expected on or off.' >&2; return 1 ;; esac
   write_atomic "$STATE_DIR/vpn-compat" "$mode" || return 1
@@ -341,7 +597,14 @@ set_mode() {
     start_guard || { write_atomic "$STATE_FILE" error || true; return 1; }
   else
     if [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ]; then
-      apply_redirect manual || { write_atomic "$STATE_DIR/vpn-compat" on; return 1; }
+      # Exit code 3 means an independent pause reason (trusted Wi-Fi) still
+      # holds takeover down; it is not a failure of this setting change.
+      apply_redirect manual
+      redirect_result=$?
+      case "$redirect_result" in
+        0|3) ;;
+        *) write_atomic "$STATE_DIR/vpn-compat" on; return 1 ;;
+      esac
     else
       clear_pause manual
       describe_safely off
@@ -367,6 +630,21 @@ set_takeover() {
   previous=$(read_switch "$STATE_DIR/dns-takeover")
   case "$previous" in on|off) ;; *) echo '[!] DNS takeover preference is unreadable.' >&2; return 1 ;; esac
   core_ready || { echo '[!] AdGuard Home and both DNS listeners must be ready.' >&2; return 1; }
+  evaluate_wifi_pause >/dev/null 2>&1
+  case "$(wifi_state)" in
+    wifi|resume_wait)
+      write_atomic "$STATE_DIR/dns-takeover" on || return 1
+      describe_safely wifi
+      echo '[+] DNS takeover preference saved; redirection stays paused while trusted Wi-Fi is active.'
+      return 0
+      ;;
+    error)
+      write_atomic "$STATE_DIR/dns-takeover" on || return 1
+      describe_safely error
+      echo '[+] DNS takeover preference saved; redirection is paused by an unconfirmed cleanup.'
+      return 0
+      ;;
+  esac
   if [ "$(read_switch "$STATE_DIR/vpn-compat")" = on ]; then
     detect_proxy; detected=$?
     case "$detected" in
@@ -407,15 +685,34 @@ refresh() {
         fi
         echo '[+] 应用排除设置已保存；VPN 兼容旁路期间暂不接管 DNS。'
         return 0 ;;
+      paused-wifi)
+        echo '[+] 应用排除设置已保存；可信 Wi-Fi 暂停期间暂不接管 DNS。'
+        return 0 ;;
       *) return 1 ;;
     esac
   fi
+  evaluate_wifi_pause >/dev/null 2>&1
+  case "$(wifi_state)" in
+    wifi|resume_wait)
+      firewall_absent || "$BB" sh "$FIREWALL" disable || { describe_safely error; return 1; }
+      describe_safely wifi
+      echo '[+] 应用排除设置已保存；可信 Wi-Fi 暂停期间暂不接管 DNS。'
+      return 0
+      ;;
+    error)
+      firewall_absent || "$BB" sh "$FIREWALL" disable || { describe_safely error; return 1; }
+      describe_safely error
+      echo '[!] 可信 Wi-Fi 暂停状态异常；暂不接管 DNS。' >&2
+      return 1
+      ;;
+  esac
   apply_redirect scope || return 1
   echo '[+] 应用排除设置已应用，无需更新订阅规则。'
 }
 
 case "$1" in
   netproxy-status) netproxy_status ;;
+  current-wifi-ssid) current_wifi_ssid ;;
   detect)
     detect_proxy; rc=$?
     case "$rc" in 0) echo active ;; 1) echo absent ;; *) echo unknown ;; esac
@@ -426,5 +723,5 @@ case "$1" in
   set-mode) set_mode "$2" ;;
   set-takeover) set_takeover "$2" ;;
   refresh) refresh ;;
-  *) echo "Usage: $0 {detect|netproxy-status|start-guard|start-redirect|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {detect|netproxy-status|current-wifi-ssid|start-guard|start-redirect|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
 esac
