@@ -197,10 +197,14 @@ cp "$compat_file" "$MODPATH/scripts/compat.sh" || fail "Cannot install the root 
 unzip -oq "$ZIPFILE" "scripts/adb-debug.sh" -d "$MODPATH" || fail "Cannot install the ADB diagnostics helper."
 chmod 755 "$MODPATH/scripts/adb-debug.sh" || fail "Cannot prepare the ADB diagnostics helper."
 if unzip -l "$ZIPFILE" | grep -Eq '^[[:space:]]*[0-9]+[[:space:]].*[[:space:]]scripts/install-companion\.sh$'; then
-  unzip -oq "$ZIPFILE" "scripts/install-companion.sh" -d "$MODPATH" && chmod 755 "$MODPATH/scripts/install-companion.sh"
+  unzip -oq "$ZIPFILE" "scripts/install-companion.sh" -d "$MODPATH" || fail "Cannot extract the companion installer."
+  [ -s "$MODPATH/scripts/install-companion.sh" ] || fail "The companion installer is empty."
+  chmod 755 "$MODPATH/scripts/install-companion.sh" || fail "Cannot prepare the companion installer."
 fi
 if unzip -l "$ZIPFILE" | grep -Eq '^[[:space:]]*[0-9]+[[:space:]].*[[:space:]]AdBlock-Pro\.apk$'; then
-  unzip -oq "$ZIPFILE" "AdBlock-Pro.apk" -d "$MODPATH" && chmod 644 "$MODPATH/AdBlock-Pro.apk"
+  unzip -oq "$ZIPFILE" "AdBlock-Pro.apk" -d "$MODPATH" || fail "Cannot extract the bundled companion APK."
+  [ -s "$MODPATH/AdBlock-Pro.apk" ] || fail "The bundled companion APK is empty."
+  chmod 644 "$MODPATH/AdBlock-Pro.apk" || fail "Cannot prepare the bundled companion APK."
 fi
 if unzip -l "$ZIPFILE" | grep -Eq '^[[:space:]]*[0-9]+[[:space:]].*[[:space:]]debug-build$'; then
   unzip -oq "$ZIPFILE" "debug-build" -d "$MODPATH" || fail "Cannot enable the Debug build marker."
