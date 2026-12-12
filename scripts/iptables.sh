@@ -117,7 +117,7 @@ ipv4_redirect_status() {
   local count
   count=$(count_chain_jumps "$iptables_w" nat ADGUARD_REDIRECT_DNS) || return 2
   [ "$count" -eq 0 ] || return 0
-  count=$(count_chain_jumps "$iptables_w" mangle "$TPROXY_CHAIN" PREROUTING) || return 2
+  count=$(count_chain_jumps "$iptables_w" mangle "$TPROXY_CHAIN" PREROUTING 2>/dev/null) || count=0
   [ "$count" -eq 0 ] || return 0
   return 1
 }
