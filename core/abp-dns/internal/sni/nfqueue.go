@@ -1,0 +1,223 @@
+// Netlink NFQUEUE wire-format helpers shared by the Linux implementation and
+// its tests. They build and parse raw nlmsghdr / nfgenmsg / nfattr structures
+// with the Go standard library only.
+package sni
+
+import (
+	"encoding/binary"
+	"errors"
+	"sync/atomic"
+)
+
+// DefaultQueueNum is the packet queue used when the caller does not choose one.
+const DefaultQueueNum uint16 = 5353
+
+// ErrUnsupported is returned by the non-Linux stub.
+var ErrUnsupported = errors.New("sni: NFQUEUE observation is only supported on Linux")
+
+const (
+	// linux/netlink.h
+	nlmsgHdrLen = 16
+	nfGenMsgLen = 4
+	nlmFRequest = 0x1
+	nlmFAck     = 0x4
+
+	// linux/netfilter/nfnetlink.h
+	nfnetlinkSubsysQueue = 2
+	nfnetlinkV0          = 0
+
+	// linux/netfilter/nfnetlink_queue.h - message types.
+	nfqnlMsgPacket  = 0
+	nfqnlMsgVerdict = 1
+	nfqnlMsgConfig  = 2
+
+	// Configuration commands (struct nfqnl_msg_config_cmd.command).
+	nfqnlCfgCmdNone     = 0
+	nfqnlCfgCmdBind     = 1
+	nfqnlCfgCmdUnbind   = 2
+	nfqnlCfgCmdPfBind   = 3
+	nfqnlCfgCmdPfUnbind = 4
+
+	// Copy modes.
+	nfqnlCopyNone   = 0
+	nfqnlCopyMeta   = 1
+	nfqnlCopyPacket = 2
+
+	// Configuration attributes.
+	nfqaCfgCmd        = 1
+	nfqaCfgParams     = 2
+	nfqaCfgQueueMaxLn = 3
+	nfqaCfgMask       = 4
+	nfqaCfgFlags      = 5
+	nfqaCfgPfBind     = 6
+
+	// Packet attributes.
+	nfqaPacketHdr  = 1
+	nfqaVerdictHdr = 2
+	nfqaPayload    = 10
+	nfqaUID        = 16
+
+	// Queue flags.
+	nfqaCfgFUIDGID   = 1 << 0
+	nfqaCfgFFailOpen = 1 << 2
+
+	// Netfilter verdicts.
+	nfDrop   = 0
+	nfAccept = 1
+
+	// Address families used by the netfilter messages.
+	nfAFUnspec = 0
+	nfAFInet   = 2
+	nfAFInet6  = 10
+)
+
+// nfSequence numbers every netlink request so acknowledgements can be matched.
+var nfSequence atomic.Uint32
+
+func nextNFSequence() uint32 {
+	return nfSequence.Add(1)
+}
+
+// nfMessageType combines the nfnetlink subsystem and message type.
+func nfMessageType(msg uint8) uint16 {
+	return uint16(nfnetlinkSubsysQueue)<<8 | uint16(msg)
+}
+
+// nfHeader builds an nlmsghdr with room for bodyLen bytes after it.
+func nfHeader(msgType, flags uint16, seq uint32, bodyLen int) []byte {
+	msg := make([]byte, nlmsgHdrLen+bodyLen)
+	binary.NativeEndian.PutUint32(msg[0:], uint32(len(msg)))
+	binary.NativeEndian.PutUint16(msg[4:], msgType)
+	binary.NativeEndian.PutUint16(msg[6:], flags)
+	binary.NativeEndian.PutUint32(msg[8:], seq)
+	// nlmsg_pid stays zero: the kernel fills it from the sending socket.
+	return msg
+}
+
+// nfGenMsg builds the 4-byte nfgenmsg body (family, version, res_id).
+func nfGenMsg(family uint8, queue uint16) []byte {
+	b := make([]byte, 4)
+	b[0] = family
+	b[1] = nfnetlinkV0
+	binary.BigEndian.PutUint16(b[2:], queue)
+	return b
+}
+
+// appendNFAttr appends one nfattr with 4-byte alignment padding.
+func appendNFAttr(buf []byte, typ uint16, data []byte) []byte {
+	buf = binary.NativeEndian.AppendUint16(buf, uint16(4+len(data)))
+	buf = binary.NativeEndian.AppendUint16(buf, typ)
+	buf = append(buf, data...)
+	for len(buf)%4 != 0 {
+		buf = append(buf, 0)
+	}
+	return buf
+}
+
+// nfQueueConfigCommand encodes NFQNL_CFG_CMD_PF_BIND / NFQNL_CFG_CMD_BIND.
+// pf is carried in the command payload; the nfgenmsg family is AF_UNSPEC, as
+// libnetfilter_queue does.
+func nfQueueConfigCommand(queue uint16, pf uint8, cmd uint8) []byte {
+	body := nfGenMsg(nfAFUnspec, queue)
+	command := []byte{cmd, 0}
+	command = binary.BigEndian.AppendUint16(command, uint16(pf))
+	body = appendNFAttr(body, nfqaCfgCmd, command)
+	msg := nfHeader(nfMessageType(nfqnlMsgConfig), nlmFRequest|nlmFAck, nextNFSequence(), len(body))
+	copy(msg[nlmsgHdrLen:], body)
+	return msg
+}
+
+// nfQueueConfigParams sets the copy mode and copy range.
+func nfQueueConfigParams(queue uint16, copyRange uint32, mode uint8) []byte {
+	body := nfGenMsg(nfAFUnspec, queue)
+	params := binary.BigEndian.AppendUint32(nil, copyRange)
+	params = append(params, mode)
+	body = appendNFAttr(body, nfqaCfgParams, params)
+	msg := nfHeader(nfMessageType(nfqnlMsgConfig), nlmFRequest|nlmFAck, nextNFSequence(), len(body))
+	copy(msg[nlmsgHdrLen:], body)
+	return msg
+}
+
+// nfQueueConfigFlags enables queue flags. mask limits which flags change.
+func nfQueueConfigFlags(queue uint16, mask, flags uint32) []byte {
+	body := nfGenMsg(nfAFUnspec, queue)
+	body = appendNFAttr(body, nfqaCfgMask, binary.BigEndian.AppendUint32(nil, mask))
+	body = appendNFAttr(body, nfqaCfgFlags, binary.BigEndian.AppendUint32(nil, flags))
+	msg := nfHeader(nfMessageType(nfqnlMsgConfig), nlmFRequest|nlmFAck, nextNFSequence(), len(body))
+	copy(msg[nlmsgHdrLen:], body)
+	return msg
+}
+
+// nfVerdictMessage accepts or drops one queued packet.
+func nfVerdictMessage(queue uint16, packetID uint32, verdict uint32) []byte {
+	body := nfGenMsg(nfAFUnspec, queue)
+	hdr := binary.BigEndian.AppendUint32(nil, verdict)
+	hdr = binary.BigEndian.AppendUint32(hdr, packetID)
+	body = appendNFAttr(body, nfqaVerdictHdr, hdr)
+	msg := nfHeader(nfMessageType(nfqnlMsgVerdict), nlmFRequest, nextNFSequence(), len(body))
+	copy(msg[nlmsgHdrLen:], body)
+	return msg
+}
+
+// nfPacket is one decoded NFQNL_MSG_PACKET message.
+type nfPacket struct {
+	ID      uint32
+	Payload []byte
+	UID     uint32
+	HasUID  bool
+}
+
+// parseNFQueuePacket decodes one NFQNL_MSG_PACKET datagram. It returns false
+// when the packet id header is missing, because without it the packet cannot
+// be verdict-ed. Malformed trailing attributes stop the scan but keep whatever
+// was decoded before them so the packet can still be accepted.
+func parseNFQueuePacket(msg []byte) (nfPacket, bool) {
+	if len(msg) < nlmsgHdrLen+nfGenMsgLen {
+		return nfPacket{}, false
+	}
+	length := int(binary.NativeEndian.Uint32(msg[0:4]))
+	if length < nlmsgHdrLen+nfGenMsgLen || length > len(msg) {
+		return nfPacket{}, false
+	}
+	msg = msg[:length]
+	if binary.NativeEndian.Uint16(msg[4:]) != nfMessageType(nfqnlMsgPacket) {
+		return nfPacket{}, false
+	}
+
+	var (
+		pkt     nfPacket
+		haveHdr bool
+		attrs   = msg[nlmsgHdrLen+nfGenMsgLen:]
+	)
+	for len(attrs) >= 4 {
+		attrLen := int(binary.NativeEndian.Uint16(attrs[0:2]))
+		attrType := binary.NativeEndian.Uint16(attrs[2:4])
+		if attrLen < 4 || attrLen > len(attrs) {
+			break
+		}
+		data := attrs[4:attrLen]
+		switch attrType {
+		case nfqaPacketHdr:
+			if len(data) >= 4 {
+				pkt.ID = binary.BigEndian.Uint32(data[0:4])
+				haveHdr = true
+			}
+		case nfqaPayload:
+			pkt.Payload = data
+		case nfqaUID:
+			if len(data) >= 4 {
+				pkt.UID = binary.BigEndian.Uint32(data[0:4])
+				pkt.HasUID = true
+			}
+		}
+		pad := (attrLen + 3) &^ 3
+		if pad > len(attrs) {
+			break
+		}
+		attrs = attrs[pad:]
+	}
+	if !haveHdr {
+		return nfPacket{}, false
+	}
+	return pkt, true
+}

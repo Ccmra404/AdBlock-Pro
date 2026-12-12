@@ -78,6 +78,14 @@ type Options struct {
 	// NetworkReset re-arms the upstream client after a network switch. It
 	// backs POST /api/v1/network-reset and the SIGUSR1 handler.
 	NetworkReset func()
+	// SNIStart starts the observe-only SNI sniffer on the given NFQUEUE queue
+	// number. Nil means the build cannot observe SNI.
+	SNIStart func(queue int) error
+	// SNIStop stops the SNI observer. Nil is treated as a no-op.
+	SNIStop func() error
+	// SNIStatus reports whether the observer is running and its queue number.
+	// Nil reports disabled.
+	SNIStatus func() (enabled bool, queue int)
 	// TestDNS overrides the upstream probing implementation (tests only).
 	TestDNS func(ctx context.Context, servers []string) map[string]string
 	// TestTimeout bounds one upstream probe. Defaults to 3s.
@@ -211,6 +219,8 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/v1/cache/clear", s.handleCacheClear)
 	mux.HandleFunc("POST /api/v1/reload", s.handleReload)
 	mux.HandleFunc("POST /api/v1/network-reset", s.handleNetworkReset)
+	mux.HandleFunc("GET /api/v1/sni-observe", s.handleSNIObserveGet)
+	mux.HandleFunc("POST /api/v1/sni-observe", s.handleSNIObservePost)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")

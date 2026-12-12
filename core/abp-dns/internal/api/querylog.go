@@ -39,6 +39,7 @@ type queryLogEntryJSON struct {
 	Upstream    string               `json:"upstream,omitempty"`
 	FilterID    int64                `json:"filterId,omitempty"`
 	CNAME       string               `json:"cname,omitempty"`
+	Source      string               `json:"source,omitempty"`
 }
 
 type queryLogResponse struct {
@@ -90,13 +91,17 @@ func queryLogEntryToJSON(entry querylog.Entry) queryLogEntryJSON {
 		Time:     entry.Time.UTC().Format(time.RFC3339Nano),
 		Upstream: entry.Upstream,
 		CNAME:    entry.CNAME,
+		Source:   entry.Source,
 	}
 	if entry.DurationMS > 0 {
 		out.ElapsedMS = strconv.FormatInt(entry.DurationMS, 10)
 	}
-	if entry.Verdict == querylog.VerdictBlocked {
+	switch {
+	case entry.Source == "sni":
+		out.Reason = "SNI"
+	case entry.Verdict == querylog.VerdictBlocked:
 		out.Reason = "FilteredBlackList"
-	} else {
+	default:
 		out.Reason = "NotFilteredNotFound"
 	}
 	if entry.Rule != "" {

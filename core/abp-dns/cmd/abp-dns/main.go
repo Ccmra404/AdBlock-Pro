@@ -26,6 +26,7 @@ import (
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/server"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/sni"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/tproxy"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 )
@@ -234,6 +235,20 @@ func run(args []string) error {
 		Ignored:           cfg.QueryLog.Ignored,
 	})
 
+	// The observe-only SNI sniffer stays idle until the control API enables it:
+	// no NFQUEUE socket exists at startup and every observed packet is
+	// accepted untouched.
+	sniObserver := sni.NewObserver(func(domain string, uid int) {
+		qlog.Add(querylog.Entry{
+			Time:      time.Now(),
+			QName:     domain,
+			QType:     dns.TypeHTTPS,
+			ClientUID: uid,
+			Verdict:   querylog.VerdictAllowed,
+			Source:    "sni",
+		})
+	})
+
 	bm, err := blockModeFrom(cfg.DNS.BlockMode)
 	if err != nil {
 		return err
@@ -356,7 +371,24 @@ func run(args []string) error {
 		},
 		Reload:       reloadRules,
 		NetworkReset: networkReset,
-		TestTimeout:  3 * time.Second,
+		SNIStart: func(queue int) error {
+			if err := sniObserver.Start(uint16(queue)); err != nil {
+				return err
+			}
+			log.Printf("sni observe: watching NFQUEUE %d (observe-only)", queue)
+			return nil
+		},
+		SNIStop: func() error {
+			if err := sniObserver.Stop(); err != nil {
+				return err
+			}
+			log.Printf("sni observe: stopped")
+			return nil
+		},
+		SNIStatus: func() (bool, int) {
+			return sniObserver.Running(), int(sniObserver.Queue())
+		},
+		TestTimeout: 3 * time.Second,
 	})
 	if err != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -439,6 +471,7 @@ func run(args []string) error {
 	apiCtx, cancelAPI := context.WithTimeout(context.Background(), 3*time.Second)
 	apiErr := control.Shutdown(apiCtx)
 	cancelAPI()
+	sniErr := sniObserver.Stop()
 	dnsCtx, cancelDNS := context.WithTimeout(context.Background(), 2*time.Second)
 	dnsErr := srv.Shutdown(dnsCtx)
 	cancelDNS()
@@ -461,7 +494,7 @@ func run(args []string) error {
 	if tun != nil {
 		_ = tun.Close()
 	}
-	return errors.Join(apiErr, dnsErr)
+	return errors.Join(apiErr, dnsErr, sniErr)
 }
 
 func newUpstreamClient(d config.DNS, socketMark int) (*upstream.Client, error) {
