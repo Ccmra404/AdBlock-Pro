@@ -162,7 +162,7 @@ build_payload() {
     json_escape_file "$TMP/contact.txt"
     printf '","include_diag":%s' "$DIAG_JSON"
     if [ "$DIAG" = 1 ]; then
-      printf ',"summary":"'
+      printf ',"diag_summary":"'
       json_escape_file "$TMP/summary.txt"
       printf '"'
     fi

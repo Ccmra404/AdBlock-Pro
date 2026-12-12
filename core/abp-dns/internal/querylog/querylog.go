@@ -94,6 +94,7 @@ type Log struct {
 	mu sync.RWMutex
 
 	savedTotal uint64
+	savedWeek  string
 	week       string
 
 	buf   []Entry
@@ -166,6 +167,7 @@ func (l *Log) Add(e Entry) bool {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.ensureCurrentWeekLocked()
 	if e.Verdict == "" {
 		e.Verdict = VerdictAllowed
 	}
@@ -299,6 +301,9 @@ func (l *Log) Stats() Stats {
 	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	if l.week != "" && l.week != isoWeekNow() {
+		return Stats{}
+	}
 	stats := Stats{
 		Total:   l.total,
 		Blocked: l.blocked,
@@ -360,6 +365,7 @@ func (l *Log) LoadStats(path string) error {
 	defer l.mu.Unlock()
 	cur := isoWeekNow()
 	l.week = cur
+	l.savedWeek = cur
 	if s.Week != "" && s.Week != cur {
 		return nil
 	}
@@ -386,7 +392,7 @@ func (l *Log) SaveStats(path string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.ensureCurrentWeekLocked()
-	if l.total == l.savedTotal {
+	if l.total == l.savedTotal && l.week == l.savedWeek {
 		return nil
 	}
 	s := persistedStats{
