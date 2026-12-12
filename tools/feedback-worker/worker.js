@@ -8,6 +8,7 @@
 //   redactSensitive(text)          -> secondary secret scrubber
 //   validatePayload(payload)       -> strict schema check
 //   handleSubmit(request, env)     -> POST /submit handler (testable)
+//   buildIssueBody(value, ip, now) -> Issue Markdown body builder (testable)
 //   __resetInMemoryState()         -> test-only state reset
 
 const CATEGORIES = new Set(['ad_leak', 'false_positive', 'network_conflict', 'other']);
@@ -174,7 +175,21 @@ function clientIp(request) {
   );
 }
 
-function buildIssueBody(value, ip, now) {
+// User-supplied text may itself contain backtick runs. A fixed three-backtick
+// fence would let that text close the block early and inject Markdown
+// structure (headings, mentions, links) into the Issue. Use a fence strictly
+// longer than the longest run found in the text, keeping the language tag.
+function fenceFor(text, lang = '') {
+  let longest = 0;
+  for (const run of String(text).match(/`+/g) || []) {
+    if (run.length > longest) longest = run.length;
+  }
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return { open: fence + lang, close: fence };
+}
+
+export function buildIssueBody(value, ip, now) {
+  const descriptionFence = fenceFor(value.description);
   const lines = [
     `**Category:** ${value.category}`,
     `**Submitted (UTC):** ${now.toISOString()}`,
@@ -182,12 +197,13 @@ function buildIssueBody(value, ip, now) {
     `**Source:** ${ip === 'unknown' ? 'unknown' : 'feedback-relay'}`,
     '',
     '### Description',
-    '```',
+    descriptionFence.open,
     value.description,
-    '```',
+    descriptionFence.close,
   ];
   if (value.diag_summary) {
-    lines.push('', '### Diagnostics summary', '```', value.diag_summary, '```');
+    const diagFence = fenceFor(value.diag_summary);
+    lines.push('', '### Diagnostics summary', diagFence.open, value.diag_summary, diagFence.close);
   }
   return lines.join('\n');
 }
