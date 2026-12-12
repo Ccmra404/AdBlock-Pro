@@ -211,13 +211,24 @@ start_adguardhome() {
     case "$vpn_guard" in
       paused-vpn) log "DNS redirection paused while VPN is active" "VPN 运行中，已暂停 DNS 重定向"; update_description "🟡 DNS running (VPN bypass)" "🟡 DNS 运行中（VPN 旁路）"; return 0 ;;
       paused-netproxy) log "DNS redirection paused while NetProxy is active" "NetProxy 运行中，已暂停 DNS 重定向"; update_description "🟡 DNS running (NetProxy bypass)" "🟡 DNS 运行中（NetProxy 旁路）"; return 0 ;;
+      paused-wifi) log "DNS redirection paused while trusted Wi-Fi is active" "可信 Wi-Fi 已连接，已暂停 DNS 重定向"; update_description "🟡 DNS running (trusted Wi-Fi)" "🟡 DNS 运行中（可信 Wi-Fi 暂停）"; return 0 ;;
       paused-unknown) log "DNS redirection paused because proxy state is unknown" "代理状态未知，已暂停 DNS 重定向"; update_description "🟡 DNS running (proxy state unknown)" "🟡 DNS 运行中（代理状态未知）"; return 0 ;;
       resume-wait) log "Waiting for proxy state to settle before restoring DNS redirection" "等待代理状态稳定后恢复 DNS 重定向"; update_description "🟡 DNS running (waiting for proxy)" "🟡 DNS 运行中（等待代理停止）"; return 0 ;;
       ready) ;;
       *) log "VPN compatibility guard failed; DNS redirection skipped" "VPN 兼容检查失败，已跳过 DNS 重定向"; return 1 ;;
     esac
   fi
-  if "$BB" sh "$SCRIPT_DIR/vpn-compat.sh" start-redirect; then
+  "$BB" sh "$SCRIPT_DIR/vpn-compat.sh" start-redirect
+  redirect_result=$?
+  if [ "$redirect_result" = 3 ]; then
+    # An independent pause reason (trusted Wi-Fi) appeared before the firewall
+    # was touched. Keep the core running without installing redirects.
+    "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
+    log "DNS redirection paused while trusted Wi-Fi is active" "可信 Wi-Fi 已连接，已暂停 DNS 重定向"
+    update_description "🟡 DNS running (trusted Wi-Fi)" "🟡 DNS 运行中（可信 Wi-Fi 暂停）"
+    return 0
+  fi
+  if [ "$redirect_result" = 0 ]; then
     if ! start_requested; then
       "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
       return 75

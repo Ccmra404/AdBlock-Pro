@@ -28,7 +28,7 @@ const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(i
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
-Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '' });
+Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
 Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
@@ -942,6 +942,80 @@ function renderDNSSettings() {
   const node = $('#dns-settings-panel'); if (node) node.innerHTML = dnsSettingsMarkup();
   if (state.busy) setBusy(true);
 }
+function dnsPolicyFeedbackMarkup() {
+  return `${state.dnsPolicyBusy ? '<p class="field-help" role="status">正在读取 DNS 引擎策略…</p>' : ''}${state.dnsPolicyError ? `<p class="notice warn" role="alert">${esc(state.dnsPolicyError)}</p>` : ''}${state.dnsPolicyMessage ? `<p class="field-help" role="status">${esc(state.dnsPolicyMessage)}</p>` : ''}`;
+}
+function dnsPolicyMarkup() {
+  const info = state.dnsPolicyInfo;
+  const p = state.dnsPolicyDraft || { block_mode: 'ip', optimistic_cache: 'on', block_doh_canary: 'off', block_dot_853: 'off' };
+  const available = Boolean(state.dnsPolicyLoaded && info?.available);
+  const disabled = Boolean(state.dnsPolicyBusy || state.busy || !available);
+  const modes = [['ip', '0.0.0.0（默认）'], ['nxdomain', 'NXDOMAIN'], ['refused', 'REFUSED']];
+  return `<section class="panel dns-policy-panel">
+    <div class="panel-head"><div><h2 class="section-title">拦截与缓存策略</h2><p class="section-sub">作用于本机 DNS 引擎；保存后会短暂重启解析服务</p></div><button type="button" class="btn" data-action="dns-policy-reload" ${state.dnsPolicyBusy || state.busy ? 'disabled' : ''}>重新读取</button></div>
+    ${state.dnsPolicyLoaded && info && !info.available ? '<p class="notice warn">当前无法读取 abp-dns.json，策略修改已停用；请先确认 DNS 核心已正确安装。</p>' : ''}
+    <fieldset class="dns-policy-fields" ${disabled ? 'disabled' : ''}>
+      <label class="dns-policy-field">拦截响应模式
+        <select class="field" data-policy-field="block_mode" aria-label="拦截响应模式">${modes.map(([value, label]) => `<option value="${value}" ${p.block_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>
+        <span class="field-help">命中拦截规则时返回的响应；0.0.0.0 兼容性最好，NXDOMAIN / REFUSED 更严格，个别应用可能提示网络错误。</span>
+      </label>
+      <div class="rows m3-group dns-policy-rows">
+        ${row('refresh', '乐观缓存', '过期缓存先秒回，后台静默刷新', toggle('policy-optimistic', p.optimistic_cache === 'on', '乐观缓存'))}
+      </div>
+      <details class="more-help dns-policy-bypass">
+        <summary>防加密 DNS 绕过</summary>
+        <p class="field-help">阻断应用或系统绕过本模块的 DoT / DoH 请求；开启前请确认必要服务不依赖加密 DNS。</p>
+        <div class="rows m3-group">
+          ${row('globe', '阻断 DoT（853）', '可能影响使用 DoT 的应用；VPN 运行时自动暂停', toggle('policy-block-dot', p.block_dot_853 === 'on', '阻断 DoT 853'))}
+          ${row('shield', '拦截 DoH Canary', '可能导致 Firefox DoH、iCloud 私人中继不可用', toggle('policy-canary', p.block_doh_canary === 'on', '拦截 DoH Canary'))}
+        </div>
+      </details>
+    </fieldset>
+    <div id="dns-policy-feedback" aria-live="polite">${dnsPolicyFeedbackMarkup()}</div>
+  </section>`;
+}
+function renderDNSPolicy() {
+  pageFragments.delete('manage');
+  const node = $('#dns-policy-panel'); if (node) node.innerHTML = dnsPolicyMarkup();
+  if (state.busy) setBusy(true);
+}
+let dnsPolicyRequestId = 0;
+function parseDNSPolicy(raw) {
+  const values = {};
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    const match = line.match(/^(available|block_mode|optimistic_cache|block_doh_canary|block_dot_853)=([a-z0-9]+)$/);
+    if (match) values[match[1]] = match[2];
+  }
+  if (values.available !== '0' && values.available !== '1') throw new Error('DNS 引擎策略返回格式无效');
+  if (!['ip', 'nxdomain', 'refused'].includes(values.block_mode) || !['on', 'off'].includes(values.optimistic_cache) || !['on', 'off'].includes(values.block_doh_canary) || !['on', 'off'].includes(values.block_dot_853)) throw new Error('DNS 引擎策略返回格式无效');
+  return { available: values.available === '1', block_mode: values.block_mode, optimistic_cache: values.optimistic_cache, block_doh_canary: values.block_doh_canary, block_dot_853: values.block_dot_853 };
+}
+async function loadDNSPolicy() {
+  if (state.dnsPolicyBusy || state.busy) return;
+  const requestId = ++dnsPolicyRequestId;
+  state.dnsPolicyBusy = true; state.dnsPolicyError = ''; renderDNSPolicy();
+  try {
+    const result = await exec(`${COMMAND} --dns-policy-info`);
+    if (requestId !== dnsPolicyRequestId) return;
+    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法读取 DNS 引擎策略');
+    const info = parseDNSPolicy(result.stdout);
+    state.dnsPolicyInfo = info;
+    state.dnsPolicyDraft = { block_mode: info.block_mode, optimistic_cache: info.optimistic_cache, block_doh_canary: info.block_doh_canary, block_dot_853: info.block_dot_853 };
+    state.dnsPolicyLoaded = true;
+  } catch (error) {
+    if (requestId === dnsPolicyRequestId) { state.dnsPolicyLoaded = false; state.dnsPolicyInfo = null; state.dnsPolicyError = `${error.message || '读取失败'}；请重试。`; }
+  } finally {
+    if (requestId === dnsPolicyRequestId) { state.dnsPolicyBusy = false; renderDNSPolicy(); }
+  }
+}
+function dnsPolicyPayload() {
+  const p = state.dnsPolicyDraft;
+  if (!p || !state.dnsPolicyInfo?.available) throw new Error('请先读取可用的 DNS 引擎策略');
+  return `${p.block_mode}:${p.optimistic_cache}:${p.block_doh_canary}:${p.block_dot_853}`;
+}
+async function submitDNSPolicy() {
+  await startJob('--dns-policy', dnsPolicyPayload());
+}
 let dnsRequestId = 0;
 async function loadDNS(preserveDraft = false) {
   if (state.dnsBusy) return;
@@ -1155,6 +1229,10 @@ function managePage() {
         ${actionRow('power', '紧急解除接管', '让系统 DNS 恢复原有路径', 'data-action="disable-takeover"', true)}
       </div></section>
       <div id="dns-settings-panel">${dnsSettingsMarkup()}</div>
+      <section>
+        <h2 class="section-title group-title">DNS 引擎策略</h2>
+        <div id="dns-policy-panel">${dnsPolicyMarkup()}</div>
+      </section>
       <section class="settings-appearance">
         <h2 class="section-title group-title">外观与个性化</h2>
         <div class="action-list m3-group">
@@ -1201,7 +1279,7 @@ function managePage() {
       </div></section>
     </div>`;
 }
-const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'import-personal': '导入规则', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', 'clear-app-cache': '清理应用缓存', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
+const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'import-personal': '导入规则', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--dns-policy': 'DNS 引擎策略', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', 'clear-app-cache': '清理应用缓存', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
 actionNames['app-filter-set'] = '应用过滤设置';
 actionNames['--backup-export'] = '导出完整备份';
 actionNames['--backup-restore'] = '恢复完整备份';
@@ -1995,7 +2073,7 @@ async function withButtonPending(button, action) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  const controls = $$('.btn, .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-sub-toggle], [data-app-filter], form input, form textarea, form select, form button');
+  const controls = $$('.btn, .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-sub-toggle], [data-app-filter], [data-policy-field], form input, form textarea, form select, form button');
   for (const control of controls) {
     if (busy) {
       if (!control.disabled) {
@@ -2074,9 +2152,10 @@ async function monitorJob(id, action) {
         state.observationError = ''; state.observationResultsOpen = false;
         localStorage.removeItem(AI_PENDING_KEY); localStorage.removeItem(OBSERVE_SESSION_KEY);
         ++dnsRequestId;
-        Object.assign(state, { dnsBusy: false, dnsInfo: null, dnsDraft: null, dnsResults: [], dnsError: '', dnsMessage: '' });
+        Object.assign(state, { dnsBusy: false, dnsInfo: null, dnsDraft: null, dnsResults: [], dnsError: '', dnsMessage: '', dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyError: '', dnsPolicyMessage: '' });
         const reloads = [loadSources(), loadList('blacklist', true), loadList('whitelist', true)];
         if (state.dnsOpen) reloads.push(loadDNS());
+        if (state.page === 'manage') reloads.push(loadDNSPolicy());
         if (state.page === 'lists' && state.rulesView === 'shared') reloads.push(loadSharedRules(true));
         await Promise.allSettled(reloads);
       }
@@ -2102,6 +2181,13 @@ async function monitorJob(id, action) {
       if (action === '--dns-save' || action === '--dns-restore') {
         state.dnsMessage = code === 0 ? (action === '--dns-save' ? 'DNS 设置已保存，已保留操作前恢复点。' : '已恢复上次 DNS 配置。') : 'DNS 操作未完成，请查看运行日志；当前配置将重新读取。';
         await loadDNS(code !== 0);
+      }
+      if (action === '--dns-policy') {
+        state.dnsPolicyMessage = code === 0 ? (coreRunning() ? 'DNS 引擎策略已生效。' : 'DNS 引擎策略已保存，将在下次启动 DNS 核心时生效。') : '策略未能应用；已尽量恢复原配置，请查看运行日志。';
+        state.dnsPolicyLoaded = false;
+        if (state.page === 'manage') await loadDNSPolicy();
+        else { state.dnsPolicyInfo = null; state.dnsPolicyDraft = null; }
+        renderDNSPolicy();
       }
       syncStatusView();
       if (action === '--observe' || configurationReplaced || (action === '--apply-personal' && state.page === 'lists') || (state.page === 'lists' && state.rulesView === 'shared')) render();
@@ -2138,7 +2224,7 @@ async function startJob(action, argument = '', metadata = {}) {
     localStorage.setItem(OBSERVE_SESSION_KEY, JSON.stringify(state.observation));
   }
   state.job = { id, action }; localStorage.setItem('abp-pending-job', `${id}:${action}`);
-  if (['--update', '--sync-shared', '--apply-personal', '--rollback', '--rollback-history', '--factory-reset', '--filtering', '--restart', '--resume', '--pause'].includes(action)) invalidateDomainCheck();
+  if (['--update', '--sync-shared', '--apply-personal', '--rollback', '--rollback-history', '--factory-reset', '--filtering', '--restart', '--resume', '--pause', '--dns-policy'].includes(action)) invalidateDomainCheck();
   setBusy(true);
   if (action === '--update') progress('任务已提交，等待下载进度', '正在启动');
   if (action === '--observe') render();
@@ -2646,6 +2732,7 @@ function schedulePageLoad(page) {
         }
       }
       else if (page === 'lists') { if (state.rulesView === 'shared') void loadSharedRules(); else void Promise.allSettled([loadList('whitelist'), loadList('blacklist')]); }
+      else if (page === 'manage' && !state.dnsPolicyLoaded && !state.busy) void loadDNSPolicy();
       else if (page === 'logs' && (!state.logsLoaded || Date.now() - state.logsLoadedAt >= LOG_CACHE_MS)) void loadLogs().catch(() => {});
     }, 0);
   });
@@ -2907,6 +2994,7 @@ document.addEventListener('click', async event => {
     }
     case 'dns-settings': state.dnsOpen = true; await loadDNS(); $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
     case 'dns-close': state.dnsOpen = false; renderDNSSettings(); break;
+    case 'dns-policy-reload': state.dnsPolicyMessage = ''; await loadDNSPolicy(); break;
     case 'dns-cache-clear': clearDNSCache().catch(e => toast(e.message || String(e))); break;
     case 'dns-reload': state.dnsMessage = ''; await loadDNS(); break;
     case 'dns-preset': fillDNSPreset(button.dataset.preset); break;
@@ -3135,6 +3223,16 @@ document.addEventListener('change', async event => {
     }
     return;
   }
+  if (input.matches('[data-policy-field]')) {
+    if (!state.dnsPolicyDraft || state.busy || state.dnsPolicyBusy) { renderDNSPolicy(); return; }
+    const field = input.dataset.policyField;
+    if (field !== 'block_mode' || !['ip', 'nxdomain', 'refused'].includes(input.value)) { renderDNSPolicy(); return; }
+    const previous = state.dnsPolicyDraft.block_mode;
+    state.dnsPolicyDraft.block_mode = input.value;
+    try { await submitDNSPolicy(); toast('DNS 引擎策略已提交，正在重启解析服务'); }
+    catch (error) { state.dnsPolicyDraft.block_mode = previous; renderDNSPolicy(); toast(error.message || 'DNS 引擎策略保存失败'); }
+    return;
+  }
   if (input.matches('[data-app-filter]')) { await setAppFilter(input.dataset.appFilter, input.checked); return; }
   if (input.matches('[data-ai-domain]')) {
     const domain = input.dataset.aiDomain;
@@ -3193,6 +3291,27 @@ document.addEventListener('change', async event => {
     return;
   }
   const value = input.checked ? 'on' : 'off';
+  if (key.startsWith('policy-')) {
+    const field = { 'policy-optimistic': 'optimistic_cache', 'policy-block-dot': 'block_dot_853', 'policy-canary': 'block_doh_canary' }[key];
+    if (!field || !state.dnsPolicyDraft || !state.dnsPolicyInfo?.available) { input.checked = !input.checked; return; }
+    const previous = state.dnsPolicyDraft[field];
+    state.dnsPolicyDraft[field] = value;
+    input.disabled = true;
+    try {
+      input.closest('.switch')?.classList.add('is-pending');
+      await submitDNSPolicy();
+      toast('DNS 引擎策略已提交，正在重启解析服务');
+    } catch (error) {
+      state.dnsPolicyDraft[field] = previous;
+      input.checked = previous === 'on';
+      renderDNSPolicy();
+      toast(error.message || 'DNS 引擎策略保存失败');
+    } finally {
+      input.closest('.switch')?.classList.remove('is-pending');
+      if (!state.busy) input.disabled = false;
+    }
+    return;
+  }
   input.disabled = true;
   try {
     input.closest('.switch')?.classList.add('is-pending');
@@ -3386,7 +3505,7 @@ async function init() {
   const pending = localStorage.getItem('abp-pending-job');
   if (pending) {
     const [id, action] = pending.split(':');
-    if (/^\d{1,20}$/.test(id) && ['--update','--sync-shared','--apply-personal','--pause','--resume','--rollback','--rollback-history','--filtering','--takeover','--restart','--factory-reset','--diagnose','--observe','--dns-save','--dns-restore','--backup-export','--backup-restore','clear-app-cache'].includes(action)) {
+    if (/^\d{1,20}$/.test(id) && ['--update','--sync-shared','--apply-personal','--pause','--resume','--rollback','--rollback-history','--filtering','--takeover','--restart','--factory-reset','--diagnose','--observe','--dns-save','--dns-restore','--dns-policy','--backup-export','--backup-restore','clear-app-cache'].includes(action)) {
       if (action === '--observe') {
         try { state.observation = JSON.parse(localStorage.getItem(OBSERVE_SESSION_KEY) || 'null'); } catch { state.observation = null; }
         if (!state.observation || state.observation.id !== id) state.observation = { id, startedAt: Date.now(), duration: 60, appLabel: '', active: true };
