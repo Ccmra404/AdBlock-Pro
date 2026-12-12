@@ -75,7 +75,8 @@ validate_runtime_settings() {
     /^(redir_port|startup_timeout|boot_start_delay|boot_network_wait)=[0-9]+$/ ||
     /^(adg_user|adg_group)=[A-Za-z0-9_][A-Za-z0-9_-]*$/ ||
     /^timezone="[A-Za-z0-9_+:\/-]+"$/ ||
-    /^ignore_(dest|src)_list="[0-9A-Fa-f.:\/[:blank:]]*"$/ { print; next }
+    /^ignore_(dest|src)_list="[0-9A-Fa-f.:\/[:blank:]]*"$/ ||
+    /^trusted_wifi_ssids="([^"\\$`]|\\[\\"$`])*"$/ { print; next }
     { exit 1 }
     END {
       if (fixed_paths != 5) exit 1

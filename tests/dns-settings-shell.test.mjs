@@ -34,6 +34,14 @@ for(const code of [0,1,3]) test(`DNS mutation exit ${code} cleans only module re
   assert.equal(existsSync(path.join(f.dir,'firewall')),code===3);
   if(code===3) assert.equal(readFileSync(path.join(f.dir,'firewall'),'utf8'),'disable\n');
 });
+test('DNS policy jobs accept only the four validated values',t=>{
+  const f=fixture(t);
+  for(const action of ['start','worker','execute'])for(const bad of ['ip:on:off','ip:on:off:on:extra','ip:maybe:off:on','ip:on:off:on;rm'])
+    assert.notEqual(f.run(f.worker,[action,'240','--dns-policy',bad]).status,0,`${action} accepted ${bad}`);
+  const r=f.run(f.worker,['start','241','--dns-policy','nxdomain:off:on:on']);
+  assert.equal(r.status,0,r.stderr);
+  assert.equal(readFileSync(path.join(f.jobs,'241.action'),'utf8'),'--dns-policy\nnxdomain:off:on:on\n');
+});
 test('DNS start metadata excludes the encoded DNS configuration from operation logs',t=>{
   const f=fixture(t), bb=f.paths.Magisk;
   writeFileSync(bb,readFileSync(bb,'utf8').replace('case "$1" in','case "$1" in\n  nohup) exit 0 ;;'));

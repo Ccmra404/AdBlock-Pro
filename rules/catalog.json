@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 2026120701,
+  "revision": 2026121201,
   "items": [
     {
       "id": "10007",
@@ -74,6 +74,66 @@
       "listType": "block",
       "format": "adblock-dns",
       "overlapNote": "与 HaGeZi Light 择一使用；可能与其他综合规则重复",
+      "source": "github.com/hagezi/dns-blocklists"
+    },
+    {
+      "id": "native-xiaomi",
+      "name": "小米 / Redmi / POCO 设备遥测",
+      "category": "设备遥测",
+      "description": "HaGeZi 维护的小米设备与系统内置遥测拦截规则，建议在小米、Redmi、POCO 设备上叠加使用。",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.xiaomi.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "brands": ["xiaomi", "redmi", "poco", "mi"],
+      "overlapNote": "与 HaGeZi Light / Pro Mini 叠加使用，可能有少量重复",
+      "source": "github.com/hagezi/dns-blocklists"
+    },
+    {
+      "id": "native-oppo",
+      "name": "OPPO / realme / OnePlus 设备遥测",
+      "category": "设备遥测",
+      "description": "HaGeZi 维护的 OPPO、realme 与 OnePlus 设备内置遥测拦截规则，适合 ColorOS 系设备。",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.oppo-realme.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "brands": ["oppo", "realme", "oneplus"],
+      "overlapNote": "与 HaGeZi Light / Pro Mini 叠加使用，可能有少量重复",
+      "source": "github.com/hagezi/dns-blocklists"
+    },
+    {
+      "id": "native-vivo",
+      "name": "vivo / iQOO 设备遥测",
+      "category": "设备遥测",
+      "description": "HaGeZi 维护的 vivo 与 iQOO 设备内置遥测拦截规则，适合 OriginOS 系设备。",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.vivo.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "brands": ["vivo", "iqoo"],
+      "overlapNote": "与 HaGeZi Light / Pro Mini 叠加使用，可能有少量重复",
+      "source": "github.com/hagezi/dns-blocklists"
+    },
+    {
+      "id": "native-samsung",
+      "name": "Samsung 设备遥测",
+      "category": "设备遥测",
+      "description": "HaGeZi 维护的三星设备与 One UI 内置遥测拦截规则，适合 Galaxy 系列设备。",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.samsung.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "brands": ["samsung"],
+      "overlapNote": "与 HaGeZi Light / Pro Mini 叠加使用，可能有少量重复",
+      "source": "github.com/hagezi/dns-blocklists"
+    },
+    {
+      "id": "native-huawei",
+      "name": "华为 / 荣耀设备遥测",
+      "category": "设备遥测",
+      "description": "HaGeZi 维护的华为设备与 HarmonyOS/EMUI 内置遥测拦截规则，也覆盖部分荣耀设备。",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.huawei.txt",
+      "listType": "block",
+      "format": "adblock-dns",
+      "brands": ["huawei", "honor"],
+      "overlapNote": "与 HaGeZi Light / Pro Mini 叠加使用，可能有少量重复",
       "source": "github.com/hagezi/dns-blocklists"
     },
     {
