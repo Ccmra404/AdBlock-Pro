@@ -281,6 +281,10 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .catalog-list{display:grid;gap:8px;margin-top:10px}
 .catalog-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-radius:var(--radius-small);background:var(--subtle);min-width:0}
 .catalog-row .source-copy{flex:1 1 200px}
+.catalog-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.catalog-preview-btn{padding:6px 10px}
+.catalog-netnew{display:block;margin-top:4px;color:var(--muted);font-size:var(--support-size);font-variant-numeric:tabular-nums}
+.catalog-netnew.is-error{color:var(--red)}
 @media(max-width:420px){.catalog-row .btn{width:100%}}
 :root[data-ui-style="miuix"] .personal-counts{gap:10px}
 :root[data-ui-style="miuix"] .personal-counts>div,
