@@ -23,7 +23,7 @@ const (
 	nlmFAck     = 0x4
 
 	// linux/netfilter/nfnetlink.h
-	nfnetlinkSubsysQueue = 2
+	nfnetlinkSubsysQueue = 3
 	nfnetlinkV0          = 0
 
 	// linux/netfilter/nfnetlink_queue.h - message types.

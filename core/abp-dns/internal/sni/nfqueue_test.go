@@ -67,8 +67,8 @@ func TestNFQueueConfigCommandMessage(t *testing.T) {
 	if got := binary.NativeEndian.Uint32(msg[0:4]); got != uint32(len(msg)) {
 		t.Fatalf("nlmsg_len = %d, want %d", got, len(msg))
 	}
-	if got := binary.NativeEndian.Uint16(msg[4:6]); got != 0x0202 {
-		t.Fatalf("nlmsg_type = %#x, want 0x0202", got)
+	if got := binary.NativeEndian.Uint16(msg[4:6]); got != 0x0302 {
+		t.Fatalf("nlmsg_type = %#x, want 0x0302", got)
 	}
 	if got := binary.NativeEndian.Uint16(msg[6:8]); got != nlmFRequest|nlmFAck {
 		t.Fatalf("nlmsg_flags = %#x", got)
@@ -133,8 +133,8 @@ func TestNFQueueVerdictIsAccept(t *testing.T) {
 		t.Fatalf("NF_ACCEPT = %d, want 1", nfAccept)
 	}
 	msg := nfVerdictMessage(5353, 4242, nfAccept)
-	if got := binary.NativeEndian.Uint16(msg[4:6]); got != 0x0201 {
-		t.Fatalf("nlmsg_type = %#x, want 0x0201", got)
+	if got := binary.NativeEndian.Uint16(msg[4:6]); got != 0x0301 {
+		t.Fatalf("nlmsg_type = %#x, want 0x0301", got)
 	}
 	if got := binary.BigEndian.Uint16(msg[nlmsgHdrLen+2 : nlmsgHdrLen+4]); got != 5353 {
 		t.Fatalf("res_id = %d, want 5353", got)

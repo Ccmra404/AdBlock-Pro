@@ -186,16 +186,19 @@ func openNFQueue(queue uint16, handle func(fd int, data []byte, queue uint16)) (
 		return -1, fmt.Errorf("sni: set receive timeout: %w", err)
 	}
 
-	// PF_BIND for both families is best effort: a kernel without IPv6 must
-	// still be able to observe IPv4 traffic.
+	// PF_BIND is deprecated/no-op on modern kernels (Linux 3.8+ / 6.x may return EOPNOTSUPP).
 	requests := []nfRequest{
-		{msg: nfQueueConfigCommand(queue, nfAFInet, nfqnlCfgCmdPfBind)},
-		{msg: nfQueueConfigCommand(queue, nfAFInet6, nfqnlCfgCmdPfBind), tolerate: []syscall.Errno{
-			syscall.EAFNOSUPPORT, syscall.EPROTONOSUPPORT, syscall.ENOENT,
+		{name: "pf_bind_v4", msg: nfQueueConfigCommand(queue, nfAFInet, nfqnlCfgCmdPfBind), tolerate: []syscall.Errno{
+			syscall.EOPNOTSUPP,
 		}},
-		{msg: nfQueueConfigCommand(queue, nfAFUnspec, nfqnlCfgCmdBind)},
-		{msg: nfQueueConfigParams(queue, nfCopyRange, nfqnlCopyPacket)},
-		{msg: nfQueueConfigFlags(queue, nfqaCfgFUIDGID|nfqaCfgFFailOpen, nfqaCfgFUIDGID|nfqaCfgFFailOpen)},
+		{name: "pf_bind_v6", msg: nfQueueConfigCommand(queue, nfAFInet6, nfqnlCfgCmdPfBind), tolerate: []syscall.Errno{
+			syscall.EAFNOSUPPORT, syscall.EPROTONOSUPPORT, syscall.ENOENT, syscall.EOPNOTSUPP,
+		}},
+		{name: "bind", msg: nfQueueConfigCommand(queue, nfAFUnspec, nfqnlCfgCmdBind)},
+		{name: "copy_params", msg: nfQueueConfigParams(queue, nfCopyRange, nfqnlCopyPacket)},
+		{name: "flags", msg: nfQueueConfigFlags(queue, nfqaCfgFUIDGID|nfqaCfgFFailOpen, nfqaCfgFUIDGID|nfqaCfgFFailOpen), tolerate: []syscall.Errno{
+			syscall.EOPNOTSUPP,
+		}},
 	}
 	pending := make(map[uint32]*nfRequest, len(requests))
 	for i := range requests {
@@ -239,6 +242,7 @@ func openNFQueue(queue uint16, handle func(fd int, data []byte, queue uint16)) (
 
 // nfRequest is one configuration message and the errors it may tolerate.
 type nfRequest struct {
+	name     string
 	msg      []byte
 	tolerate []syscall.Errno
 }
@@ -264,7 +268,7 @@ func collectNFAcks(data []byte, pending map[uint32]*nfRequest) error {
 				if code != 0 {
 					errno := syscall.Errno(-code)
 					if !nfTolerates(req.tolerate, errno) {
-						return fmt.Errorf("sni: queue setup rejected: %w", errno)
+						return fmt.Errorf("sni: queue setup (%s) rejected: %w", req.name, errno)
 					}
 				}
 				delete(pending, seq)
