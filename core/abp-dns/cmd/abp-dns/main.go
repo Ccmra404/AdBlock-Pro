@@ -235,7 +235,7 @@ func run(args []string) error {
 		AnonymizeClientIP: cfg.QueryLog.AnonymizeClientIP,
 		Ignored:           cfg.QueryLog.Ignored,
 	})
-	statsPath := filepath.Join(filepath.Dir(configPath), "stats.json")
+	statsPath := filepath.Join(filepath.Dir(*configPath), "stats.json")
 	_ = qlog.LoadStats(statsPath)
 	statsDone := make(chan struct{})
 	defer func() {
