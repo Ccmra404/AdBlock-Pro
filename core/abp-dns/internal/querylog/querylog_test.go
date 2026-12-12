@@ -68,6 +68,31 @@ func TestClientUIDPersistedAndSerialized(t *testing.T) {
 	}
 }
 
+func TestSourceSerialized(t *testing.T) {
+	l := newTestLog(t, 4)
+	if !l.Add(Entry{QName: "example.com", QType: 65, Source: "sni", ClientUID: 10123}) {
+		t.Fatal("Add with source failed")
+	}
+	if !l.Add(Entry{QName: "dns.example"}) {
+		t.Fatal("Add without source failed")
+	}
+	got := l.Entries(Query{})
+	sniRaw, err := json.Marshal(got[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sniRaw), `"source":"sni"`) {
+		t.Errorf("SNI entry lacks source: %s", sniRaw)
+	}
+	dnsRaw, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(dnsRaw), "source") {
+		t.Errorf("empty source was not omitted: %s", dnsRaw)
+	}
+}
+
 func TestAddAndNewestFirst(t *testing.T) {
 	l := newTestLog(t, 5)
 	base := time.Now().Add(-time.Hour)

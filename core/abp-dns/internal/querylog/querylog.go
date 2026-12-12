@@ -55,6 +55,9 @@ type Entry struct {
 	RCode      int       `json:"rcode"`
 	DurationMS int64     `json:"duration_ms"`
 	Upstream   string    `json:"upstream,omitempty"`
+	// Source distinguishes DNS answers (empty or "dns") from observe-only
+	// TLS SNI observations ("sni") recorded by the NFQUEUE sniffer.
+	Source string `json:"source,omitempty"`
 }
 
 // Stats is a cumulative snapshot of the queries handled since the log was
