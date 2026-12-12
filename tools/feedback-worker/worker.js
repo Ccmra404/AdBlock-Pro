@@ -190,10 +190,13 @@ function fenceFor(text, lang = '') {
 
 export function buildIssueBody(value, ip, now) {
   const descriptionFence = fenceFor(value.description);
+  // contact is free text rendered outside any fence, so a newline in it would
+  // inject Markdown structure into the Issue. Keep it on one line.
+  const contact = String(value.contact || '').replace(/[\r\n]+/g, ' ').trim() || '(none)';
   const lines = [
     `**Category:** ${value.category}`,
     `**Submitted (UTC):** ${now.toISOString()}`,
-    `**Reporter contact:** ${value.contact || '(none)'}`,
+    `**Reporter contact:** ${contact}`,
     `**Source:** ${ip === 'unknown' ? 'unknown' : 'feedback-relay'}`,
     '',
     '### Description',

@@ -336,3 +336,11 @@ test('fence: injected heading stays inside the Description code block when sent 
     mock.restore();
   }
 });
+
+test('contact stays on one line so it cannot inject Markdown outside the fence', () => {
+  const value = { category: 'other', description: 'ordinary description', contact: 'me\n## injected heading\n- bullet', diag_summary: '' };
+  const body = buildIssueBody(value, 'feedback-relay', FIXED_NOW);
+  const contactLine = body.split('\n').find(line => line.startsWith('**Reporter contact:**'));
+  assert.equal(contactLine, '**Reporter contact:** me ## injected heading - bullet');
+  assert.equal(body.includes('\n## injected heading'), false);
+});
