@@ -130,6 +130,12 @@ function fixture(t) {
   writeFileSync(logFile, '');
   const tun = path.join(dir, 'tun');
   writeFileSync(tun, '');
+  function makeBinary(name, body) {
+    const file = path.join(dir, name);
+    writeFileSync(file, body);
+    chmodSync(file, 0o755);
+    return shellPath(file);
+  }
   const wrapper = path.join(dir, 'run.sh');
   writeFileSync(wrapper, [
     '#!/usr/bin/env bash',
@@ -160,9 +166,11 @@ function fixture(t) {
   return {
     run,
     dir,
+    makeBinary,
     exclude: () => writeFileSync(excluded, '0:com.example.excluded\n'),
     read: () => JSON.parse(readFileSync(firewallState, 'utf8')),
     ipState: () => JSON.parse(readFileSync(ipState, 'utf8')),
+    writeIp: state => writeFileSync(ipState, JSON.stringify(state)),
     ipLog: () => readFileSync(ipLog, 'utf8'),
     log: () => readFileSync(logFile, 'utf8'),
   };
@@ -170,10 +178,11 @@ function fixture(t) {
 
 const redirectJump = '-j ADGUARD_REDIRECT_DNS';
 
-test('per-app TPROXY installs policy routing and mangle rules when supported', t => {
+test('per-app TPROXY installs the mangle chain and leaves policy rules to abp-dns', t => {
   const f = fixture(t);
   f.exclude();
-  const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', TEST_APP_UIDS: '10123\n' });
+  const probe = f.makeBinary('abp-dns', '#!/bin/sh\n[ "$1" = -probe-netlink-rule ] || exit 2\nexit 0\n');
+  const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', TEST_APP_UIDS: '10123\n', ABP_DNS_BIN: probe });
   assert.equal(r.status, 0, r.stderr);
 
   const state = f.read();
@@ -185,15 +194,14 @@ test('per-app TPROXY installs policy routing and mangle rules when supported', t
   const chain = state['mangle:ADGUARD_TPROXY_DNS'];
   assert(chain.includes('-m owner --uid-owner root --gid-owner net_raw -j RETURN'));
   assert(chain.includes('-m owner --uid-owner 10123 -j RETURN'));
-  assert(chain.some(x => x.includes('-p udp --dport 53 -j TPROXY')));
-  assert(chain.some(x => x.includes('-p tcp --dport 53 -j TPROXY')));
+  assert(chain.includes('-i lo -p udp --dport 53 -j TPROXY --on-port 5591 --tproxy-mark 0x1/0x1'));
+  assert(chain.includes('-i lo -p tcp --dport 53 -j TPROXY --on-port 5591 --tproxy-mark 0x1/0x1'));
 
   const ip = f.ipState();
-  assert.equal(ip.rules.length, 2, 'excluded uid and catch-all rules only: ' + JSON.stringify(ip.rules));
-  assert(ip.rules.some(r => r.args.includes('priority 11000 uidrange 10123-10123 dport 53 lookup main')));
-  assert(ip.rules.some(r => r.args.includes('priority 12000 uidrange 10000-4294967294 dport 53 lookup 100')));
-  assert(!ip.rules.some(r => r.args.includes('priority 32500')), 'capability probe rule must be removed');
-  assert(ip.routes.some(r => r.includes('local 0.0.0.0/0 dev lo table 100')));
+  // Android's iproute2 rejects `ip rule ... dport`; the core owns these rules.
+  assert.deepEqual(ip.rules, [], 'the script must not install policy rules');
+  assert(ip.routes.includes('route replace local 0.0.0.0/0 dev lo table 236'));
+  assert(!f.ipLog().includes(' dport '), 'no iprule dport syntax may be used: ' + f.ipLog());
 });
 
 test('default mode still uses nat REDIRECT', t => {
@@ -207,32 +215,50 @@ test('default mode still uses nat REDIRECT', t => {
 });
 
 for (const [name, env] of [
-  ['iproute2 rejects uidrange+dport rules', { FAIL_IP_RULE: '1' }],
+  ['the netlink probe rejects dport rules', { ABP_DNS_BIN: 'binary' }],
   ['the TPROXY target is missing', { FAIL_TPROXY: '1' }],
   ['/dev/net/tun is absent', { ABP_DEV_TUN: '/nonexistent/tun' }],
 ]) {
   test('falls back to nat REDIRECT when ' + name, t => {
     const f = fixture(t);
-    const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ...env });
+    const extra = env.ABP_DNS_BIN === 'binary'
+      ? { ABP_DNS_BIN: f.makeBinary('abp-dns', '#!/bin/sh\nexit 1\n') }
+      : env;
+    const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ...extra });
     assert.equal(r.status, 0, r.stderr);
     const state = f.read();
     assert.equal(state['nat:OUTPUT'].filter(x => x === redirectJump).length, 1);
     assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
     assert.match(f.log(), /falling back|回退/);
-    assert.equal(f.ipState().rules.length, 0, 'no policy rule may survive a failed probe');
+    assert.deepEqual(f.ipState().rules, [], 'no policy rule may survive a failed probe');
+    assert.deepEqual(f.ipState().routes, [], 'no proxy-table route may survive a failed probe');
   });
 }
 
-test('disable removes the TPROXY chain, policy rules and local route', t => {
+test('a route that cannot be installed rolls the takeover back instead of black-holing DNS', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', FAIL_IP_ROUTE: '1' });
+  assert.notEqual(r.status, 0);
+  const state = f.read();
+  assert.deepEqual(state['nat:OUTPUT'], []);
+  assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
+  assert.deepEqual(f.ipState().routes, []);
+});
+
+test('disable removes the TPROXY chain, legacy policy rules and local route', t => {
   const f = fixture(t);
   f.exclude();
   assert.equal(f.run('enable', { TEST_PER_APP_TPROXY: 'on', TEST_APP_UIDS: '10123\n' }).status, 0);
-  assert.equal(f.ipState().rules.length, 2);
+  const ip = f.ipState();
+  // Rules an older build installed with iproute2 must not survive an upgrade.
+  ip.rules.push({ priority: '11000', args: 'rule add priority 11000 uidrange 10123-10123 dport 53 lookup main' });
+  ip.rules.push({ priority: '12000', args: 'rule add priority 12000 uidrange 10000-4294967294 dport 53 lookup 236' });
+  f.writeIp(ip);
   const r = f.run('disable');
   assert.equal(r.status, 0, r.stderr);
   const state = f.read();
   assert.deepEqual(state['mangle:PREROUTING'], []);
   assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
-  assert.equal(f.ipState().rules.length, 0);
-  assert.equal(f.ipState().routes.length, 0);
+  assert.deepEqual(f.ipState().rules, []);
+  assert.deepEqual(f.ipState().routes, []);
 });

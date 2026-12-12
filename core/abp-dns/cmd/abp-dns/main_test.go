@@ -3,10 +3,12 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/tproxy"
 )
 
 func TestListen6OverrideIsRuntimeOnly(t *testing.T) {
@@ -38,6 +40,35 @@ func TestListen6OverrideIsRuntimeOnly(t *testing.T) {
 	}
 	if strings.Contains(string(saved), "[::1]:5591") {
 		t.Fatalf("-listen6 was persisted into abp-dns.json:\n%s", saved)
+	}
+}
+
+func TestParseUIDList(t *testing.T) {
+	uids, err := parseUIDList("10123, 0 ,99900000")
+	if err != nil {
+		t.Fatalf("parseUIDList: %v", err)
+	}
+	if want := []uint32{10123, 0, 99900000}; !reflect.DeepEqual(uids, want) {
+		t.Fatalf("uids = %v, want %v", uids, want)
+	}
+	if uids, err := parseUIDList(""); err != nil || len(uids) != 0 {
+		t.Fatalf("empty list = %v, %v", uids, err)
+	}
+	for _, raw := range []string{"abc", "-1", "4294967296", "4294967295"} {
+		if _, err := parseUIDList(raw); err == nil {
+			t.Fatalf("parseUIDList(%q) accepted an invalid UID", raw)
+		}
+	}
+}
+
+func TestTproxyExemptRanges(t *testing.T) {
+	got := tproxyExemptRanges([]uint32{10123, 10123}, 0)
+	want := []tproxy.UIDRange{{Start: 0, End: 0}, {Start: 10123, End: 10123}, {Start: 10123, End: 10123}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("exempt = %v, want %v", got, want)
+	}
+	if got := tproxyExemptRanges(nil, -1); len(got) != 0 {
+		t.Fatalf("exempt without a POSIX UID = %v, want none", got)
 	}
 }
 

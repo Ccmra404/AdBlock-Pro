@@ -6,6 +6,9 @@ iptables_w="iptables -w 64"
 ip6tables_w="ip6tables -w 64"
 APP_FILTER=${ABP_APP_FILTER:-/data/adb/adblockpro/scripts/app-filter.sh}
 APP_EXCLUSIONS=${ABP_APP_EXCLUSIONS:-/data/adb/bindhosts_personal/app-exclusions.txt}
+# The resolver installs the uidrange/dport policy rules itself over
+# NETLINK_ROUTE, because Android's iproute2 rejects `ip rule ... dport`.
+ABP_DNS_BIN=${ABP_DNS_BIN:-${AGH_DIR:-/data/adb/adblockpro}/bin/abp-dns}
 # Keys added after a user installed keep their documented default here.
 block_dot_853=${block_dot_853:-off}
 STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
@@ -18,7 +21,7 @@ HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 per_app_tproxy=${per_app_tproxy:-off}
 DEV_NET_TUN=${ABP_DEV_TUN:-/dev/net/tun}
 TPROXY_CHAIN=ADGUARD_TPROXY_DNS
-TPROXY_TABLE=100
+TPROXY_TABLE=236
 TPROXY_MARK=0x1
 
 load_app_exclusions() {
@@ -301,12 +304,13 @@ tproxy_capable() {
   fi
   $iptables_w -t mangle -F "$TPROXY_CHAIN" >/dev/null 2>&1
   $iptables_w -t mangle -X "$TPROXY_CHAIN" >/dev/null 2>&1
-  # uidrange + dport policy rules carry locally generated queries. Some
-  # kernels accept the syntax and then drop the rule, so probe an inert one.
-  if ! ip rule add priority 32500 uidrange 0-0 dport 53 lookup main >/dev/null 2>&1; then
-    return 1
+  # uidrange + dport policy rules carry locally generated queries. Android's
+  # iproute2 cannot add them, so the core adds them over NETLINK_ROUTE; probe
+  # that path through the installed binary. Without the binary the rules will
+  # simply be absent and DNS falls through to the system table (fail-open).
+  if [ -x "$ABP_DNS_BIN" ]; then
+    "$ABP_DNS_BIN" -probe-netlink-rule >/dev/null 2>&1 || return 1
   fi
-  ip rule del priority 32500 >/dev/null 2>&1
   return 0
 }
 
@@ -316,18 +320,11 @@ enable_per_app_tproxy() {
   disable_per_app_tproxy >/dev/null 2>&1
   disable_iptables_chain "$iptables_w" ADGUARD_REDIRECT_DNS >/dev/null 2>&1
 
-  # Locally generated queries: route only third-party app UIDs (>= 10000)
-  # into a local table; root, netd and system UIDs keep the main table.
-  ip route replace local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" || return 1
-  for uid in $app_excluded_uids; do
-    ip rule add priority 11000 uidrange "$uid-$uid" dport 53 lookup main || {
-      disable_per_app_tproxy; return 1; }
-  done
-  ip rule add priority 12000 uidrange 10000-4294967294 dport 53 lookup "$TPROXY_TABLE" || {
-    disable_per_app_tproxy; return 1; }
-
-  # Forwarded (hotspot) queries keep their original destination through
-  # TPROXY in PREROUTING; the resolver's own sockets are excluded.
+  # The mangle jump must exist before the proxy table carries any traffic,
+  # otherwise the first queries after the routing change are black-holed.
+  # Locally generated queries are looped back through lo by the core's policy
+  # rules, so only loopback DNS is proxied here; forwarded traffic keeps its
+  # normal path. The resolver's own sockets and excluded apps bypass it.
   if ! $iptables_w -t mangle -N "$TPROXY_CHAIN"; then
     disable_per_app_tproxy; return 1
   fi
@@ -339,27 +336,39 @@ enable_per_app_tproxy() {
       disable_per_app_tproxy; return 1
     fi
   done
-  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -p udp --dport 53 -j TPROXY --on-port "$redir_port" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
-     ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -p tcp --dport 53 -j TPROXY --on-port "$redir_port" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
+  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p udp --dport 53 -j TPROXY --on-port "$redir_port" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
+     ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -i lo -p tcp --dport 53 -j TPROXY --on-port "$redir_port" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
      ! $iptables_w -t mangle -I PREROUTING -j "$TPROXY_CHAIN"; then
     disable_per_app_tproxy; return 1
   fi
+
+  # The core routes third-party app UIDs into this table over NETLINK_ROUTE.
+  # A local route to lo re-injects those packets so PREROUTING can TPROXY
+  # them; without the route the table lookup fails open to the main table.
+  ip route replace local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" || {
+    disable_per_app_tproxy; return 1; }
   log "Applied per-app TPROXY DNS takeover" "已启用分应用 TPROXY DNS 接管"
   return 0
 }
 
 disable_per_app_tproxy() {
-  # Deletion by priority removes rules from removed exclusions too, but stays
-  # bounded if a wrapper reports no-op deletes.
   local attempts=0
+  if command -v ip >/dev/null 2>&1; then
+    # Remove the route first: once DNS leaves the proxy table, the mangle jump
+    # can be removed without black-holing queries. Table 100 and the priority
+    # 11000/12000 rules come from older builds and must not survive upgrades.
+    ip route del local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" >/dev/null 2>&1
+    ip route del local 0.0.0.0/0 dev lo table 100 >/dev/null 2>&1
+    # Deletion by priority removes rules from removed exclusions too, but stays
+    # bounded if a wrapper reports no-op deletes.
+    ip rule del priority 12000 >/dev/null 2>&1
+    while [ "$attempts" -lt 64 ] && ip rule del priority 11000 >/dev/null 2>&1; do
+      attempts=$((attempts + 1))
+    done
+  fi
   if $iptables_w -t mangle -L "$TPROXY_CHAIN" >/dev/null 2>&1; then
     disable_iptables_chain "$iptables_w" "$TPROXY_CHAIN" mangle PREROUTING || return 1
   fi
-  ip rule del priority 12000 >/dev/null 2>&1
-  while [ "$attempts" -lt 64 ] && ip rule del priority 11000 >/dev/null 2>&1; do
-    attempts=$((attempts + 1))
-  done
-  ip route del local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" >/dev/null 2>&1
   return 0
 }
 

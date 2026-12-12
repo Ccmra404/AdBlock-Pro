@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestDefaultUIDBounds(t *testing.T) {
+	if DefaultMinUID != 10000 {
+		t.Fatalf("DefaultMinUID = %d, want 10000 (system UIDs 0-9999 must stay excluded)", DefaultMinUID)
+	}
+	if DefaultMaxUID != 0xFFFFFFFE {
+		t.Fatalf("DefaultMaxUID = %#x, want 0xFFFFFFFE", DefaultMaxUID)
+	}
+	got := BuildUIDRanges(nil, false, DefaultMinUID, DefaultMaxUID, nil)
+	want := []UIDRange{{Start: DefaultMinUID, End: DefaultMaxUID}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("default ranges = %v, want %v", got, want)
+	}
+}
+
 func TestBuildUIDRanges(t *testing.T) {
 	const maxUID = 4294967294
 	tests := []struct {

@@ -6,6 +6,15 @@ package tproxy
 
 import "sort"
 
+const (
+	// DefaultMinUID keeps root, netd, radio, dns, network_stack and the other
+	// system UIDs (0-9999) out of the default interception range.
+	DefaultMinUID = 10000
+	// DefaultMaxUID covers work profiles and HyperOS dual apps (99900000+)
+	// while leaving the reserved 0xFFFFFFFF UID alone.
+	DefaultMaxUID = 0xFFFFFFFE
+)
+
 // UIDRange is an inclusive start..end range of Linux UIDs.
 type UIDRange struct {
 	Start uint32

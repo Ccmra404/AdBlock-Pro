@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -123,12 +124,29 @@ func run(args []string) error {
 		cacheSize = fs.Int("cache-size", -1, "override upstream response cache entries (0 disables)")
 		blockMode = fs.String("block-mode", "", "override block response: ip|nxdomain|refused")
 		perApp    = fs.Bool("per-app-tproxy", false, "recover the querying app UID via NETLINK_SOCK_DIAG (per-app TPROXY mode)")
+
+		tproxyListen  = fs.String("tproxy-listen", "", "enable per-app TPROXY policy rules and report this transparent listen address (Linux only)")
+		tproxyExclude = fs.String("tproxy-exclude-uids", "", "comma-separated UIDs excluded from per-app TPROXY policy rules")
+		tproxyTable   = fs.Uint("tproxy-table", tproxy.DefaultRouteTable, "policy routing table for per-app TPROXY")
+		tproxyPref    = fs.Uint("tproxy-pref", tproxy.DefaultRulePriority, "policy routing rule priority for per-app TPROXY")
+		tproxyMark    = fs.Uint("tproxy-mark", tproxy.DefaultBypassMark, "fwmark mask that keeps the resolver's own sockets out of per-app TPROXY")
+
+		probeNetlink = fs.Bool("probe-netlink-rule", false, "add and immediately delete one dummy policy rule to test kernel FRA_DPORT_RANGE support, then exit")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *showVersion {
 		fmt.Printf("abp-dns %s\n", version)
+		return nil
+	}
+	if *probeNetlink {
+		// The probe needs neither a configuration file nor the control API:
+		// scripts run it to decide whether TPROXY can be offered at all.
+		if err := tproxy.ProbeRule(); err != nil {
+			return fmt.Errorf("netlink policy rule probe: %w", err)
+		}
+		fmt.Println("netlink policy rule probe ok")
 		return nil
 	}
 	if *checkConfig {
@@ -152,6 +170,25 @@ func run(args []string) error {
 		return err
 	}
 
+	// Per-app TPROXY is active as soon as the transparent listener is
+	// configured; -per-app-tproxy remains the UID-lookup-only switch.
+	perAppMode := *perApp || *tproxyListen != ""
+	var ruleCfg tproxy.RuleConfig
+	var ruleRanges []tproxy.UIDRange
+	if *tproxyListen != "" {
+		excluded, err := parseUIDList(*tproxyExclude)
+		if err != nil {
+			return err
+		}
+		ruleCfg = tproxy.RuleConfig{
+			Priority:   uint32(*tproxyPref),
+			Table:      uint32(*tproxyTable),
+			BypassMark: uint32(*tproxyMark),
+		}
+		ruleRanges = tproxy.BuildUIDRanges(nil, false, tproxy.DefaultMinUID, tproxy.DefaultMaxUID,
+			tproxyExemptRanges(excluded, os.Getuid()))
+	}
+
 	listen6Runtime, err := applyOverrides(store, overrideFlags{
 		listenUDP: *listenUDP, listenTCP: *listenTCP, listen6: *listen6,
 		servers: *servers, fallback: *fallback, mode: *mode,
@@ -167,7 +204,7 @@ func run(args []string) error {
 	// exits the kernel removes the interface (and any route through it), so a
 	// crashed resolver cannot keep policy-routed DNS pointed at a dead socket.
 	var tun *tproxy.TUN
-	if *perApp {
+	if perAppMode {
 		tun, err = tproxy.OpenTUN("")
 		if err != nil {
 			log.Printf("per-app mode: empty TUN unavailable: %v", err)
@@ -203,8 +240,8 @@ func run(args []string) error {
 		Upstream:       client,
 		Engine:         store.Engine(),
 		BlockMode:      bm,
-		PerAppMode:     *perApp,
-		ClientUID:      clientUIDLookup(*perApp),
+		PerAppMode:     perAppMode,
+		ClientUID:      clientUIDLookup(perAppMode),
 		OnQuery: func(ev server.QueryEvent) {
 			verdict := querylog.VerdictAllowed
 			if ev.Blocked {
@@ -315,6 +352,24 @@ func run(args []string) error {
 		log.Printf("control API unix socket %s", *controlUnix)
 	}
 
+	// Install the policy rules only after the resolver is fully listening.
+	// A failure is not fatal: without rules the kernel falls through to the
+	// system table, so DNS keeps working (fail-open) until a later restart.
+	rulesInstalled := false
+	if *tproxyListen != "" {
+		if err := tproxy.CleanupPriority(ruleCfg.Priority); err != nil {
+			log.Printf("per-app tproxy: stale policy rule cleanup failed: %v", err)
+		}
+		if err := tproxy.InstallRules(ruleCfg, ruleRanges); err != nil {
+			log.Printf("per-app tproxy: policy rules unavailable, DNS stays on the system table: %v", err)
+			_ = tproxy.RemoveRules(ruleCfg, ruleRanges)
+		} else {
+			rulesInstalled = true
+			log.Printf("per-app tproxy: %d UID range(s) routed via pref=%d table=%d bypass-mark=%#x listen=%s",
+				len(ruleRanges), ruleCfg.Priority, ruleCfg.Table, ruleCfg.BypassMark, *tproxyListen)
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	<-ctx.Done()
@@ -327,6 +382,21 @@ func run(args []string) error {
 	dnsErr := srv.Shutdown(dnsCtx)
 	cancelDNS()
 	client.Close()
+	// Remove the rules before the fail-open TUN disappears, so a partially
+	// removed rule set can never point at a device that no longer exists.
+	if *tproxyListen != "" {
+		var ruleErr error
+		if rulesInstalled {
+			ruleErr = tproxy.RemoveRules(ruleCfg, ruleRanges)
+		}
+		// A sweeper pass catches rules a killed previous run left behind.
+		if err := tproxy.CleanupPriority(ruleCfg.Priority); err != nil && ruleErr == nil {
+			ruleErr = err
+		}
+		if ruleErr != nil {
+			log.Printf("per-app tproxy: policy rule removal failed: %v", ruleErr)
+		}
+	}
 	if tun != nil {
 		_ = tun.Close()
 	}
@@ -405,6 +475,36 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// parseUIDList validates the -tproxy-exclude-uids value.
+func parseUIDList(raw string) ([]uint32, error) {
+	parts := splitList(raw)
+	uids := make([]uint32, 0, len(parts))
+	for _, part := range parts {
+		value, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid UID %q in -tproxy-exclude-uids: %w", part, err)
+		}
+		if value == 0xFFFFFFFF {
+			return nil, fmt.Errorf("invalid UID %q in -tproxy-exclude-uids: reserved for unowned sockets", part)
+		}
+		uids = append(uids, uint32(value))
+	}
+	return uids, nil
+}
+
+// tproxyExemptRanges removes the resolver's own UID and every excluded UID
+// from the intercepted range. own is -1 on platforms without POSIX UIDs.
+func tproxyExemptRanges(uids []uint32, own int) []tproxy.UIDRange {
+	exempt := make([]tproxy.UIDRange, 0, len(uids)+1)
+	if own >= 0 {
+		exempt = append(exempt, tproxy.UIDRange{Start: uint32(own), End: uint32(own)})
+	}
+	for _, uid := range uids {
+		exempt = append(exempt, tproxy.UIDRange{Start: uid, End: uid})
+	}
+	return exempt
 }
 
 func typeName(t uint16) string {
