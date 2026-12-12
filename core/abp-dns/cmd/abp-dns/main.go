@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -236,13 +237,17 @@ func run(args []string) error {
 	})
 	statsPath := filepath.Join(filepath.Dir(configPath), "stats.json")
 	_ = qlog.LoadStats(statsPath)
-	defer func() { _ = qlog.SaveStats(statsPath) }()
+	statsDone := make(chan struct{})
+	defer func() {
+		close(statsDone)
+		_ = qlog.SaveStats(statsPath)
+	}()
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-statsDone:
 				return
 			case <-ticker.C:
 				_ = qlog.SaveStats(statsPath)
