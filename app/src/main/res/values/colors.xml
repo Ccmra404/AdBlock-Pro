@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#F2F2F5</color>
+    <color name="ic_launcher_background">#FFFFFF</color>
     <!-- Home-screen widget: pure black and white, inverted in night mode. -->
     <color name="widget_background">#FFFFFF</color>
     <color name="widget_text">#111113</color>

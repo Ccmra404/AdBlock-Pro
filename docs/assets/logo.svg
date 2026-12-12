@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="logo-title logo-desc">
   <title id="logo-title">AdBlock Pro Logo</title>
-  <desc id="logo-desc">Material 3 shield and checkmark icon for AdBlock Pro</desc>
-  <rect width="128" height="128" rx="34" fill="#F2F2F5"/>
-  <path d="M64 22 100 36v26c0 24.5-15.4 40.2-36 48-20.6-7.8-36-23.5-36-48V36l36-14Z" fill="#202124"/>
-  <path d="M64 31 91 41.5v20.5c0 18.8-11.6 31.2-27 37.8-15.4-6.6-27-19-27-37.8V41.5L64 31Z" fill="#FFFFFF" fill-opacity="0.14"/>
-  <path d="m49 64 10.5 10.5L80 54" fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <desc id="logo-desc">Minimalist outline shield and checkmark icon for AdBlock Pro</desc>
+  <rect width="128" height="128" rx="34" fill="#F5F5F7"/>
+  <path d="M64 24 96 37.5v24.5c0 20.8-13.5 36.8-32 42.6-18.5-5.8-32-21.8-32-42.6V37.5L64 24Z" fill="none" stroke="#18181B" stroke-width="8.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m49.5 64.5 10.2 10.2 19.3-20.2" fill="none" stroke="#18181B" stroke-width="8.8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

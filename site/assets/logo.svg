@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="logo-title logo-desc">
+  <title id="logo-title">AdBlock Pro Logo</title>
+  <desc id="logo-desc">Minimalist outline shield and checkmark icon for AdBlock Pro</desc>
+  <rect width="128" height="128" rx="34" fill="#F5F5F7"/>
+  <path d="M64 24 96 37.5v24.5c0 20.8-13.5 36.8-32 42.6-18.5-5.8-32-21.8-32-42.6V37.5L64 24Z" fill="none" stroke="#18181B" stroke-width="8.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m49.5 64.5 10.2 10.2 19.3-20.2" fill="none" stroke="#18181B" stroke-width="8.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
