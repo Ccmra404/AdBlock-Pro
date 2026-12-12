@@ -99,10 +99,6 @@ type Log struct {
 	// copy, keeping the hot statistics lock short.
 	saveMu sync.Mutex
 
-	// beforeWrite is a test seam invoked after a snapshot is taken and before
-	// the file is written. It must only be set before the Log is shared.
-	beforeWrite func(persistedStats)
-
 	savedTotal uint64
 	savedWeek  string
 	week       string
@@ -403,6 +399,13 @@ func (l *Log) LoadStats(path string) error {
 // never land after (and overwrite) a newer one, and a concurrent ResetStats can
 // never be undone by a snapshot taken before the reset.
 func (l *Log) SaveStats(path string) error {
+	return l.saveStats(path, writeStatsFile)
+}
+
+// saveStats carries the save logic with the writer injected. Tests use it to
+// hold a snapshot inside the write phase; production always passes
+// writeStatsFile and keeps no test-only state on the Log.
+func (l *Log) saveStats(path string, write func(string, persistedStats) error) error {
 	if l == nil || path == "" {
 		return nil
 	}
@@ -421,13 +424,9 @@ func (l *Log) SaveStats(path string) error {
 		Blocked: l.blocked,
 		Allowed: l.allowed,
 	}
-	beforeWrite := l.beforeWrite
 	l.mu.Unlock()
 
-	if beforeWrite != nil {
-		beforeWrite(s)
-	}
-	if err := writeStatsFile(path, s); err != nil {
+	if err := write(path, s); err != nil {
 		return err
 	}
 

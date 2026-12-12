@@ -687,24 +687,27 @@ func TestConcurrentSaveStatsKeepsNewestSnapshot(t *testing.T) {
 	firstSnapshot := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	var once sync.Once
-	l.beforeWrite = func(s persistedStats) {
+	// The writer stands in for writeStatsFile and holds the first snapshot in
+	// the write phase, which is what an unordered writer would expose.
+	writer := func(target string, s persistedStats) error {
 		if s.Total == 1 {
 			once.Do(func() {
 				close(firstSnapshot)
 				<-releaseFirst
 			})
 		}
+		return writeStatsFile(target, s)
 	}
 
 	firstDone := make(chan error, 1)
-	go func() { firstDone <- l.SaveStats(path) }()
+	go func() { firstDone <- l.saveStats(path, writer) }()
 	<-firstSnapshot
 
 	if !l.Add(Entry{QName: "second.example"}) {
 		t.Fatal("second Add failed")
 	}
 	secondDone := make(chan error, 1)
-	go func() { secondDone <- l.SaveStats(path) }()
+	go func() { secondDone <- l.saveStats(path, writer) }()
 	// If snapshots were written without serialization, the newer save would
 	// finish before the older one is released. Give it the chance to do so.
 	var secondErr error
