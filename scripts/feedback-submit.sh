@@ -219,7 +219,7 @@ post_payload() {
   }
   response=$TMP/response.json
   status=$("$curl" --silent --show-error --location \
-    --connect-timeout 5 --max-time 12 \
+    --connect-timeout 8 --max-time 15 \
     -H 'Content-Type: application/json' \
     -H 'X-ABP-Client: abp-feedback/1' \
     --data-binary "@$payload" \
