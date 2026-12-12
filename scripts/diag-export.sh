@@ -14,13 +14,16 @@
 #   - the staged bundle is re-scanned before packaging; if anything still looks
 #     like a secret the export is aborted and no archive is written.
 #
-# Usage: diag-export.sh [--output-dir DIR]
+# Usage: diag-export.sh [--output-dir DIR] [--summary]
+#   --summary prints a compact sanitized plain-text summary (<= 24 KB) to
+#   stdout instead of writing an archive; the in-app feedback form uses it.
 # Environment overrides (tests and power users):
 #   ABP_DIAG_OUT_DIR   default "/sdcard/Download/AdBlock Pro"
 #   ABP_DIAG_LOG_LINES default 200
 #   ABP_DIAG_NOW       fixed YYYYMMDD-HHMMSS archive stamp
 #   ABP_DIAG_ARCHIVER  auto|zip|tar
 #   ABP_DIAG_SCRUB_FILE  extra SSID/secret strings to remove, one per line
+#   ABP_DIAG_NOTE_FILE   optional user note staged as user-note.txt (sanitized)
 umask 077
 . "${0%/*}/compat.sh" || exit 1
 
@@ -32,12 +35,15 @@ OUT_DIR=${ABP_DIAG_OUT_DIR:-"/sdcard/Download/AdBlock Pro"}
 TAIL_LINES=${ABP_DIAG_LOG_LINES:-200}
 TMP_BASE=${ABP_DIAG_TMP_DIR:-${TMPDIR:-/data/local/tmp}}
 ARCHIVER=${ABP_DIAG_ARCHIVER:-auto}
+SUMMARY=0
+SUMMARY_MAX=${ABP_DIAG_SUMMARY_MAX:-24576}
+case "$SUMMARY_MAX" in ''|*[!0-9]*) SUMMARY_MAX=24576 ;; esac
 PROC_ROOT=${ABP_PROC_ROOT:-/proc}
 TAR=${ABP_TAR:-tar}
 STAMP=${ABP_DIAG_NOW:-$(date +%Y%m%d-%H%M%S)}
 
 usage() {
-  printf 'usage: %s [--output-dir DIR]\n' "${0##*/}"
+  printf 'usage: %s [--output-dir DIR] [--summary]\n' "${0##*/}"
 }
 
 while [ $# -gt 0 ]; do
@@ -48,6 +54,7 @@ while [ $# -gt 0 ]; do
       OUT_DIR=$1
       ;;
     --output-dir=*) OUT_DIR=${1#--output-dir=} ;;
+    --summary) SUMMARY=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -329,6 +336,16 @@ logs_found=0
   printf 'allow/block lists, Wi-Fi SSIDs and full configuration files.\n'
 } > "$stage/README.txt" 2>/dev/null
 
+# 7b. Optional note supplied by the in-app feedback form. It is staged like
+#     every other text file and passes the same redaction and pre-flight scan.
+if [ -n "${ABP_DIAG_NOTE_FILE:-}" ] && [ -r "$ABP_DIAG_NOTE_FILE" ]; then
+  {
+    printf '## 用户反馈内容（随本次反馈导出）\n\n'
+    cat "$ABP_DIAG_NOTE_FILE" 2>/dev/null
+    printf '\n'
+  } > "$stage/user-note.txt" 2>/dev/null
+fi
+
 for file in "$stage"/*; do
   [ -f "$file" ] || continue
   case "$file" in *.tmp|*.list) continue ;; esac
@@ -397,6 +414,26 @@ verify_stage() {
 
 if ! verify_stage; then
   exit 3
+fi
+
+# 7c. Compact plain-text summary for the in-app feedback form. It reuses the
+#     same staged, redacted files (never logs, never archives) and is capped.
+if [ "$SUMMARY" = 1 ]; then
+  {
+    printf '# AdBlock Pro 脱敏诊断摘要\n'
+    printf '# schema_version=1 generated_at=%s\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '## 系统与模块\n'
+    cat "$stage/system.txt" 2>/dev/null
+    printf '\n## 运行配置（仅允许的非敏感键）\n'
+    cat "$stage/settings.conf" 2>/dev/null
+    printf '\n## DNS 引擎状态\n'
+    cat "$stage/abp-dns-status.json" 2>/dev/null
+    printf '\n## 防火墙与路由\n'
+    cat "$stage/iptables-summary.txt" 2>/dev/null
+    printf '\n## 网络诊断\n'
+    cat "$stage/network.txt" 2>/dev/null
+  } | "$BB" head -c "$SUMMARY_MAX" 2>/dev/null
+  exit 0
 fi
 
 # 8. Package. zip is preferred; tar.gz is the universal fallback.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8')
@@ -9,14 +9,16 @@ const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8
 
 const noticeJson = notices => JSON.stringify({ schema_version: 1, notices });
 
-// Minimal page harness: the Overview banner, the notice switch and the
-// diagnostics card only need the node lookups they touch, the captured click
-// listeners and a controllable Shell bridge.
+// Minimal page harness: the Overview banner, the diagnostics card and the
+// in-app feedback form only need the node lookups they touch, the captured
+// click listeners and a controllable Shell bridge.
 function harness({ ksu = null, page = 'home' } = {}) {
   const pending = [];
   const toastNode = { textContent: '', hidden: true, timer: 0 };
   const noticeHost = { innerHTML: '' };
   const diagHost = { innerHTML: '' };
+  const feedbackResult = { innerHTML: '' };
+  const feedbackPreview = { textContent: '' };
   const document = {
     documentElement: {},
     body: {},
@@ -26,6 +28,8 @@ function harness({ ksu = null, page = 'home' } = {}) {
       if (selector === '#toast') return toastNode;
       if (selector === '#notice-banner-host') return noticeHost;
       if (selector === '#diag-section') return diagHost;
+      if (selector === '#feedback-result') return feedbackResult;
+      if (selector === '#feedback-preview-text') return feedbackPreview;
       return null;
     },
     querySelectorAll() { return []; },
@@ -50,10 +54,10 @@ function harness({ ksu = null, page = 'home' } = {}) {
   });
   vm.runInContext(source, context);
   const api = vm.runInContext(
-    '({ state, COMMAND, DIAG, parseNoticeList, noticeBannerMarkup, noticeEnabled, renderHomeNotice, loadNotices, dismissNotice, feedbackIssueUrl, moduleVersions, diagnosticsMarkup, diagResultMarkup, exportDiagnostics, shareDiagnostics, managePage, homePage, noticeRequestId })',
+    '({ state, COMMAND, DIAG, parseNoticeList, noticeBannerMarkup, renderHomeNotice, loadNotices, dismissNotice, feedbackKindValid, feedbackTextValid, feedbackCommand, feedbackMarkup, feedbackResultMarkup, submitFeedbackForm, loadFeedbackPreview, exportFeedbackBundle, copyFeedbackReceipt, diagnosticsMarkup, diagResultMarkup, exportDiagnostics, shareDiagnostics, managePage, homePage, noticeRequestId })',
     context);
   if (page) api.state.page = page;
-  return { ...api, context, pending, toastNode, noticeHost, diagHost };
+  return { ...api, context, pending, toastNode, noticeHost, diagHost, feedbackResult, feedbackPreview };
 }
 
 const settled = async fn => { const result = fn(); await new Promise(setImmediate); return result; };
@@ -100,7 +104,9 @@ test('the Overview banner is a single dismissible line and stays empty without n
   assert.match(markup, /target="_blank" rel="noopener noreferrer"/);
   assert.match(markup, /data-notice-url="https:\/\/example\.invalid\/maintenance"/);
   assert.match(markup, /data-action="notice-dismiss" data-notice-id="n1"/);
-  assert.match(markup, /aria-label="忽略这条公告"/);
+  assert.match(markup, /我知道了/);
+  assert.match(markup, /aria-label="我知道了，忽略这条公告"/);
+  assert.match(markup, /notice-banner-dismiss-x[^>]*>×<\/span>/);
   assert.match(markup, /\+1<\/span>>?/);
   assert.match(markup, /维护/);
 
@@ -161,18 +167,14 @@ test('dismiss hides the banner immediately and records the id in the module', as
   assert.equal(h.pending.length, 0, 'malformed ids never reach the shell');
 });
 
-test('the notice switch is stored in settings.conf and defaults to on', () => {
+test('the redundant notice switch is removed and notices keep the script default', () => {
   const h = harness();
   const html = h.managePage();
-  assert.match(html, /接收维护公告与投票/);
-  assert.match(html, /data-toggle="notice" checked/);
-  assert.match(html, /不上传任何设备信息/);
-
+  assert.doesNotMatch(html, /接收维护公告与投票/);
+  assert.doesNotMatch(html, /data-toggle="notice"/);
+  assert.doesNotMatch(html, /不上传任何设备信息/, 'the old notice row copy is gone');
   h.state.status = { notice_enabled: 'off' };
   assert.doesNotMatch(h.managePage(), /data-toggle="notice" checked/);
-  assert.equal(h.noticeEnabled({ notice_enabled: 'off' }), false);
-  assert.equal(h.noticeEnabled({}), true, 'older installs without the key stay enabled');
-  assert.equal(h.noticeEnabled(null), true);
 });
 
 // --------------------------------------------------------- diagnostics ----
@@ -183,9 +185,11 @@ test('Settings list exactly what the sanitized bundle includes and excludes', ()
   assert.match(html, /id="diag-section"/);
   assert.match(html, /诊断与反馈/);
   assert.match(html, /导出脱敏诊断包/);
-  assert.match(html, /提交 GitHub 反馈/);
+  assert.match(html, /提交应用内反馈/);
   assert.match(html, /data-action="diag-open"/);
-  assert.match(html, /data-action="diag-issue"/);
+  assert.match(html, /data-action="feedback-open"/);
+  assert.doesNotMatch(html, /data-action="diag-issue"/);
+  assert.doesNotMatch(html, /github\.com\/Ccmra404\/AdBlock-Pro\/issues/);
   assert.doesNotMatch(html, /id="diag-export-panel"/, 'the disclosure opens before anything is written');
 
   h.state.diagOpen = true;
@@ -237,41 +241,103 @@ test('the share button only appears with the native bridge and forwards the path
   assert.match(app.toastNode.textContent, /分享面板/);
 });
 
-test('the GitHub feedback link is pre-filled with facts only and never with secrets', () => {
+test('the in-app feedback form exposes all four fields and safe defaults', () => {
   const h = harness();
-  const url = h.feedbackIssueUrl({
-    title: 'DNS 不生效',
-    moduleVersion: 'v0.15.0',
-    coreVersion: 'AdBlockPro DNS 1.4.0',
-    device: 'Xiaomi 2211133C',
-    android: '15',
-    kernel: '5.15.94-android14',
-    state: 'paused',
-    mode: 'balanced',
-    // Fields outside the documented summary must never reach the public form.
-    adminAuth: 'ADMINAUTH-SECRET-9f8e7d',
-    apiKey: 'sk-fake-AIKEY-49f2-zz',
-    querylog: 'QUERYLOG-LEAK.example.com',
-    ssid: 'HomeNet-Secret-42',
-  });
-  assert.match(url, /^https:\/\/github\.com\/Ccmra404\/AdBlock-Pro\/issues\/new\?title=/);
-  const parsed = new URL(url);
-  assert.equal(parsed.searchParams.get('title'), '[反馈] DNS 不生效');
-  const body = parsed.searchParams.get('body');
-  for (const text of ['模块版本：v0.15.0', 'DNS 核心：AdBlockPro DNS 1.4.0', '设备：Xiaomi 2211133C', 'Android：15', '内核：5.15.94-android14', '运行状态：paused', '过滤模式：balanced']) {
-    assert.ok(body.includes(text), 'summary line: ' + text);
+  h.state.feedbackOpen = true;
+  const html = h.managePage();
+  assert.match(html, /id="feedback-panel"/);
+  assert.match(html, /问题类型/);
+  for (const text of ['广告漏拦', '页面误杀', '断网或代理冲突', '其他建议']) {
+    assert.ok(html.includes(text), 'kind option: ' + text);
   }
-  for (const secret of ['ADMINAUTH-SECRET-9f8e7d', 'sk-fake-AIKEY-49f2-zz', 'QUERYLOG-LEAK.example.com', 'HomeNet-Secret-42']) {
-    assert.ok(!body.includes(secret), 'no ' + secret + ' in the issue body');
+  for (const kind of ['ad_leak', 'false_positive', 'network_conflict', 'other']) {
+    assert.ok(html.includes(`data-kind="${kind}"`), 'kind value: ' + kind);
   }
+  assert.match(html, /id="feedback-text"/);
+  assert.match(html, /placeholder="如：打开 XX App 仍有开屏广告"/);
+  assert.match(html, /id="feedback-contact"/);
+  assert.match(html, /placeholder="酷安 ID \/ 邮箱，方便回访，可留空"/);
+  assert.match(html, /id="feedback-diag" checked/);
+  assert.match(html, /附带脱敏诊断摘要/);
+  assert.match(html, /预览将发送的内容/);
+  assert.match(html, /id="feedback-preview-text"/);
+  assert.match(html, /data-action="feedback-submit"/);
+  assert.doesNotMatch(html, /data-action="feedback-export"/, 'the export fallback only appears after a failure');
 
-  const bare = h.feedbackIssueUrl({});
-  assert.equal(new URL(bare).searchParams.get('title'), '[反馈] AdBlock Pro 使用问题');
-  assert.match(new URL(bare).searchParams.get('body'), /模块版本：未知/);
+  h.state.feedbackIncludeDiag = false;
+  assert.doesNotMatch(h.managePage(), /id="feedback-diag" checked/);
+});
 
-  const versions = h.moduleVersions({ module: 'version=v0.15.0 / AdBlockPro DNS 1.4.0' });
-  assert.deepEqual({ ...versions }, { module: 'v0.15.0', core: 'AdBlockPro DNS 1.4.0' });
-  assert.deepEqual({ ...h.moduleVersions(null) }, { module: '', core: '' });
+test('a successful submit shows the receipt id and clears the form', async () => {
+  const h = harness({ page: 'manage' });
+  h.state.feedbackOpen = true;
+  h.state.feedbackKind = 'ad_leak';
+  h.state.feedbackText = '打开 XX App 仍有开屏广告';
+  h.state.feedbackContact = '酷安 ID 123';
+  const submitting = h.submitFeedbackForm();
+  const call = h.pending.shift();
+  assert.match(call.command, /--feedback submit --kind 'ad_leak'/);
+  assert.match(call.command, /--diag 1$/);
+  call.resolve({ errno: 0, stdout: '{"ok":true,"id":"FB-20261212-AB12CD"}\n' });
+  await submitting;
+  assert.equal(h.state.feedbackReceiptId, 'FB-20261212-AB12CD');
+  assert.equal(h.state.feedbackText, '');
+  assert.equal(h.state.feedbackContact, '');
+  const html = h.managePage();
+  assert.match(html, /反馈已提交 · 编号 FB-20261212-AB12CD/);
+  assert.match(html, /data-action="feedback-copy-receipt"/);
+});
+
+test('a failed submit keeps the description and contact and offers two fallbacks', async () => {
+  const h = harness({ page: 'manage' });
+  h.state.feedbackOpen = true;
+  h.state.feedbackKind = 'network_conflict';
+  h.state.feedbackText = '开启后 XX App 无法联网';
+  h.state.feedbackContact = 'kept@example.invalid';
+  const submitting = h.submitFeedbackForm();
+  assert.match(h.pending[0].command, /--feedback submit --kind 'network_conflict'/);
+  h.pending.shift().resolve({ errno: 0, stdout: '{"ok":false,"error":"offline","message":"网络不可用或超时"}\n' });
+  await submitting;
+  assert.equal(h.state.feedbackText, '开启后 XX App 无法联网', 'failure must never clear the description');
+  assert.equal(h.state.feedbackContact, 'kept@example.invalid', 'failure must never clear the contact');
+  assert.match(h.state.feedbackError, /网络不可用或超时/);
+  const html = h.managePage();
+  assert.match(html, /提交失败，内容已保留/);
+  assert.match(html, /data-action="feedback-submit"/);
+  assert.match(html, /重试/);
+  assert.match(html, /data-action="feedback-export"/);
+  assert.match(html, /导出本地诊断包（含本次描述）/);
+});
+
+test('the export fallback keeps the description and shares the local archive', async () => {
+  const shared = [];
+  const h = harness({ page: 'manage', ksu: { shareFile: path => { shared.push(path); return true; } } });
+  h.state.feedbackOpen = true;
+  h.state.feedbackKind = 'other';
+  h.state.feedbackText = '没有网络时也要能带上本次描述';
+  h.state.feedbackError = '网络不可用或超时';
+  const exporting = h.exportFeedbackBundle();
+  const call = h.pending.shift();
+  assert.match(call.command, /--feedback export --kind 'other'/);
+  const archive = '/sdcard/Download/AdBlock Pro/adblock-pro-diag-20261212-101112.zip';
+  call.resolve({ errno: 0, stdout: `{"ok":true,"path":"${archive}"}\n` });
+  await exporting;
+  assert.deepEqual(shared, [archive]);
+  assert.equal(h.state.feedbackText, '没有网络时也要能带上本次描述');
+  assert.match(h.toastNode.textContent, /分享面板/);
+});
+
+test('the preview runs through the Root helper and is shown verbatim', async () => {
+  const h = harness();
+  h.state.feedbackKind = 'false_positive';
+  h.state.feedbackText = 'XX 页面的正常图片被拦截';
+  const loading = h.loadFeedbackPreview();
+  const call = h.pending.shift();
+  assert.match(call.command, /--feedback preview --kind 'false_positive'/);
+  call.resolve({ errno: 0, stdout: '问题类型：页面误杀\n\n问题描述：\nXX 页面的正常图片被拦截\n' });
+  await loading;
+  assert.match(h.state.feedbackPreview, /问题类型：页面误杀/);
+  assert.match(h.feedbackPreview.textContent, /XX 页面的正常图片被拦截/);
 });
 
 // ------------------------------------------------------- native shell ----
@@ -285,6 +351,7 @@ const webuiConfig = readFileSync(new URL('../webui-config.sh', import.meta.url),
 const webuiJob = readFileSync(new URL('../webui-job.sh', import.meta.url), 'utf8');
 const configBackup = readFileSync(new URL('../scripts/config-backup.sh', import.meta.url), 'utf8');
 const diagExport = readFileSync(new URL('../scripts/diag-export.sh', import.meta.url), 'utf8');
+const feedbackSubmit = readFileSync(new URL('../scripts/feedback-submit.sh', import.meta.url), 'utf8');
 const defaultSettings = readFileSync(new URL('../settings.conf', import.meta.url), 'utf8');
 
 test('the companion app still has no INTERNET permission and shares through FileProvider', () => {
@@ -317,8 +384,9 @@ test('openUrl accepts https only and shareFile re-validates the archive', () => 
   assert.doesNotMatch(bridge, /android\.permission\.INTERNET/);
 });
 
-test('the notice channel and the switch are wired through Root shell scripts', () => {
+test('the notice channel and the in-app feedback form are wired through Root shell scripts', () => {
   assert.match(bindhosts, /--notice\)\n[\s\S]{0,220}exec "\$BB" sh "\$AGH\/scripts\/notice\.sh" "\$@"/);
+  assert.match(bindhosts, /--feedback\)\n[\s\S]{0,220}exec "\$BB" sh "\$AGH\/scripts\/feedback-submit\.sh" "\$@"/);
   assert.match(bindhosts, /--set-notice\)[\s\S]{0,500}notice_enabled=%s/);
   assert.match(bindhosts, /notice_enabled=%s\\n' "\$filtering_enabled"/, 'status exposes the persisted value');
   assert.match(webuiConfig, /\n  notice\)\n[\s\S]{0,200}--set-notice/);
@@ -326,6 +394,21 @@ test('the notice channel and the switch are wired through Root shell scripts', (
   assert.match(configBackup, /\^notice_enabled=\(on\|off\)\$/);
   assert.match(diagExport, /block_dot_853 notice_enabled redir_port/);
   assert.match(defaultSettings, /^notice_enabled=on$/m);
-  assert.doesNotMatch(source, /fetch\(|XMLHttpRequest/, 'the page never fetches notices itself');
+  assert.match(feedbackSubmit, /feedback\.adblockpro\.ccmra\.top\/submit/);
+  assert.match(feedbackSubmit, /--connect-timeout 5 --max-time 12/);
+  assert.match(feedbackSubmit, /Content-Type: application\/json/);
+  assert.match(feedbackSubmit, /X-ABP-Client: abp-feedback\/1/);
+  assert.match(feedbackSubmit, /--data-binary "@\$payload"/);
+  assert.doesNotMatch(source, /fetch\(|XMLHttpRequest/, 'the page never fetches notices or feedback itself');
   assert.match(source, /`\$\{COMMAND\} --notice \$\{force \? 'refresh' : 'list'\}`/);
+  assert.match(source, /--feedback \$\{mode\}/);
+});
+
+test('no webroot asset performs direct network requests', () => {
+  const dir = new URL('../webroot/', import.meta.url);
+  for (const name of readdirSync(dir)) {
+    if (!/\.(?:js|html)$/.test(name)) continue;
+    const text = readFileSync(new URL(name, dir), 'utf8');
+    assert.doesNotMatch(text, /\bfetch\s*\(|XMLHttpRequest/, 'webroot/' + name + ' must not use fetch/XMLHttpRequest');
+  }
 });

@@ -1999,6 +1999,12 @@ case "$1" in
     shift
     exec "$BB" sh "$AGH/scripts/notice.sh" "$@"
     ;;
+  --feedback)
+    # In-app feedback submission stays in scripts/feedback-submit.sh (bin/curl),
+    # so the App never needs network access itself.
+    shift
+    exec "$BB" sh "$AGH/scripts/feedback-submit.sh" "$@"
+    ;;
   --set-notice)
     case "$2" in on|off) ;; *) echo '[!] Expected on or off.' >&2; exit 1 ;; esac
     [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; exit 1; }

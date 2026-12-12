@@ -31,7 +31,7 @@ Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
-Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, diagOpen: false, diagExportBusy: false, diagExportPath: '', diagExportError: '', diagIssueBusy: false });
+Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, diagOpen: false, diagExportBusy: false, diagExportPath: '', diagExportError: '', feedbackOpen: false, feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '' });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
 Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
 let domainCheckRequestId = 0;
@@ -97,6 +97,7 @@ const icons = {
   layout: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M7 9h4M15 9h2M7 13h2M13 13h4"/>',
   type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
   bell: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -483,9 +484,6 @@ function parseNoticeList(stdout) {
   }
   return notices;
 }
-function noticeEnabled(status = state.status) {
-  return status?.notice_enabled !== 'off';
-}
 function noticeBannerMarkup(notices = state.notices) {
   const list = Array.isArray(notices) ? notices.filter(item => item && NOTICE_ID.test(String(item.id ?? ''))) : [];
   if (!list.length) return '';
@@ -495,7 +493,7 @@ function noticeBannerMarkup(notices = state.notices) {
     ? `<a class="notice-banner-text" href="${esc(first.url)}" target="_blank" rel="noopener noreferrer" data-notice-url="${esc(first.url)}">${esc(first.title)}</a>`
     : `<span class="notice-banner-text">${esc(first.title)}</span>`;
   const more = list.length > 1 ? `<span class="notice-banner-more" title="还有 ${list.length - 1} 条公告">+${list.length - 1}</span>` : '';
-  return `<div class="notice-banner" role="status" data-notice-banner>${icon('bell')}<span class="notice-banner-tag">${kind}</span>${title}${more}<button type="button" class="notice-banner-dismiss" data-action="notice-dismiss" data-notice-id="${esc(first.id)}" aria-label="忽略这条公告" title="忽略">×</button></div>`;
+  return `<div class="notice-banner" role="status" data-notice-banner>${icon('bell')}<span class="notice-banner-tag">${kind}</span>${title}${more}<button type="button" class="notice-banner-dismiss" data-action="notice-dismiss" data-notice-id="${esc(first.id)}" aria-label="我知道了，忽略这条公告" title="我知道了">我知道了<span class="notice-banner-dismiss-x" aria-hidden="true">×</span></button></div>`;
 }
 function renderHomeNotice() {
   const host = $('#notice-banner-host');
@@ -1302,7 +1300,6 @@ function syncUpdateCheckView() {
 // shows the archive path and (in the standalone app) hands the file to the
 // Android share sheet. Nothing here reads credentials or query logs.
 const DIAG_ARCHIVE_NAME = /^adblock-pro-diag-\d{8}-\d{6}(?:-\d{1,4})?\.(?:zip|tar\.gz)$/;
-const FEEDBACK_URL = `${PROJECT_URL}/issues/new`;
 const shareFileAvailable = () => typeof window !== 'undefined' && typeof window.ksu?.shareFile === 'function';
 const openUrlAvailable = () => typeof window !== 'undefined' && typeof window.ksu?.openUrl === 'function';
 
@@ -1322,76 +1319,151 @@ async function openInBrowser(url, label = '链接') {
   toast(`未能直接跳转浏览器，已复制${label}`);
 }
 
-function moduleVersions(status = state.status) {
-  const match = String(status?.module || '').match(/version=([^\s/]+)(?:\s*\/\s*(.+))?/);
-  return { module: (match?.[1] || '').trim(), core: (match?.[2] || '').trim() };
-}
-// Only non-sensitive facts reach the public issue form: versions, brand,
-// Android release, kernel release and the local run state.
-function feedbackIssueUrl(info = {}) {
-  const clean = value => String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-  const lines = [
-    '### 问题描述',
-    '',
-    '（请补充遇到的问题、复现步骤与期望结果）',
-    '',
-    '### 环境摘要',
-    '',
-    `- 模块版本：${clean(info.moduleVersion) || '未知'}`,
-    `- DNS 核心：${clean(info.coreVersion) || '未知'}`,
-    `- 设备：${clean(info.device) || '未知'}`,
-    `- Android：${clean(info.android) || '未知'}`,
-    `- 内核：${clean(info.kernel) || '未知'}`,
-    `- 运行状态：${clean(info.state) || '未知'}`,
-    `- 过滤模式：${clean(info.mode) || '未知'}`,
-    '',
-    '### 已做的排查',
-    '',
-    '- [ ] 已在设置页导出脱敏诊断包并查看日志',
-    '- [ ] 确认上述摘要不含账号、密钥、个人名单或 Wi-Fi 名称',
-    '',
-    '> 环境摘要由模块在本地生成，不含 admin.auth、AI Key、querylog、个人黑白名单或 Wi-Fi SSID。',
-  ];
-  const title = `[反馈] ${clean(info.title) || 'AdBlock Pro 使用问题'}`;
-  return `${FEEDBACK_URL}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(lines.join('\n'))}`;
-}
-async function collectSystemSummary() {
-  const summary = {};
+// ---------------------------------------------------------- feedback ----
+// In-app feedback: the page only collects four fields and hands them to
+// scripts/feedback-submit.sh through the Root shell. The App has no INTERNET
+// permission, so webroot/ never performs direct network requests.
+const FEEDBACK_KINDS = [['ad_leak', '广告漏拦'], ['false_positive', '页面误杀'], ['network_conflict', '断网或代理冲突'], ['other', '其他建议']];
+const FEEDBACK_MAX_BYTES = 65536;
+const FEEDBACK_RECEIPT = /^FB-[A-Za-z0-9-]{1,40}$/;
+function feedbackKindValid(kind = state.feedbackKind) { return FEEDBACK_KINDS.some(([id]) => id === kind); }
+function feedbackTextValid(text = state.feedbackText) { return String(text ?? '').trim().length >= 6; }
+function parseFeedbackReply(stdout) {
+  const line = String(stdout ?? '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
   try {
-    const result = await exec('getprop ro.build.version.release; getprop ro.product.model; uname -r');
-    if (Number(result?.errno) === 0) {
-      const [android, model, kernel] = String(result.stdout || '').split(/\r?\n/).map(line => line.trim());
-      summary.android = android || '';
-      summary.device = [state.status?.device_brand, model].filter(Boolean).join(' ').slice(0, 120);
-      summary.kernel = kernel || '';
-    }
-  } catch { /* the issue still opens without the optional lines */ }
-  return summary;
+    const doc = JSON.parse(line);
+    return doc && typeof doc === 'object' ? doc : null;
+  } catch { return null; }
 }
-async function submitFeedback() {
-  if (state.diagIssueBusy) return;
-  state.diagIssueBusy = true;
+function feedbackPayloadJson() {
+  return JSON.stringify({
+    schema_version: 1,
+    kind: state.feedbackKind,
+    description: String(state.feedbackText ?? '').trim(),
+    contact: String(state.feedbackContact ?? '').trim(),
+    include_diag: Boolean(state.feedbackIncludeDiag),
+  });
+}
+function feedbackCommand(mode) {
+  const encoded = value => shellArg(encodeTextBase64(String(value ?? '').trim()));
+  return `${COMMAND} --feedback ${mode} --kind ${shellArg(state.feedbackKind)} --description ${encoded(state.feedbackText)} --contact ${encoded(state.feedbackContact)} --diag ${state.feedbackIncludeDiag ? '1' : '0'}`;
+}
+function feedbackResultMarkup() {
+  if (state.feedbackBusy) return '<p class="field-help" role="status">正在提交反馈…</p>';
+  if (state.feedbackReceiptId) {
+    return `<div class="feedback-receipt" role="status"><div><strong>反馈已提交 · 编号 ${esc(state.feedbackReceiptId)}</strong><p class="field-help">回访时提供该编号即可定位本次反馈。</p></div><button type="button" class="btn" data-action="feedback-copy-receipt">${icon('copy')} 复制编号</button></div>`;
+  }
+  if (state.feedbackError) {
+    const exported = state.feedbackExportPath ? `<p class="field-help diag-path">已导出：<code>${esc(state.feedbackExportPath)}</code></p>` : '';
+    return `<div class="notice warn feedback-error" role="alert"><span>提交失败，内容已保留：${esc(state.feedbackError)}</span><div class="btn-row"><button type="button" class="btn btn-primary" data-action="feedback-submit"${state.feedbackBusy ? ' disabled' : ''}>重试</button><button type="button" class="btn" data-action="feedback-export"${state.feedbackExportBusy ? ' disabled' : ''}>导出本地诊断包（含本次描述）</button></div>${exported}</div>`;
+  }
+  return '';
+}
+function feedbackMarkup() {
+  const kinds = FEEDBACK_KINDS.map(([id, label]) => `<button type="button" class="feedback-pill${state.feedbackKind === id ? ' selected' : ''}" data-action="feedback-kind" data-kind="${id}" aria-pressed="${state.feedbackKind === id ? 'true' : 'false'}">${label}</button>`).join('');
+  return `<div id="feedback-panel" class="panel settings-editor feedback-panel">
+    <div class="feedback-field"><span class="field-label">问题类型</span><div class="feedback-pills" role="group" aria-label="问题类型">${kinds}</div></div>
+    <label class="feedback-field" for="feedback-text"><span class="field-label">问题描述</span><textarea class="field" id="feedback-text" maxlength="4000" placeholder="如：打开 XX App 仍有开屏广告" aria-required="true">${esc(state.feedbackText)}</textarea><span class="field-help">至少 6 个字；可写明应用名称、页面与复现步骤。</span></label>
+    <label class="feedback-field" for="feedback-contact"><span class="field-label">联系方式（选填）</span><input class="field" id="feedback-contact" type="text" maxlength="200" autocomplete="off" value="${esc(state.feedbackContact)}" placeholder="酷安 ID / 邮箱，方便回访，可留空"></label>
+    <label class="feedback-check"><input type="checkbox" id="feedback-diag"${state.feedbackIncludeDiag ? ' checked' : ''}> 附带脱敏诊断摘要</label>
+    <details class="feedback-preview" id="feedback-preview"${state.feedbackPreviewOpen ? ' open' : ''}><summary>预览将发送的内容</summary><pre id="feedback-preview-text">${esc(state.feedbackPreview || '展开后由本机生成，不上传原始日志。')}</pre></details>
+    <div class="btn-row"><button type="button" class="btn btn-primary" data-action="feedback-submit"${state.feedbackBusy ? ' disabled' : ''}>提交反馈</button><button type="button" class="btn" data-action="feedback-close">收起</button></div>
+    <div id="feedback-result" aria-live="polite">${feedbackResultMarkup()}</div>
+  </div>`;
+}
+function renderFeedbackResult() {
+  const host = $('#feedback-result');
+  if (host) host.innerHTML = feedbackResultMarkup();
+}
+function invalidateFeedbackPreview() {
+  state.feedbackPreview = '';
+  const host = $('#feedback-preview-text');
+  if (host && state.feedbackPreviewOpen) host.textContent = '内容已修改，收起后重新展开以刷新预览。';
+}
+async function submitFeedbackForm() {
+  if (state.feedbackBusy) return;
+  if (!feedbackKindValid()) { state.feedbackError = '请选择问题类型'; renderFeedbackResult(); return; }
+  if (!feedbackTextValid()) { state.feedbackError = '问题描述至少 6 个字'; renderFeedbackResult(); return; }
+  if (new TextEncoder().encode(feedbackPayloadJson()).length > FEEDBACK_MAX_BYTES) {
+    state.feedbackError = '反馈内容超过 64 KB，请精简描述'; renderFeedbackResult(); return;
+  }
+  state.feedbackBusy = true;
+  state.feedbackError = '';
+  state.feedbackReceiptId = '';
+  state.feedbackExportPath = '';
   renderDiagnostics();
   try {
-    const versions = moduleVersions();
-    const summary = await collectSystemSummary();
-    const url = feedbackIssueUrl({
-      title: 'AdBlock Pro 使用问题',
-      moduleVersion: versions.module,
-      coreVersion: versions.core,
-      device: summary.device,
-      android: summary.android,
-      kernel: summary.kernel,
-      state: state.status?.state,
-      mode: state.status?.mode,
-    });
-    await openInBrowser(url, 'GitHub 反馈');
+    const result = await exec(feedbackCommand('submit'));
+    const reply = parseFeedbackReply(result?.stdout);
+    if (Number(result?.errno) !== 0 || !reply || reply.ok !== true || !FEEDBACK_RECEIPT.test(String(reply.id ?? ''))) {
+      throw new Error(reply?.message || textOf(result).split(/\r?\n/).filter(Boolean).join(' ').slice(0, 300) || '网络不可用或超时');
+    }
+    state.feedbackReceiptId = String(reply.id);
+    state.feedbackText = '';
+    state.feedbackContact = '';
+    state.feedbackPreview = '';
+    state.feedbackPreviewOpen = false;
+    toast(`反馈已提交：${state.feedbackReceiptId}`);
   } catch (error) {
-    toast(error.message || '无法打开 GitHub 反馈页面');
+    state.feedbackError = String(error?.message || error) || '网络不可用或超时';
+    toast('提交失败，内容已保留');
   } finally {
-    state.diagIssueBusy = false;
+    state.feedbackBusy = false;
     renderDiagnostics();
   }
+}
+async function loadFeedbackPreview() {
+  if (state.feedbackPreviewBusy) return;
+  state.feedbackPreviewBusy = true;
+  const host = $('#feedback-preview-text');
+  if (host) host.textContent = '正在生成本机脱敏预览…';
+  try {
+    const result = await exec(feedbackCommand('preview'));
+    const text = String(result?.stdout ?? '').trim();
+    if (Number(result?.errno) !== 0 || !text) {
+      const reply = parseFeedbackReply(result?.stdout);
+      throw new Error(reply?.message || textOf(result) || '预览生成失败');
+    }
+    state.feedbackPreview = text.slice(0, FEEDBACK_MAX_BYTES);
+  } catch (error) {
+    state.feedbackPreview = `无法生成预览：${String(error?.message || error) || '未知错误'}`;
+  } finally {
+    state.feedbackPreviewBusy = false;
+    if (host) host.textContent = state.feedbackPreview;
+  }
+}
+async function exportFeedbackBundle() {
+  if (state.feedbackExportBusy) return;
+  if (!feedbackKindValid() || !feedbackTextValid()) {
+    state.feedbackError = '请先填写问题类型和至少 6 个字的问题描述';
+    renderFeedbackResult();
+    return;
+  }
+  state.feedbackExportBusy = true;
+  state.feedbackError = '';
+  renderFeedbackResult();
+  try {
+    const result = await exec(feedbackCommand('export'));
+    const reply = parseFeedbackReply(result?.stdout);
+    if (Number(result?.errno) !== 0 || !reply || reply.ok !== true || !reply.path) {
+      throw new Error(reply?.message || textOf(result) || '诊断包导出失败');
+    }
+    state.feedbackExportPath = String(reply.path);
+    let shared = false;
+    try { shared = window.ksu?.shareFile?.(state.feedbackExportPath) === true; } catch { shared = false; }
+    toast(shared ? '诊断包已导出并打开分享面板' : `诊断包已导出：${state.feedbackExportPath}`);
+  } catch (error) {
+    state.feedbackError = String(error?.message || error) || '诊断包导出失败';
+    toast(state.feedbackError);
+  } finally {
+    state.feedbackExportBusy = false;
+    renderFeedbackResult();
+  }
+}
+async function copyFeedbackReceipt() {
+  if (!state.feedbackReceiptId) { toast('没有可复制的编号'); return; }
+  try { await copyText(state.feedbackReceiptId); toast('反馈编号已复制'); }
+  catch (error) { toast(error.message || '复制失败'); }
 }
 
 function diagResultMarkup() {
@@ -1417,8 +1489,8 @@ function diagnosticsMarkup() {
     <h2 class="section-title group-title">诊断与反馈</h2>
     <div class="action-list m3-group">
       ${actionRow('server', '导出脱敏诊断包', '先核对包含与排除的项目，再导出', `data-action="diag-open" aria-expanded="${state.diagOpen ? 'true' : 'false'}" aria-controls="diag-export-panel"`)}
-      ${actionRow('external', '提交 GitHub 反馈', '附带版本、设备与内核摘要，在浏览器中预览', 'data-action="diag-issue"' + (state.diagIssueBusy ? ' disabled' : ''))}
-    </div>${panel}</section>`;
+      ${actionRow('send', '提交应用内反馈', '问题类型、描述与可选脱敏摘要', `data-action="feedback-open" aria-expanded="${state.feedbackOpen ? 'true' : 'false'}" aria-controls="feedback-panel"`)}
+    </div>${panel}${state.feedbackOpen ? feedbackMarkup() : ''}</section>`;
 }
 function renderDiagnostics() {
   const host = $('#diag-section');
@@ -1464,7 +1536,6 @@ function managePage() {
           ${row('shield', 'VPN/TUN 自动兼容', '检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管', toggle('vpn-compat', s?.vpn_compat === 'on', 'VPN/TUN 自动兼容'))}
           ${row('power', '开机启动 DNS 核心', '', toggle('autostart', s?.autostart !== 'off', '开机启动 DNS 核心'))}
           ${row('refresh', '每日更新规则', '下载已启用的规则，失败时重试', toggle('auto-update', s?.auto_update !== 'off', '每日更新规则'))}
-          ${row('bell', '接收维护公告与投票', '后台获取公告，不上传任何设备信息', toggle('notice', noticeEnabled(s), '接收维护公告与投票'))}
           ${statusNotificationAvailable() ? row('bell', '通知栏状态卡片', '可选，事件驱动零后台耗电', toggle('status-notification', statusNotificationEnabled(), '通知栏状态卡片')) : ''}
         </div>
         <div class="notice warn settings-warning">${icon('info')}<span>关闭自动兼容可能影响代理联网。</span></div>
@@ -3206,7 +3277,16 @@ document.addEventListener('click', async event => {
     case 'diag-close': state.diagOpen = false; renderDiagnostics(); break;
     case 'diag-export': void exportDiagnostics(); break;
     case 'diag-share': shareDiagnostics(); break;
-    case 'diag-issue': void submitFeedback(); break;
+    case 'feedback-open': state.feedbackOpen = true; renderDiagnostics(); if (state.feedbackPreviewOpen) void loadFeedbackPreview(); $('#feedback-panel')?.scrollIntoView?.({ block: 'nearest' }); break;
+    case 'feedback-close': state.feedbackOpen = false; renderDiagnostics(); break;
+    case 'feedback-kind': {
+      const kind = button.dataset.kind || '';
+      if (feedbackKindValid(kind)) { state.feedbackKind = kind; invalidateFeedbackPreview(); renderDiagnostics(); if (state.feedbackPreviewOpen) void loadFeedbackPreview(); }
+      break;
+    }
+    case 'feedback-submit': void submitFeedbackForm(); break;
+    case 'feedback-export': void exportFeedbackBundle(); break;
+    case 'feedback-copy-receipt': void copyFeedbackReceipt(); break;
     case 'open-release-link': try { await openExternalUrl(RELEASES_URL, 'Release 链接'); } catch (e) { toast(e.message); } break;
     case 'open-support-link': try { await openExternalUrl(SUPPORT_URL, '支持项目链接'); } catch (e) { toast(e.message); } break;
     case 'check-module-update': void checkModuleUpdate(); break;
@@ -3590,12 +3670,6 @@ document.addEventListener('change', async event => {
     else {
       await runConfig(key, value);
       await refreshStatus(true, true);
-      if (key === 'notice') {
-        // Turning the channel off empties the list; turning it on repopulates.
-        state.notices = [];
-        renderHomeNotice();
-        void loadNotices();
-      }
     }
     toast(key === 'filtering' || key === 'takeover' ? '操作已提交，完成状态会自动刷新' : '设置已保存');
   } catch (error) {
@@ -3679,6 +3753,9 @@ document.addEventListener('input', event => {
   if (event.target.matches('.list-search')) filterLists(event.target);
   if (event.target.matches('#shared-search')) { state.sharedSearch = event.target.value; state.sharedPage = 0; renderSharedResults(); }
   if (event.target.matches('#observe-app')) { state.appQuery = event.target.value; resolveApplication(); updateApplicationResults(); void loadApplications(); }
+  if (event.target.matches('#feedback-text')) { state.feedbackText = event.target.value; invalidateFeedbackPreview(); }
+  if (event.target.matches('#feedback-contact')) { state.feedbackContact = event.target.value; invalidateFeedbackPreview(); }
+  if (event.target.matches('#feedback-diag')) { state.feedbackIncludeDiag = event.target.checked; invalidateFeedbackPreview(); }
 });
 document.addEventListener('toggle', async event => {
   const details = event.target;
@@ -3692,6 +3769,11 @@ document.addEventListener('toggle', async event => {
   if (details.matches('#rule-directory')) { state.sourceDirectoryOpen = details.open; return; }
   if (details.matches('#observe-results')) { state.observationResultsOpen = details.open; return; }
   if (details.matches('.paste-import')) { state.personalImportOpen = details.open; return; }
+  if (details.matches('#feedback-preview')) {
+    state.feedbackPreviewOpen = details.open;
+    if (details.open && feedbackKindValid() && feedbackTextValid()) void loadFeedbackPreview();
+    return;
+  }
   if (!details.matches('.log-command-details') || !details.open || details.dataset.loaded === 'true' || details.dataset.loading === 'true') return;
   details.dataset.loading = 'true';
   const output = $('.log-command-output', details);
