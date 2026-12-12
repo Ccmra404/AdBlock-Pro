@@ -648,9 +648,7 @@ function queryTotal(stats) {
 function blockRateText(stats) {
   const queries = queryTotal(stats);
   if (queries === null || queries <= 0) return '等待查询统计';
-  const blocked = blockedTotal(stats);
-  if (blocked === null) return '拦截率暂不可用';
-  return `拦截率 ${(blocked / queries * 100).toFixed(1)}%`;
+  return '累计 DNS 解析请求';
 }
 function sampleClock(seconds) {
   const value = Number(seconds);
