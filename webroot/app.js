@@ -64,9 +64,11 @@ async function detectCompanionApp() {
     const out = await exec(`pm path ${COMPANION_PKG} 2>/dev/null || true`);
     state.companionInstalled = /(^|\n)package:/.test(String(out || ''));
   } catch {
-    state.companionInstalled = false;
+    state.companionInstalled = null;
   }
-  if (state.page === 'home' || state.page === 'settings') render();
+  pageFragments.delete('home');
+  pageFragments.delete('manage');
+  if (state.page === 'home' || state.page === 'manage') render();
 }
 Object.assign(state, { trustedWifiOpen: false, trustedWifiLoaded: false, trustedWifiLoading: false, trustedWifiBusy: false, trustedWifiList: [], trustedWifiCurrent: '', trustedWifiError: '', trustedWifiInput: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
