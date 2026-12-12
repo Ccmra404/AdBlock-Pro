@@ -6,7 +6,9 @@
 package querylog
 
 import (
+	"encoding/json"
 	"net"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -303,6 +305,69 @@ func (l *Log) Stats() Stats {
 		stats.AvgDurationMS = float64(l.durationSum.Microseconds()) / 1000 / float64(l.total)
 	}
 	return stats
+}
+
+type persistedStats struct {
+	Total   uint64 `json:"total"`
+	Blocked uint64 `json:"blocked"`
+	Allowed uint64 `json:"allowed"`
+}
+
+// LoadStats restores cumulative counters from path if it exists. Missing files are ignored.
+func (l *Log) LoadStats(path string) error {
+	if l == nil || path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var s persistedStats
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s.Total > l.total {
+		l.total = s.Total
+	}
+	if s.Blocked > l.blocked {
+		l.blocked = s.Blocked
+	}
+	if s.Allowed > l.allowed {
+		l.allowed = s.Allowed
+	}
+	return nil
+}
+
+// SaveStats atomically writes cumulative counters to path.
+func (l *Log) SaveStats(path string) error {
+	if l == nil || path == "" {
+		return nil
+	}
+	l.mu.RLock()
+	s := persistedStats{
+		Total:   l.total,
+		Blocked: l.blocked,
+		Allowed: l.allowed,
+	}
+	l.mu.RUnlock()
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func (l *Log) isIgnored(qname string) bool {

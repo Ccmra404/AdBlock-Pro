@@ -234,6 +234,21 @@ func run(args []string) error {
 		AnonymizeClientIP: cfg.QueryLog.AnonymizeClientIP,
 		Ignored:           cfg.QueryLog.Ignored,
 	})
+	statsPath := filepath.Join(filepath.Dir(configPath), "stats.json")
+	_ = qlog.LoadStats(statsPath)
+	defer func() { _ = qlog.SaveStats(statsPath) }()
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = qlog.SaveStats(statsPath)
+			}
+		}
+	}()
 
 	// The observe-only SNI sniffer stays idle until the control API enables it:
 	// no NFQUEUE socket exists at startup and every observed packet is
