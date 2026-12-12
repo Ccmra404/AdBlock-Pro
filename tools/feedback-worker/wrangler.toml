@@ -1,0 +1,24 @@
+name = "adblock-pro-feedback"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# Private GitHub repository that receives the feedback Issues.
+# Create it first (private): Ccmra404/AdBlock-Pro-Feedback
+GITHUB_REPO = "Ccmra404/AdBlock-Pro-Feedback"
+DAILY_LIMIT = "80"
+
+# --- Optional KV binding (durable dedup + daily counter across isolates) ---
+# Create with: wrangler kv namespace create FEEDBACK_KV
+# Then paste the returned id and uncomment:
+# [[kv_namespaces]]
+# binding = "FEEDBACK_KV"
+# id = "<paste-id>"
+
+# --- Custom route -----------------------------------------------------------
+# feedback.adblockpro.ccmra.top/*
+# 1. In the Cloudflare DNS for zone ccmra.top add a PROXIED record for
+#    `feedback.adblockpro` (AAAA 100:: works for a Worker-only route).
+# 2. Uncomment and redeploy:
+# routes = [
+#   { pattern = "feedback.adblockpro.ccmra.top/*", zone_name = "ccmra.top" },
+# ]
