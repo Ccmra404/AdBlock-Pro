@@ -250,9 +250,6 @@ if [ ! -s "$DATA_DIR/admin.auth" ]; then
 fi
 chmod 600 "$DATA_DIR/admin.auth" || fail "Cannot protect local DNS credentials."
 
-# Reset cumulative query/block counters on module install/upgrade.
-rm -f "$DATA_DIR/stats.json" "$DATA_DIR/stats.json.tmp" 2>/dev/null || true
-
 # Create the first abp-dns.json on this device. Upgrades migrate the previous
 # AdGuard Home subscriptions, their rule caches and the native user rules.
 if [ ! -s "$DATA_DIR/abp-dns.json" ]; then
