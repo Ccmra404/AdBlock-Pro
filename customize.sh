@@ -20,6 +20,7 @@ CURL=$curl_file
 export CURL
 . "$compat_file" || fail "A complete BusyBox from KernelSU, Magisk or APatch is required."
 "$CURL" --version >/dev/null 2>&1 || fail "The bundled ARM64 curl binary cannot run on this device."
+abp_find_curl >/dev/null || fail "The bundled curl binary is unavailable."
 command -v iptables >/dev/null 2>&1 || fail "IPv4 iptables is required for DNS redirection."
 ca_file="$TMPDIR/adblock-pro-cacert.pem"
 unzip -p "$ZIPFILE" certs/cacert.pem > "$ca_file" || fail "Module package is missing its CA certificate bundle."
