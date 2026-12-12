@@ -5,6 +5,7 @@ import worker, {
   handleSubmit,
   redactSensitive,
   validatePayload,
+  buildIssueBody,
   __resetInMemoryState,
 } from '../tools/feedback-worker/worker.js';
 
@@ -246,6 +247,91 @@ test('default export routes /submit and 404s unknown paths', async () => {
 
     const missing = await worker.fetch(new Request('https://feedback.adblockpro.ccmra.top/nope'), env(), {});
     assert.equal(missing.status, 404);
+  } finally {
+    mock.restore();
+  }
+});
+
+// --- Markdown fence integrity (P1-2) ---------------------------------------
+// User text must never be able to close its own fenced block and inject
+// Markdown structure into the Issue.
+const FIXED_NOW = new Date('2026-12-13T00:00:00.000Z');
+
+function issueBody(description, diagSummary = '') {
+  return buildIssueBody(
+    { category: 'other', description, contact: 'user@example.com', diag_summary: diagSummary },
+    'feedback-relay',
+    FIXED_NOW,
+  );
+}
+
+// Split the Description section into its fence lines and inner content.
+function splitFenced(body, heading = '### Description') {
+  const lines = body.split('\n');
+  const start = lines.indexOf(heading) + 1;
+  const opening = lines[start];
+  assert.match(opening, /^`{3,}$/, 'opening fence must be a bare backtick run (no language token added)');
+  const closeIndex = lines.indexOf(opening, start + 1);
+  assert.notEqual(closeIndex, -1, 'closing fence must match the opening fence exactly');
+  return { opening, inner: lines.slice(start + 1, closeIndex), lines, closeIndex };
+}
+
+test('fence: user text with a triple backtick cannot close the block', () => {
+  const description = 'text before\n```\n# injected heading\n```\ntext after';
+  const { opening, inner } = splitFenced(issueBody(description));
+  assert.ok(opening.length > 3, `fence should grow past 3 backticks, got ${opening.length}`);
+  assert.deepEqual(inner, description.split('\n'));
+});
+
+test('fence: user text with 5 consecutive backticks gets a longer fence', () => {
+  const description = 'leak: ````` end';
+  const { opening, inner } = splitFenced(issueBody(description));
+  assert.equal(opening.length, 6);
+  assert.deepEqual(inner, [description]);
+});
+
+test('fence: multi-line description is preserved verbatim inside the block', () => {
+  const description = 'line one\n\nline three\nlast line';
+  const { inner } = splitFenced(issueBody(description));
+  assert.deepEqual(inner, description.split('\n'));
+});
+
+test('fence: lines starting and ending with backticks stay inside the block', () => {
+  const description = '`inline code` starts and ends\n`x\ntrailing `';
+  const { opening, inner } = splitFenced(issueBody(description));
+  assert.equal(opening.length, 3, 'isolated single backticks must not widen the fence');
+  assert.deepEqual(inner, description.split('\n'));
+});
+
+test('fence: diagnostics summary fence grows independently of the description', () => {
+  const description = 'ordinary description without ticks';
+  const diag = 'aaa ``` ```` bbb';
+  const body = issueBody(description, diag);
+  const desc = splitFenced(body);
+  assert.equal(desc.opening.length, 3);
+  const diagFence = splitFenced(body, '### Diagnostics summary');
+  assert.equal(diagFence.opening.length, 5);
+  assert.deepEqual(diagFence.inner, [diag]);
+});
+
+test('fence: injected heading stays inside the Description code block when sent to GitHub', async () => {
+  const mock = installGithubMock();
+  try {
+    const description = 'report ```\n## fake heading\n``` tail';
+    assert.equal(validatePayload({ category: 'other', description }).ok, true);
+    const res = await handleSubmit(makeRequest({ body: validBody(description) }), env());
+    assert.equal(res.status, 200);
+
+    const sent = JSON.parse(mock.record.options[0].body);
+    const lines = sent.body.split('\n');
+    const opening = lines[lines.indexOf('### Description') + 1];
+    const closeIndex = lines.indexOf(opening, lines.indexOf('### Description') + 2);
+    const inner = lines.slice(lines.indexOf('### Description') + 2, closeIndex);
+    // The fake heading is rendered as code, not as an Issue heading.
+    assert.ok(inner.includes('## fake heading'));
+    assert.equal(opening.length, 4);
+    // Title stays single-line so no Markdown can be injected there either.
+    assert.equal(sent.title.includes('\n'), false);
   } finally {
     mock.restore();
   }
