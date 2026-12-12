@@ -3561,7 +3561,7 @@ function updateApplicationResults() {
 }
 
 async function openExternalUrl(url, label = '链接', { notice = false } = {}) {
-  const allowed = notice ? HTTPS_URL.test(String(url ?? '')) : (url === PROJECT_URL || url === RELEASES_URL || url === SUPPORT_URL);
+  const allowed = notice ? HTTPS_URL.test(String(url ?? '')) : (url === PROJECT_URL || url === RELEASES_URL || url === `${PROJECT_URL}/releases/latest` || url === SUPPORT_URL);
   if (!allowed) throw new Error('不允许的外部链接');
   try {
     const result = await exec(`am start --user 0 -a android.intent.action.VIEW -d ${shellArg(url)}`);
