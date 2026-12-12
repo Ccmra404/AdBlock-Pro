@@ -579,6 +579,7 @@ status() {
   autostart=$(cat "$STATE/autostart" 2>/dev/null); case "$autostart" in on|off) ;; *) autostart=on ;; esac
   printf 'state=%s blocked=%s mode=%s\n' "$state" "$count" "$mode"
   printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nautostart=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$autostart"
+  printf 'device_brand=%s\n' "$(device_brand)"
   printf 'dns_core_running=%s\ndns_health=%s\ndns_cache_entries=%s\n' "$running" "$health" "$dns_cache_entries"
   [ "$running" = 1 ] || pid=''
   if [ -n "$pid_mem" ]; then
@@ -785,6 +786,145 @@ source_file() {
   if [ "$1" = shared ]; then printf '%s' "$SHARED_FILTER"; return; fi
   key=$(source_cache_key "$1")
   printf '%s/adblock-pro-source-%s.txt' "$AGH/bin/userfilters" "$key"
+}
+
+# Normalized device brand (lowercase ASCII) used to match brand-tagged catalog
+# recommendations. Falls back to the manufacturer and never fails.
+device_brand() {
+  brand=$("$BB" getprop ro.product.brand 2>/dev/null)
+  brand=$(printf '%s' "$brand" | "$BB" tr '[:upper:]' '[:lower:]' | "$BB" tr -cd 'a-z0-9')
+  if [ -z "$brand" ]; then
+    brand=$("$BB" getprop ro.product.manufacturer 2>/dev/null)
+    brand=$(printf '%s' "$brand" | "$BB" tr '[:upper:]' '[:lower:]' | "$BB" tr -cd 'a-z0-9')
+  fi
+  [ -n "$brand" ] || brand=unknown
+  printf '%s' "$brand"
+}
+
+# Resolve --preview-net-new input to a readable candidate file. Accepts an
+# existing path, a subscription URL, or a catalog item id from the bundled
+# catalog; the URL/id is mapped to the same cache file used for updates.
+preview_candidate_file() {
+  preview_input=$1
+  if [ -f "$preview_input" ] && [ -r "$preview_input" ]; then
+    printf '%s' "$preview_input"; return 0
+  fi
+  case "$preview_input" in
+    "$AGH/bin/userfilters/"*)
+      preview_file=$preview_input ;;
+    http://*|https://*)
+      preview_file=$(source_file "$preview_input") ;;
+    *)
+      case "$preview_input" in ''|*[!a-z0-9-]*) return 1 ;; esac
+      preview_url=$("$BB" awk -v id="$preview_input" '
+        {
+          if (match($0, /"id"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+            value=substr($0,RSTART,RLENGTH)
+            sub(/^[^:]*:[[:space:]]*"/,"",value); sub(/"$/,"",value)
+            wanted=(value==id)
+          } else if (wanted && match($0, /"url"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+            value=substr($0,RSTART,RLENGTH)
+            sub(/^[^:]*:[[:space:]]*"/,"",value); sub(/"$/,"",value)
+            print value; exit
+          }
+        }' "$MODDIR/rules/catalog.json" 2>/dev/null) || return 1
+      [ -n "$preview_url" ] || return 1
+      preview_file=$(source_file "$preview_url") ;;
+  esac
+  [ -f "$preview_file" ] && [ -r "$preview_file" ] || return 1
+  printf '%s' "$preview_file"
+}
+
+# Active rule caches: applied sources plus the personal and shared filters.
+preview_active_files() {
+  if [ -r "$STATE/sources-applied.txt" ]; then
+    while IFS= read -r preview_url; do
+      [ -n "$preview_url" ] || continue
+      preview_file=$(source_file "$preview_url")
+      [ -f "$preview_file" ] && [ -s "$preview_file" ] && printf '%s\n' "$preview_file"
+    done < "$STATE/sources-applied.txt"
+  else
+    for preview_file in "$AGH/bin/userfilters/adblock-pro-source-"*.txt; do
+      [ -f "$preview_file" ] && [ -s "$preview_file" ] && printf '%s\n' "$preview_file"
+    done
+  fi
+  for preview_file in "$USER_FILTER" "$SHARED_FILTER"; do
+    [ -f "$preview_file" ] && [ -s "$preview_file" ] && printf '%s\n' "$preview_file"
+  done
+}
+
+# Deduplicated net-new preview: parses domain, hosts and AdBlock lines from the
+# candidate (skipping comments, blanks, cosmetic and regex rules), then counts
+# unique candidate domains that are not present in the active caches.
+preview_net_new() {
+  local candidate size active result total net_new duplicate max_bytes
+  candidate=$(preview_candidate_file "$1") || {
+    echo '{"total":0,"net_new":0,"duplicate":0}'
+    echo '[!] Unknown or unreadable rule source for preview.' >&2
+    return 1
+  }
+  max_bytes=${ABP_PREVIEW_MAX_BYTES:-33554432}
+  case "$max_bytes" in ''|*[!0-9]*) max_bytes=33554432 ;; esac
+  size=$("$BB" wc -c < "$candidate" | "$BB" tr -d '[:space:]')
+  case "$size" in
+    ''|*[!0-9]*)
+      echo '{"total":0,"net_new":0,"duplicate":0}'
+      echo '[!] Cannot measure the candidate rule source.' >&2
+      return 1 ;;
+  esac
+  if [ "$size" -gt "$max_bytes" ]; then
+    echo '{"total":0,"net_new":0,"duplicate":0}'
+    echo '[!] Candidate rule source is too large for a preview.' >&2
+    return 1
+  fi
+  active=$(preview_active_files)
+  # Parameter expansion below is intentional: cache paths never contain spaces,
+  # matching the existing source snapshot handling.
+  result=$("$BB" awk -v nact="$(printf '%s\n' "$active" | "$BB" awk 'NF { n++ } END { print n+0 }')" '
+    function rule_domain(line,   first, rest) {
+      sub(/\r$/, "", line)
+      sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line)
+      if (line == "" || line ~ /^[!#]/ || line ~ /^\// || line ~ /^\[/) return ""
+      if (index(line, "##") || index(line, "#@#") || index(line, "#?#")) return ""
+      sub(/^@@/, "", line)
+      if (line ~ /^\|\|/) {
+        sub(/^\|\|/, "", line)
+        sub(/[\^\/$].*$/, "", line)
+        if (line == "" || line ~ /[*?=]/) return ""
+        return tolower(line)
+      }
+      if (line ~ /^[A-Za-z0-9._-]+\^?$/) { sub(/\^$/, "", line); return tolower(line) }
+      first = line; sub(/[ \t].*$/, "", first)
+      rest = substr(line, length(first) + 1); sub(/^[ \t]+/, "", rest)
+      if ((first == "0.0.0.0" || first == "127.0.0.1" || first == "::" || first == "::1" || first == "0") && rest != "") {
+        sub(/[ \t].*$/, "", rest)
+        return tolower(rest)
+      }
+      return ""
+    }
+    FNR == 1 { file_no++ }
+    {
+      domain = rule_domain($0)
+      if (domain == "") next
+      if (file_no > nact) {
+        if (domain in pending) next
+        pending[domain] = 1
+        total++
+        if (domain in active) duplicate++
+      } else {
+        active[domain] = 1
+      }
+    }
+    END { printf "%d %d %d\n", total, total - duplicate, duplicate }
+  ' $active "$candidate") || {
+    echo '{"total":0,"net_new":0,"duplicate":0}'
+    echo '[!] Rule preview failed.' >&2
+    return 1
+  }
+  set -- $result
+  total=$1; net_new=$2; duplicate=$3
+  case "$total$net_new$duplicate" in ''|*[!0-9]*) total=0; net_new=0; duplicate=0 ;; esac
+  printf '{"total":%s,"net_new":%s,"duplicate":%s}\n' "$total" "$net_new" "$duplicate"
 }
 remove_line() {
   remove_line_file=$1; remove_line_value=$2
@@ -1612,6 +1752,8 @@ case "$1" in
       { rm -f "$trusted_tmp"; echo '[!] Cannot save the trusted Wi-Fi list.' >&2; exit 1; }
     echo '[+] Trusted Wi-Fi list saved; the DNS watchdog applies it without location permission.'
     ;;
+  --device-brand) device_brand; echo ;;
+  --preview-net-new) preview_net_new "$2" ;;
   --disable-private-dns) disable_private_dns ;;
   --clear-app-cache) clear_app_cache "$2" ;;
   --clear-cache)
