@@ -4,23 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Brand shield with checkmark centered inside the 66dp adaptive safe zone -->
+    <!-- Official AdBlock Pro logo (docs/assets/logo.svg) centered inside the 66dp adaptive safe zone -->
     <group
-        android:translateX="24"
-        android:translateY="24"
-        android:scaleX="2.5"
-        android:scaleY="2.5">
+        android:translateX="14"
+        android:translateY="13"
+        android:scaleX="0.625"
+        android:scaleY="0.625">
         <path
-            android:pathData="M12,3 L19,6 V11.5 C19,16.1 16,19.7 12,21 C8,19.7 5,16.1 5,11.5 V6 Z"
-            android:strokeColor="#111113"
-            android:strokeWidth="1.9"
-            android:strokeLineJoin="round"
-            android:strokeLineCap="round" />
+            android:pathData="M64,22 L100,36 V62 C100,86.5 84.6,102.2 64,110 C43.4,102.2 28,86.5 28,62 V36 L64,22 Z"
+            android:fillColor="#111113" />
         <path
-            android:pathData="M8.8,12.2 L11.1,14.5 L15.4,10.0"
-            android:strokeColor="#111113"
-            android:strokeWidth="1.9"
-            android:strokeLineJoin="round"
-            android:strokeLineCap="round" />
+            android:pathData="M49,64 L59.5,74.5 L80,54"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
     </group>
 </vector>
