@@ -20,5 +20,5 @@ DAILY_LIMIT = "80"
 #    `feedback.adblockpro` (AAAA 100:: works for a Worker-only route).
 # 2. Uncomment and redeploy:
 routes = [
-  { pattern = "feedback.adblockpro.ccmra.top", custom_domain = true },
+  { pattern = "abp-feedback.ccmra.top", custom_domain = true },
 ]
