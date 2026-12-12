@@ -1,0 +1,133 @@
+package com.ccmra.adblockpro.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ModuleStatusParserTest {
+
+    private val statusOutput = """
+        state=active blocked=1240 mode=balanced
+        filtering_enabled=true
+        dns_takeover=on
+        vpn_compat=off
+        vpn_compat_state=none
+        autostart=on
+        dns_core_running=1
+        dns_health=active
+        dns_cache_entries=312
+        dns_rss_kb=41200
+        module=version=v0.15.0 / AdBlockPro DNS 0.1.0
+        update_due=no
+        last_update=1765000000
+        history=20261211000000-1240
+        module_source_map=https://example.com/list.txt	10007.txt
+        dns_filter_json={"enabled":true,"interval":1,"filters":[]}
+        dns_stats_json={"num_dns_queries":1200}
+        dns_listener=1
+        private_dns_mode=hostname
+        enable_ipv6_dns=false
+    """.trimIndent()
+
+    @Test
+    fun `reads takeover, proxy state and module versions`() {
+        val status = ModuleStatusParser.parse(statusOutput)
+
+        assertEquals("v0.15.0", status.moduleVersion)
+        assertEquals("AdBlockPro DNS 0.1.0", status.coreVersion)
+        assertEquals("active", status.state)
+        assertTrue(status.takeoverOn)
+        assertEquals("none", status.vpnCompatState)
+        assertEquals("未检测到 VPN", status.vpnLabel)
+    }
+
+    @Test
+    fun `flags a system private dns specifier as a conflict`() {
+        val status = ModuleStatusParser.parse(statusOutput)
+
+        assertEquals("hostname", status.privateDnsMode)
+        assertTrue(status.privateDnsConflict)
+        assertFalse(ModuleStatusParser.parse("private_dns_mode=off").privateDnsConflict)
+        assertFalse(ModuleStatusParser.parse("private_dns_mode=unknown").privateDnsConflict)
+    }
+
+    @Test
+    fun `reads the ipv6 flag the appended settings line carries`() {
+        val status = ModuleStatusParser.parse("enable_ipv6_dns=true\nblock_ipv6_dns=false")
+
+        assertTrue(status.ipv6DnsEnabled)
+        assertFalse(ModuleStatusParser.parse(statusOutput).ipv6DnsEnabled)
+    }
+
+    @Test
+    fun `ignores diagnostic noise and messages`() {
+        val status = ModuleStatusParser.parse(
+            """
+            [!] abp-dns 不可用
+            diag_root_uid=0
+            diag_dns_takeover=off
+            history=
+            garbage-without-separator
+            dns_takeover=off
+            """.trimIndent(),
+        )
+
+        assertEquals("off", status.takeover)
+        assertFalse(status.takeoverOn)
+        assertEquals("", status.state)
+        assertEquals("未知", status.stateLabel)
+    }
+
+    @Test
+    fun `empty output yields an empty status instead of throwing`() {
+        val status = ModuleStatusParser.parse("")
+
+        assertEquals("", status.moduleVersion)
+        assertEquals("", status.takeover)
+        assertFalse(status.privateDnsConflict)
+        assertEquals("仅接管 IPv4 DNS，IPv6 未接管", status.ipv6Label)
+    }
+}
+
+class CoreStatusParserTest {
+
+    private val statusPayload =
+        """{"engine":"abp-dns","display_name":"AdBlockPro DNS","version":"0.1.0","uptime_seconds":42,""" +
+            """"rules":152340,"cache_entries":311,"filtering_enabled":true,"querylog_enabled":false,""" +
+            """"rss_bytes":24117248,"dns":{"listen_udp":"127.0.0.1:53","upstream_dns":["1.1.1.1"],""" +
+            """"bootstrap_dns":[],"fallback_dns":[],"upstream_mode":"parallel"},""" +
+            """"queries":{"total":1024,"blocked":256,"allowed":768,"avg_duration_ms":12.5}}"""
+
+    @Test
+    fun `reads the fields the overview shows`() {
+        val status = CoreStatusParser.parse(statusPayload)!!
+
+        assertEquals("AdBlockPro DNS", status.displayName)
+        assertEquals("0.1.0", status.version)
+        assertEquals(152340, status.rules)
+        assertEquals(311, status.cacheEntries)
+        assertEquals(24117248L, status.rssBytes)
+        assertEquals(true, status.filteringEnabled)
+        assertEquals(1024L, status.queriesTotal)
+        assertEquals(256L, status.queriesBlocked)
+        assertEquals(12.5, status.avgDurationMs, 0.0001)
+    }
+
+    @Test
+    fun `derives block rate and rss megabytes`() {
+        val status = CoreStatusParser.parse(statusPayload)!!
+
+        assertEquals(0.25, status.blockRate, 0.0001)
+        assertEquals(23.0, status.rssMegabytes, 0.05)
+        assertEquals(0.0, CoreStatusParser.parse("""{"display_name":"x","queries":{"total":0}}""")!!.blockRate, 0.0)
+    }
+
+    @Test
+    fun `rejects payloads without a display name`() {
+        assertNull(CoreStatusParser.parse(""))
+        assertNull(CoreStatusParser.parse("""{"engine":"abp-dns"}"""))
+        assertNull(CoreStatusParser.parse("""{"error":"authentication required"}"""))
+    }
+}

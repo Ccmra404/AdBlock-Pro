@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Static launcher shortcuts. Both intents are matched by the intent-filter of
+     ShortcutActionActivity, which runs the command without opening the WebUI. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_tile"
+        android:shortcutId="toggle_takeover"
+        android:shortcutLongLabel="@string/shortcut_takeover_long"
+        android:shortcutShortLabel="@string/shortcut_takeover_short">
+        <intent
+            android:action="com.ccmra.adblockpro.action.TOGGLE_TAKEOVER"
+            android:targetClass="com.ccmra.adblockpro.shortcut.ShortcutActionActivity"
+            android:targetPackage="com.ccmra.adblockpro" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_tile"
+        android:shortcutId="clear_cache"
+        android:shortcutLongLabel="@string/shortcut_cache_long"
+        android:shortcutShortLabel="@string/shortcut_cache_short">
+        <intent
+            android:action="com.ccmra.adblockpro.action.CLEAR_CACHE"
+            android:targetClass="com.ccmra.adblockpro.shortcut.ShortcutActionActivity"
+            android:targetPackage="com.ccmra.adblockpro" />
+    </shortcut>
+
+</shortcuts>

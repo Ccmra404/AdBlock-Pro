@@ -168,7 +168,8 @@ start_adguardhome() {
     listen6_opt=''
     [ "$enable_ipv6_dns" != true ] || listen6_opt="-listen6 [::1]:$redir_port"
     "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" setuidgid "$adg_user:$adg_group" \
-      "$BIN_DIR/abp-dns" -config "$AGH_DIR/abp-dns.json" -auth-file "$AGH_DIR/admin.auth" $listen6_opt >"$AGH_DIR/bin.log" 2>&1 &
+      "$BIN_DIR/abp-dns" -config "$AGH_DIR/abp-dns.json" -auth-file "$AGH_DIR/admin.auth" \
+      -control-unix "$AGH_DIR/run/abp-dns.sock" $listen6_opt >"$AGH_DIR/bin.log" 2>&1 &
     adg_pid=$!
     if ! wait_for_adguardhome "$adg_pid"; then
       log "abp-dns failed to start" "abp-dns 启动失败"

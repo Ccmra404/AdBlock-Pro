@@ -1,0 +1,24 @@
+#!/bin/sh
+# Companion app launcher.
+#
+# gradle/wrapper/gradle-wrapper.jar is intentionally NOT committed (no binary
+# blobs in this repository); CI gets Gradle from gradle/actions/setup-gradle.
+#
+# shortcut: no bundled wrapper jar, fall back to a local `gradle` on PATH.
+# Generate the wrapper once with: gradle wrapper --gradle-version 8.11.1
+set -e
+
+APP_HOME=$(cd "$(dirname "$0")" && pwd)
+WRAPPER_JAR="$APP_HOME/gradle/wrapper/gradle-wrapper.jar"
+
+if [ -f "$WRAPPER_JAR" ]; then
+    exec java -classpath "$WRAPPER_JAR" org.gradle.wrapper.GradleWrapperMain "$@"
+fi
+
+if command -v gradle >/dev/null 2>&1; then
+    exec gradle -p "$APP_HOME" "$@"
+fi
+
+echo "Gradle is unavailable: gradle/wrapper/gradle-wrapper.jar is missing and no 'gradle' was found on PATH." >&2
+echo "Generate the wrapper once with: gradle wrapper --gradle-version 8.11.1" >&2
+exit 1
