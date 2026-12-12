@@ -272,6 +272,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .sub-row-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .sub-row-controls .tag{margin-inline-end:auto;justify-self:start}
 .sub-manage-btn,.sub-cancel-btn{padding:7px 12px}
+.sub-manage-btn{margin-inline-end:auto}
 .sub-manage-menu{margin-top:0}
 .sub-detail-box{padding:10px 12px;border-radius:var(--radius-small);background:var(--surface);display:grid;gap:6px;min-width:0}
 .sub-detail-box .field-help{margin:0}
