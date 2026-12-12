@@ -3,6 +3,7 @@ package rules
 import (
 	"bytes"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/miekg/dns"
@@ -10,7 +11,9 @@ import (
 
 const benchmarkRuleCount = 100000
 
-// buildBenchmarkRules creates a 100k-line mixed rule set.
+// buildBenchmarkRules creates a 100k-line mixed rule set shaped like a real
+// AdGuard/AdBlock subscription: hosts entries, domain anchors, exceptions,
+// $important and $dnstype modifiers plus a few wildcards.
 func buildBenchmarkRules(n int) []byte {
 	var b bytes.Buffer
 	b.Grow(n * 32)
@@ -53,7 +56,9 @@ func loadBenchmarkEngine(b *testing.B, data []byte) *Engine {
 	return e
 }
 
-func BenchmarkLoad100kRules(b *testing.B) {
+// BenchmarkRuleCompile100k measures parsing and indexing a 100k-line
+// subscription from scratch, including the per-line metadata allocations.
+func BenchmarkRuleCompile100k(b *testing.B) {
 	data := buildBenchmarkRules(benchmarkRuleCount)
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
@@ -66,29 +71,59 @@ func BenchmarkLoad100kRules(b *testing.B) {
 	}
 }
 
-func BenchmarkMatch100kRules(b *testing.B) {
+var benchmarkHitQueries = []string{
+	"x.ads77771.example",
+	"host10.tracker.example",
+	"plain44444.example",
+	"a.typed55555.example",
+	"wildX9000.example",
+}
+
+var benchmarkHitTypes = []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeA, dns.TypeA, dns.TypeA}
+
+// BenchmarkRuleMatchHit measures single-threaded lookup of rules that exist in
+// the 100k-line set. The DNS hot path must stay near zero-allocation; the only
+// remaining allocation is the bounded match slice.
+func BenchmarkRuleMatchHit(b *testing.B) {
 	e := loadBenchmarkEngine(b, buildBenchmarkRules(benchmarkRuleCount))
-	queries := []string{
-		"x.ads77771.example",
-		"host10.tracker.example",
-		"plain44444.example",
-		"a.typed55555.example",
-		"wildX9000.example",
+	for i, q := range benchmarkHitQueries {
+		if e.Match(q, benchmarkHitTypes[i]).Verdict == VerdictNone {
+			b.Fatalf("benchmark query %q unexpectedly missed", q)
+		}
 	}
-	qtypes := []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeA, dns.TypeA, dns.TypeA}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		idx := i % len(queries)
-		e.Match(queries[idx], qtypes[idx])
+		idx := i % len(benchmarkHitQueries)
+		e.Match(benchmarkHitQueries[idx], benchmarkHitTypes[idx])
 	}
 }
 
-func BenchmarkMatchMiss100kRules(b *testing.B) {
+// BenchmarkRuleMatchMiss measures the negative path: the engine has to walk
+// every priority band of a 100k-line set and find nothing.
+func BenchmarkRuleMatchMiss(b *testing.B) {
 	e := loadBenchmarkEngine(b, buildBenchmarkRules(benchmarkRuleCount))
+	if got := e.Match("no-such-rule.example", dns.TypeA).Verdict; got != VerdictNone {
+		b.Fatalf("miss query matched: %v", got)
+	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		e.Match("no-such-rule.example", dns.TypeA)
 	}
+}
+
+// BenchmarkRuleMatchParallel measures concurrent lookup throughput, the shape
+// of a busy Android resolver with many client goroutines.
+func BenchmarkRuleMatchParallel(b *testing.B) {
+	e := loadBenchmarkEngine(b, buildBenchmarkRules(benchmarkRuleCount))
+	var counter atomic.Uint64
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			idx := int(counter.Add(1) % uint64(len(benchmarkHitQueries)))
+			e.Match(benchmarkHitQueries[idx], benchmarkHitTypes[idx])
+		}
+	})
 }
