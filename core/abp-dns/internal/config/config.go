@@ -435,8 +435,12 @@ type Store struct {
 	cfg       Config
 	engine    *rules.Engine
 	rules     int
-	onEngine  func(*rules.Engine)
-	fetcher   SubscriptionFetcher
+	// rev counts committed configuration/engine changes. Reload uses it to
+	// detect a concurrent Update that installed a newer state while the new
+	// engine was compiling, so the stale disk snapshot is never applied.
+	rev      uint64
+	onEngine func(*rules.Engine)
+	fetcher  SubscriptionFetcher
 }
 
 // Open loads path (or creates the default configuration when it is missing),
@@ -550,10 +554,61 @@ func (s *Store) Update(fn func(*Config) error) error {
 	s.cfg = next
 	s.engine = engine
 	s.rules = count
+	s.rev++
 	if s.onEngine != nil {
 		s.onEngine(engine)
 	}
 	return nil
+}
+
+// Reload re-reads the configuration file from disk and rebuilds the rule
+// engine from the local rule caches (filter files) and user rules. It is the
+// SIGHUP/POST /api/v1/reload path and never touches the running DNS listeners.
+//
+// The new engine compiles into a fresh Engine while the previous one keeps
+// serving queries; only a successful build is published atomically through the
+// engine sink. A parse or load failure returns an error and leaves the current
+// engine in place, so a broken configuration cannot cause downtime.
+func (s *Store) Reload() (int, error) {
+	if s == nil {
+		return 0, errors.New("config: nil store")
+	}
+	s.mu.RLock()
+	path := s.path
+	startRev := s.rev
+	s.mu.RUnlock()
+
+	cfg, existed, err := Load(path)
+	if err != nil {
+		return 0, err
+	}
+	if !existed {
+		return 0, fmt.Errorf("config: reload %s: file does not exist", path)
+	}
+	// Compile without holding Store.mu so running queries and read-only API
+	// calls are never blocked behind a large rule set.
+	engine, count, err := buildEngine(&cfg)
+	if err != nil {
+		return 0, err
+	}
+
+	s.mu.Lock()
+	if s.rev != startRev {
+		// A concurrent Update installed a newer state while the engine was
+		// compiling. Applying this stale disk snapshot would roll it back.
+		current := s.rules
+		s.mu.Unlock()
+		return current, nil
+	}
+	s.cfg = cfg
+	s.engine = engine
+	s.rules = count
+	s.rev++
+	if s.onEngine != nil {
+		s.onEngine(engine)
+	}
+	s.mu.Unlock()
+	return count, nil
 }
 
 // SetDNS validates and stores the DNS settings.

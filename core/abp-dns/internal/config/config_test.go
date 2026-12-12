@@ -237,6 +237,114 @@ func TestStoreHotRebuildAndSwap(t *testing.T) {
 	mu.Unlock()
 }
 
+func TestReloadRebuildsEngineFromDisk(t *testing.T) {
+	path, cfg := testConfig(t)
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1001.txt"), "||ads.example^\n")
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	swaps := 0
+	store, err := Open(path, func(*rules.Engine) {
+		mu.Lock()
+		swaps++
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Engine().Match("new.example", dns.TypeA).Verdict; got != rules.VerdictNone {
+		t.Fatalf("new.example verdict before reload = %v, want none", got)
+	}
+
+	// A rule added to the on-disk configuration becomes active on reload.
+	next := store.Snapshot()
+	next.UserRules = append(next.UserRules, "||new.example^")
+	if err := Save(path, &next); err != nil {
+		t.Fatal(err)
+	}
+	count, err := store.Reload()
+	if err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if count != store.RuleCount() || count < 1 {
+		t.Fatalf("Reload count = %d, RuleCount = %d", count, store.RuleCount())
+	}
+	if got := store.Engine().Match("new.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Errorf("new.example verdict after reload = %v, want block", got)
+	}
+	if got := store.Engine().Match("ads.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Errorf("ads.example verdict after reload = %v, want block", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if swaps != 1 {
+		t.Fatalf("engine sink called %d times, want 1", swaps)
+	}
+}
+
+func TestReloadKeepsPreviousEngineOnBrokenConfig(t *testing.T) {
+	path, cfg := testConfig(t)
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1001.txt"), "||ads.example^\n")
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Engine().Match("ads.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Fatalf("initial verdict = %v, want block", got)
+	}
+
+	// A truncated file must fail reload without dropping the live rules.
+	writeFile(t, path, `{"version": 1, "dns":`)
+	if _, err := store.Reload(); err == nil {
+		t.Fatal("Reload accepted a broken configuration")
+	}
+	if got := store.Engine().Match("ads.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Fatalf("engine lost its rules on a failed reload: %v", got)
+	}
+}
+
+func TestReloadConcurrentWithMatch(t *testing.T) {
+	path, cfg := testConfig(t)
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1001.txt"), "||ads.example^\n")
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if e := store.Engine(); e != nil {
+					_ = e.Match("ads.example", dns.TypeA)
+				}
+			}
+		}()
+	}
+	for i := 0; i < 20; i++ {
+		if _, err := store.Reload(); err != nil {
+			t.Fatalf("reload %d: %v", i, err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+}
+
 func TestStoreFilteringDisabled(t *testing.T) {
 	path, cfg := testConfig(t)
 	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1001.txt"), "||ads.example^\n")

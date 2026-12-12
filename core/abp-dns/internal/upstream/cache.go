@@ -19,17 +19,21 @@ type cacheEntry struct {
 	msg     *dns.Msg
 	stored  time.Time
 	expires time.Time
+	// gen is the cache generation the entry was stored in. Entries from an
+	// older generation describe a previous network and are never served.
+	gen uint64
 }
 
 // Cache is a bounded, concurrency-safe LRU cache for DNS responses. Entries
 // expire according to the smallest record TTL (or SOA negative TTL for
 // negative answers) and an optional maximum TTL cap.
 type Cache struct {
-	mu       sync.Mutex
-	capacity int
-	maxTTL   time.Duration
-	order    *list.List
-	items    map[cacheKey]*list.Element
+	mu         sync.Mutex
+	capacity   int
+	maxTTL     time.Duration
+	generation uint64
+	order      *list.List
+	items      map[cacheKey]*list.Element
 }
 
 // NewCache creates a cache holding at most capacity entries. A maxTTL > 0
@@ -99,6 +103,14 @@ func (c *Cache) lookup(q dns.Question, grace time.Duration) (*dns.Msg, bool, boo
 		return nil, false, false
 	}
 	entry := el.Value.(*cacheEntry)
+	if entry.gen != c.generation {
+		// The entry belongs to a previous network: never replay it. Dropping
+		// it here keeps the cache from slowly filling with unusable records.
+		c.order.Remove(el)
+		delete(c.items, key)
+		c.mu.Unlock()
+		return nil, false, false
+	}
 	if now.Before(entry.expires) {
 		c.order.MoveToFront(el)
 		msg := entry.msg.Copy()
@@ -170,6 +182,7 @@ func (c *Cache) Put(q dns.Question, msg *dns.Msg) bool {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	entry.gen = c.generation
 	if el, ok := c.items[key]; ok {
 		el.Value = entry
 		c.order.MoveToFront(el)
@@ -211,6 +224,19 @@ func (c *Cache) Clear() {
 	defer c.mu.Unlock()
 	c.order = list.New()
 	c.items = make(map[cacheKey]*list.Element)
+}
+
+// BumpGeneration invalidates every entry stored so far without touching the
+// entries themselves. A network switch (Wi-Fi <-> mobile, captive portal)
+// makes previously cached answers untrustworthy; the stale records are dropped
+// lazily on their next lookup so no query ever replays them.
+func (c *Cache) BumpGeneration() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.generation++
+	c.mu.Unlock()
 }
 
 // Len reports the number of cached entries.

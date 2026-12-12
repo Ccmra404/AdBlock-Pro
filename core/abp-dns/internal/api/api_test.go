@@ -976,3 +976,62 @@ func TestFilteringCheckHost(t *testing.T) {
 		t.Fatalf("invalid name status = %d", code)
 	}
 }
+
+func TestNativeReloadEndpoint(t *testing.T) {
+	var calls int
+	env := newTestEnv(t, func(o *Options) {
+		o.Reload = func() (int, error) {
+			calls++
+			return 7, nil
+		}
+	})
+	status, raw := env.json(http.MethodPost, "/api/v1/reload", nil)
+	if status != http.StatusOK {
+		t.Fatalf("reload status = %d: %s", status, raw)
+	}
+	var out struct {
+		OK         bool  `json:"ok"`
+		Rules      int   `json:"rules"`
+		DurationMS int64 `json:"duration_ms"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode reload: %v (%s)", err, raw)
+	}
+	if !out.OK || out.Rules != 7 {
+		t.Fatalf("reload response = %+v", out)
+	}
+	if !strings.Contains(string(raw), `"duration_ms"`) {
+		t.Fatalf("reload response lacks duration_ms: %s", raw)
+	}
+	if calls != 1 {
+		t.Fatalf("reload callback called %d times, want 1", calls)
+	}
+}
+
+func TestNativeReloadFailureReturnsError(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) {
+		o.Reload = func() (int, error) { return 0, errors.New("broken filter list") }
+	})
+	status, raw := env.json(http.MethodPost, "/api/v1/reload", nil)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("reload failure status = %d, want 500: %s", status, raw)
+	}
+	if !strings.Contains(string(raw), "reload failed") {
+		t.Fatalf("reload failure body = %s", raw)
+	}
+}
+
+func TestNativeNetworkResetEndpoint(t *testing.T) {
+	var calls int
+	env := newTestEnv(t, func(o *Options) {
+		o.NetworkReset = func() { calls++ }
+	})
+	var out map[string]bool
+	env.mustJSON(http.MethodPost, "/api/v1/network-reset", nil, &out)
+	if !out["ok"] {
+		t.Fatalf("network-reset response = %v", out)
+	}
+	if calls != 1 {
+		t.Fatalf("network reset callback called %d times, want 1", calls)
+	}
+}

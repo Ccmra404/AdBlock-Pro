@@ -574,6 +574,7 @@ for (const [ipRoute, expected] of [['default via 192.168.1.1 dev eth0', 'block']
     if (expected === 'block') {
       assert.deepEqual(state['ip6:filter:OUTPUT'], ['-j ADGUARD_BLOCK_DNS']);
       assert(state['ip6:filter:ADGUARD_BLOCK_DNS'].some(x => x.includes('--dport 53')));
+      assert.equal(state['ip6:filter:ADGUARD_BLOCK_DNS'][0], '-m owner --uid-owner root --gid-owner net_raw -j RETURN');
       assert.equal(state['ip6:nat:ADGUARD_REDIRECT_DNS6'], undefined);
     } else {
       assert.deepEqual(state['ip6:filter:OUTPUT'], []);
@@ -594,6 +595,30 @@ test('IPv6 redirection needs a live local listener and drops a stale jump', t =>
   assert.equal(stale.status, 0, stale.stderr);
   assert.equal(f.read()['ip6:nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS6').length, 0);
   assert.equal(f.read()['ip6:nat:ADGUARD_REDIRECT_DNS6'], undefined);
+});
+
+test('IPv6 redirect targets the [::1] listener and exempts the resolver', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_IPV6_ENABLED: 'true' });
+  assert.equal(r.status, 0, r.stderr);
+  const chain = f.read()['ip6:nat:ADGUARD_REDIRECT_DNS6'];
+  assert.equal(chain[0], '-m owner --uid-owner root --gid-owner net_raw -j RETURN');
+  assert(chain.includes('-p udp --dport 53 -j DNAT --to-destination [::1]:5591'), JSON.stringify(chain));
+  assert(chain.includes('-p tcp --dport 53 -j DNAT --to-destination [::1]:5591'), JSON.stringify(chain));
+  // IPv4 keeps using REDIRECT to the local listener port.
+  const v4 = f.read()['nat:ADGUARD_REDIRECT_DNS'];
+  assert(v4.some(x => x.includes('-p udp --dport 53 -j REDIRECT --to-ports 5591')), JSON.stringify(v4));
+  assert.equal(v4[0], '-m owner --uid-owner root --gid-owner net_raw -j RETURN');
+});
+
+test('IPv6 block mode exempts the resolver before rejecting port 53', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_IPV6_ENABLED: 'true', TEST_IPV6_BLOCK: 'true' });
+  assert.equal(r.status, 0, r.stderr);
+  const chain = f.read()['ip6:filter:ADGUARD_BLOCK_DNS'];
+  assert.equal(chain[0], '-m owner --uid-owner root --gid-owner net_raw -j RETURN');
+  assert(chain.includes('-p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable'), JSON.stringify(chain));
+  assert(chain.includes('-p tcp --dport 53 -j REJECT --reject-with tcp-reset'), JSON.stringify(chain));
 });
 
 test('per-app TPROXY capability no longer depends on ip rule dport support', t => {

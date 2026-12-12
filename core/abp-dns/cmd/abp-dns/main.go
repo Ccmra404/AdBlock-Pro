@@ -286,6 +286,25 @@ func run(args []string) error {
 	// Any later configuration change now hot-swaps the engine atomically.
 	store.SetEngineSink(srv.SetEngine)
 
+	// reloadRules re-reads abp-dns.json and the filter files from disk, swaps
+	// the compiled engine atomically and drops stale cached answers. On a
+	// compile failure the previous engine keeps serving.
+	reloadRules := func() (int, error) {
+		count, err := store.Reload()
+		if err != nil {
+			return 0, err
+		}
+		if c := clientPtr.Load(); c != nil {
+			c.ClearCache()
+		}
+		return count, nil
+	}
+	networkReset := func() {
+		if c := clientPtr.Load(); c != nil {
+			c.ResetNetwork()
+		}
+	}
+
 	listen := *controlAddr
 	if listen == "" {
 		listen = cfg.ControlListen
@@ -335,7 +354,9 @@ func run(args []string) error {
 				c.ClearCache()
 			}
 		},
-		TestTimeout: 3 * time.Second,
+		Reload:       reloadRules,
+		NetworkReset: networkReset,
+		TestTimeout:  3 * time.Second,
 	})
 	if err != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -381,6 +402,37 @@ func run(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// SIGHUP reloads rules from disk, SIGUSR1 re-arms the upstream client after
+	// a network switch. Both run off the query path so the resolver keeps
+	// answering while they work. The platform helper is a no-op on hosts that
+	// cannot deliver these signals (for example Windows).
+	reloadCh := make(chan os.Signal, 1)
+	notifyReloadSignals(reloadCh)
+	defer signal.Stop(reloadCh)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case sig := <-reloadCh:
+				switch reloadSignalKind(sig) {
+				case "reload":
+					start := time.Now()
+					count, err := reloadRules()
+					if err != nil {
+						log.Printf("SIGHUP reload failed, keeping previous rules: %v", err)
+					} else {
+						log.Printf("SIGHUP reload completed rules=%d duration=%s", count, time.Since(start))
+					}
+				case "network-reset":
+					networkReset()
+					log.Printf("SIGUSR1 network reset: upstream pools and cache generation refreshed")
+				}
+			}
+		}
+	}()
+
 	<-ctx.Done()
 
 	log.Printf("shutting down")

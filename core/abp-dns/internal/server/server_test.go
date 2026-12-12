@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/miekg/dns"
 
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 )
@@ -460,6 +462,85 @@ func TestConcurrentHotSwap(t *testing.T) {
 	close(errCh)
 	for err := range errCh {
 		t.Fatalf("concurrent query failed: %v", err)
+	}
+}
+
+// TestReloadFromDiskWhileServing exercises the whole SIGHUP/API reload path:
+// the store rebuilds the engine from abp-dns.json while queries are in flight,
+// every query keeps succeeding, and the new rule applies as soon as the reload
+// returns.
+func TestReloadFromDiskWhileServing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "abp-dns.json")
+	cfg := config.Default()
+	cfg.CacheDir = filepath.Join(dir, "cache")
+	cfg.DNS.Upstream = []string{"223.5.5.5:53"}
+	cfg.UserRules = []string{"||old.example^"}
+	if err := config.Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := config.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	upstreamAddr := startMockUpstream(t, allA("93.184.216.34"))
+	srv := startServer(t, Config{
+		ListenUDP: "127.0.0.1:0",
+		Upstream:  newUpstream(t, upstreamAddr),
+		Engine:    store.Engine(),
+	})
+	store.SetEngineSink(srv.SetEngine)
+	addr := srv.UDPAddr().String()
+
+	next := store.Snapshot()
+	next.UserRules = []string{"||old.example^", "||new.example^"}
+	if err := config.Save(path, &next); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 128)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cl := &dns.Client{Net: "udp", Timeout: 2 * time.Second}
+			for j := 0; j < 50; j++ {
+				for _, name := range []string{"old.example.", "ok.example."} {
+					m := new(dns.Msg)
+					m.SetQuestion(name, dns.TypeA)
+					if _, _, err := cl.Exchange(m, addr); err != nil {
+						select {
+						case errCh <- err:
+						default:
+						}
+					}
+				}
+			}
+		}()
+	}
+	for i := 0; i < 10; i++ {
+		if _, err := store.Reload(); err != nil {
+			t.Fatalf("reload %d: %v", i, err)
+		}
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("query failed during reload: %v", err)
+	}
+
+	// The reloaded rules apply immediately, with no restart.
+	if resp := exchange(t, "udp", addr, "new.example", dns.TypeA); len(resp.Answer) != 1 {
+		t.Fatalf("new.example answers = %v, want a blocked A", resp.Answer)
+	} else if a, ok := resp.Answer[0].(*dns.A); !ok || a.A.String() != "0.0.0.0" {
+		t.Fatalf("new rule did not take effect immediately: %v", resp.Answer)
+	}
+	if resp := exchange(t, "udp", addr, "old.example", dns.TypeA); len(resp.Answer) != 1 {
+		t.Fatalf("old.example answers = %v, want a blocked A", resp.Answer)
+	} else if a, ok := resp.Answer[0].(*dns.A); !ok || a.A.String() != "0.0.0.0" {
+		t.Fatalf("existing rule was lost during reload: %v", resp.Answer)
 	}
 }
 

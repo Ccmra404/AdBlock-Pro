@@ -71,6 +71,13 @@ type Options struct {
 	CacheLen func() int
 	// ClearCache drops cached upstream responses.
 	ClearCache func()
+	// Reload rebuilds the rule engine from disk without restarting the
+	// resolver and returns the new rule count. On failure the previous engine
+	// stays active. It backs POST /api/v1/reload and the SIGHUP handler.
+	Reload func() (int, error)
+	// NetworkReset re-arms the upstream client after a network switch. It
+	// backs POST /api/v1/network-reset and the SIGUSR1 handler.
+	NetworkReset func()
 	// TestDNS overrides the upstream probing implementation (tests only).
 	TestDNS func(ctx context.Context, servers []string) map[string]string
 	// TestTimeout bounds one upstream probe. Defaults to 3s.
@@ -202,6 +209,8 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("POST /api/v1/filtering", s.handleNativeFiltering)
 	mux.HandleFunc("POST /api/v1/cache/clear", s.handleCacheClear)
+	mux.HandleFunc("POST /api/v1/reload", s.handleReload)
+	mux.HandleFunc("POST /api/v1/network-reset", s.handleNetworkReset)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
