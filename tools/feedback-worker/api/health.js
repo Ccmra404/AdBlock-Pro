@@ -1,7 +1,5 @@
-import worker from '../worker.js';
-
 export default {
-  async fetch(request) {
-    return worker.fetch(request, process.env);
+  async fetch() {
+    return Response.json({ ok: true, service: 'adblock-pro-feedback' });
   },
 };

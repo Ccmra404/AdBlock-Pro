@@ -1,7 +1,10 @@
-import worker from '../worker.js';
+import { handleSubmit } from '../worker.js';
 
 export default {
   async fetch(request) {
-    return worker.fetch(request, process.env);
+    if (request.method !== 'POST') {
+      return Response.json({ ok: false, error: 'method_not_allowed' }, { status: 405 });
+    }
+    return handleSubmit(request, process.env);
   },
 };
