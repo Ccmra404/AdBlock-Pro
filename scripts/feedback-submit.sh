@@ -27,7 +27,7 @@ umask 077
 . "${0%/*}/compat.sh" || exit 1
 
 AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
-URL=${ABP_FEEDBACK_URL:-https://abp-feedback.ccmra.top/submit}
+URL=${ABP_FEEDBACK_URL:-https://feedback.adblockpro.ccmra.top/submit}
 MAX_BYTES=${ABP_FEEDBACK_MAX_BYTES:-65536}
 case "$MAX_BYTES" in ''|*[!0-9]*) MAX_BYTES=65536 ;; esac
 SUMMARY_MAX=${ABP_FEEDBACK_SUMMARY_MAX:-24576}
