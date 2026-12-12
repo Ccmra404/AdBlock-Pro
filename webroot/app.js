@@ -28,7 +28,46 @@ const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(i
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
-Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false });
+Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false, companionInstalled: null, companionGuideDismissed: typeof localStorage !== 'undefined' && localStorage.getItem('abp-companion-guide-dismissed') === '1' });
+
+const COMPANION_PKG = 'com.ccmra.adblockpro';
+const COMPANION_DISMISSED_KEY = 'abp-companion-guide-dismissed';
+function companionGuideVisible(forHome = false) {
+  if (standaloneHost()) return false;
+  if (state.companionInstalled !== false) return false;
+  if (forHome && state.companionGuideDismissed) return false;
+  return true;
+}
+function companionHomeBannerMarkup() {
+  if (!companionGuideVisible(true)) return '';
+  return `<div class="companion-pill-card" data-companion-home-card role="region" aria-label="获取独立伴侣 App">
+    <div class="companion-main" data-action="open-companion-download">
+      <div class="companion-mini-icon" aria-hidden="true">${icon('shield')}</div>
+      <div class="companion-copy">
+        <span class="companion-title">独立伴侣 App</span>
+        <span class="companion-sub">桌面图标 · 快捷磁贴 · 零联网权限</span>
+      </div>
+    </div>
+    <div class="companion-actions">
+      <button type="button" class="link-chip" data-action="open-companion-download">获取 ↗</button>
+      <button type="button" class="dismiss-x" data-action="dismiss-companion-guide" aria-label="不再提示">×</button>
+    </div>
+  </div>`;
+}
+function companionAboutRowMarkup() {
+  if (!companionGuideVisible(false)) return '';
+  return actionRow('shield', '获取独立伴侣 App', '快捷磁贴 · 原生应用名与图标 · 零联网权限', 'data-action="open-companion-download"', false, '<span class="companion-about-tag">前往下载 ↗</span>');
+}
+async function detectCompanionApp() {
+  if (standaloneHost()) { state.companionInstalled = true; return; }
+  try {
+    const out = await exec(`pm path ${COMPANION_PKG} 2>/dev/null || true`);
+    state.companionInstalled = /(^|\n)package:/.test(String(out || ''));
+  } catch {
+    state.companionInstalled = false;
+  }
+  if (state.page === 'home' || state.page === 'settings') render();
+}
 Object.assign(state, { trustedWifiOpen: false, trustedWifiLoaded: false, trustedWifiLoading: false, trustedWifiBusy: false, trustedWifiList: [], trustedWifiCurrent: '', trustedWifiError: '', trustedWifiInput: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, noticeIndex: 0, noticeOpen: false, noticeAutoOpened: false, feedbackOpen: false, feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '' });
@@ -713,6 +752,7 @@ function homePage() {
         ${actionRow('activity', '环境诊断', '检查 DNS 与接管', 'data-action="diagnose"')}
       </div></section>
       <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group service-card">${row('server', 'AdBlockPro DNS', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', takeoverModeText(s), tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}${row('refresh', '最近规则更新', '', `<span class="service-updated" data-recent-update>${esc(s ? when(s.last_update) : '读取中')}</span>`)}</div></section>
+      ${companionHomeBannerMarkup()}
     </div>`;
 }
 function sourceRows() {
@@ -1992,6 +2032,7 @@ function managePage() {
         <div id="ai-settings-panel">${aiSettingsMarkup()}</div>
       </section>
       <section><h2 class="section-title group-title">关于</h2><div class="action-list m3-group">
+        ${companionAboutRowMarkup()}
         ${actionRow('info', 'AdBlock Pro 项目', '作者 Ccmra404', 'data-action="open-project-link"')}
         ${actionRow('refresh', '检查模块更新', updateCheckSummary(), 'data-action="check-module-update"' + (state.updateCheckBusy ? ' disabled' : ''))}
       </div><div id="about-update-status">${aboutUpdateMarkup()}</div>
@@ -3819,6 +3860,12 @@ document.addEventListener('click', async event => {
     case 'feedback-export': void exportFeedbackBundle(); break;
     case 'feedback-copy-receipt': void copyFeedbackReceipt(); break;
     case 'open-release-link': try { await openExternalUrl(RELEASES_URL, 'Release 链接'); } catch (e) { toast(e.message); } break;
+    case 'open-companion-download': try { await openExternalUrl(`${PROJECT_URL}/releases/latest`, '伴侣 App 下载'); } catch (e) { toast(e.message); } break;
+    case 'dismiss-companion-guide':
+      state.companionGuideDismissed = true;
+      try { localStorage.setItem(COMPANION_DISMISSED_KEY, '1'); } catch { /* ignore */ }
+      render();
+      break;
     case 'open-support-link': try { await openExternalUrl(SUPPORT_URL, '支持项目链接'); } catch (e) { toast(e.message); } break;
     case 'check-module-update': void checkModuleUpdate(); break;
     case 'diagnose': startDiagnosis().catch(e => toast(e.message)); break;
@@ -4414,7 +4461,7 @@ async function init() {
   const aiPending = localStorage.getItem(AI_PENDING_KEY);
   if (/^\d{1,20}$/.test(aiPending || '')) { state.aiOpen = true; void monitorAI(aiPending); }
   else localStorage.removeItem(AI_PENDING_KEY);
-  await Promise.allSettled([refreshStatus(true), loadNotices()]);
+  await Promise.allSettled([refreshStatus(true), loadNotices(), detectCompanionApp()]);
   syncStatusView();
   const pending = localStorage.getItem('abp-pending-job');
   if (pending) {

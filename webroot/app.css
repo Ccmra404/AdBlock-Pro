@@ -454,3 +454,86 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 #trusted-wifi-editor .trusted-wifi-name{min-width:0;font-weight:600;overflow-wrap:anywhere}
 #trusted-wifi-editor .trusted-wifi-empty{margin:14px 0;color:var(--muted);font-size:var(--support-size)}
 #trusted-wifi-editor .trusted-wifi-item .btn{flex:none;min-height:40px}
+
+/* Companion App Guide Entry (WebUI only when uninstalled) */
+.companion-pill-card {
+  background: var(--surface, var(--card));
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 11px 12px 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.companion-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+.companion-mini-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--surface-subtle, var(--surface-2));
+  border: 1px solid var(--border);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.companion-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.companion-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.companion-sub {
+  font-size: 11.5px;
+  color: var(--sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.companion-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.companion-pill-card .link-chip {
+  border: 0;
+  background: var(--tonal-bg, rgba(128, 128, 128, 0.12));
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 620;
+  cursor: pointer;
+}
+.companion-pill-card .dismiss-x {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  font-size: 16px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.companion-about-tag {
+  font-size: 12.5px;
+  color: var(--sub);
+  white-space: nowrap;
+}
