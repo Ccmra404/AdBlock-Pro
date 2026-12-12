@@ -108,10 +108,24 @@ netproxy_status() {
   case "$status" in tun|ebpf|ebpf_direct|stopped) printf '%s\n' "$status" ;; *) echo unknown ;; esac
 }
 
+detect_tproxy() {
+  local cmd out
+  for cmd in iptables ip6tables; do
+    command -v "$cmd" >/dev/null 2>&1 || continue
+    out=$("$cmd" -w 2 -t mangle -S 2>/dev/null) || continue
+    printf '%s\n' "$out" | "$BB" grep -Ev '^-A ADGUARD_TPROXY_DNS ' | "$BB" grep -Eq -- '-j TPROXY([[:space:]]|$)' && return 0
+  done
+  return 1
+}
+
 detect_proxy() {
   local tunnel np_status
   detect_tunnel; tunnel=$?
   [ "$tunnel" != 0 ] || { pause_reason=vpn; return 0; }
+  if detect_tproxy; then
+    pause_reason=vpn
+    return 0
+  fi
   np_status=$(netproxy_status)
   case "$np_status" in
     tun|ebpf) pause_reason="netproxy_$np_status"; return 0 ;;

@@ -163,11 +163,11 @@ test('settings page renders four single-line dropdown triggers with current valu
   assert.doesNotMatch(html, /appearance-disclosure|data-appearance-summary|name="theme-accent"/);
 });
 
-test('mono accent uses white and near-black theme-color and wins over UI style', () => {
+test('mono accent uses the light page tone and near-black theme-color and wins over UI style', () => {
   const h = harness({ storedAccent: 'mono', media: createMedia(false) });
   h.applyTheme();
   assert.equal(h.state.accent, 'mono');
-  assert.equal(h.meta.content, '#ffffff');
+  assert.equal(h.meta.content, '#f4f5f7');
   assert.equal(h.accentDot.dataset.swatch, 'mono');
 
   h.setThemeMode('dark');
@@ -176,7 +176,7 @@ test('mono accent uses white and near-black theme-color and wins over UI style',
   h.setUiStyle('miuix');
   assert.equal(h.meta.content, '#0e0e10', 'mono accent overrides Miuix chrome colour');
   h.setThemeMode('light');
-  assert.equal(h.meta.content, '#ffffff');
+  assert.equal(h.meta.content, '#f4f5f7');
 
   h.setAccent('purple');
   assert.equal(h.meta.content, '#f7f7f7', 'Miuix light chrome colour applies after leaving mono');
@@ -185,7 +185,7 @@ test('mono accent uses white and near-black theme-color and wins over UI style',
   h.setUiStyle('material');
   assert.equal(h.meta.content, '#141318');
   h.setThemeMode('light');
-  assert.equal(h.meta.content, '#f9f7fc');
+  assert.equal(h.meta.content, '#f4f5f7');
 });
 
 test('top bar shortcut still toggles an explicit theme and reflects it in the dropdown value', async () => {
@@ -203,7 +203,7 @@ test('top bar shortcut still toggles an explicit theme and reflects it in the dr
   assert.equal(h.storage.get('abp-theme'), 'light');
   assert.equal(h.document.documentElement.dataset.theme, 'light');
   assert.equal(h.appearanceValues.themeMode.textContent, '浅色');
-  assert.equal(h.meta.content, '#ffffff');
+  assert.equal(h.meta.content, '#f4f5f7');
 
   media.dispatch(true);
   assert.equal(h.state.theme, 'light', 'explicit choice must ignore later system changes');
@@ -321,7 +321,7 @@ test('clicking triggers and options through delegated events opens and selects m
 test('mono accent tokens and dropdown styles exist in shipped CSS', () => {
   const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
-  assert.match(style, /:root\[data-accent="mono"\]\{[^}]*--bg:#FFFFFF/);
+  assert.match(style, /:root\[data-accent="mono"\]\{[^}]*--bg:#F4F5F7/);
   assert.match(style, /:root\[data-accent="mono"\]\{[^}]*--primary:#202124/);
   assert.match(style, /:root\[data-accent="mono"\]\{[^}]*--icon-well:#F2F2F5/);
   assert.match(style, /:root\[data-theme="dark"\]\[data-accent="mono"\]\{[^}]*--bg:#0E0E10/);

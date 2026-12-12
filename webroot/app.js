@@ -94,6 +94,7 @@ const icons = {
   palette: '<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.6-3.2 1.7 1.7 0 0 1 1.4-2.8H19a2 2 0 0 0 2-2A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>',
   layout: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M7 9h4M15 9h2M7 13h2M13 13h4"/>',
   type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+  bell: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -101,6 +102,20 @@ const textOf = result => [result.stdout || '', result.stderr || ''].filter(Boole
 const fmt = value => Number(value || 0).toLocaleString();
 const when = seconds => Number(seconds) > 0 ? new Date(Number(seconds) * 1000).toLocaleString() : '尚无成功更新记录';
 const toast = message => { const node = $('#toast'); node.textContent = message; node.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { node.hidden = true; }, 3200); };
+// Haptics and rendered app icons only exist in the standalone app host; every
+// other WebUI host keeps the plain text rows without errors.
+const haptic = kind => { try { if (typeof window !== 'undefined') window.ksu?.haptic?.(kind); } catch { /* optional */ } };
+const standaloneHost = () => typeof window !== 'undefined' && Boolean(window.ksu && typeof window.ksu.haptic === 'function');
+// The optional status card only exists in the standalone app: ordinary module
+// WebUI hosts keep the settings page without this row.
+const statusNotificationAvailable = () => typeof window !== 'undefined' && typeof window.ksu?.setStatusNotificationEnabled === 'function';
+const statusNotificationEnabled = () => { try { return Boolean(window.ksu?.getStatusNotificationEnabled?.()); } catch { return false; } };
+const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
+const appIcon = pkg => standaloneHost() && PACKAGE_NAME.test(pkg)
+  ? `<img class="app-icon" src="/app-icon/${esc(pkg)}.png" loading="lazy" alt="" onerror="this.remove()">` : '';
+const prefersReducedMotion = () => {
+  try { return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches); } catch { return false; }
+};
 
 function nav(mobile = false) {
   return Object.entries(pages).map(([id, label]) => `<button type="button" data-nav="${id}" class="${mobile ? 'mobile-item' : 'nav-btn'} ${id === state.page ? 'selected' : ''}" aria-current="${id === state.page ? 'page' : 'false'}">${icon(({ home: 'home', rules: 'rules', lists: 'globe', manage: 'settings', logs: 'logs' })[id])}<span>${label}</span></button>`).join('');
@@ -154,10 +169,10 @@ function applyTheme() {
     option.classList?.toggle('selected', selected);
   });
   const themeColor = state.accent === 'mono'
-    ? (state.theme === 'dark' ? '#0e0e10' : '#ffffff')
+    ? (state.theme === 'dark' ? '#0e0e10' : '#f4f5f7')
     : state.uiStyle === 'miuix'
       ? (state.theme === 'dark' ? '#000000' : '#f7f7f7')
-      : (state.theme === 'dark' ? '#141318' : '#f9f7fc');
+      : (state.theme === 'dark' ? '#141318' : '#f4f5f7');
   $('meta[name="theme-color"]')?.setAttribute('content', themeColor);
   const shortcut = $('.theme-btn');
   if (shortcut && shortcut.title !== themeShortcutLabel()) {
@@ -188,17 +203,19 @@ function positionDropdownMenu(trigger, menu) {
   if (!trigger?.getBoundingClientRect || !menu?.getBoundingClientRect) return;
   const rect = trigger.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
+  const menuWidth = menu.offsetWidth || menuRect.width;
+  const menuHeight = menu.offsetHeight || menuRect.height;
   const viewport = window.innerHeight || 0;
   const viewWidth = window.innerWidth || 0;
   const margin = 8;
   const spaceBelow = viewport - rect.bottom;
-  const openUp = spaceBelow < menuRect.height + margin && rect.top > spaceBelow;
+  const openUp = spaceBelow < menuHeight + margin && rect.top > spaceBelow;
   menu.classList?.toggle('dropdown-menu-up', openUp);
-  const top = openUp ? rect.top - menuRect.height - margin : rect.bottom + margin;
-  const maxTop = Math.max(margin, viewport - menuRect.height - margin);
-  const maxLeft = viewWidth ? Math.max(margin, viewWidth - menuRect.width - margin) : Infinity;
+  const top = openUp ? rect.top - menuHeight - margin : rect.bottom + margin;
+  const maxTop = Math.max(margin, viewport - menuHeight - margin);
+  const maxLeft = viewWidth ? Math.max(margin, viewWidth - menuWidth - margin) : Infinity;
   menu.style.top = `${Math.max(margin, Math.min(top, maxTop))}px`;
-  menu.style.left = `${Math.max(margin, Math.min(rect.right - menuRect.width, maxLeft))}px`;
+  menu.style.left = `${Math.max(margin, Math.min(rect.right - menuWidth, maxLeft))}px`;
 }
 function positionAppearanceMenu() {
   const key = state.openAppearanceMenu;
@@ -984,6 +1001,7 @@ async function saveDNS(restore = false) {
     const payload = restore ? aiPayload({ revision: state.dnsInfo?.revision }) : dnsEditPayload();
     if (restore && !state.dnsInfo.backup_available) throw new Error('尚无 DNS 恢复点');
     confirm(restore ? '恢复上次 DNS 配置？' : '测试并保存 DNS 设置？', restore ? '恢复上次保存前的 DNS 设置，不要求外网测试通过。只恢复 DNS 字段，不覆盖名单或账号。' : '会在设备当前网络测试所填地址，通过后保存，并保留操作前的私有恢复点。DNS 设置变化可能影响解析。', restore ? '恢复配置' : '测试并保存', async () => {
+      haptic('confirm');
       try { state.dnsError = ''; state.dnsMessage = '后台正在处理 DNS 设置，可在运行日志查看结果。'; await startJob(restore ? '--dns-restore' : '--dns-save', payload); renderDNSSettings(); }
       catch (error) { state.dnsError = error.message; renderDNSSettings(); }
     });
@@ -1031,7 +1049,7 @@ function appFilterResultsMarkup() {
   const rows = entries.slice(state.appFilterPage * LIST_PAGE_SIZE, (state.appFilterPage + 1) * LIST_PAGE_SIZE).map(app => {
     const excluded = appFilterCache.excludedKeys.has(app.key);
     const detail = `${app.packageName}${app.key.startsWith('0:') ? '' : ` · 用户 ${app.key.split(':')[0]}`}${app.listed ? '' : ' · 当前应用列表不可见，可恢复参与过滤'}`;
-    return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-active'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
+    return `<div class="app-filter-row"><div class="app-filter-copy"><strong>${appIcon(app.packageName)}${esc(app.label)}</strong><small>${esc(detail)}</small><span class="${excluded ? 'status-warn' : 'status-active'}">${excluded ? '已排除' : '参与过滤'}</span></div><label class="switch" aria-label="${esc(`${app.label} 参与模块 DNS 过滤`)}"><input type="checkbox" data-app-filter="${esc(app.key)}" ${excluded ? '' : 'checked'} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
   }).join('');
   return `${state.appFilterLoading || state.appsLoading ? '<p class="field-help" role="status">正在读取应用与过滤范围…</p>' : ''}${state.appFilterError ? `<p class="notice warn" role="alert">${esc(state.appFilterError)}</p>` : ''}${state.appsError ? `<p class="notice warn" role="alert">应用列表读取失败：${esc(state.appsError)}。已保存的排除项仍可管理，请点刷新重试。</p>` : ''}${state.appFilterMessage ? `<p class="field-help" role="status">${esc(state.appFilterMessage)}</p>` : ''}<div class="app-filter-list" aria-busy="${state.appFilterBusy || state.appFilterLoading}">${rows || `<p class="empty-state">${state.appFilterLoading || state.appsLoading ? '正在加载…' : state.appFilterQuery.trim() ? '没有匹配的应用' : '当前列表没有应用或排除项，可刷新重试'}</p>`}</div>${entries.length > LIST_PAGE_SIZE ? paginationNav('app-filter-page', state.appFilterPage, count, `${state.appFilterPage + 1} / ${count} 页 · ${entries.length} 项`, '应用过滤分页', '', disabled) : ''}`;
 }
@@ -1123,6 +1141,7 @@ function managePage() {
           ${row('shield', 'VPN/TUN 自动兼容', '检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管', toggle('vpn-compat', s?.vpn_compat === 'on', 'VPN/TUN 自动兼容'))}
           ${row('power', '开机启动 DNS 核心', '', toggle('autostart', s?.autostart !== 'off', '开机启动 DNS 核心'))}
           ${row('refresh', '每日更新规则', '下载已启用的规则，失败时重试', toggle('auto-update', s?.auto_update !== 'off', '每日更新规则'))}
+          ${statusNotificationAvailable() ? row('bell', '通知栏状态卡片', '可选，事件驱动零后台耗电', toggle('status-notification', statusNotificationEnabled(), '通知栏状态卡片')) : ''}
         </div>
         <div class="notice warn settings-warning">${icon('info')}<span>关闭自动兼容可能影响代理联网。</span></div>
         <details class="more-help"><summary>VPN/TUN 自动兼容说明</summary><p>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口、NetProxy TUN 或非 Direct 模式的 NetProxy eBPF 会旁路本模块的整机 DNS 接管，核心继续运行；仅已验证的 NetProxy eBPF（Direct）且无活动 TUN/WireGuard 接口时保持共存。代理停止稳定约 15 秒后恢复。分应用 VPN 也会旁路；启用 IPv6 DNS 接管/阻断时，对应规则会临时移除再重建。即使代理仍在运行，关闭自动兼容也会立即按 DNS 接管开关恢复重定向。私人 DNS 和应用内 DoH/DoT 仍可能绕过模块。</p></details>
@@ -2231,6 +2250,7 @@ async function startObservation() {
 async function clearAppCache() {
   const app = state.selectedApp;
   if (!app) throw new Error('请先选择本机应用');
+  haptic('confirm');
   await startJob('clear-app-cache', app.packageName);
 }
 async function disablePrivateDns() {
@@ -2546,7 +2566,7 @@ function applicationResults() {
   const clear = state.selectedApp
     ? `<div class="btn-row"><button class="btn" data-action="clear-app-cache" ${state.busy ? 'disabled' : ''}>清理该应用缓存并强停</button></div>`
     : '';
-  return matches.slice(0,8).map(app => `<button type="button" class="app-match ${state.selectedApp?.packageName === app.packageName ? 'selected' : ''}" data-action="app-select" data-package="${esc(app.packageName)}"><strong>${esc(app.label)}</strong><small>${esc(app.packageName)}</small></button>`).join('') + (matches.length > 8 ? '<p class="field-help">匹配项较多，请继续输入名称。</p>' : '') + clear;
+  return matches.slice(0,8).map(app => `<button type="button" class="app-match ${state.selectedApp?.packageName === app.packageName ? 'selected' : ''}" data-action="app-select" data-package="${esc(app.packageName)}">${appIcon(app.packageName)}<strong>${esc(app.label)}</strong><small>${esc(app.packageName)}</small></button>`).join('') + (matches.length > 8 ? '<p class="field-help">匹配项较多，请继续输入名称。</p>' : '') + clear;
 }
 function updateApplicationResults() {
   const node = $('#observe-app-results'); if (node) node.innerHTML = applicationResults();
@@ -2631,6 +2651,26 @@ function schedulePageLoad(page) {
   });
 }
 
+let pageAnimationTimer = 0;
+// Page transitions only move transform/opacity; the reduced-motion media query
+// in style.css disables the animation itself.
+function animatePage(host = $('#page-content')) {
+  if (!host?.classList) return;
+  host.classList.remove('page-enter');
+  void host.offsetWidth;
+  host.classList.add('page-enter');
+  clearTimeout(pageAnimationTimer);
+  pageAnimationTimer = setTimeout(() => host.classList.remove('page-enter'), 200);
+}
+function animateNavPill(page) {
+  const button = $(`.mobile-item[data-nav="${page}"]`);
+  if (!button?.classList) return;
+  button.classList.remove('just-selected');
+  void button.offsetWidth;
+  button.classList.add('just-selected');
+  setTimeout(() => button.classList.remove('just-selected'), 220);
+}
+
 function navigate(next) {
   if (typeof clearSubLongPress === 'function') clearSubLongPress();
   if (!pages[next] || next === state.page) return;
@@ -2667,6 +2707,8 @@ function navigate(next) {
   } else {
     render(true);
   }
+  animateNavPill(next);
+  animatePage();
   schedulePageLoad(next);
 }
 
@@ -3067,6 +3109,14 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('change', async event => {
   const input = event.target;
+  if (input.matches('.switch input')) {
+    haptic('tick');
+    const sw = input.closest?.('.switch');
+    if (sw?.classList) {
+      sw.classList.add('is-toggling');
+      setTimeout(() => sw.classList.remove('is-toggling'), 260);
+    }
+  }
   if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {
     const providers = {
@@ -3131,6 +3181,17 @@ document.addEventListener('change', async event => {
   if (input.matches('#observe-duration')) { state.observeDuration = input.value; return; }
   if (!input.matches('[data-toggle]') || state.busy) return;
   const key = input.dataset.toggle;
+  if (key === 'status-notification') {
+    // Handled by the native host, not the module config: no busy state, and the
+    // returned value is the real state (false while a permission dialog waits).
+    const want = input.checked;
+    let enabled = want;
+    try { enabled = Boolean(window.ksu?.setStatusNotificationEnabled?.(want)); }
+    catch { toast('通知设置失败'); }
+    input.checked = enabled;
+    toast(enabled ? '通知栏状态卡片已开启' : want ? '需要通知权限：请在系统弹窗中允许' : '通知栏状态卡片已关闭');
+    return;
+  }
   const value = input.checked ? 'on' : 'off';
   input.disabled = true;
   try {
@@ -3226,6 +3287,12 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('toggle', async event => {
   const details = event.target;
+  if (details.open && details.classList) {
+    details.classList.remove('details-opening');
+    void details.offsetWidth;
+    details.classList.add('details-opening');
+    setTimeout(() => details.classList.remove('details-opening'), 220);
+  }
   if (details.matches('#backup-disclosure')) { state.backupDisclosureOpen = details.open; return; }
   if (details.matches('#rule-directory')) { state.sourceDirectoryOpen = details.open; return; }
   if (details.matches('#observe-results')) { state.observationResultsOpen = details.open; return; }
@@ -3367,3 +3434,62 @@ document.addEventListener('pointermove', event => {
 });
 document.addEventListener('pointerup', clearSubLongPress);
 document.addEventListener('pointercancel', clearSubLongPress);
+
+// The standalone app watches the system Private DNS setting only while its page
+// is in the foreground; other hosts never send this event.
+window.addEventListener?.('abp:private-dns', event => {
+  const detail = event?.detail;
+  if (!detail || !state.status) return;
+  const mode = detail.active ? (detail.server ? 'hostname' : 'opportunistic') : 'off';
+  if (state.status.private_dns_mode === mode) return;
+  state.status.private_dns_mode = mode;
+  if (state.page === 'home') render();
+});
+
+// Android 13+ answers the POST_NOTIFICATIONS dialog after the toggle returned
+// false; keep the switch in step with the grant result.
+window.addEventListener?.('abp:status-notification', event => {
+  const input = $('[data-toggle="status-notification"]');
+  if (!input) return;
+  const enabled = Boolean(event?.detail?.enabled);
+  input.checked = enabled;
+  if (enabled) toast('通知栏状态卡片已开启');
+});
+
+// Swipe the dialog's top edge down to dismiss it. The drag only transforms and
+// fades the sheet; reduced-motion users still get the close gesture.
+let sheetDrag = null;
+const resetSheet = modal => {
+  if (!modal?.style) return;
+  modal.style.transition = '';
+  modal.style.transform = '';
+  modal.style.opacity = '';
+};
+document.addEventListener('pointerdown', event => {
+  const modal = event.target?.closest?.('#modal');
+  if (!modal?.open || event.button > 0) return;
+  if (event.target?.closest?.('input, textarea, select, button, a, label, summary')) return;
+  const rect = modal.getBoundingClientRect?.();
+  if (!rect || (event.clientY || 0) - rect.top > 72) return;
+  sheetDrag = { modal, id: event.pointerId, startY: event.clientY || 0, dy: 0 };
+  if (modal.style) modal.style.transition = 'none';
+});
+document.addEventListener('pointermove', event => {
+  if (!sheetDrag || event.pointerId !== sheetDrag.id) return;
+  sheetDrag.dy = Math.max(0, (event.clientY || 0) - sheetDrag.startY);
+  if (prefersReducedMotion() || !sheetDrag.modal.style) return;
+  sheetDrag.modal.style.transform = `translateY(${sheetDrag.dy}px)`;
+  sheetDrag.modal.style.opacity = String(Math.max(0.45, 1 - sheetDrag.dy / 320));
+});
+document.addEventListener('pointerup', event => {
+  if (!sheetDrag || event.pointerId !== sheetDrag.id) return;
+  const { modal, dy } = sheetDrag;
+  sheetDrag = null;
+  resetSheet(modal);
+  if (dy > 90) modal.close();
+});
+document.addEventListener('pointercancel', () => {
+  if (!sheetDrag) return;
+  resetSheet(sheetDrag.modal);
+  sheetDrag = null;
+});

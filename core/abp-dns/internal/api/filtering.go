@@ -81,6 +81,25 @@ func (s *Server) handleFilteringConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"enabled": *req.Enabled})
 }
 
+// handleNativeFiltering toggles filtering for the standalone app and returns
+// the full filtering state so one round trip is enough.
+func (s *Server) handleNativeFiltering(w http.ResponseWriter, r *http.Request) {
+	var req filteringConfigRequest
+	if err := decodeJSON(w, r, &req, true); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid filtering configuration: "+err.Error())
+		return
+	}
+	if req.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "enabled is required")
+		return
+	}
+	if err := s.opts.Store.SetFilteringEnabled(*req.Enabled); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.handleFilteringStatus(w, r)
+}
+
 type addFilterRequest struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
