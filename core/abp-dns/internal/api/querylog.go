@@ -27,6 +27,7 @@ type queryLogRuleJSON struct {
 type queryLogEntryJSON struct {
 	Answer      []any                `json:"answer,omitempty"`
 	Client      string               `json:"client,omitempty"`
+	ClientUID   int                  `json:"client_uid,omitempty"`
 	ClientProto string               `json:"client_proto,omitempty"`
 	ElapsedMS   string               `json:"elapsedMs,omitempty"`
 	Question    queryLogQuestionJSON `json:"question"`
@@ -78,6 +79,7 @@ func (s *Server) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 func queryLogEntryToJSON(entry querylog.Entry) queryLogEntryJSON {
 	out := queryLogEntryJSON{
 		Client:      entry.ClientIP,
+		ClientUID:   entry.ClientUID,
 		ClientProto: entry.Proto,
 		Question: queryLogQuestionJSON{
 			Name:  entry.QName,

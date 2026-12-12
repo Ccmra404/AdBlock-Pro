@@ -37,12 +37,16 @@ type DomainCount struct {
 }
 
 // Entry is one query log record. It intentionally holds only primitives so
-// that callers can copy it freely.
+// that callers can copy it freely. ClientUID carries the owner UID of the
+// querying socket when the transport can identify it (per-app TPROXY); zero is
+// "unknown" and is omitted from the JSON so the WebUI can attribute a domain to
+// an exact Android app.
 type Entry struct {
 	Time       time.Time `json:"time"`
 	QName      string    `json:"qname"`
 	QType      uint16    `json:"qtype"`
 	ClientIP   string    `json:"client_ip,omitempty"`
+	ClientUID  int       `json:"client_uid,omitempty"`
 	Proto      string    `json:"proto,omitempty"`
 	Verdict    Verdict   `json:"verdict"`
 	Rule       string    `json:"rule,omitempty"`

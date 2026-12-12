@@ -762,6 +762,39 @@ status() {
   printf 'dns_filter_json=%s\n' "$(printf '%s' "$filter_json" | $BB tr '\r\n' '  ')"
   printf 'dns_stats_json=%s\n' "$(printf '%s' "$stats_json" | $BB tr '\r\n' '  ')"
   printf 'dns_listener=%s\ndns_listener_udp=%s\ndns_listener_tcp=%s\ndns_redirect=%s\n' "$listening" "$listening_udp" "$listening_tcp" "$redirected"
+  # Per-app TPROXY preference plus a live kernel capability probe. The WebUI
+  # disables the switch unless tproxy_supported=1 so it can never advertise a
+  # mode the kernel would silently downgrade.
+  per_app_tproxy_setting=$(printf '%s' "${per_app_tproxy:-off}" | "$BB" tr -d '[:space:]"')
+  case "$per_app_tproxy_setting" in on|off) ;; *) per_app_tproxy_setting=off ;; esac
+  per_app_dns_setting=$(printf '%s' "${per_app_dns_mode:-redirect}" | "$BB" tr -d '[:space:]"')
+  case "$per_app_dns_setting" in tproxy|redirect) ;; *) per_app_dns_setting=redirect ;; esac
+  tproxy_supported=0
+  tun_present=0; [ -e "${ABP_DEV_TUN:-/dev/net/tun}" ] && tun_present=1
+  # The netlink probe mutates the policy rule table, so cache the result until
+  # the core binary or /dev/net/tun changes instead of probing on every refresh.
+  cap_cache="$STATE/tproxy-capability"
+  cap_key="$core_id:$tun_present"
+  cap_cached=0
+  if [ -n "$core_id" ] && [ -r "$cap_cache" ]; then
+    {
+      IFS= read -r cached_cap_key
+      IFS= read -r cached_cap
+    } < "$cap_cache"
+    if [ "$cached_cap_key" = "$cap_key" ]; then
+      case "$cached_cap" in 0|1) tproxy_supported=$cached_cap; cap_cached=1 ;; esac
+    fi
+  fi
+  if [ "$cap_cached" != 1 ]; then
+    tproxy_supported=0
+    if [ "$tun_present" = 1 ] && [ -x "$AGH/bin/abp-dns" ] &&
+      "$AGH/bin/abp-dns" -probe-netlink-rule >/dev/null 2>&1; then tproxy_supported=1; fi
+    if [ -n "$core_id" ]; then
+      printf '%s\n%s\n' "$cap_key" "$tproxy_supported" > "$cap_cache.tmp.$$" 2>/dev/null &&
+        mv -f "$cap_cache.tmp.$$" "$cap_cache" 2>/dev/null || rm -f "$cap_cache.tmp.$$"
+    fi
+  fi
+  printf 'per_app_tproxy=%s\nper_app_dns_mode=%s\ntproxy_supported=%s\n' "$per_app_tproxy_setting" "$per_app_dns_setting" "$tproxy_supported"
   printf 'private_dns_mode=%s\n' "$(read_private_dns_mode)"
 }
 
@@ -1878,6 +1911,35 @@ normalize_trusted_wifi() {
     }'
 }
 
+# Per-app TPROXY preference lives in settings.conf so a config backup keeps it.
+# Enabling it rewrites BOTH keys atomically: per_app_tproxy drives the mangle
+# chain in iptables.sh while per_app_dns_mode tells the resolver to hold the
+# transparent listener. A kernel without netlink dport rules (or /dev/net/tun)
+# keeps the stable global redirect instead of black-holing DNS.
+set_per_app_tproxy() {
+  local mode=$1 dns_mode tproxy_supported=0 tproxy_tmp
+  case "$mode" in on|off) ;; *) echo '[!] Expected on or off.' >&2; return 1 ;; esac
+  [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; return 1; }
+  [ -e "${ABP_DEV_TUN:-/dev/net/tun}" ] && [ -x "$AGH/bin/abp-dns" ] &&
+    "$AGH/bin/abp-dns" -probe-netlink-rule >/dev/null 2>&1 && tproxy_supported=1
+  if [ "$mode" = on ] && [ "$tproxy_supported" != 1 ]; then
+    # Refuse to persist a mode the kernel cannot honour; the switch is also
+    # disabled in the WebUI, so this only guards a stale or manual request.
+    mode=off
+  fi
+  [ "$mode" = on ] && dns_mode=tproxy || dns_mode=redirect
+  tproxy_tmp=$AGH/settings.conf.tmp.$$
+  "$BB" grep -v -e '^[[:blank:]]*per_app_tproxy=' -e '^[[:blank:]]*per_app_dns_mode=' "$AGH/settings.conf" > "$tproxy_tmp" 2>/dev/null || true
+  printf 'per_app_tproxy=%s\nper_app_dns_mode=%s\n' "$mode" "$dns_mode" >> "$tproxy_tmp" &&
+    chmod 600 "$tproxy_tmp" && mv -f "$tproxy_tmp" "$AGH/settings.conf" ||
+    { rm -f "$tproxy_tmp"; echo '[!] Cannot save the per-app TPROXY setting.' >&2; return 1; }
+  if [ "$tproxy_supported" = 1 ]; then
+    [ "$mode" = on ] && echo '[+] 已启用分应用精准接管（TPROXY）。' || echo '[+] 已切换为全局重定向接管。'
+  else
+    echo '[提醒] 当前内核不支持分应用 TPROXY，已自动使用全局重定向。' >&2
+  fi
+}
+
 case "$1" in
   --render-user-rules)
     write_personal_filter || exit 1
@@ -2014,6 +2076,13 @@ case "$1" in
       chmod 600 "$notice_tmp" && mv -f "$notice_tmp" "$AGH/settings.conf" ||
       { rm -f "$notice_tmp"; echo '[!] Cannot save the notice setting.' >&2; exit 1; }
     echo "[+] Maintenance notices and polls $2."
+    ;;
+  --set-per-app-tproxy)
+    set_per_app_tproxy "$2" || exit 1
+    # Rebuild the takeover so the new mode applies: stop clears the old chain,
+    # then start re-reads settings.conf and installs the matching rules.
+    "$AGH/scripts/tool.sh" stop || exit 1
+    "$AGH/scripts/tool.sh" start
     ;;
   --observe) observe_capture "$2" "$3" "${4:-}" ;;
   --recover-observation) recover_observation ;;

@@ -416,3 +416,18 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .dns-policy-page{display:grid;gap:.5rem;margin-top:var(--group-gap)}
 .dns-policy-page>.section-title{margin-bottom:0}
 .dns-policy-page .dns-policy-fields{margin-top:.25rem}
+
+/* Per-app TPROXY card + exact client attribution */
+.tproxy-card{display:flex;align-items:flex-start;gap:.75rem;padding:.9rem 1rem;margin:0 0 .75rem;background:var(--subtle);border-radius:var(--radius-group)}
+.tproxy-copy{flex:1;min-width:0}
+.tproxy-copy strong{display:block;font-size:var(--label-size);font-weight:600;line-height:1.4}
+.tproxy-copy small{display:block;margin-top:3px;color:var(--muted);font-size:var(--support-size);line-height:var(--support-line)}
+.tproxy-copy small.tproxy-hint{color:var(--amber);margin-top:5px}
+.tproxy-card .switch{flex:none;margin-top:.15rem}
+.tproxy-card .switch input:disabled+.track{opacity:.45}
+.observe-domain-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.observe-domain-line strong{min-width:0;overflow-wrap:anywhere}
+.app-badge{display:inline-flex;align-items:center;gap:5px;max-width:12rem;padding:2px 8px;border-radius:999px;background:var(--surface-high);color:var(--muted);font-size:var(--support-size);line-height:1.6}
+.app-badge>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-badge .app-icon{width:18px;height:18px;border-radius:5px}
+.app-badge-uid{font-variant-numeric:tabular-nums}
