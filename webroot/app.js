@@ -645,10 +645,17 @@ function queryTotal(stats) {
   if (values && typeof values === 'object') return Object.values(values).reduce((sum, item) => sum + (Number(item) || 0), 0);
   return null;
 }
+function formatCompactCount(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return '0';
+  if (n >= 100000000) return `${(n / 100000000).toFixed(2)} 亿`;
+  if (n >= 1000000) return `${(n / 10000).toFixed(1)} 万`;
+  return fmt(n);
+}
 function blockRateText(stats) {
   const queries = queryTotal(stats);
   if (queries === null || queries <= 0) return '等待查询统计';
-  return '累计 DNS 解析请求';
+  return '本周累计 DNS 解析请求';
 }
 function sampleClock(seconds) {
   const value = Number(seconds);
@@ -699,7 +706,7 @@ function homePage() {
           <div class="hero-control"><span class="hero-switch-label" aria-hidden="true">广告过滤</span>${toggle('filtering', s?.filtering_enabled === 'true', '广告规则过滤')}</div>
         </div>
         <div class="hero-content">
-          <div class="hero-stat" data-hero-stat${showBlocked ? '' : ' hidden'}><strong>${showBlocked ? fmt(blockedCount) : ''}</strong><span>次广告已拦截</span></div>
+          <div class="hero-stat" data-hero-stat${showBlocked ? '' : ' hidden'} title="${showBlocked ? esc(fmt(blockedCount)) : ''}"><strong style="font-variant-numeric:tabular-nums">${showBlocked ? formatCompactCount(blockedCount) : ''}</strong><span>本周已拦截广告</span></div>
           <h2 id="overview-status" class="hero-title${showBlocked ? ' hero-title-sr' : ''}">${esc(title)}</h2>
           <p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p>
           <div class="hero-chips" data-hero-chips${chips ? '' : ' hidden'}>${chips}</div>

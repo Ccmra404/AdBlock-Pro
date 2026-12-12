@@ -7,6 +7,7 @@ package querylog
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"sort"
@@ -93,6 +94,7 @@ type Log struct {
 	mu sync.RWMutex
 
 	savedTotal uint64
+	week       string
 
 	buf   []Entry
 	start int
@@ -310,9 +312,32 @@ func (l *Log) Stats() Stats {
 }
 
 type persistedStats struct {
+	Week    string `json:"week,omitempty"`
 	Total   uint64 `json:"total"`
 	Blocked uint64 `json:"blocked"`
 	Allowed uint64 `json:"allowed"`
+}
+
+func isoWeekNow() string {
+	y, w := time.Now().ISOWeek()
+	return fmt.Sprintf("%04d-W%02d", y, w)
+}
+
+func (l *Log) ensureCurrentWeekLocked() {
+	cur := isoWeekNow()
+	if l.week == "" {
+		l.week = cur
+		return
+	}
+	if l.week != cur {
+		l.total = 0
+		l.blocked = 0
+		l.allowed = 0
+		l.dropped = 0
+		l.savedTotal = 0
+		l.durationSum = 0
+		l.week = cur
+	}
 }
 
 // LoadStats restores cumulative counters from path if it exists. Missing files are ignored.
@@ -333,6 +358,11 @@ func (l *Log) LoadStats(path string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	cur := isoWeekNow()
+	l.week = cur
+	if s.Week != "" && s.Week != cur {
+		return nil
+	}
 	if s.Total > l.total {
 		l.total = s.Total
 		l.savedTotal = s.Total
@@ -355,10 +385,12 @@ func (l *Log) SaveStats(path string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.ensureCurrentWeekLocked()
 	if l.total == l.savedTotal {
 		return nil
 	}
 	s := persistedStats{
+		Week:    l.week,
 		Total:   l.total,
 		Blocked: l.blocked,
 		Allowed: l.allowed,
