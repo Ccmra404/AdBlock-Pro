@@ -405,6 +405,7 @@ func (l *Log) SaveStats(path string) error {
 		return err
 	}
 	l.savedTotal = s.Total
+	l.savedWeek = s.Week
 	return nil
 }
 
@@ -422,13 +423,15 @@ func (l *Log) ResetStats(path string) error {
 	l.allowed = 0
 	l.dropped = 0
 	l.savedTotal = 0
+	l.week = isoWeekNow()
+	l.savedWeek = l.week
 	l.durationSum = 0
 	clear(l.queried)
 	clear(l.blockedDomains)
 	if path == "" {
 		return nil
 	}
-	return writeStatsFile(path, persistedStats{})
+	return writeStatsFile(path, persistedStats{Week: l.week})
 }
 
 // writeStatsFile commits s to path through a temporary file so readers never
