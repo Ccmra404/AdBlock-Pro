@@ -135,7 +135,12 @@ jobs:
               exit 1
             fi
             cp "$debug_apk" "$out"
-            echo 'signing=debug fallback (test package only)' > "$report"
+            {
+              echo 'signing=debug fallback (test package only)'
+              # Record which certificate signed it, so a test package never
+              # circulates without its signature identity being on record.
+              "$build_tools/apksigner" verify --print-certs "$out"
+            } > "$report"
           fi
           "$build_tools/aapt2" dump badging "$out" | sed -n '1,3p' >> "$report"
           pkg=$("$build_tools/aapt2" dump badging "$out" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
