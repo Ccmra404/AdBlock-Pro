@@ -436,3 +436,12 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .app-badge>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .app-badge .app-icon{width:18px;height:18px;border-radius:5px}
 .app-badge-uid{font-variant-numeric:tabular-nums}
+
+/* Trusted Wi-Fi sub-page */
+#trusted-wifi-editor .trusted-wifi-add{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}
+#trusted-wifi-editor .trusted-wifi-add .field{flex:1 1 180px;min-width:0}
+#trusted-wifi-editor .trusted-wifi-list{display:grid;gap:8px;margin:14px 0}
+#trusted-wifi-editor .trusted-wifi-item{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:10px 14px;border:1px solid var(--card-border);border-radius:var(--radius-small);background:var(--surface)}
+#trusted-wifi-editor .trusted-wifi-name{min-width:0;font-weight:600;overflow-wrap:anywhere}
+#trusted-wifi-editor .trusted-wifi-empty{margin:14px 0;color:var(--muted);font-size:var(--support-size)}
+#trusted-wifi-editor .trusted-wifi-item .btn{flex:none;min-height:40px}

@@ -29,6 +29,7 @@ Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', 
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false });
+Object.assign(state, { trustedWifiOpen: false, trustedWifiLoaded: false, trustedWifiLoading: false, trustedWifiBusy: false, trustedWifiList: [], trustedWifiCurrent: '', trustedWifiError: '', trustedWifiInput: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, noticeIndex: 0, noticeOpen: false, noticeAutoOpened: false, feedbackOpen: false, feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '' });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
@@ -97,6 +98,7 @@ const icons = {
   type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
   bell: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
   send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  wifi: '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/>',
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.info}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -1799,6 +1801,133 @@ function backupMarkup() {
       </section>`;
 }
 
+// ------------------------------------------------------ trusted Wi-Fi ----
+// The trusted SSID list lives in settings.conf and is read/written only
+// through bindhosts.sh, so the page needs no location permission and never
+// touches the network itself.
+const TRUSTED_WIFI_MAX = 32;
+const TRUSTED_WIFI_MAX_LENGTH = 64;
+let trustedWifiRequestId = 0;
+
+function trustedWifiSummary() {
+  const count = state.trustedWifiList.length;
+  return count ? `已添加 ${count} 个 Wi-Fi · 命中时自动暂停接管` : '未配置';
+}
+function parseTrustedWifiList(stdout) {
+  const seen = new Set();
+  const list = [];
+  for (const raw of String(stdout ?? '').split(/[,\r\n]+/)) {
+    const trimmed = raw.trim();
+    const entry = trimmed.length >= 2 && /^["']/.test(trimmed) && /["']$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed;
+    if (!entry || entry.length > TRUSTED_WIFI_MAX_LENGTH || /[\u0000-\u001f]/.test(entry) || seen.has(entry)) continue;
+    seen.add(entry);
+    list.push(entry);
+    if (list.length >= TRUSTED_WIFI_MAX) break;
+  }
+  return list;
+}
+function trustedWifiMarkup() {
+  if (!state.trustedWifiOpen) return '';
+  const current = state.trustedWifiCurrent;
+  const loading = state.trustedWifiLoading;
+  const currentAdded = Boolean(current) && state.trustedWifiList.includes(current);
+  const addDisabled = state.trustedWifiBusy || loading || !state.trustedWifiLoaded || !current || currentAdded;
+  const listDisabled = state.trustedWifiBusy || !state.trustedWifiLoaded;
+  const rows = state.trustedWifiList.map(name => `<div class="trusted-wifi-item"><span class="trusted-wifi-name">${esc(name)}${name === current ? ' <span class="tag">当前</span>' : ''}</span><button type="button" class="btn" data-action="trusted-wifi-remove" data-ssid="${esc(name)}"${listDisabled ? ' disabled' : ''}>移除</button></div>`).join('');
+  const listBody = rows
+    ? `<div class="trusted-wifi-list">${rows}</div>`
+    : `<p class="trusted-wifi-empty">${state.trustedWifiError ? esc(state.trustedWifiError) : state.trustedWifiLoaded ? '尚未添加信任 Wi-Fi。' : '正在读取信任 Wi-Fi…'}</p>`;
+  return `<section id="trusted-wifi-editor" class="panel settings-subpage">
+    <div class="panel-head"><div><h2 class="section-title">信任 Wi-Fi</h2><p class="section-sub">连接信任的 Wi-Fi 时自动暂停 DNS 接管，断开后恢复。</p></div><button type="button" class="btn" data-action="trusted-wifi-close">收起</button></div>
+    <div class="rows m3-group">${row('wifi', '当前 Wi-Fi', loading ? '正在读取…' : current || '未连接 Wi-Fi', `<button type="button" class="btn" data-action="trusted-wifi-add-current"${addDisabled ? ' disabled' : ''}>添加当前 Wi-Fi</button>`)}</div>
+    <div class="trusted-wifi-add"><input class="field" id="trusted-wifi-input" type="text" maxlength="${TRUSTED_WIFI_MAX_LENGTH}" value="${esc(state.trustedWifiInput)}" placeholder="手动输入 Wi-Fi 名称" aria-label="手动输入 Wi-Fi 名称" autocomplete="off" autocapitalize="none" spellcheck="false"><button type="button" class="btn btn-primary" data-action="trusted-wifi-add"${listDisabled ? ' disabled' : ''}>添加</button></div>
+    ${state.trustedWifiError && rows ? `<p class="notice warn">${esc(state.trustedWifiError)}</p>` : ''}
+    ${listBody}
+    <p class="field-help">仅保存 Wi-Fi 名称，不申请定位权限；SSID 由 Root 只读查询，配置写入本机 settings.conf。</p>
+  </section>`;
+}
+function renderTrustedWifi() {
+  pageFragments.delete('manage');
+  const node = $('#trusted-wifi-panel');
+  if (node) node.innerHTML = trustedWifiMarkup();
+  const summary = $('[data-action="trusted-wifi-open"] small');
+  if (summary && summary.textContent !== trustedWifiSummary()) summary.textContent = trustedWifiSummary();
+}
+async function loadTrustedWifi(withCurrent = false) {
+  if (state.trustedWifiBusy) return;
+  const requestId = ++trustedWifiRequestId;
+  state.trustedWifiLoading = true;
+  state.trustedWifiError = '';
+  renderTrustedWifi();
+  try {
+    const result = await exec(`${COMMAND} --get-trusted-wifi`);
+    if (requestId !== trustedWifiRequestId) return;
+    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法读取信任 Wi-Fi 列表');
+    state.trustedWifiList = parseTrustedWifiList(result.stdout);
+    state.trustedWifiLoaded = true;
+  } catch (error) {
+    if (requestId !== trustedWifiRequestId) return;
+    state.trustedWifiLoaded = false;
+    state.trustedWifiError = `${error.message || '读取失败'}；未修改信任 Wi-Fi。`;
+  }
+  if (requestId !== trustedWifiRequestId) return;
+  if (withCurrent) {
+    try {
+      const result = await exec(`${COMMAND} --current-wifi-ssid`);
+      if (requestId !== trustedWifiRequestId) return;
+      state.trustedWifiCurrent = Number(result.errno) === 0 ? String(result.stdout || '').trim().slice(0, TRUSTED_WIFI_MAX_LENGTH) : '';
+    } catch { if (requestId === trustedWifiRequestId) state.trustedWifiCurrent = ''; }
+  }
+  if (requestId !== trustedWifiRequestId) return;
+  state.trustedWifiLoading = false;
+  renderTrustedWifi();
+}
+async function saveTrustedWifi(next, message) {
+  if (state.trustedWifiBusy) return;
+  if (!state.trustedWifiLoaded) { toast('请先等待信任 Wi-Fi 列表读取完成'); return; }
+  const list = parseTrustedWifiList(next.join(','));
+  state.trustedWifiBusy = true;
+  state.trustedWifiError = '';
+  renderTrustedWifi();
+  try {
+    const result = await exec(`${COMMAND} --set-trusted-wifi ${shellArg(list.join(','))}`);
+    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '保存信任 Wi-Fi 失败');
+    state.trustedWifiList = list;
+    state.trustedWifiInput = '';
+    toast(message);
+  } catch (error) {
+    state.trustedWifiError = `${error.message || '保存失败'}；列表保持原状。`;
+    toast(state.trustedWifiError);
+  } finally {
+    state.trustedWifiBusy = false;
+    renderTrustedWifi();
+  }
+}
+async function addTrustedWifi(value) {
+  if (state.trustedWifiBusy) return;
+  if (!state.trustedWifiLoaded) { toast('正在读取信任 Wi-Fi，请稍后重试'); return; }
+  const name = String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+  if (!name) { toast('请输入 Wi-Fi 名称'); return; }
+  if (name.length > TRUSTED_WIFI_MAX_LENGTH || /[,\u0000-\u001f]/.test(name)) { toast(`Wi-Fi 名称需为 1–${TRUSTED_WIFI_MAX_LENGTH} 个字符，且不能包含逗号`); return; }
+  if (state.trustedWifiList.includes(name)) { toast('该 Wi-Fi 已在信任列表中'); return; }
+  if (state.trustedWifiList.length >= TRUSTED_WIFI_MAX) { toast(`最多只能添加 ${TRUSTED_WIFI_MAX} 个 Wi-Fi`); return; }
+  await saveTrustedWifi([...state.trustedWifiList, name], `已添加「${name}」，连接时将自动暂停接管`);
+}
+async function addTrustedWifiFromInput() {
+  const node = $('#trusted-wifi-input');
+  await addTrustedWifi(node && typeof node.value === 'string' ? node.value : state.trustedWifiInput);
+}
+async function addCurrentTrustedWifi() {
+  if (!state.trustedWifiCurrent) { toast('当前未连接 Wi-Fi'); return; }
+  await addTrustedWifi(state.trustedWifiCurrent);
+}
+async function removeTrustedWifi(name) {
+  if (state.trustedWifiBusy || !state.trustedWifiLoaded) return;
+  const target = String(name ?? '').trim();
+  if (!state.trustedWifiList.includes(target)) return;
+  await saveTrustedWifi(state.trustedWifiList.filter(item => item !== target), `已移除「${target}」`);
+}
+
 function managePage() {
   const s = state.status;
   return `${heading('设置')}
@@ -1807,10 +1936,12 @@ function managePage() {
         <div class="rows m3-group">
           ${row('globe', 'DNS 接管', '让模块处理系统 DNS 请求', toggle('takeover', s?.dns_takeover === 'on', 'DNS 接管'))}
           ${row('shield', 'VPN/TUN 自动兼容', '检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管', toggle('vpn-compat', s?.vpn_compat === 'on', 'VPN/TUN 自动兼容'))}
+          ${actionRow('wifi', '信任 Wi-Fi', trustedWifiSummary(), `data-action="trusted-wifi-open" aria-expanded="${state.trustedWifiOpen}" aria-controls="trusted-wifi-panel"`)}
           ${row('power', '开机启动 DNS 核心', '', toggle('autostart', s?.autostart !== 'off', '开机启动 DNS 核心'))}
           ${row('refresh', '每日更新规则', '下载已启用的规则，失败时重试', toggle('auto-update', s?.auto_update !== 'off', '每日更新规则'))}
           ${statusNotificationAvailable() ? row('bell', '通知栏状态卡片', '可选，事件驱动零后台耗电', toggle('status-notification', statusNotificationEnabled(), '通知栏状态卡片')) : ''}
         </div>
+        <div id="trusted-wifi-panel">${trustedWifiMarkup()}</div>
         <div class="notice warn settings-warning">${icon('info')}<span>关闭自动兼容可能影响代理联网。</span></div>
         <details class="more-help"><summary>VPN/TUN 自动兼容说明</summary><p>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口、NetProxy TUN 或非 Direct 模式的 NetProxy eBPF 会旁路本模块的整机 DNS 接管，核心继续运行；仅已验证的 NetProxy eBPF（Direct）且无活动 TUN/WireGuard 接口时保持共存。代理停止稳定约 15 秒后恢复。分应用 VPN 也会旁路；启用 IPv6 DNS 接管/阻断时，对应规则会临时移除再重建。即使代理仍在运行，关闭自动兼容也会立即按 DNS 接管开关恢复重定向。私人 DNS 和应用内 DoH/DoT 仍可能绕过模块。</p></details>
       </section>
@@ -3412,7 +3543,10 @@ function schedulePageLoad(page) {
         }
       }
       else if (page === 'lists') { if (state.rulesView === 'shared') void loadSharedRules(); else void Promise.allSettled([loadList('whitelist'), loadList('blacklist')]); }
-      else if (page === 'manage' && !state.dnsPolicyLoaded && !state.busy) void loadDNSPolicy();
+      else if (page === 'manage') {
+        if (!state.dnsPolicyLoaded && !state.busy) void loadDNSPolicy();
+        if (!state.trustedWifiLoaded && !state.trustedWifiLoading) void loadTrustedWifi();
+      }
       else if (page === 'logs' && (!state.logsLoaded || Date.now() - state.logsLoadedAt >= LOG_CACHE_MS)) void loadLogs().catch(() => {});
     }, 0);
   });
@@ -3692,6 +3826,11 @@ document.addEventListener('click', async event => {
       break;
     }
     case 'dns-settings': state.dnsOpen = true; await loadDNS(); $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+    case 'trusted-wifi-open': state.trustedWifiOpen = true; pageFragments.delete('manage'); render(true); await loadTrustedWifi(true); $('#trusted-wifi-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+    case 'trusted-wifi-close': state.trustedWifiOpen = false; pageFragments.delete('manage'); render(true); break;
+    case 'trusted-wifi-add': await addTrustedWifiFromInput(); break;
+    case 'trusted-wifi-add-current': await addCurrentTrustedWifi(); break;
+    case 'trusted-wifi-remove': await removeTrustedWifi(button.dataset.ssid); break;
     case 'dns-close': state.dnsOpen = false; renderDNSSettings(); break;
     case 'dns-policy-open': state.dnsPolicyOpen = true; pageFragments.delete('manage'); render(true); await loadDNSPolicy(); $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
     case 'dns-policy-close': state.dnsPolicyOpen = false; pageFragments.delete('manage'); render(true); break;
@@ -4096,6 +4235,7 @@ document.addEventListener('submit', async event => {
   }
 });
 document.addEventListener('input', event => {
+  if (event.target.matches('#trusted-wifi-input')) { state.trustedWifiInput = event.target.value; return; }
   if (event.target.matches('#observation-search')) { state.observationSearch = event.target.value; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); }
   if (event.target.matches('#app-filter-search')) { state.appFilterQuery = event.target.value; state.appFilterPage = 0; renderAppFilterResults(); }
   if (event.target.matches('[data-dns-field]') && state.dnsDraft && !state.dnsBusy && !state.busy) {
