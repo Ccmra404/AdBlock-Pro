@@ -23,6 +23,13 @@ DEV_NET_TUN=${ABP_DEV_TUN:-/dev/net/tun}
 TPROXY_CHAIN=ADGUARD_TPROXY_DNS
 TPROXY_TABLE=236
 TPROXY_MARK=0x1
+# On-demand NFQUEUE SNI observation (experimental, default OFF). The chain is
+# only installed while the user explicitly starts SNI observation, so normal
+# DNS filtering never depends on the nfnetlink_queue kernel module.
+SNI_NFQ_CHAIN=ADGUARD_SNI_OBS
+SNI_NFQ_NUM=5353
+# Probe chain keeps a capability test from touching an active observation chain.
+SNI_PROBE_CHAIN=ADGUARD_SNI_PROBE
 
 load_app_exclusions() {
   local uid uid_high uid_low
@@ -381,6 +388,85 @@ disable_per_app_tproxy() {
   return 0
 }
 
+# Probe the exact rule shape used by SNI observation: mangle/NFQUEUE plus the
+# connbytes first-packet match and --queue-bypass. The probe uses its own chain
+# and removes it immediately, so enabling or checking never disturbs live rules.
+sni_nfqueue_capable() {
+  if ! $iptables_w -t mangle -N "$SNI_PROBE_CHAIN" >/dev/null 2>&1 &&
+     ! $iptables_w -t mangle -L "$SNI_PROBE_CHAIN" >/dev/null 2>&1; then
+    return 1
+  fi
+  $iptables_w -t mangle -F "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+  if ! $iptables_w -t mangle -A "$SNI_PROBE_CHAIN" -p tcp --dport 443 \
+      -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets \
+      -j NFQUEUE --queue-num "$SNI_NFQ_NUM" --queue-bypass >/dev/null 2>&1; then
+    $iptables_w -t mangle -F "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+    $iptables_w -t mangle -X "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+    return 1
+  fi
+  $iptables_w -t mangle -F "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+  $iptables_w -t mangle -X "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+  return 0
+}
+
+# Install the observation chain for one address family. The OUTPUT jump carries
+# no match: the chain itself matches only the first few packets of a new TCP
+# connection to port 443, and --queue-bypass keeps traffic flowing if no
+# listener is attached.
+sni_nfqueue_enable_family() {
+  local command=$1
+  remove_chain_jumps "$command" mangle "$SNI_NFQ_CHAIN" || return 1
+  if $command -t mangle -L "$SNI_NFQ_CHAIN" >/dev/null 2>&1; then
+    $command -t mangle -F "$SNI_NFQ_CHAIN" >/dev/null 2>&1 || return 1
+  else
+    $command -t mangle -N "$SNI_NFQ_CHAIN" >/dev/null 2>&1 || return 1
+  fi
+  if ! $command -t mangle -A "$SNI_NFQ_CHAIN" -p tcp --dport 443 \
+      -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets \
+      -j NFQUEUE --queue-num "$SNI_NFQ_NUM" --queue-bypass >/dev/null 2>&1; then
+    $command -t mangle -F "$SNI_NFQ_CHAIN" >/dev/null 2>&1
+    $command -t mangle -X "$SNI_NFQ_CHAIN" >/dev/null 2>&1
+    return 1
+  fi
+  if ! $command -t mangle -I OUTPUT -j "$SNI_NFQ_CHAIN" >/dev/null 2>&1; then
+    $command -t mangle -F "$SNI_NFQ_CHAIN" >/dev/null 2>&1
+    $command -t mangle -X "$SNI_NFQ_CHAIN" >/dev/null 2>&1
+    return 1
+  fi
+  return 0
+}
+
+enable_sni_nfqueue() {
+  sni_nfqueue_enable_family "$iptables_w" || {
+    disable_sni_nfqueue >/dev/null 2>&1
+    return 1
+  }
+  # IPv6 is best-effort: a kernel without the IPv6 mangle table still allows
+  # IPv4 SNI observation, and must never block the whole feature.
+  if command -v ip6tables >/dev/null 2>&1; then
+    check_ipv6_table_support mangle
+    case "$?" in
+      0) sni_nfqueue_enable_family "$ip6tables_w" >/dev/null 2>&1 || true ;;
+    esac
+  fi
+  return 0
+}
+
+disable_sni_nfqueue() {
+  local rc=0
+  disable_iptables_chain "$iptables_w" "$SNI_NFQ_CHAIN" mangle OUTPUT || rc=1
+  # Always attempt IPv6 cleanup unless the table is explicitly unsupported;
+  # an unreadable-but-present jump must not be left behind.
+  if command -v ip6tables >/dev/null 2>&1; then
+    check_ipv6_table_support mangle
+    case "$?" in
+      1) ;;
+      *) disable_iptables_chain "$ip6tables_w" "$SNI_NFQ_CHAIN" mangle OUTPUT || rc=1 ;;
+    esac
+  fi
+  return $rc
+}
+
 add_block_ipv6_dns() {
   local chain=ADGUARD_BLOCK_DNS
   # Legacy mode is opt-in. Avoid silently blocking IPv6 when incomplete.
@@ -525,6 +611,7 @@ disable_ipv6_iptables() {
 # If an opt-in IPv6 mode cannot be installed, tear down partial redirection
 # too. Callers should never be left with only half of the requested firewall.
 rollback_failed_enable() {
+  disable_sni_nfqueue >/dev/null 2>&1 || true
   del_block_ipv6_dns >/dev/null 2>&1
   disable_ipv6_iptables >/dev/null 2>&1
   disable_per_app_tproxy >/dev/null 2>&1
@@ -615,6 +702,8 @@ enable)
   ;;
 disable)
   log "Disabling iptables and ipv6 DNS blocking" "禁用 iptables 和 ipv6 DNS 阻断"
+  # Fail-open cleanup: an observation chain must never outlive the firewall.
+  disable_sni_nfqueue >/dev/null 2>&1 || true
   disable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || exit 1
   disable_per_app_tproxy || exit 1
 
@@ -623,8 +712,23 @@ disable)
   disable_block_dot || exit 1
   disable_hotspot_dns || exit 1
   ;;
+sni-capable)
+  # Fast, non-mutating capability query for the WebUI/status cache.
+  iptables_w="iptables -w 5"
+  if sni_nfqueue_capable; then echo supported; exit 0; fi
+  echo unsupported
+  exit 1
+  ;;
+enable-sni-nfqueue)
+  enable_sni_nfqueue || exit 1
+  echo '[+] SNI NFQUEUE observation enabled.'
+  ;;
+disable-sni-nfqueue)
+  disable_sni_nfqueue || exit 1
+  echo '[+] SNI NFQUEUE observation disabled.'
+  ;;
 *)
-  echo "Usage: $0 {enable|disable|status|status-ipv4|diagnose-ipv4|diagnose-ipv6}"
+  echo "Usage: $0 {enable|disable|status|status-ipv4|diagnose-ipv4|diagnose-ipv6|sni-capable|enable-sni-nfqueue|disable-sni-nfqueue}"
   exit 1
   ;;
 esac

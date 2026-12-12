@@ -25,7 +25,7 @@ const initialFontScale = normalizeFontScale(localStorage.getItem('abp-font-scale
 const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
 const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, listTab: 'blacklist', busy: false, job: null, observation: null, observationOpen: false, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
-Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false });
+Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false });
@@ -2218,19 +2218,21 @@ function observationRows() {
   return `${visible.map(item => {
     const classification = classifyObservedDomain(item);
     const action = `<div class="btn-row">${classification.add ? `<button class="btn" data-action="observe-add" data-domain="${esc(item.domain)}">拦截</button>` : ''}${!domainInList(item.domain, state.lists.whitelist) ? `<button class="btn" data-action="observe-allow" data-domain="${esc(item.domain)}">放行</button>` : ''}</div>`;
-    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><div class="observe-domain-line"><strong>${esc(item.domain)}</strong>${observationAppBadge(item)}</div><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small>${item.ruleText ? `<small>命中规则：${esc(item.ruleText)}</small>` : ''}</div>${tag(classification.label, classification.tone)}${action}</div>`;
+    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><div class="observe-domain-line"><strong>${esc(item.domain)}</strong>${observationAppBadge(item)}${observationSourceBadge(item)}</div><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small>${item.ruleText ? `<small>命中规则：${esc(item.ruleText)}</small>` : ''}</div>${tag(classification.label, classification.tone)}${action}</div>`;
   }).join('')}<nav class="observe-pagination logs-pagination" aria-label="观察结果分页"><button class="btn" data-action="observe-page" data-page="${state.observationPage - 1}" ${state.observationPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.observationPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${candidateCount} 条</span><button class="btn" data-action="observe-page" data-page="${state.observationPage + 1}" ${state.observationPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
 }
 function observationPanel() {
   const observation = state.observation;
   const active = observation?.active && state.job?.action === '--observe';
   const remaining = active ? Math.max(0, Math.ceil((observation.startedAt + observation.duration * 1000 - Date.now()) / 1000)) : 0;
+  const sniSupported = state.status?.sni_supported === '1';
+  const sniInput = `<label class="observe-sni-label"><input type="checkbox" id="observe-sni" data-sni-observe ${state.sniObserveChecked && sniSupported ? 'checked' : ''} ${sniSupported && !active ? '' : 'disabled'}><span>同时嗅探 HTTPS 首包 SNI（实验）</span></label>${sniSupported ? '' : '<p class="field-help observe-sni-hint">当前内核不支持 NFQUEUE</p>'}`;
   const status = active ? `<div id="observe-progress" class="notice observe-progress" role="status">${icon('activity')}<span>记录中 · 约 ${remaining} 秒后分析。${esc(observation.appLabel || '目标应用')}已重新打开，请复现广告，然后返回此页。</span></div>` : '';
   const error = state.observationError ? `<div class="notice warn observe-error">${icon('info')}<span>${esc(state.observationError)}${observation?.id ? ` <button class="btn btn-plain" data-action="observe-retry">重试读取</button>` : ''}</span></div>` : '';
   const truncation = state.observationTruncated ? '<div class="notice warn" role="status">请求量较高或后续分页读取失败，本次最多读取 2,000 条 DNS 记录，结果可能不完整。</div>' : '';
   const debugNotice = DEBUG_BUILD && observation && !active ? `<p class="field-help">${state.debugSaveError ? esc(state.debugSaveError) : '调试版会在本机保留脱敏后的域名摘要 24 小时，供电脑通过 ADB 读取；不保存原始 DNS 日志。'}</p>` : '';
   const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 重复请求合并计数；以前出现过的域名再次查询也会显示。</p>${truncation}${debugNotice}<div class="btn-row"><label>搜索域名<input id="observation-search" class="field" type="search" placeholder="输入域名" value="${esc(state.observationSearch)}"></label><label>结果筛选<select id="observation-filter" class="field"><option value="all" ${state.observationFilter === 'all' ? 'selected' : ''}>全部域名</option><option value="blocked" ${state.observationFilter === 'blocked' ? 'selected' : ''}>已拦截</option></select></label></div><div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
-  return `<section id="domain-observation" class="panel observation-card" tabindex="-1" aria-labelledby="domain-observation-title"><div class="panel-head observation-head"><span class="observation-icon">${icon('globe')}</span><div class="entry-copy"><h2 id="domain-observation-title" class="section-title">域名观察</h2><p class="section-sub">开始时会重开应用</p></div><button class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button></div><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div id="observe-app-results" class="app-results">${applicationResults()}</div><details class="more-help"><summary>记录范围与隐私</summary><p>只记录经过 AdBlockPro DNS 的 DNS 请求，来自整台设备，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或 VPN 可能不可见。结果不会自动上传；复制或导出只含所选域名，不含应用名、设备标识或原始 DNS 日志。AI 分析需另行确认。</p></details>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
+  return `<section id="domain-observation" class="panel observation-card" tabindex="-1" aria-labelledby="domain-observation-title"><div class="panel-head observation-head"><span class="observation-icon">${icon('globe')}</span><div class="entry-copy"><h2 id="domain-observation-title" class="section-title">域名观察</h2><p class="section-sub">开始时会重开应用</p></div><button class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button></div><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div class="observe-sni">${sniInput}</div><div id="observe-app-results" class="app-results">${applicationResults()}</div><details class="more-help"><summary>记录范围与隐私</summary><p>只记录经过 AdBlockPro DNS 的 DNS 请求，来自整台设备，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或 VPN 可能不可见。结果不会自动上传；复制或导出只含所选域名，不含应用名、设备标识或原始 DNS 日志。AI 分析需另行确认。</p></details>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
 }
 function aiSettingsMarkup() {
   if (!state.aiSettingsOpen) return '';
@@ -2910,6 +2912,7 @@ async function monitorJob(id, action) {
         state.aiResults = []; state.aiSelected = []; state.aiError = ''; state.aiOpen = false;
         state.observation = null; state.observationDomains = []; state.selectedObservationDomains = [];
         state.observationError = ''; state.observationResultsOpen = false; state.observationOpen = false;
+        state.sniObserve = false; state.sniObserveChecked = false;
         state.listTab = 'blacklist'; state.dnsPolicyOpen = false; state.backupOpen = false;
         localStorage.removeItem(AI_PENDING_KEY); localStorage.removeItem(OBSERVE_SESSION_KEY);
         ++dnsRequestId;
@@ -2921,6 +2924,10 @@ async function monitorJob(id, action) {
         await Promise.allSettled(reloads);
       }
       if (action === '--observe') {
+        if (state.sniObserve) {
+          state.sniObserve = false;
+          await exec(`${COMMAND} --sni-observe off`).catch(() => {});
+        }
         state.observationOpen = true;
         if (code === 0) {
           try { await loadObservationResult(id); localStorage.removeItem('abp-pending-job'); }
@@ -2968,6 +2975,10 @@ async function monitorJob(id, action) {
     }
   }
   setBusy(false); state.job = null;
+  if (action === '--observe' && state.sniObserve) {
+    state.sniObserve = false;
+    await exec(`${COMMAND} --sni-observe off`).catch(() => {});
+  }
   syncStatusView();
   if (action === '--update') progress('任务仍在后台运行；可到运行日志继续查看', '等待超时', 'failed');
   toast('等待超时，后台任务可能仍在运行；请查看日志，不要重复操作。');
@@ -2981,7 +2992,7 @@ async function startJob(action, argument = '', metadata = {}) {
   finally { jobStarting = false; }
   if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法启动后台任务');
   if (action === '--observe') {
-    state.observation = { id, startedAt: Date.now(), duration: Number(argument), appLabel: String(metadata.appLabel || ''), appPackage: String(metadata.appPackage || ''), active: true };
+    state.observation = { id, startedAt: Date.now(), duration: Number(argument), appLabel: String(metadata.appLabel || ''), appPackage: String(metadata.appPackage || ''), active: true, sni: Boolean(state.sniObserve) };
     state.observationDomains = []; state.selectedObservationDomains = []; state.observationPage = 0; state.observationSearch = ''; state.observationFilter = 'all'; state.observationError = ''; state.observationTruncated = false; state.observationResultsOpen = false;
     localStorage.setItem(OBSERVE_SESSION_KEY, JSON.stringify(state.observation));
   }
@@ -3036,6 +3047,13 @@ function observationAppBadge(item) {
   const label = app && app.label && app.label !== pkg ? app.label : pkg;
   return `<span class="app-badge" title="${esc(pkg)}">${appIcon(pkg)}<span>${esc(label)}</span></span>`;
 }
+// Compact provenance: SNI rows are highlighted; DNS rows get a muted tag only
+// while SNI observation was requested for this session.
+function observationSourceBadge(item) {
+  if (String(item?.source || '').toLowerCase() === 'sni') return '<span class="source-badge source-badge-sni">SNI</span>';
+  if (state.observation?.sni || state.sniObserve) return '<span class="source-badge source-badge-dns">DNS</span>';
+  return '';
+}
 function parseObservationSnapshot(raw, startedAt) {
   let snapshot = String(raw || ''), truncated = false;
   const meta = snapshot.match(/\n__ABP_META__truncated=(0|1)\s*$/);
@@ -3053,8 +3071,10 @@ function parseObservationSnapshot(raw, startedAt) {
     const question = entry?.question;
     const domain = String(question?.name || question?.host || '').trim().toLowerCase().replace(/\.$/, '');
     if (!validObservedDomain(domain)) continue;
-    const current = domains.get(domain) || { domain, count: 0, time: 0, reason: '', filterId: '', uids: [] };
+    const current = domains.get(domain) || { domain, count: 0, time: 0, reason: '', filterId: '', uids: [], source: '' };
     current.count += 1; current.time = Math.max(current.time, time);
+    const source = String(entry?.source || '').toLowerCase();
+    if (source === 'sni' || source === 'dns') current.source = source;
     const uid = Number(entry?.client_uid);
     if (Number.isInteger(uid) && uid > 0 && uid <= 2147483647 && !current.uids.includes(uid)) {
       if (current.uids.length < 8) current.uids.push(uid);
@@ -3136,9 +3156,24 @@ async function startObservation() {
   if (!state.selectedApp) { toast('请输入并选择匹配的本机应用'); return; }
   const duration = $('#observe-duration')?.value || '10';
   if (!['5','10','15','30'].includes(duration)) throw new Error('请选择有效观察时长');
+  const wantSni = state.status?.sni_supported === '1' && Boolean($('#observe-sni')?.checked);
   state.aiResults = []; state.aiSelected = []; state.aiError = ''; state.aiOpen = false;
   state.observationOpen = true;
-  await startJob('--observe', duration, { appLabel: state.selectedApp.label, appPackage: state.selectedApp.packageName });
+  state.sniObserve = false;
+  if (wantSni) {
+    const sniResult = await exec(`${COMMAND} --sni-observe on`);
+    if (Number(sniResult.errno) !== 0) { toast(textOf(sniResult) || '开启 SNI 观察失败'); return; }
+    state.sniObserve = true;
+  }
+  try {
+    await startJob('--observe', duration, { appLabel: state.selectedApp.label, appPackage: state.selectedApp.packageName });
+  } catch (error) {
+    if (state.sniObserve) {
+      state.sniObserve = false;
+      await exec(`${COMMAND} --sni-observe off`).catch(() => {});
+    }
+    throw error;
+  }
 }
 
 // Clearing only cache directories plus a force-stop keeps logins and data.
@@ -4124,6 +4159,10 @@ document.addEventListener('change', async event => {
     return;
   }
   if (input.matches('#observe-duration')) { state.observeDuration = input.value; return; }
+  if (input.matches('#observe-sni')) {
+    if (state.status?.sni_supported !== '1') { input.checked = false; return; }
+    state.sniObserveChecked = input.checked; return;
+  }
   if (!input.matches('[data-toggle]') || state.busy) return;
   const key = input.dataset.toggle;
   if (key === 'status-notification') {
