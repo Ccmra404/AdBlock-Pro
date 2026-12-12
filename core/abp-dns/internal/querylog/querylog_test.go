@@ -1,8 +1,10 @@
 package querylog
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +24,47 @@ func TestDefaultCapacity(t *testing.T) {
 	}
 	if l.Len() != 0 {
 		t.Fatalf("Len() = %d, want 0", l.Len())
+	}
+}
+
+func TestClientUIDPersistedAndSerialized(t *testing.T) {
+	l := newTestLog(t, 4)
+	if !l.Add(Entry{QName: "ads.example", ClientUID: 10123}) {
+		t.Fatal("Add with client UID failed")
+	}
+	if !l.Add(Entry{QName: "ok.example"}) {
+		t.Fatal("Add without client UID failed")
+	}
+	got := l.Entries(Query{})
+	if len(got) != 2 {
+		t.Fatalf("len = %d, want 2", len(got))
+	}
+	// Newest first: ok.example (no UID) then ads.example (UID 10123).
+	if got[0].ClientUID != 0 {
+		t.Errorf("unknown UID = %d, want 0", got[0].ClientUID)
+	}
+	if got[1].ClientUID != 10123 {
+		t.Errorf("stored UID = %d, want 10123", got[1].ClientUID)
+	}
+	withUID, err := json.Marshal(got[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(withUID), `"client_uid":10123`) {
+		t.Errorf("marshalled entry lacks client_uid: %s", withUID)
+	}
+	withoutUID, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(withoutUID), "client_uid") {
+		t.Errorf("zero client UID was not omitted: %s", withoutUID)
+	}
+	// Clearing the ring must not leak a stale UID into a recycled slot.
+	l.Clear()
+	l.Add(Entry{QName: "fresh.example"})
+	if got := l.Entries(Query{}); len(got) != 1 || got[0].ClientUID != 0 {
+		t.Fatalf("entry after Clear = %+v", got)
 	}
 }
 

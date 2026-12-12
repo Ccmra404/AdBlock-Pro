@@ -260,6 +260,7 @@ func run(args []string) error {
 				QName:      ev.QName,
 				QType:      ev.QType,
 				ClientIP:   ev.ClientIP,
+				ClientUID:  clientUIDInt(ev.ClientUID),
 				Proto:      ev.Proto,
 				Verdict:    verdict,
 				Rule:       ev.Rule,
@@ -522,6 +523,16 @@ func clientUIDLookup(enabled bool) func(client, local net.Addr) (uint32, bool) {
 		uid, _, ok := tproxy.ClientUID(proto, src, dst)
 		return uid, ok
 	}
+}
+
+// clientUIDInt converts the optional owner UID into the integer stored in the
+// query log. Android UIDs are non-negative and fit easily in an int; an unknown
+// UID stays 0 so the JSON field is omitted.
+func clientUIDInt(uid *uint32) int {
+	if uid == nil {
+		return 0
+	}
+	return int(*uid)
 }
 
 func splitList(s string) []string {

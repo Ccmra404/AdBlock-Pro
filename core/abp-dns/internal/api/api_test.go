@@ -739,7 +739,7 @@ func TestQueryLogHTTP(t *testing.T) {
 	env.qlog.Configure(querylog.Settings{Enabled: true})
 	base := time.Now().Add(-time.Minute)
 	env.addEntry(querylog.Entry{Time: base, QName: "ok.example", QType: dns.TypeA, ClientIP: "10.0.0.5", Proto: "udp", Verdict: querylog.VerdictAllowed, RCode: dns.RcodeSuccess, DurationMS: 4, Upstream: "load_balance 223.5.5.5:53"})
-	env.addEntry(querylog.Entry{Time: base.Add(30 * time.Second), QName: "ads.example", QType: dns.TypeA, ClientIP: "10.0.0.6", Proto: "tcp", Verdict: querylog.VerdictBlocked, Rule: "||ads.example^", ListID: "42", CNAME: "cdn.example", RCode: dns.RcodeSuccess, DurationMS: 2})
+	env.addEntry(querylog.Entry{Time: base.Add(30 * time.Second), QName: "ads.example", QType: dns.TypeA, ClientIP: "10.0.0.6", ClientUID: 10123, Proto: "tcp", Verdict: querylog.VerdictBlocked, Rule: "||ads.example^", ListID: "42", CNAME: "cdn.example", RCode: dns.RcodeSuccess, DurationMS: 2})
 
 	var page queryLogResponse
 	env.mustJSON(http.MethodGet, "/control/querylog?limit=10", nil, &page)
@@ -758,6 +758,23 @@ func TestQueryLogHTTP(t *testing.T) {
 	}
 	if blocked.ElapsedMS != "2" || blocked.Client != "10.0.0.6" || blocked.ClientProto != "tcp" {
 		t.Fatalf("metadata = %+v", blocked)
+	}
+	if blocked.ClientUID != 10123 {
+		t.Fatalf("client_uid = %d, want 10123", blocked.ClientUID)
+	}
+	if page.Data[1].ClientUID != 0 {
+		t.Fatalf("unexpected client_uid on unknown client: %+v", page.Data[1])
+	}
+	var rawBlocked struct {
+		Data []map[string]any `json:"data"`
+	}
+	if _, raw := env.json(http.MethodGet, "/control/querylog?limit=1", nil); raw != nil {
+		if err := json.Unmarshal(raw, &rawBlocked); err != nil {
+			t.Fatalf("raw querylog: %v", err)
+		}
+		if len(rawBlocked.Data) != 1 || rawBlocked.Data[0]["client_uid"] != float64(10123) {
+			t.Fatalf("raw client_uid = %+v", rawBlocked.Data)
+		}
 	}
 	if _, err := time.Parse(time.RFC3339Nano, blocked.Time); err != nil {
 		t.Fatalf("time %q: %v", blocked.Time, err)

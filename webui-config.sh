@@ -366,6 +366,12 @@ case "$1" in
     /system/bin/sh "$MODDIR/bindhosts.sh" --set-notice "$2" || exit 1
     echo "[+] Maintenance notices and polls $2."
     ;;
+  per-app-tproxy)
+    # One settings transaction: bindhosts.sh rewrites per_app_tproxy and
+    # per_app_dns_mode together, then restarts the DNS takeover cleanly.
+    case "$2" in on|off) ;; *) echo '[!] Expected on or off.' >&2; exit 1 ;; esac
+    "$BB" sh "$MODDIR/bindhosts.sh" --set-per-app-tproxy "$2" || exit 1
+    ;;
   set-mode)
     case "$2" in light|balanced|strict) ;; *) echo '[!] Invalid blocking profile.' >&2; exit 1 ;; esac
     printf '%s\n' "$2" > "$DIR/blocking-mode.tmp" && mv "$DIR/blocking-mode.tmp" "$DIR/blocking-mode" || exit 1

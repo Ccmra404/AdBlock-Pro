@@ -25,7 +25,7 @@ const initialFontScale = normalizeFontScale(localStorage.getItem('abp-font-scale
 const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
 const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, listTab: 'blacklist', busy: false, job: null, observation: null, observationOpen: false, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
-Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [] });
+Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false });
@@ -1379,9 +1379,30 @@ function appFilterScopeSummary() {
   const count = state.appFilterExcluded.length;
   return count ? `应用过滤 · 已排除 ${count} 个应用` : '应用过滤 · 全部应用参与模块 DNS 接管';
 }
+function tproxyCardMarkup() {
+  const s = state.status || {};
+  const supported = s.tproxy_supported === '1';
+  const enabled = s.per_app_tproxy === 'on';
+  const busy = state.appFilterBusy || state.appFilterLoading || state.tproxyBusy || state.busy;
+  const disabled = !supported || busy;
+  const hint = supported ? '' : '<small class="tproxy-hint">当前内核不支持，已自动使用全局重定向</small>';
+  return `<div class="tproxy-card${disabled ? ' is-disabled' : ''}"><div class="tproxy-copy"><strong>分应用精准接管（TPROXY）</strong><small>Android 12+ 内核级按 App 隔离，排除应用绝不误拦，域名观察可显示真实来源 App。</small>${hint}</div><label class="switch" aria-label="分应用精准接管（TPROXY）"><input type="checkbox" data-tproxy-toggle ${enabled ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span class="track"></span></label></div>`;
+}
+async function setPerAppTproxy(enabled) {
+  if (state.appFilterBusy || state.tproxyBusy || state.job) return;
+  state.tproxyBusy = true; state.appFilterError = ''; state.appFilterMessage = ''; renderAppFilter();
+  try {
+    // Restarting the DNS takeover can outlast the 30s exec window, so run it as
+    // a monitored background job; completion refreshes status and this card.
+    await startJob('--set-per-app-tproxy', enabled ? 'on' : 'off');
+    state.appFilterMessage = '正在切换接管方式…';
+  } catch (error) {
+    state.appFilterError = `${error.message || '应用失败'}；请刷新确认当前接管方式后重试。`;
+  } finally { state.tproxyBusy = false; renderAppFilter(); }
+}
 function appFilterMarkup() {
   if (!state.appFilterOpen) return '';
-  return `<div id="app-filter-editor" class="panel settings-editor"><p class="field-help">显示主用户应用；修改后立即应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><details class="more-help"><summary>过滤范围与效果说明</summary><p>已保存但当前列表不可见的排除项也会保留。开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></details></div>`;
+  return `<div id="app-filter-editor" class="panel settings-editor">${tproxyCardMarkup()}<p class="field-help">显示主用户应用；修改后立即应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><details class="more-help"><summary>过滤范围与效果说明</summary><p>已保存但当前列表不可见的排除项也会保留。开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></details></div>`;
 }
 function renderAppFilter() {
   pageFragments.delete('manage');
@@ -1808,6 +1829,7 @@ function managePage() {
 }
 const actionNames = { '--apply-personal': '应用个人名单', '--sync-shared': '同步共享规则', 'import-lists': '导入个人名单', 'import-personal': '导入规则', 'export-rules': '导出规则', '--update': '规则更新', '--pause': '暂停过滤核心', '--resume': '启动过滤核心', '--rollback': '恢复规则', '--rollback-history': '恢复历史规则', '--filtering': '过滤开关', '--takeover': 'DNS 接管', '--restart': '重启 DNS 核心', '--dns-policy': 'DNS 引擎策略', '--factory-reset': '恢复默认设置', '--diagnose': '环境诊断', '--observe': '域名观察', 'clear-app-cache': '清理应用缓存', diagnose: '环境诊断', 'set-mode': '切换过滤模式', 'set-source': '切换规则来源', 'add-source': '导入规则来源', 'remove-source': '删除规则来源', 'add-whitelist': '添加白名单', 'remove-whitelist': '删除白名单', 'add-blacklist': '添加黑名单', 'remove-blacklist': '删除黑名单', 'auto-update': '自动更新设置', autostart: '开机运行设置' };
 actionNames['app-filter-set'] = '应用过滤设置';
+actionNames['per-app-tproxy'] = '分应用 TPROXY 接管';
 actionNames['notice'] = '维护公告设置';
 actionNames['--backup-export'] = '导出完整备份';
 actionNames['--backup-restore'] = '恢复完整备份';
@@ -2029,7 +2051,7 @@ function observationRows() {
   return `${visible.map(item => {
     const classification = classifyObservedDomain(item);
     const action = `<div class="btn-row">${classification.add ? `<button class="btn" data-action="observe-add" data-domain="${esc(item.domain)}">拦截</button>` : ''}${!domainInList(item.domain, state.lists.whitelist) ? `<button class="btn" data-action="observe-allow" data-domain="${esc(item.domain)}">放行</button>` : ''}</div>`;
-    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><strong>${esc(item.domain)}</strong><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small>${item.ruleText ? `<small>命中规则：${esc(item.ruleText)}</small>` : ''}</div>${tag(classification.label, classification.tone)}${action}</div>`;
+    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><div class="observe-domain-line"><strong>${esc(item.domain)}</strong>${observationAppBadge(item)}</div><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small>${item.ruleText ? `<small>命中规则：${esc(item.ruleText)}</small>` : ''}</div>${tag(classification.label, classification.tone)}${action}</div>`;
   }).join('')}<nav class="observe-pagination logs-pagination" aria-label="观察结果分页"><button class="btn" data-action="observe-page" data-page="${state.observationPage - 1}" ${state.observationPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.observationPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${candidateCount} 条</span><button class="btn" data-action="observe-page" data-page="${state.observationPage + 1}" ${state.observationPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
 }
 function observationPanel() {
@@ -2749,8 +2771,8 @@ async function monitorJob(id, action) {
         renderDNSPolicy();
       }
       syncStatusView();
-      if (action === '--observe' || configurationReplaced || (action === '--apply-personal' && state.page === 'lists') || (state.page === 'lists' && state.rulesView === 'shared')) render();
-      toast(action === '--apply-personal' ? state.personalApplyMessage : action === '--observe' ? (code !== 0 ? '域名观察失败' : state.observationError ? '观察已结束，但结果读取失败；请重试读取' : `观察完成，记录 ${fmt(state.observationDomains.length)} 个域名`) : action === '--factory-reset' ? (code === 0 ? '已恢复默认设置' : '恢复默认设置失败；请查看运行日志') : (code === 0 ? '操作已完成' : '操作失败，请查看运行日志'));
+      if (action === '--observe' || configurationReplaced || action === '--set-per-app-tproxy' || (action === '--apply-personal' && state.page === 'lists') || (state.page === 'lists' && state.rulesView === 'shared')) render();
+      toast(action === '--apply-personal' ? state.personalApplyMessage : action === '--observe' ? (code !== 0 ? '域名观察失败' : state.observationError ? '观察已结束，但结果读取失败；请重试读取' : `观察完成，记录 ${fmt(state.observationDomains.length)} 个域名`) : action === '--factory-reset' ? (code === 0 ? '已恢复默认设置' : '恢复默认设置失败；请查看运行日志') : action === '--set-per-app-tproxy' ? (code === 0 ? '分应用接管方式已切换' : '切换失败，请查看运行日志') : (code === 0 ? '操作已完成' : '操作失败，请查看运行日志'));
       return code;
     }
     if (action === '--update') {
@@ -2796,6 +2818,43 @@ async function startDiagnosis() {
 function validObservedDomain(value) {
   return value.length <= 253 && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(value);
 }
+// Exact app attribution: client_uid is the Linux UID of the socket that sent
+// the query. Resolve it once against the package manager (UID -> package) and
+// reuse the label catalogue for the Chinese name; the icon is served by the
+// Companion App host only. Everything stays on-device through exec(), so the
+// WebUI keeps its no-direct-network contract.
+let uidPackageIndex = null;
+let uidPackagePromise = null;
+const UID_PACKAGE_LINE = /^package:([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)\s+uid:(\d{1,10})$/;
+async function loadUidPackageIndex() {
+  if (uidPackageIndex) return uidPackageIndex;
+  if (uidPackagePromise) return uidPackagePromise;
+  uidPackagePromise = (async () => {
+    try {
+      const result = await exec('pm list packages -U --user 0');
+      if (Number(result.errno) === 0) {
+        const map = new Map();
+        for (const line of String(result.stdout || '').split(/\r?\n/)) {
+          const match = line.trim().match(UID_PACKAGE_LINE);
+          if (match) map.set(Number(match[2]), match[1]);
+        }
+        uidPackageIndex = map;
+      }
+    } catch { /* Keep the numeric UID fallback below. */ }
+    return uidPackageIndex;
+  })();
+  try { return await uidPackagePromise; }
+  finally { uidPackagePromise = null; }
+}
+function observationAppBadge(item) {
+  const uids = Array.isArray(item?.uids) ? item.uids.filter(uid => Number.isInteger(uid) && uid > 0) : [];
+  if (!uids.length) return '';
+  const pkg = uidPackageIndex ? uids.map(uid => uidPackageIndex.get(uid)).find(Boolean) : '';
+  if (!pkg) return `<span class="app-badge app-badge-uid">UID ${uids[0]}</span>`;
+  const app = state.apps.find(entry => entry.packageName === pkg);
+  const label = app && app.label && app.label !== pkg ? app.label : pkg;
+  return `<span class="app-badge" title="${esc(pkg)}">${appIcon(pkg)}<span>${esc(label)}</span></span>`;
+}
 function parseObservationSnapshot(raw, startedAt) {
   let snapshot = String(raw || ''), truncated = false;
   const meta = snapshot.match(/\n__ABP_META__truncated=(0|1)\s*$/);
@@ -2813,8 +2872,12 @@ function parseObservationSnapshot(raw, startedAt) {
     const question = entry?.question;
     const domain = String(question?.name || question?.host || '').trim().toLowerCase().replace(/\.$/, '');
     if (!validObservedDomain(domain)) continue;
-    const current = domains.get(domain) || { domain, count: 0, time: 0, reason: '', filterId: '' };
+    const current = domains.get(domain) || { domain, count: 0, time: 0, reason: '', filterId: '', uids: [] };
     current.count += 1; current.time = Math.max(current.time, time);
+    const uid = Number(entry?.client_uid);
+    if (Number.isInteger(uid) && uid > 0 && uid <= 2147483647 && !current.uids.includes(uid)) {
+      if (current.uids.length < 8) current.uids.push(uid);
+    }
     if (/^Filtered/i.test(String(entry?.reason || ''))) current.reason = String(entry.reason);
     else if (!current.reason) current.reason = String(entry?.reason || '');
     const rules = Array.isArray(entry?.rules) ? entry.rules : [];
@@ -2862,6 +2925,11 @@ async function loadObservationResult(id) {
   if (!Number.isFinite(Number(saved.startedAt))) throw new Error('观察时间信息已丢失，请重新观察。');
   const snapshot = parseObservationSnapshot(result.stdout || '', Number(saved.startedAt));
   state.observationDomains = snapshot.domains;
+  if (snapshot.domains.some(item => Array.isArray(item.uids) && item.uids.length)) {
+    // Attribution needs the UID -> package map and the label catalogue. Both
+    // failures only downgrade the badge to "UID <n>", never block results.
+    await Promise.allSettled([loadUidPackageIndex(), loadApplications()]);
+  }
   state.observationTruncated = snapshot.truncated;
   if (DEBUG_BUILD) {
     state.debugSaveError = '';
@@ -3822,6 +3890,7 @@ document.addEventListener('change', async event => {
     return;
   }
   if (input.matches('[data-app-filter]')) { await setAppFilter(input.dataset.appFilter, input.checked); return; }
+  if (input.matches('[data-tproxy-toggle]')) { await setPerAppTproxy(input.checked); return; }
   if (input.matches('[data-ai-domain]')) {
     const domain = input.dataset.aiDomain;
     state.aiSelected = input.checked ? [...new Set([...selectedAIResults(), domain])] : selectedAIResults().filter(d => d !== domain);
@@ -4106,7 +4175,7 @@ async function init() {
   const pending = localStorage.getItem('abp-pending-job');
   if (pending) {
     const [id, action] = pending.split(':');
-    if (/^\d{1,20}$/.test(id) && ['--update','--sync-shared','--apply-personal','--pause','--resume','--rollback','--rollback-history','--filtering','--takeover','--restart','--factory-reset','--diagnose','--observe','--dns-save','--dns-restore','--dns-policy','--backup-export','--backup-restore','clear-app-cache'].includes(action)) {
+    if (/^\d{1,20}$/.test(id) && ['--update','--sync-shared','--apply-personal','--pause','--resume','--rollback','--rollback-history','--filtering','--takeover','--set-per-app-tproxy','--restart','--factory-reset','--diagnose','--observe','--dns-save','--dns-restore','--dns-policy','--backup-export','--backup-restore','clear-app-cache'].includes(action)) {
       if (action === '--observe') {
         try { state.observation = JSON.parse(localStorage.getItem(OBSERVE_SESSION_KEY) || 'null'); } catch { state.observation = null; }
         if (!state.observation || state.observation.id !== id) state.observation = { id, startedAt: Date.now(), duration: 60, appLabel: '', active: true };
