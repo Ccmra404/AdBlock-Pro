@@ -153,6 +153,29 @@ function escape_regex(s,   i, c, out, special) {
   }
   return out
 }
+# Keep the scheme and host of an absolute URL and drop everything that carries
+# a subscription token: path segments, query string and embedded credentials.
+# The engine logs print `fetcher: download %s` with the raw subscription URL.
+function redact_urls(line,   out, pos, rest, token, sp, hostpart, cut, q, host, at) {
+  out = ""
+  while ((pos = match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\//)) > 0) {
+    out = out substr(line, 1, pos - 1)
+    rest = substr(line, pos)
+    match(rest, /[^[:space:]]+/)
+    token = substr(rest, RSTART, RLENGTH)
+    sp = index(token, "//") + 1
+    hostpart = substr(token, sp + 1)
+    cut = index(hostpart, "/")
+    q = index(hostpart, "?")
+    if (cut == 0 || (q > 0 && q < cut)) cut = q
+    host = cut > 0 ? substr(hostpart, 1, cut - 1) : hostpart
+    at = index(host, "@")
+    if (at > 0) host = "[redacted]@" substr(host, at + 1)
+    out = out substr(token, 1, sp) host (cut > 0 ? "/[redacted-path]" : "")
+    line = substr(rest, RSTART + RLENGTH)
+  }
+  return out line
+}
 function ci(s,   i, c, out) {
   out = ""
   for (i = 1; i <= length(s); i++) {
@@ -198,6 +221,10 @@ BEGIN {
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]*[:=][[:space:]]*[^[:space:],;"]+/, " ssid=[redacted]", line)
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]+"[^"]*"/, " ssid=[redacted]", line)
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]+[^[:space:],;"]+/, " ssid=[redacted]", line)
+  # Query names identify what the user browsed; the log keeps the label only.
+  gsub(/[Qq][Nn][Aa][Mm][Ee][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "qname=[redacted]", line)
+  gsub(/[Dd][Oo][Mm][Aa][Ii][Nn][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "domain=[redacted]", line)
+  line = redact_urls(line)
   gsub(/:\/\/[^\/:[:space:]@]+:[^@[:space:]\/]+@/, "://[redacted]@", line)
   print line
 }
@@ -398,6 +425,15 @@ verify_stage() {
         if (match(line, /[^A-Za-z0-9][Ss][Ss][Ii][Dd][[:space:]]*[:=][[:space:]]*"?[^"[:space:],;]+/)) {
           token = substr(line, RSTART, RLENGTH)
           if (token !~ /\[redacted\]"?$/) { print "ssid-value"; exit }
+        }
+        if (match(line, /[Qq][Nn][Aa][Mm][Ee][[:space:]]*=[[:space:]]*[^[:space:],;]+/)) {
+          token = substr(line, RSTART, RLENGTH)
+          if (token !~ /\[redacted\]$/) { print "qname-value"; exit }
+        }
+        if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]*[?][^[:space:]]/)) { print "url-query"; exit }
+        if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]+@/)) {
+          token = substr(line, RSTART, RLENGTH)
+          if (token !~ /\[redacted\]@$/) { print "url-credential"; exit }
         }
         for (i = 1; i <= ns; i++) {
           if (index(line, secrets[i]) > 0) { print "known-secret"; exit }
