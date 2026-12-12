@@ -1067,3 +1067,89 @@ func TestExchangePlainWithoutPlainEndpoint(t *testing.T) {
 		t.Fatalf("ExchangePlain error = %v, want ErrNoPlainEndpoint", err)
 	}
 }
+
+// closeIdleTransport records CloseIdleConnections calls so the DoH pool reset
+// can be asserted without real network traffic.
+type closeIdleTransport struct {
+	closed atomic.Int64
+}
+
+func (t *closeIdleTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("closeIdleTransport does not serve requests")
+}
+
+func (t *closeIdleTransport) CloseIdleConnections() { t.closed.Add(1) }
+
+func TestResetNetworkClosesDoHIdleConnections(t *testing.T) {
+	tr := &closeIdleTransport{}
+	c, err := New(Config{
+		Servers:    []string{"https://dns.example/dns-query"},
+		HTTPClient: &http.Client{Transport: tr},
+		CacheSize:  -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+	c.ResetNetwork()
+	if got := tr.closed.Load(); got != 1 {
+		t.Fatalf("CloseIdleConnections called %d times, want 1", got)
+	}
+}
+
+func TestResetNetworkInvalidatesCacheGeneration(t *testing.T) {
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.90", 300) }}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	q := query("gen.example", dns.TypeA)
+	if _, err := c.Exchange(ctx, q); err != nil {
+		t.Fatalf("first Exchange: %v", err)
+	}
+	if c.CacheLen() != 1 {
+		t.Fatalf("CacheLen = %d, want 1", c.CacheLen())
+	}
+
+	// An answer cached on the previous network must never be replayed.
+	c.ResetNetwork()
+	if _, err := c.Exchange(ctx, q); err != nil {
+		t.Fatalf("Exchange after ResetNetwork: %v", err)
+	}
+	if got := h.count.Load(); got != 2 {
+		t.Fatalf("upstream queried %d times, want 2 (fresh lookup after ResetNetwork)", got)
+	}
+}
+
+func TestResetNetworkResetsBreaker(t *testing.T) {
+	c, err := New(Config{Servers: []string{"127.0.0.1:9"}, Timeout: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	c.refreshMu.Lock()
+	c.failures = refreshFailLimit + 2
+	c.cooldownUntil = time.Now().Add(time.Hour)
+	c.refreshing[cacheKey{name: "stale.example", qtype: dns.TypeA, qclass: dns.ClassINET}] = struct{}{}
+	c.refreshMu.Unlock()
+
+	c.ResetNetwork()
+
+	c.refreshMu.Lock()
+	failures, cooldown, refreshing := c.failures, c.cooldownUntil, len(c.refreshing)
+	c.refreshMu.Unlock()
+	if failures != 0 {
+		t.Fatalf("failures = %d, want 0 after ResetNetwork", failures)
+	}
+	if !cooldown.IsZero() {
+		t.Fatalf("cooldownUntil = %v, want zero after ResetNetwork", cooldown)
+	}
+	if refreshing != 0 {
+		t.Fatalf("in-flight refreshes = %d, want 0 after ResetNetwork", refreshing)
+	}
+}
