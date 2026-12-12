@@ -14,6 +14,7 @@
 #         "title":         "short headline (<= 120 chars)",
 #         "body":          "optional detail (<= 1000 chars)",
 #         "url":           "optional https:// link",
+#         "priority":      "high" | "normal",   # optional, default "normal"
 #         "min_version_code": 65,   # optional inclusive lower bound
 #         "max_version_code": 99,   # optional inclusive upper bound
 #         "expires_at":    "2027-01-31T00:00:00Z" } ] }   # optional, UTC only
@@ -30,6 +31,8 @@
 #     an empty result is printed when no cache exists.
 #   - Only schema_version 1 documents are accepted; a corrupt download is
 #     discarded and never replaces the cache.
+#   - At most three unread notices are queued for the UI. "high" priority is
+#     optional metadata; unknown values fall back to "normal".
 umask 077
 . "${0%/*}/compat.sh" || exit 1
 
@@ -288,6 +291,7 @@ filter_notices() {
       out = "{\"id\":\"" json_escape(n_id) "\",\"type\":\"" n_type "\",\"title\":\"" json_escape(n_title) "\""
       if (has_body) out = out ",\"body\":\"" json_escape(n_body) "\""
       if (has_url) out = out ",\"url\":\"" json_escape(n_url) "\""
+      out = out ",\"priority\":\"" (n_priority == "high" ? "high" : "normal") "\""
       if (has_min) out = out ",\"min_version_code\":" (n_min + 0)
       if (has_max) out = out ",\"max_version_code\":" (n_max + 0)
       if (has_exp) out = out ",\"expires_at\":\"" n_exp "\""
@@ -295,7 +299,7 @@ filter_notices() {
     }
     function pnotice(   key, c, v) {
       n_id = ""; n_type = ""; n_title = ""; n_body = ""; n_url = ""
-      n_min = ""; n_max = ""; n_exp = ""
+      n_priority = "normal"; n_min = ""; n_max = ""; n_exp = ""
       has_body = 0; has_url = 0; has_min = 0; has_max = 0; has_exp = 0
       skipws()
       if (substr(src, pos, 1) != "{") { fail(); return }
@@ -331,10 +335,11 @@ filter_notices() {
           else if (key == "title") n_title = v
           else if (key == "body") { n_body = v; has_body = 1 }
           else if (key == "url") { n_url = v; has_url = 1 }
+          else if (key == "priority") { n_priority = v }
           else if (key == "expires_at") { n_exp = v; has_exp = 1 }
           else if (key == "min_version_code" || key == "max_version_code") { fail(); return }
         } else {
-          if (key == "id" || key == "type" || key == "title" || key == "body" || key == "url" || key == "expires_at") { fail(); return }
+          if (key == "id" || key == "type" || key == "title" || key == "body" || key == "url" || key == "priority" || key == "expires_at") { fail(); return }
           psink()
         }
       }
@@ -347,7 +352,7 @@ filter_notices() {
         if (has_max && (n_max + 0) < ver) return
       }
       seen[n_id] = 1
-      if (count >= 20) return
+      if (count >= 3) return
       count++
       rendered[count] = render()
     }

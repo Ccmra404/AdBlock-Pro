@@ -6,6 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8')
   .replace(/^import[^\n]*\n/, '')
   .replace(/\ninit\(\);[\s\S]*$/, '\n');
+const styles = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
 
 const noticeJson = notices => JSON.stringify({ schema_version: 1, notices });
 
@@ -15,10 +16,12 @@ const noticeJson = notices => JSON.stringify({ schema_version: 1, notices });
 function harness({ ksu = null, page = 'home' } = {}) {
   const pending = [];
   const toastNode = { textContent: '', hidden: true, timer: 0 };
-  const noticeHost = { innerHTML: '' };
+  const noticeDialog = { innerHTML: '', open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  const noticeBell = { hidden: false, attrs: {}, classList: { values: new Set(), toggle(name, on) { if (on) this.values.add(name); else this.values.delete(name); } }, setAttribute(name, value) { this.attrs[name] = value; } };
+  const noticeDot = { hidden: true };
   const diagHost = { innerHTML: '' };
-  const feedbackResult = { innerHTML: '' };
   const feedbackPreview = { textContent: '' };
+  const feedbackSheet = { innerHTML: '', open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const document = {
     documentElement: {},
     body: {},
@@ -26,9 +29,11 @@ function harness({ ksu = null, page = 'home' } = {}) {
     addEventListener() {},
     querySelector(selector) {
       if (selector === '#toast') return toastNode;
-      if (selector === '#notice-banner-host') return noticeHost;
+      if (selector === '#notice-modal') return noticeDialog;
+      if (selector === '#notice-bell-btn') return noticeBell;
+      if (selector === '#notice-bell-dot') return noticeDot;
       if (selector === '#diag-section') return diagHost;
-      if (selector === '#feedback-result') return feedbackResult;
+      if (selector === '#feedback-sheet') return feedbackSheet;
       if (selector === '#feedback-preview-text') return feedbackPreview;
       return null;
     },
@@ -54,117 +59,201 @@ function harness({ ksu = null, page = 'home' } = {}) {
   });
   vm.runInContext(source, context);
   const api = vm.runInContext(
-    '({ state, COMMAND, DIAG, parseNoticeList, noticeBannerMarkup, renderHomeNotice, loadNotices, dismissNotice, feedbackKindValid, feedbackTextValid, feedbackCommand, feedbackMarkup, feedbackResultMarkup, submitFeedbackForm, loadFeedbackPreview, exportFeedbackBundle, copyFeedbackReceipt, diagnosticsMarkup, diagResultMarkup, exportDiagnostics, shareDiagnostics, managePage, homePage, noticeRequestId })',
+    '({ state, COMMAND, parseNoticeList, noticeKindLabel, noticeBellMarkup, syncNoticeBell, noticeModalMarkup, openNoticeModal, closeNoticeModal, renderNoticeModal, maybeAutoOpenNotice, openNoticeFromBell, handleNoticeBackdrop, loadNotices, dismissNotice, acknowledgeNotice, followNotice, feedbackKindValid, feedbackTextValid, feedbackCommand, feedbackMarkup, feedbackFormMarkup, feedbackReceiptMarkup, openFeedbackSheet, closeFeedbackSheet, renderFeedbackSheet, toggleFeedbackPreview, resetFeedbackForm, submitFeedbackForm, loadFeedbackPreview, exportFeedbackBundle, copyFeedbackReceipt, diagnosticsMarkup, managePage, homePage, noticeRequestId })',
     context);
   if (page) api.state.page = page;
-  return { ...api, context, pending, toastNode, noticeHost, diagHost, feedbackResult, feedbackPreview };
+  return { ...api, context, pending, toastNode, noticeDialog, noticeBell, noticeDot, diagHost, feedbackPreview, feedbackSheet };
 }
 
 const settled = async fn => { const result = fn(); await new Promise(setImmediate); return result; };
+const tick = () => new Promise(setImmediate);
 
 // ------------------------------------------------------------- notices ----
 
-test('parseNoticeList keeps only the documented schema and drops hostile entries', () => {
+test('parseNoticeList keeps the documented schema, priority metadata and a three-item queue', () => {
   const h = harness();
   const parsed = h.parseNoticeList(`${JSON.stringify({ schema_version: 1, notices: [] })}\n${noticeJson([
-    { id: '2026-12-dns-maintenance', type: 'maintenance', title: 'DNS 维护', url: 'https://example.invalid/notice' },
-    { id: 'poll-1', type: 'poll', title: '投票' },
     { id: 'bad id', type: 'poll', title: '跳过' },
     { id: 'x1', type: 'ad', title: '跳过' },
     { id: 'x2', type: 'poll', title: '' },
     { id: 'x3', type: 'poll', title: 't'.repeat(121) },
-    { id: '2026-12-dns-maintenance', type: 'poll', title: '重复' },
     null,
     42,
+    { id: '2026-12-dns-maintenance', type: 'maintenance', title: 'DNS 维护', body: '窗口内可能短暂中断', url: 'https://example.invalid/notice', priority: 'high' },
+    { id: 'poll-1', type: 'poll', title: '投票' },
+    { id: 'x4', type: 'poll', title: '未知优先级', priority: 'urgent' },
+    { id: '2026-12-dns-maintenance', type: 'poll', title: '重复' },
   ])}`);
-  assert.deepEqual(Array.from(parsed, item => item.id), ['2026-12-dns-maintenance', 'poll-1']);
+  assert.deepEqual(Array.from(parsed, item => item.id), ['2026-12-dns-maintenance', 'poll-1', 'x4']);
   assert.equal(parsed[0].url, 'https://example.invalid/notice');
+  assert.equal(parsed[0].body, '窗口内可能短暂中断');
+  assert.equal(parsed[0].priority, 'high');
+  assert.equal(parsed[1].priority, 'normal', 'an absent priority defaults to normal');
+  assert.equal(parsed[2].priority, 'normal', 'unknown priority values fall back to normal');
 
   for (const text of ['', 'not json', '[]', '{"schema_version":2,"notices":[]}', '{"schema_version":1,"notices":{}}']) {
     assert.deepEqual(Array.from(h.parseNoticeList(text)), [], 'rejects ' + text);
   }
   assert.equal(h.parseNoticeList(noticeJson(Array.from({ length: 40 }, (_, index) => ({
     id: 'notice-' + index, type: 'maintenance', title: '公告 ' + index,
-  })))).length, 20, 'the module already caps at 20; the page keeps the same bound');
+  })))).length, 3, 'the UI queue is capped at three unread notices');
 });
 
-test('the Overview banner is a single dismissible line and stays empty without notices', () => {
+test('the Overview banner is gone: a topbar bell and centered M3 modal replace it', () => {
   const h = harness();
-  assert.equal(h.noticeBannerMarkup([]), '');
-  h.state.notices = [];
-  h.renderHomeNotice();
-  assert.equal(h.noticeHost.innerHTML, '');
+  const emptyBell = h.noticeBellMarkup([]);
+  assert.match(emptyBell, /id="notice-bell-btn"/);
+  assert.match(emptyBell, /data-action="notice-bell"/);
+  assert.match(emptyBell, /id="notice-bell-dot" hidden/);
+  const unreadBell = h.noticeBellMarkup([{ id: 'n1', type: 'maintenance', title: '公告' }]);
+  assert.match(unreadBell, /class="notice-bell has-unread"/);
+  assert.match(unreadBell, /class="notice-bell-dot"/);
+  assert.doesNotMatch(unreadBell, /id="notice-bell-dot" hidden/);
 
-  const markup = h.noticeBannerMarkup([
-    { id: 'n1', type: 'maintenance', title: 'DNS 维护窗口', url: 'https://example.invalid/maintenance' },
-    { id: 'n2', type: 'poll', title: '下一版功能投票' },
-  ]);
-  assert.match(markup, /class="notice-banner"/);
-  assert.match(markup, /href="https:\/\/example\.invalid\/maintenance"/);
-  assert.match(markup, /target="_blank" rel="noopener noreferrer"/);
-  assert.match(markup, /data-notice-url="https:\/\/example\.invalid\/maintenance"/);
-  assert.match(markup, /data-action="notice-dismiss" data-notice-id="n1"/);
-  assert.match(markup, /我知道了/);
-  assert.match(markup, /aria-label="我知道了，忽略这条公告"/);
-  assert.match(markup, /notice-banner-dismiss-x[^>]*>×<\/span>/);
-  assert.match(markup, /\+1<\/span>>?/);
-  assert.match(markup, /维护/);
+  const home = h.homePage();
+  assert.doesNotMatch(home, /notice-banner-host|data-notice-banner/, 'Overview content never hosts an inline banner');
+  assert.match(home, /class="panel hero"/);
 
-  const plain = h.noticeBannerMarkup([{ id: 'n3', type: 'poll', title: '没有链接', url: 'http://insecure.invalid/x' }]);
-  assert.doesNotMatch(plain, /data-notice-url/, 'http links are never rendered as tappable https links');
-  assert.match(plain, /投票/);
+  h.state.notices = [
+    { id: 'n1', type: 'maintenance', title: 'DNS 维护窗口', body: '维护期间解析可能短暂变慢。', url: 'https://example.invalid/maintenance', priority: 'high' },
+    { id: 'n2', type: 'poll', title: '下一版功能投票', priority: 'normal' },
+  ];
+  h.syncNoticeBell();
+  assert.equal(h.noticeDot.hidden, false, 'the unread dot lights up with queued notices');
+  h.openNoticeModal(0);
+  assert.equal(h.noticeDialog.open, true);
+  const html = h.noticeDialog.innerHTML;
+  assert.match(html, /class="notice-card"/);
+  assert.match(html, /class="notice-eyebrow"/);
+  assert.match(html, /维护公告/);
+  assert.match(html, /class="notice-counter">1 \/ 2</, 'the position appears only while more than one notice remains');
+  assert.match(html, /id="notice-modal-title"[^>]*>DNS 维护窗口</);
+  assert.match(html, /class="notice-text">维护期间解析可能短暂变慢。/);
+  assert.match(html, /data-action="notice-ack" data-notice-id="n1">下一条</, 'more notices keep the muted 下一条 action');
+  assert.match(html, /class="notice-action notice-action-muted"/);
+  assert.match(html, /data-action="notice-link" data-notice-id="n1">查看详情 ↗</);
+  assert.doesNotMatch(html, /notice-close|>×</, 'no top-right close button');
+  assert.doesNotMatch(html, /2027-|expires|公告 ID|id：/i, 'no id or expiry footnote');
+
+  h.state.notices = [{ id: 'n3', type: 'poll', title: '没有链接', url: 'http://insecure.invalid/x' }];
+  h.openNoticeModal(0);
+  const plain = h.noticeDialog.innerHTML;
+  assert.match(plain, /功能投票/);
+  assert.match(plain, /data-action="notice-ack"[^>]*>我知道了</);
+  assert.match(plain, /notice-action-primary/);
+  assert.doesNotMatch(plain, /data-action="notice-link"/, 'insecure links are never rendered');
+  assert.doesNotMatch(plain, /notice-counter/, 'a single notice has no counter');
+  h.closeNoticeModal();
+  assert.equal(h.noticeDialog.open, false);
+  assert.equal(h.noticeDialog.innerHTML, '');
 });
 
-test('loadNotices asks the Root shell and only renders unread notices', async () => {
+test('loadNotices lights the bell and only auto-opens for priority high, once', async () => {
   const h = harness();
   h.state.noticesLoaded = false;
-  const loading = h.loadNotices();
+  const normalLoad = h.loadNotices();
   const call = h.pending.shift();
   assert.equal(call.command, `${h.COMMAND} --notice list`);
-  call.resolve({ errno: 0, stdout: noticeJson([{ id: 'n1', type: 'maintenance', title: '公告一', url: 'https://example.invalid/a' }]) + '\n' });
-  await loading;
+  call.resolve({ errno: 0, stdout: noticeJson([{ id: 'n1', type: 'maintenance', title: '普通公告', priority: 'normal' }]) + '\n' });
+  await normalLoad;
   assert.equal(h.state.notices.length, 1);
   assert.equal(h.state.noticesLoaded, true);
-  assert.match(h.noticeHost.innerHTML, /公告一/);
+  assert.equal(h.noticeDot.hidden, false, 'normal priority still lights the unread dot');
+  assert.equal(h.noticeDialog.open, false, 'normal priority never pops up');
+  assert.equal(h.state.noticeOpen, false);
 
-  const failed = h.loadNotices(true);
+  const highLoad = h.loadNotices();
+  h.pending.shift().resolve({ errno: 0, stdout: noticeJson([{ id: 'n2', type: 'maintenance', title: '高优先级公告', priority: 'high' }]) });
+  await highLoad;
+  assert.equal(h.noticeDialog.open, true, 'a high-priority notice opens the modal');
+  assert.equal(h.state.noticeOpen, true);
+  assert.match(h.noticeDialog.innerHTML, /高优先级公告/);
+
+  h.closeNoticeModal();
+  const again = h.loadNotices(true);
   const refresh = h.pending.shift();
   assert.equal(refresh.command, `${h.COMMAND} --notice refresh`);
-  refresh.resolve({ errno: 1, stdout: '', stderr: 'offline' });
+  refresh.resolve({ errno: 0, stdout: noticeJson([{ id: 'n2', type: 'maintenance', title: '高优先级公告', priority: 'high' }]) });
+  await again;
+  assert.equal(h.noticeDialog.open, false, 'the automatic popup happens only once per session');
+
+  const failed = h.loadNotices(true);
+  h.pending.shift().resolve({ errno: 1, stdout: '', stderr: 'offline' });
   await failed;
-  assert.deepEqual(Array.from(h.state.notices), [], 'network and script failures hide the banner');
+  assert.deepEqual(Array.from(h.state.notices), [], 'network and script failures clear the queue');
+  assert.equal(h.noticeDot.hidden, true, 'an empty queue hides the dot');
 
   const disabled = h.loadNotices();
   h.pending.shift().resolve({ errno: 0, stdout: '{"schema_version":1,"notices":[]}' });
   await disabled;
-  assert.equal(h.noticeHost.innerHTML, '', 'notice_enabled=off renders an empty channel');
+  assert.equal(h.noticeDot.hidden, true, 'notice_enabled=off keeps the bell quiet');
 });
 
-test('dismiss hides the banner immediately and records the id in the module', async () => {
+test('acknowledging dismisses through the Root shell and advances the queue', async () => {
   const h = harness();
   h.state.notices = [
-    { id: 'n1', type: 'maintenance', title: '公告一' },
-    { id: 'n2', type: 'poll', title: '公告二' },
+    { id: 'n1', type: 'maintenance', title: '公告一', priority: 'high' },
+    { id: 'n2', type: 'poll', title: '公告二', priority: 'normal' },
   ];
-  h.renderHomeNotice();
-  const dismissing = h.dismissNotice('n1');
-  assert.doesNotMatch(h.noticeHost.innerHTML, /公告一/, 'optimistic removal');
-  assert.match(h.noticeHost.innerHTML, /公告二/);
+  h.openNoticeModal(0);
+  const dismissing = h.acknowledgeNotice('n1');
   const call = h.pending.shift();
   assert.equal(call.command, `${h.COMMAND} --notice dismiss 'n1'`);
   call.resolve({ errno: 0, stdout: noticeJson([{ id: 'n2', type: 'poll', title: '公告二' }]) });
   await dismissing;
   assert.deepEqual(Array.from(h.state.notices, item => item.id), ['n2']);
+  assert.equal(h.noticeDialog.open, true, 'the next unread notice stays open');
+  assert.match(h.noticeDialog.innerHTML, /公告二/);
+  assert.match(h.noticeDialog.innerHTML, /我知道了/, 'the last notice offers 我知道了');
 
-  const failing = h.dismissNotice('n2');
-  assert.equal(h.noticeHost.innerHTML, '', 'the last notice disappears at once');
+  const last = h.acknowledgeNotice('n2');
+  h.pending.shift().resolve({ errno: 0, stdout: '{"schema_version":1,"notices":[]}' });
+  await last;
+  assert.equal(h.noticeDialog.open, false, 'an empty queue closes the modal');
+  assert.equal(h.state.noticeOpen, false);
+  assert.equal(h.noticeDot.hidden, true);
+
+  h.state.notices = [{ id: 'n5', type: 'maintenance', title: '失败公告' }];
+  h.syncNoticeBell();
+  h.openNoticeModal(0);
+  const failing = h.acknowledgeNotice('n5');
   h.pending.shift().resolve({ errno: 1, stdout: '', stderr: 'locked' });
   await failing;
-  assert.deepEqual(Array.from(h.state.notices, item => item.id), ['n2'], 'a failed dismiss restores the notice');
-  assert.match(h.noticeHost.innerHTML, /公告二/);
+  assert.deepEqual(Array.from(h.state.notices, item => item.id), ['n5'], 'a failed dismiss restores the notice');
+  assert.equal(h.noticeDialog.open, true);
+  assert.match(h.noticeDialog.innerHTML, /失败公告/);
+  assert.equal(h.noticeDot.hidden, false);
 
-  await h.dismissNotice('bad id; rm -rf /');
+  assert.equal(await h.dismissNotice('bad id; rm -rf /'), false);
   assert.equal(h.pending.length, 0, 'malformed ids never reach the shell');
+});
+
+test('the dimmed backdrop closes without dismissing while an external link persists read state', async () => {
+  const h = harness();
+  h.state.notices = [{ id: 'n3', type: 'maintenance', title: '待读公告' }];
+  h.syncNoticeBell();
+  h.openNoticeModal(0);
+  assert.equal(h.handleNoticeBackdrop({ target: {} }), false, 'clicks inside cards are ignored');
+  assert.equal(h.handleNoticeBackdrop({ target: h.noticeDialog }), true);
+  assert.equal(h.noticeDialog.open, false);
+  assert.equal(h.pending.length, 0, 'the backdrop never calls dismiss');
+  assert.deepEqual(Array.from(h.state.notices, item => item.id), ['n3'], 'temporary close keeps the unread queue');
+  assert.equal(h.noticeDot.hidden, false, 'the bell dot stays lit after a temporary close');
+
+  h.state.notices = [{ id: 'n4', type: 'poll', title: '投票公告', url: 'https://example.invalid/poll' }];
+  h.syncNoticeBell();
+  h.openNoticeModal(0);
+  const following = h.followNotice('n4');
+  const dismiss = h.pending.shift();
+  assert.equal(dismiss.command, `${h.COMMAND} --notice dismiss 'n4'`);
+  dismiss.resolve({ errno: 0, stdout: '{"schema_version":1,"notices":[]}' });
+  await tick();
+  const open = h.pending.shift();
+  assert.match(open.command, /^am start --user 0 -a android\.intent\.action\.VIEW -d 'https:\/\/example\.invalid\/poll'$/);
+  open.resolve({ errno: 0, stdout: '' });
+  await following;
+  assert.equal(h.noticeDialog.open, false);
+  assert.equal(h.noticeDot.hidden, true, 'the read notice no longer counts as unread');
 });
 
 test('the redundant notice switch is removed and notices keep the script default', () => {
@@ -179,98 +268,82 @@ test('the redundant notice switch is removed and notices keep the script default
 
 // --------------------------------------------------------- diagnostics ----
 
-test('Settings list exactly what the sanitized bundle includes and excludes', () => {
+test('Settings shows only the single 问题反馈 entry and no diagnostic export disclosure', () => {
   const h = harness();
   const html = h.managePage();
   assert.match(html, /id="diag-section"/);
   assert.match(html, /诊断与反馈/);
-  assert.match(html, /导出脱敏诊断包/);
-  assert.match(html, /提交应用内反馈/);
-  assert.match(html, /data-action="diag-open"/);
+  assert.match(html, /问题反馈/);
+  assert.match(html, /反馈漏拦、误杀或断网问题，自动附带脱敏日志/);
   assert.match(html, /data-action="feedback-open"/);
-  assert.doesNotMatch(html, /data-action="diag-issue"/);
+  assert.doesNotMatch(html, /导出脱敏诊断包/, 'the separate export card is removed');
+  assert.doesNotMatch(html, /提交应用内反馈/, 'the old entry label is gone');
+  assert.doesNotMatch(html, /data-action="diag-open"/);
+  assert.doesNotMatch(html, /data-action="diag-export"/);
+  assert.doesNotMatch(html, /id="diag-export-panel"/);
+  assert.doesNotMatch(html, /diag-disclosure/);
+  assert.doesNotMatch(html, /机型、系统版本与内核版本/, 'the 11-item disclosure list is removed');
+  assert.doesNotMatch(html, /admin\.auth/);
   assert.doesNotMatch(html, /github\.com\/Ccmra404\/AdBlock-Pro\/issues/);
-  assert.doesNotMatch(html, /id="diag-export-panel"/, 'the disclosure opens before anything is written');
-
-  h.state.diagOpen = true;
-  const open = h.managePage();
-  for (const text of ['机型、系统版本与内核版本', 'Root 框架', '模块与 DNS 核心版本', '脱敏后的运行配置', '日志尾部', '网络摘要']) {
-    assert.ok(open.includes(text), 'included: ' + text);
-  }
-  for (const text of ['admin.auth', 'AI API Key', 'querylog', '个人黑白名单', 'Wi-Fi SSID']) {
-    assert.ok(open.includes(text), 'excluded: ' + text);
-  }
-  assert.match(open, /data-action="diag-export"/);
-  assert.match(open, /data-action="diag-close"/);
 });
 
-test('exportDiagnostics runs scripts/diag-export.sh and shows the archive path', async () => {
-  const ksu = { shareFile: () => true };
-  const h = harness({ ksu, page: 'manage' });
-  h.state.diagOpen = true;
-  const exporting = h.exportDiagnostics();
-  assert.match(h.diagHost.innerHTML, /正在收集并脱敏设备信息/);
-  const call = h.pending.shift();
-  assert.equal(call.command, h.DIAG);
-  assert.match(call.command, /scripts\/diag-export\.sh$/);
-  call.resolve({ errno: 0, stdout: '/sdcard/Download/AdBlock Pro/adblock-pro-diag-20261212-101112.zip\n' });
-  await exporting;
-  assert.equal(h.state.diagExportPath, '/sdcard/Download/AdBlock Pro/adblock-pro-diag-20261212-101112.zip');
-  assert.equal(h.state.diagExportBusy, false);
-  assert.match(h.diagHost.innerHTML, /adblock-pro-diag-20261212-101112\.zip/);
-  assert.match(h.diagHost.innerHTML, /data-action="diag-share"/, 'standalone app offers the share sheet');
-
-  const failing = h.exportDiagnostics();
-  h.pending.shift().resolve({ errno: 3, stdout: '', stderr: '[AdBlock Pro] 诊断包已中止：包含禁止的敏感文件。' });
-  await failing;
-  assert.equal(h.state.diagExportPath, '');
-  assert.match(h.state.diagExportError, /诊断包已中止/);
-});
-
-test('the share button only appears with the native bridge and forwards the path', () => {
-  const webui = harness();
-  webui.state.diagExportPath = '/sdcard/Download/AdBlock Pro/adblock-pro-diag-20261212-101112.zip';
-  assert.doesNotMatch(webui.diagResultMarkup(), /data-action="diag-share"/, 'KernelSU WebUI hosts keep a plain hint');
-
-  const shared = [];
-  const app = harness({ ksu: { shareFile: path => { shared.push(path); return true; } } });
-  app.state.diagExportPath = '/sdcard/Download/AdBlock Pro/adblock-pro-diag-20261212-101112.zip';
-  assert.match(app.diagResultMarkup(), /data-action="diag-share"/);
-  app.shareDiagnostics();
-  assert.deepEqual(shared, ['/sdcard/Download/AdBlock Pro/adblock-pro-diag-20261212-101112.zip']);
-  assert.match(app.toastNode.textContent, /分享面板/);
-});
-
-test('the in-app feedback form exposes all four fields and safe defaults', () => {
+test('opening the feedback sheet renders the 2x2 grid, counter, switch and action links', () => {
   const h = harness();
-  h.state.feedbackOpen = true;
-  const html = h.managePage();
-  assert.match(html, /id="feedback-panel"/);
-  assert.match(html, /问题类型/);
-  for (const text of ['广告漏拦', '页面误杀', '断网或代理冲突', '其他建议']) {
+  h.openFeedbackSheet();
+  assert.equal(h.feedbackSheet.open, true, 'the dedicated dialog is shown');
+  assert.equal(h.state.feedbackOpen, true);
+  const html = h.feedbackSheet.innerHTML;
+  assert.match(html, /id="feedback-title"[^>]*>问题反馈</);
+  assert.match(html, /直接提交给开发者，无需登录 GitHub/);
+  assert.match(html, /class="feedback-close"[^>]*>×<\/button>/);
+  assert.match(html, /class="feedback-kind-grid"/);
+  for (const text of ['广告漏拦', '页面误杀', '断网 \/ 代理冲突', '其他建议']) {
     assert.ok(html.includes(text), 'kind option: ' + text);
   }
   for (const kind of ['ad_leak', 'false_positive', 'network_conflict', 'other']) {
     assert.ok(html.includes(`data-kind="${kind}"`), 'kind value: ' + kind);
   }
-  assert.match(html, /id="feedback-text"/);
-  assert.match(html, /placeholder="如：打开 XX App 仍有开屏广告"/);
-  assert.match(html, /id="feedback-contact"/);
-  assert.match(html, /placeholder="酷安 ID \/ 邮箱，方便回访，可留空"/);
-  assert.match(html, /id="feedback-diag" checked/);
+  assert.match(html, /id="feedback-text"[^>]*maxlength="2000"/);
+  assert.match(html, /id="feedback-counter"[^>]*>0 \/ 2000</);
+  assert.match(html, /id="feedback-contact"[^>]*maxlength="120"/);
+  assert.match(html, /选填 · 仅开发者可见/);
+  assert.match(html, /id="feedback-diag"[^>]*\bchecked/);
+  assert.match(html, /class="switch"/);
   assert.match(html, /附带脱敏诊断摘要/);
-  assert.match(html, /预览将发送的内容/);
-  assert.match(html, /id="feedback-preview-text"/);
-  assert.match(html, /data-action="feedback-submit"/);
-  assert.doesNotMatch(html, /data-action="feedback-export"/, 'the export fallback only appears after a failure');
+  for (const tag of ['已剔除密码与密钥', '不含查询记录', '不含个人名单与 Wi-Fi 名']) {
+    assert.ok(html.includes(tag), 'privacy tag: ' + tag);
+  }
+  assert.match(html, /data-action="feedback-preview-toggle"/);
+  assert.match(html, /预览将发送的脱敏内容/);
+  assert.match(html, /id="feedback-preview-box"/);
+  assert.match(html, /class="btn btn-primary feedback-submit"/);
+  assert.match(html, /一键提交反馈/);
+  assert.match(html, /data-action="feedback-export"/);
+  assert.match(html, /离线或仅导出本地诊断包/);
+  assert.doesNotMatch(html, /收起/, 'no redundant bottom collapse button');
+  assert.doesNotMatch(html, /反馈已提交 · 编号/);
 
+  h.state.feedbackText = '漏拦广告';
+  assert.match(h.feedbackMarkup(), /4 \/ 2000/);
   h.state.feedbackIncludeDiag = false;
-  assert.doesNotMatch(h.managePage(), /id="feedback-diag" checked/);
+  assert.doesNotMatch(h.feedbackMarkup(), /id="feedback-diag"[^>]*\bchecked/);
+
+  h.closeFeedbackSheet();
+  assert.equal(h.feedbackSheet.open, false);
+  assert.equal(h.state.feedbackOpen, false);
 });
 
-test('a successful submit shows the receipt id and clears the form', async () => {
+test('the feedback sheet CSS keeps an equal 2x2 category grid, fixed counters and a full-width submit', () => {
+  assert.match(styles, /\.feedback-kind-grid\{display:grid;grid-template-columns:repeat\(2, minmax\(0, 1fr\)\);gap:8px\}/);
+  assert.match(styles, /\.feedback-counter\{[^}]*font-variant-numeric:tabular-nums/);
+  assert.match(styles, /\.feedback-submit\{width:100%;min-height:48px;border-radius:999px\}/);
+  assert.match(styles, /\.feedback-preview-wrap\{display:grid;grid-template-rows:0fr/);
+  assert.match(styles, /\.feedback-preview-wrap\.is-open\{grid-template-rows:1fr\}/);
+});
+
+test('a successful submit shows the receipt view and clears the form', async () => {
   const h = harness({ page: 'manage' });
-  h.state.feedbackOpen = true;
+  h.openFeedbackSheet();
   h.state.feedbackKind = 'ad_leak';
   h.state.feedbackText = '打开 XX App 仍有开屏广告';
   h.state.feedbackContact = '酷安 ID 123';
@@ -283,14 +356,20 @@ test('a successful submit shows the receipt id and clears the form', async () =>
   assert.equal(h.state.feedbackReceiptId, 'FB-20261212-AB12CD');
   assert.equal(h.state.feedbackText, '');
   assert.equal(h.state.feedbackContact, '');
-  const html = h.managePage();
-  assert.match(html, /反馈已提交 · 编号 FB-20261212-AB12CD/);
+  const html = h.feedbackMarkup();
+  assert.match(html, /已收到你的反馈/);
+  assert.match(html, /FB-20261212-AB12CD/);
   assert.match(html, /data-action="feedback-copy-receipt"/);
+  assert.match(html, /复制编号/);
+  assert.match(html, /data-action="feedback-reset"/);
+  assert.match(html, /返回继续反馈/);
+  assert.doesNotMatch(html, /id="feedback-text"/, 'the form is replaced by the receipt');
+  assert.match(h.feedbackSheet.innerHTML, /已收到你的反馈/);
 });
 
-test('a failed submit keeps the description and contact and offers two fallbacks', async () => {
+test('a failed submit keeps the description and contact and shows the two fallbacks', async () => {
   const h = harness({ page: 'manage' });
-  h.state.feedbackOpen = true;
+  h.openFeedbackSheet();
   h.state.feedbackKind = 'network_conflict';
   h.state.feedbackText = '开启后 XX App 无法联网';
   h.state.feedbackContact = 'kept@example.invalid';
@@ -301,18 +380,20 @@ test('a failed submit keeps the description and contact and offers two fallbacks
   assert.equal(h.state.feedbackText, '开启后 XX App 无法联网', 'failure must never clear the description');
   assert.equal(h.state.feedbackContact, 'kept@example.invalid', 'failure must never clear the contact');
   assert.match(h.state.feedbackError, /网络不可用或超时/);
-  const html = h.managePage();
+  const html = h.feedbackMarkup();
   assert.match(html, /提交失败，内容已保留/);
+  assert.match(html, /开启后 XX App 无法联网/);
+  assert.match(html, /value="kept@example\.invalid"/);
   assert.match(html, /data-action="feedback-submit"/);
-  assert.match(html, /重试/);
+  assert.match(html, /重试提交/);
   assert.match(html, /data-action="feedback-export"/);
   assert.match(html, /导出本地诊断包（含本次描述）/);
 });
 
-test('the export fallback keeps the description and shares the local archive', async () => {
+test('the offline export fallback keeps the description and shares the local archive', async () => {
   const shared = [];
   const h = harness({ page: 'manage', ksu: { shareFile: path => { shared.push(path); return true; } } });
-  h.state.feedbackOpen = true;
+  h.openFeedbackSheet();
   h.state.feedbackKind = 'other';
   h.state.feedbackText = '没有网络时也要能带上本次描述';
   h.state.feedbackError = '网络不可用或超时';
@@ -338,6 +419,20 @@ test('the preview runs through the Root helper and is shown verbatim', async () 
   await loading;
   assert.match(h.state.feedbackPreview, /问题类型：页面误杀/);
   assert.match(h.feedbackPreview.textContent, /XX 页面的正常图片被拦截/);
+});
+
+test('the notice modal CSS is a compact centered M3 card with borderless text actions', () => {
+  assert.match(styles, /\.notice-modal\{width:calc\(100% - 48px\);max-width:312px;max-height:70vh;[^}]*border-radius:24px/);
+  assert.match(styles, /\.notice-modal::backdrop\{background:rgba\(10,10,14,\.36\)\}/);
+  assert.match(styles, /:root\[data-theme="dark"\] \.notice-modal::backdrop\{background:rgba\(0,0,0,\.56\)\}/);
+  assert.match(styles, /\.notice-title\{[^}]*font-size:17px/);
+  assert.match(styles, /\.notice-text\{[^}]*font-size:13\.5px;line-height:1\.65;white-space:pre-line;overflow-wrap:anywhere/);
+  assert.match(styles, /\.notice-body\{[^}]*overflow-y:auto/);
+  assert.match(styles, /\.notice-action\{min-height:40px;[^}]*background:transparent/);
+  assert.match(styles, /\.notice-action-muted\{color:var\(--muted\);font-weight:500\}/);
+  assert.match(styles, /\.notice-action-primary\{color:var\(--primary\);font-weight:700\}/);
+  assert.match(styles, /\.notice-bell-dot\{[^}]*background:var\(--error\)/);
+  assert.doesNotMatch(styles, /\.notice-banner[{\s-]/, 'the inline banner styles are removed');
 });
 
 // ------------------------------------------------------- native shell ----
