@@ -92,6 +92,8 @@ type Query struct {
 type Log struct {
 	mu sync.RWMutex
 
+	savedTotal uint64
+
 	buf   []Entry
 	start int
 	n     int
@@ -333,6 +335,7 @@ func (l *Log) LoadStats(path string) error {
 	defer l.mu.Unlock()
 	if s.Total > l.total {
 		l.total = s.Total
+		l.savedTotal = s.Total
 	}
 	if s.Blocked > l.blocked {
 		l.blocked = s.Blocked
@@ -343,12 +346,16 @@ func (l *Log) LoadStats(path string) error {
 	return nil
 }
 
-// SaveStats atomically writes cumulative counters to path.
+// SaveStats atomically writes cumulative counters to path if changed since last save.
 func (l *Log) SaveStats(path string) error {
 	if l == nil || path == "" {
 		return nil
 	}
 	l.mu.RLock()
+	if l.total == l.savedTotal {
+		l.mu.RUnlock()
+		return nil
+	}
 	s := persistedStats{
 		Total:   l.total,
 		Blocked: l.blocked,
@@ -367,6 +374,11 @@ func (l *Log) SaveStats(path string) error {
 		_ = os.Remove(tmp)
 		return err
 	}
+	l.mu.Lock()
+	if s.Total > l.savedTotal {
+		l.savedTotal = s.Total
+	}
+	l.mu.Unlock()
 	return nil
 }
 
