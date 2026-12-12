@@ -2027,7 +2027,6 @@ function managePage() {
           ${actionRow('download', '备份与恢复', '导出、恢复与恢复默认设置', `data-action="backup-open" aria-expanded="${state.backupOpen}" aria-controls="backup-panel"`)}
           ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', 'data-action="ai-settings"')}
           ${actionRow('refresh', '重启 DNS 核心', '重新启动本机过滤服务', 'data-action="restart"')}
-          ${actionRow('activity', '重置统计数据', '清零累计 DNS 查询与拦截计数', 'data-action="stats-reset"')}
           ${actionRow('power', '紧急解除接管', '让系统 DNS 恢复原有路径', 'data-action="disable-takeover"', true)}
         </div>
         <div id="backup-panel">${backupMarkup()}</div>
