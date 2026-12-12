@@ -7,6 +7,7 @@
       "title": "示例：计划内的规则源维护",
       "body": "这是一条示例通知，不会被发布。真实通知请写入 notice.json。",
       "url": "https://github.com/Ccmra404/AdBlock-Pro",
+      "priority": "high",
       "min_version_code": 65,
       "max_version_code": 999,
       "expires_at": "2099-12-31T00:00:00Z"
@@ -16,6 +17,7 @@
       "type": "poll",
       "title": "示例：一个可选的小调查",
       "url": "https://github.com/Ccmra404/AdBlock-Pro/discussions",
+      "priority": "normal",
       "expires_at": "2099-12-31T00:00:00Z"
     }
   ]

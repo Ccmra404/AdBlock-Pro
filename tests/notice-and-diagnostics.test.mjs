@@ -106,6 +106,7 @@ test('docs/notice.json and the example document follow schema_version 1', () => 
       assert.ok(item.title.length > 0 && item.title.length <= 120, file + ': title length');
       if ('body' in item) assert.ok(item.body.length <= 1000, file + ': body length');
       if ('url' in item) assert.match(item.url, /^https?:\/\/\S+$/, file + ': url');
+      if ('priority' in item) assert.match(item.priority, /^(high|normal)$/, file + ': priority');
       for (const key of ['min_version_code', 'max_version_code']) {
         if (key in item) assert.ok(Number.isInteger(item[key]), file + ': ' + key);
       }
@@ -121,7 +122,7 @@ test('notice.sh keeps notices valid for this version and drops the rest', t => {
   const f = noticeFixture(t);
   f.payload(payload([
     { id: 'keep-plain', type: 'maintenance', title: '普通通知' },
-    { id: 'keep-bounds', type: 'poll', title: '范围通知', min_version_code: 60, max_version_code: 70 },
+    { id: 'keep-bounds', type: 'poll', title: '范围通知', min_version_code: 60, max_version_code: 70, priority: 'high' },
     { id: 'keep-future', type: 'maintenance', title: '未过期通知', expires_at: iso(NOW + 86400), url: 'https://example.invalid/a' },
     { id: 'skip-old', type: 'maintenance', title: '版本过新', min_version_code: 66 },
     { id: 'skip-new', type: 'maintenance', title: '版本过旧', max_version_code: 64 },
@@ -133,9 +134,28 @@ test('notice.sh keeps notices valid for this version and drops the rest', t => {
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.ids.sort(), ['keep-bounds', 'keep-future', 'keep-plain']);
+  const doc = jsonOut(result.stdout);
+  assert.equal(doc.notices.find(item => item.id === 'keep-bounds').priority, 'high');
+  assert.equal(doc.notices.find(item => item.id === 'keep-plain').priority, 'normal', 'an absent priority defaults to normal');
   assert.equal(f.calls().length, 1);
   assert.match(f.calls()[0], /-A AdBlock-Pro-notice\/1/);
   assert.doesNotMatch(f.calls()[0], /-H |cookie|--user|serial|android_id|device/i);
+});
+
+test('notice.sh caps the unread queue at three and normalises unknown priorities', t => {
+  const f = noticeFixture(t);
+  f.payload(payload([
+    { id: 'q0', type: 'maintenance', title: '公告 0' },
+    { id: 'q1', type: 'poll', title: '公告 1', priority: 'high' },
+    { id: 'q2', type: 'poll', title: '公告 2', priority: 'urgent' },
+    { id: 'q3', type: 'maintenance', title: '公告 3' },
+    { id: 'q4', type: 'maintenance', title: '公告 4' },
+  ]));
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  const doc = jsonOut(result.stdout);
+  assert.deepEqual(doc.notices.map(item => item.id), ['q0', 'q1', 'q2']);
+  assert.deepEqual(doc.notices.map(item => item.priority), ['normal', 'high', 'normal']);
 });
 
 test('notice.sh respects dismissed ids and the notice_enabled switch', t => {

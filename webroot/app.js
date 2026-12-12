@@ -30,7 +30,7 @@ Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
-Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, feedbackOpen: false, feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '' });
+Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, noticeIndex: 0, noticeOpen: false, noticeAutoOpened: false, feedbackOpen: false, feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '' });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
 Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
 let domainCheckRequestId = 0;
@@ -358,11 +358,12 @@ function layout(content) {
     sideLabel.innerHTML = `<span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}`;
     $('.side-footer p').textContent = state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。';
     syncDeviceTag($('.top-actions .tag'));
+    syncNoticeBell();
     return;
   }
   const connected = Boolean(state.status) && !state.error;
   const deviceLabel = state.error ? '连接异常' : connected ? '设备已连接' : '等待设备';
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${connected ? 'connected' : ''}"><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="device-tag-label">${deviceLabel}</span></span><button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro</div><div class="top-actions"><span class="tag device-tag ${connected ? 'connected' : ''}"><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="device-tag-label">${deviceLabel}</span></span>${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function summaryText() {
   const s = state.status;
@@ -455,7 +456,7 @@ function privateDnsBanner(s = state.status) {
 // The channel itself lives in the module (scripts/notice.sh, fetched through
 // bin/curl inside the Root shell). The page only renders the already filtered
 // JSON and never performs a network request of its own.
-const NOTICE_MAX = 20;
+const NOTICE_MAX = 3;
 const NOTICE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HTTPS_URL = /^https:\/\/[^\s"'`<>]+$/;
 
@@ -477,33 +478,97 @@ function parseNoticeList(stdout) {
       id: item.id,
       type: item.type,
       title: item.title.trim(),
+      body: typeof item.body === 'string' && item.body.length <= 1000 ? item.body : '',
       url: typeof item.url === 'string' && item.url.length <= 300 ? item.url : '',
+      priority: item.priority === 'high' ? 'high' : 'normal',
     });
     if (notices.length >= NOTICE_MAX) break;
   }
   return notices;
 }
-function noticeBannerMarkup(notices = state.notices) {
-  const list = Array.isArray(notices) ? notices.filter(item => item && NOTICE_ID.test(String(item.id ?? ''))) : [];
-  if (!list.length) return '';
-  const first = list[0];
-  const kind = first.type === 'poll' ? '投票' : '维护';
-  const title = HTTPS_URL.test(first.url)
-    ? `<a class="notice-banner-text" href="${esc(first.url)}" target="_blank" rel="noopener noreferrer" data-notice-url="${esc(first.url)}">${esc(first.title)}</a>`
-    : `<span class="notice-banner-text">${esc(first.title)}</span>`;
-  const more = list.length > 1 ? `<span class="notice-banner-more" title="还有 ${list.length - 1} 条公告">+${list.length - 1}</span>` : '';
-  return `<div class="notice-banner" role="status" data-notice-banner>${icon('bell')}<span class="notice-banner-tag">${kind}</span>${title}${more}<button type="button" class="notice-banner-dismiss" data-action="notice-dismiss" data-notice-id="${esc(first.id)}" aria-label="我知道了，忽略这条公告" title="我知道了">我知道了<span class="notice-banner-dismiss-x" aria-hidden="true">×</span></button></div>`;
+function noticeKindLabel(item) {
+  return item?.type === 'poll' ? '功能投票' : '维护公告';
 }
-function renderHomeNotice() {
-  const host = $('#notice-banner-host');
-  if (!host) {
-    // The Overview DOM is cached while another tab is open; force a fresh
-    // render next time so the banner matches the current notice list.
-    pageFragments.delete('home');
-    return;
+function noticeBellMarkup(notices = state.notices) {
+  const unread = Array.isArray(notices) ? notices.filter(item => item && NOTICE_ID.test(String(item.id ?? ''))).length : 0;
+  const label = unread ? `维护公告（${unread} 条未读）` : '暂无新公告';
+  return `<button type="button" class="notice-bell${unread ? ' has-unread' : ''}" id="notice-bell-btn" data-action="notice-bell" aria-label="${label}" title="${label}">${icon('bell')}<span class="notice-bell-dot" id="notice-bell-dot"${unread ? '' : ' hidden'} aria-hidden="true"></span></button>`;
+}
+function syncNoticeBell() {
+  const unread = Array.isArray(state.notices) && state.notices.length > 0;
+  const dot = $('#notice-bell-dot');
+  if (dot) dot.hidden = !unread;
+  const bell = $('#notice-bell-btn');
+  if (!bell) return;
+  bell.classList?.toggle('has-unread', unread);
+  bell.setAttribute?.('aria-label', unread ? `维护公告（${state.notices.length} 条未读）` : '暂无新公告');
+  bell.setAttribute?.('title', unread ? `${state.notices.length} 条未读公告` : '暂无新公告');
+}
+function noticeModalMarkup(item = state.notices[state.noticeIndex]) {
+  if (!item) return '';
+  const total = state.notices.length;
+  const position = Math.min(state.noticeIndex + 1, Math.max(total, 1));
+  const more = total > 1;
+  const ackLabel = more ? '下一条' : '我知道了';
+  const hasLink = HTTPS_URL.test(String(item.url ?? ''));
+  const linkLabel = item.type === 'poll' ? '前往参与' : '查看详情';
+  const ack = `<button type="button" class="notice-action ${hasLink ? 'notice-action-muted' : 'notice-action-primary'}" data-action="notice-ack" data-notice-id="${esc(item.id)}">${ackLabel}</button>`;
+  const link = hasLink
+    ? `<button type="button" class="notice-action notice-action-primary" data-action="notice-link" data-notice-id="${esc(item.id)}">${linkLabel} ↗</button>`
+    : '';
+  const counter = more ? `<span class="notice-counter">${position} / ${total}</span>` : '';
+  const body = item.body ? `<p class="notice-text">${esc(item.body)}</p>` : '';
+  return `<div class="notice-card"><header class="notice-head"><span class="notice-eyebrow"><span class="notice-eyebrow-dot" aria-hidden="true"></span>${esc(noticeKindLabel(item))}</span>${counter}</header><div class="notice-body"><h2 class="notice-title" id="notice-modal-title">${esc(item.title)}</h2>${body}</div><footer class="notice-actions">${ack}${link}</footer></div>`;
+}
+function openNoticeModal(index = 0) {
+  const total = state.notices.length;
+  if (!total) { closeNoticeModal(); return; }
+  state.noticeIndex = Math.max(0, Math.min(Number(index) || 0, total - 1));
+  state.noticeOpen = true;
+  const dialog = $('#notice-modal');
+  if (!dialog) return;
+  dialog.innerHTML = noticeModalMarkup();
+  if (!dialog.open) {
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.open = true;
   }
-  const markup = noticeBannerMarkup();
-  if (host.innerHTML !== markup) host.innerHTML = markup;
+}
+function closeNoticeModal() {
+  state.noticeOpen = false;
+  state.noticeIndex = 0;
+  const dialog = $('#notice-modal');
+  if (!dialog) return;
+  if (dialog.open && typeof dialog.close === 'function') dialog.close();
+  else dialog.open = false;
+  dialog.innerHTML = '';
+}
+function renderNoticeModal() {
+  const dialog = $('#notice-modal');
+  if (!dialog) return;
+  if (!state.notices.length) { closeNoticeModal(); return; }
+  state.noticeIndex = Math.max(0, Math.min(state.noticeIndex, state.notices.length - 1));
+  dialog.innerHTML = noticeModalMarkup();
+  if (state.noticeOpen && !dialog.open) {
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.open = true;
+  }
+}
+function maybeAutoOpenNotice() {
+  if (state.noticeAutoOpened || state.noticeOpen || !state.notices.length) return;
+  const index = state.notices.findIndex(item => item.priority === 'high');
+  if (index < 0) return;
+  state.noticeAutoOpened = true;
+  openNoticeModal(index);
+}
+function openNoticeFromBell() {
+  if (!state.notices.length) { toast('暂无新公告'); return; }
+  openNoticeModal(0);
+}
+function handleNoticeBackdrop(event) {
+  const dialog = $('#notice-modal');
+  if (!dialog || !state.noticeOpen || event?.target !== dialog) return false;
+  closeNoticeModal();
+  return true;
 }
 let noticeRequestId = 0;
 async function loadNotices(force = false) {
@@ -519,13 +584,21 @@ async function loadNotices(force = false) {
   } finally {
     if (requestId === noticeRequestId) state.noticeBusy = false;
   }
-  if (requestId === noticeRequestId && state.page === 'home') renderHomeNotice();
+  if (requestId !== noticeRequestId) return;
+  syncNoticeBell();
+  if (state.noticeOpen) renderNoticeModal();
+  if (state.page === 'home') maybeAutoOpenNotice();
 }
 async function dismissNotice(id) {
-  if (!NOTICE_ID.test(String(id ?? ''))) return;
+  if (!NOTICE_ID.test(String(id ?? ''))) return false;
   const previous = state.notices;
   state.notices = state.notices.filter(item => item.id !== id);
-  renderHomeNotice();
+  syncNoticeBell();
+  if (state.notices.length) renderNoticeModal();
+  else if (state.noticeOpen) {
+    const dialog = $('#notice-modal');
+    if (dialog) dialog.innerHTML = '';
+  }
   try {
     const result = await exec(`${COMMAND} --notice dismiss ${shellArg(id)}`);
     if (Number(result?.errno) === 0) state.notices = parseNoticeList(result.stdout);
@@ -534,7 +607,29 @@ async function dismissNotice(id) {
     state.notices = previous;
     toast('忽略公告失败，请稍后重试');
   }
-  renderHomeNotice();
+  syncNoticeBell();
+  renderNoticeModal();
+  return !state.notices.some(item => item.id === id);
+}
+async function acknowledgeNotice(id) {
+  const ok = await dismissNotice(id);
+  if (!ok) { renderNoticeModal(); return; }
+  if (!state.notices.length) { closeNoticeModal(); return; }
+  state.noticeIndex = Math.min(state.noticeIndex, state.notices.length - 1);
+  openNoticeModal(state.noticeIndex);
+}
+async function followNotice(id) {
+  const item = state.notices.find(notice => notice.id === id);
+  if (!item) return;
+  if (!HTTPS_URL.test(String(item.url ?? ''))) { await acknowledgeNotice(id); return; }
+  const url = item.url;
+  const ok = await dismissNotice(id);
+  if (ok) {
+    if (state.notices.length) openNoticeModal(Math.min(state.noticeIndex, state.notices.length - 1));
+    else closeNoticeModal();
+  }
+  try { await openExternalUrl(url, '公告链接', { notice: true }); }
+  catch { toast('无法打开公告链接'); }
 }
 function queryTotal(stats) {
   if (!stats) return null;
@@ -571,7 +666,6 @@ function homePage() {
   const chips = heroChipsMarkup(s);
   return `${heading('总览')}
     <div class="stack">
-      <div id="notice-banner-host">${noticeBannerMarkup()}</div>
       <section class="panel hero" data-tone="${tone}" aria-labelledby="overview-status">
         <span class="hero-symbol" data-kind="${kind}" aria-hidden="true">${heroCrest(kind)}</span>
         <div class="hero-top">
@@ -3011,8 +3105,9 @@ function updateApplicationResults() {
   const refresh = $('[data-action="apps-refresh"]'); if (refresh) { refresh.disabled = state.busy || state.appsLoading; refresh.textContent = state.appsLoading ? '读取中…' : '刷新应用'; }
 }
 
-async function openExternalUrl(url, label = '链接') {
-  if (url !== PROJECT_URL && url !== RELEASES_URL && url !== SUPPORT_URL) throw new Error('不允许的外部链接');
+async function openExternalUrl(url, label = '链接', { notice = false } = {}) {
+  const allowed = notice ? HTTPS_URL.test(String(url ?? '')) : (url === PROJECT_URL || url === RELEASES_URL || url === SUPPORT_URL);
+  if (!allowed) throw new Error('不允许的外部链接');
   try {
     const result = await exec(`am start --user 0 -a android.intent.action.VIEW -d ${shellArg(url)}`);
     if (Number(result?.errno) === 0) { toast(`已尝试在浏览器打开${label}`); return; }
@@ -3137,7 +3232,7 @@ function navigate(next) {
     const breadcrumb = $('.breadcrumb b');
     if (breadcrumb) breadcrumb.textContent = pages[next];
     syncStatusView();
-    if (next === 'home') renderHomeNotice();
+    if (next === 'home') syncNoticeBell();
     if (next === 'manage') { applyTheme(); syncUpdateCheckView(); }
     if (next === 'lists') syncListsView();
     if (next === 'logs' && logsDomDirty()) renderLogList();
@@ -3193,16 +3288,7 @@ document.addEventListener('click', async event => {
   }
   const navButton = event.target.closest('[data-nav]');
   if (navButton) { navigate(navButton.dataset.nav); return; }
-  const noticeLink = event.target.closest('[data-notice-url]');
-  if (noticeLink) {
-    // Standalone app and Root WebUI hosts both have a bridge; a plain browser
-    // keeps the anchor's own target="_blank" navigation.
-    if (window.ksu) {
-      event.preventDefault();
-      openInBrowser(noticeLink.dataset.noticeUrl, '公告链接').catch(() => toast('无法打开公告链接'));
-    }
-    return;
-  }
+  if (handleNoticeBackdrop(event)) return;
   const appearanceTrigger = event.target.closest('[data-appearance-trigger]');
   if (appearanceTrigger) { toggleAppearanceMenu(appearanceTrigger.dataset.appearanceTrigger); return; }
   if (event.target.closest('[data-appearance-scrim]')) { closeAppearanceMenu(); return; }
@@ -3220,7 +3306,8 @@ document.addEventListener('click', async event => {
   }
   const button = event.target.closest('[data-action], [data-filter]');
   if (button?.dataset.action === 'observe-shortcut') { openObservationFromHome(); return; }
-  if (!button || (state.busy && button.dataset.action !== 'theme' && !button.dataset.filter)) return;
+  const noticeAction = button?.dataset.action === 'notice-bell' || button?.dataset.action === 'notice-ack' || button?.dataset.action === 'notice-link';
+  if (!button || (state.busy && button.dataset.action !== 'theme' && !noticeAction && !button.dataset.filter)) return;
   if (button.dataset.filter) {
     state.logFilter = button.dataset.filter;
     state.logPage = 0;
@@ -3300,7 +3387,9 @@ document.addEventListener('click', async event => {
     case 'apps-refresh':
     case 'apps-retry': void loadApplications(true); break;
     case 'open-project-link': try { await openExternalUrl(PROJECT_URL, '项目链接'); } catch (e) { toast(e.message); } break;
-    case 'notice-dismiss': void dismissNotice(button.dataset.noticeId || ''); break;
+    case 'notice-bell': openNoticeFromBell(); break;
+    case 'notice-ack': void acknowledgeNotice(button.dataset.noticeId || ''); break;
+    case 'notice-link': void followNotice(button.dataset.noticeId || ''); break;
     case 'feedback-open': openFeedbackSheet(); break;
     case 'feedback-close': closeFeedbackSheet(); break;
     case 'feedback-reset': resetFeedbackForm(); break;
@@ -3885,6 +3974,7 @@ document.addEventListener('close', event => {
 watchSystemTheme();
 async function init() {
   render();
+  if (typeof document !== 'undefined') document.querySelector('#notice-modal')?.addEventListener?.('close', () => { state.noticeOpen = false; state.noticeIndex = 0; });
   const aiPending = localStorage.getItem(AI_PENDING_KEY);
   if (/^\d{1,20}$/.test(aiPending || '')) { state.aiOpen = true; void monitorAI(aiPending); }
   else localStorage.removeItem(AI_PENDING_KEY);
