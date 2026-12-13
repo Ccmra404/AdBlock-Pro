@@ -17,6 +17,10 @@
 # Usage: diag-export.sh [--output-dir DIR] [--summary]
 #   --summary prints a compact sanitized plain-text summary (<= 24 KB) to
 #   stdout instead of writing an archive; the in-app feedback form uses it.
+#   Besides the five fact sections it appends a bounded on-device triage block:
+#   core process/permission facts, redacted log tails, the newest WebUI job
+#   log tail and enum/count-only policy facts. That block is a staged text file,
+#   so it passes the same redaction and pre-flight scan as the archive.
 # Environment overrides (tests and power users):
 #   ABP_DIAG_OUT_DIR   default "/sdcard/Download/AdBlock Pro"
 #   ABP_DIAG_LOG_LINES default 200
@@ -63,6 +67,12 @@ done
 [ -n "$OUT_DIR" ] || { usage >&2; exit 2; }
 case "$TAIL_LINES" in ''|*[!0-9]*) TAIL_LINES=200 ;; esac
 [ "$TAIL_LINES" -gt 0 ] || TAIL_LINES=200
+# Bounded tails for the feedback summary. Counts only; no URL, SSID, key,
+# query log or personal list content is ever emitted.
+SUMMARY_SERVICE_LINES=25
+SUMMARY_BIN_LINES=30
+SUMMARY_DEBUG_LINES=25
+SUMMARY_JOB_LINES=15
 case "$STAMP" in
   [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]) ;;
   *) STAMP=$(date +%Y%m%d-%H%M%S) ;;
@@ -251,6 +261,20 @@ redact_file() {
 
 build_scrub_list
 
+# One bounded, labelled log tail. Used only for staged (never direct) output.
+summary_log_tail() {
+  summary_label=$1 summary_file=$2 summary_lines=$3
+  printf '\n===== %s (last %s lines) =====\n' "$summary_label" "$summary_lines"
+  if [ -r "$summary_file" ]; then
+    # Cap every line before it enters the staged (then redacted) file, so one
+    # pathological log line cannot consume the whole 24 KB feedback budget.
+    "$BB" tail -n "$summary_lines" "$summary_file" 2>/dev/null |
+      "$BB" awk '{ print substr($0, 1, 240) }'
+  else
+    printf '(log unavailable)\n'
+  fi
+}
+
 # 1. System and module facts.
 {
   printf 'module=AdBlock Pro\n'
@@ -366,6 +390,168 @@ logs_found=0
   [ "$logs_found" -gt 0 ] || printf 'no log files found\n'
 } > "$stage/logs.txt" 2>/dev/null
 
+# 6b. Structured v2 facts for the feedback summary. Staged like every other
+#     text file, so redact_file() and verify_stage() apply. Enum/count/state
+#     values only: never full cmdlines, app lists, query logs, personal lists,
+#     SSIDs, custom URLs, admin.auth, AI keys or public IPs.
+{
+  if [ -r "$PROC_ROOT/uptime" ]; then
+    uptime_value=$("$BB" awk 'NR == 1 { print $1 }' "$PROC_ROOT/uptime" 2>/dev/null)
+  else
+    uptime_value=$("$BB" uptime 2>/dev/null)
+  fi
+  case "$uptime_value" in ''|*[!0-9.]*) uptime_value=unknown ;; esac
+
+  printf '## v2 结构化状态（仅枚举/计数/状态）\n'
+  printf 'rom_build_id=%s\n' "$(prop ro.build.display.id)"
+  printf 'uptime_seconds=%s\n' "$uptime_value"
+  boot_id=$(cat "$PROC_ROOT/sys/kernel/random/boot_id" 2>/dev/null)
+  case "$boot_id" in ''|*[!A-Za-z0-9-]*) boot_id=unknown ;; esac
+  printf 'boot_id=%s\n' "$boot_id"
+  modules_update_dir=${ABP_MODULES_UPDATE_DIR:-/data/adb/modules_update/bindhosts_personal}
+  if [ -d "$modules_update_dir" ]; then pending=yes; else pending=no; fi
+  printf 'modules_update_pending=%s\n' "$pending"
+  companion=unknown
+  if command -v pm >/dev/null 2>&1 && [ -n "$(pm path com.ccmra.adblockpro 2>/dev/null)" ]; then companion=yes; fi
+  companion_version=$(dumpsys package com.ccmra.adblockpro 2>/dev/null |
+    "$BB" awk -F= '/versionName=/ { print $2; exit }')
+  case "$companion_version" in ''|*[!A-Za-z0-9._-]*) companion_version=unknown ;; esac
+  printf 'companion_app_installed=%s\ncompanion_app_version=%s\n' "$companion" "$companion_version"
+
+  printf '\n### 进程与权限现场\n'
+  printf 'agh_pid=%s\n' "${pid:-unknown}"
+  expected=no
+  if [ -n "$pid" ] && [ -r "$PROC_ROOT/$pid/cmdline" ]; then
+    first_token=$("$BB" tr '\000' '\n' < "$PROC_ROOT/$pid/cmdline" 2>/dev/null | "$BB" head -n 1)
+    pid_basename=${first_token##*/}
+    case "$pid_basename" in *abp-dns*) expected=yes ;; esac
+  else
+    pid_basename='(not running)'
+  fi
+  printf 'agh_pid_basename=%s\nagh_pid_expected=%s\n' "$pid_basename" "$expected"
+  found_core=0
+  for cmdfile in "$PROC_ROOT"/[0-9]*/cmdline; do
+    [ -r "$cmdfile" ] || continue
+    first_token=$("$BB" tr '\000' '\n' < "$cmdfile" 2>/dev/null | "$BB" head -n 1)
+    case "$first_token" in *abp-dns*|*AdGuardHome*) ;; *) continue ;; esac
+    procpid=${cmdfile%/*}; procpid=${procpid##*/}
+    proc_uid=unknown; proc_rss=unknown
+    if [ -r "$PROC_ROOT/$procpid/status" ]; then
+      proc_uid=$("$BB" awk '$1 == "Uid:" { print $2; exit }' "$PROC_ROOT/$procpid/status" 2>/dev/null)
+      proc_rss=$("$BB" awk '$1 == "VmRSS:" { print $2; exit }' "$PROC_ROOT/$procpid/status" 2>/dev/null)
+    fi
+    case "$proc_uid" in ''|*[!0-9]*) proc_uid=unknown ;; esac
+    case "$proc_rss" in ''|*[!0-9]*) proc_rss=unknown ;; esac
+    printf 'core_process pid=%s uid=%s rss_kb=%s basename=%s\n' \
+      "$procpid" "$proc_uid" "$proc_rss" "${first_token##*/}"
+    found_core=1
+  done
+  [ "$found_core" = 1 ] || printf 'core_process=(none)\n'
+  selinux_mode=$(getenforce 2>/dev/null)
+  case "$selinux_mode" in Enforcing|Permissive|Disabled) ;; *) selinux_mode=unknown ;; esac
+  printf 'selinux_mode=%s\n' "$selinux_mode"
+  printf 'abp_dns_ls_lZ='
+  if [ -r "$AGH/bin/abp-dns" ]; then
+    "$BB" ls -lZ "$AGH/bin/abp-dns" 2>/dev/null ||
+      "$BB" ls -l "$AGH/bin/abp-dns" 2>/dev/null || printf '(unavailable)\n'
+  else
+    printf '(binary missing)\n'
+  fi
+  if [ -w "$AGH" ]; then agh_writable=yes; else agh_writable=no; fi
+  agh_space=$("$BB" df -k "$AGH" 2>/dev/null | "$BB" awk 'NR == 2 { print $4 }')
+  case "$agh_space" in ''|*[!0-9]*) agh_space=unknown ;; esac
+  printf 'agh_dir_writable=%s\nagh_dir_available_kb=%s\n' "$agh_writable" "$agh_space"
+
+  printf '\n### 控制面与网络状态\n'
+  if [ -S "$AGH/run/abp-dns.sock" ]; then uds=present; else uds=absent; fi
+  printf 'uds_control_socket=%s\n' "$uds"
+  # Local listener check only: never an external DNS probe or a network call.
+  http_listener=no
+  if [ -r "$PROC_ROOT/net/tcp" ]; then
+    "$BB" awk '$4 == "0A" && $2 ~ /:0BB8$/ { found = 1 } END { exit !found }' "$PROC_ROOT/net/tcp" 2>/dev/null && http_listener=yes
+  fi
+  printf 'http_control_listener=%s\n' "$http_listener"
+  private_dns=$(settings get global private_dns_mode 2>/dev/null)
+  case "$private_dns" in hostname) private_dns=custom_set ;; off|opportunistic) ;; *) private_dns=unknown ;; esac
+  printf 'private_dns_mode=%s\n' "$private_dns"
+  nat_rules=$("$BB" iptables -t nat -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')
+  mangle_rules=$("$BB" iptables -t mangle -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')
+  case "$nat_rules" in ''|*[!0-9]*) nat_rules=0 ;; esac
+  case "$mangle_rules" in ''|*[!0-9]*) mangle_rules=0 ;; esac
+  printf 'module_nat_chain_rules=%s\nmodule_mangle_chain_rules=%s\n' "$nat_rules" "$mangle_rules"
+  module_ip_rules=$("$BB" ip rule show 2>/dev/null | "$BB" awk '/fwmark 0x1|lookup 236/ { n++ } END { print n+0 }')
+  case "$module_ip_rules" in ''|*[!0-9]*) module_ip_rules=0 ;; esac
+  printf 'module_ip_rules=%s\n' "$module_ip_rules"
+  vpn_lines=$("$BB" ip -o link show 2>/dev/null | "$BB" awk '{ split($2, a, ":"); name = a[1]; if (name ~ /^(tun|ppp|wg|tap)/) printf "vpn_interface name=%s state=%s\n", name, ($0 ~ /state UP/ ? "UP" : "DOWN") }')
+  printf 'vpn_interface_count=%s\n' "$(printf '%s\n' "$vpn_lines" | "$BB" awk 'NF { n++ } END { print n+0 }')"
+  [ -z "$vpn_lines" ] || printf '%s\n' "$vpn_lines"
+  excluded=$("$BB" awk -F= '$1 == "per_app_exclude_uids" { value = $2; gsub(/["[:space:]]/, "", value); if (value != "") { n = split(value, a, ","); print n } }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  case "$excluded" in ''|*[!0-9]*) excluded=0 ;; esac
+  printf 'per_app_excluded_count=%s\n' "$excluded"
+
+  printf '\n### 时区、策略与统计\n'
+  printf 'system_timezone=%s\n' "$(prop persist.sys.timezone)"
+  stats_week=unknown; stats_queries=0
+  if [ -r "$AGH/stats.json" ]; then
+    stats_week=$("$BB" grep -o '"week"[[:space:]]*:[[:space:]]*"[^"]*"' "$AGH/stats.json" 2>/dev/null | "$BB" head -n 1 | "$BB" sed 's/.*"\([^"]*\)"$/\1/')
+    stats_queries=$("$BB" grep -o '"num_dns_queries"[[:space:]]*:[[:space:]]*[0-9]*' "$AGH/stats.json" 2>/dev/null | "$BB" head -n 1 | "$BB" sed 's/.*://; s/[[:space:]]//g')
+  fi
+  case "$stats_week" in ''|*[!A-Za-z0-9-]*) stats_week=unknown ;; esac
+  case "$stats_queries" in ''|*[!0-9]*) stats_queries=0 ;; esac
+  printf 'stats_week=%s\nstats_queries=%s\n' "$stats_week" "$stats_queries"
+  # Protocol type counts only; the config content (and any custom URL) is never emitted.
+  up_doh=0; up_dot=0; up_quic=0
+  if [ -r "$AGH/abp-dns.json" ]; then
+    up_doh=$("$BB" grep -c 'https://' "$AGH/abp-dns.json" 2>/dev/null)
+    up_dot=$("$BB" grep -c 'tls://' "$AGH/abp-dns.json" 2>/dev/null)
+    up_quic=$("$BB" grep -c 'quic://' "$AGH/abp-dns.json" 2>/dev/null)
+  fi
+  case "$up_doh" in ''|*[!0-9]*) up_doh=0 ;; esac
+  case "$up_dot" in ''|*[!0-9]*) up_dot=0 ;; esac
+  case "$up_quic" in ''|*[!0-9]*) up_quic=0 ;; esac
+  printf 'upstream_protocols doh=%s dot=%s quic=%s\n' "$up_doh" "$up_dot" "$up_quic"
+  tproxy_mode=$("$BB" awk -F= '$1 == "per_app_dns_mode" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  case "$tproxy_mode" in redirect|tproxy) ;; *) tproxy_mode=unknown ;; esac
+  dot_mode=$("$BB" awk -F= '$1 == "block_dot_853" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  case "$dot_mode" in ''|*[!A-Za-z0-9_-]*) dot_mode=unknown ;; esac
+  subs_total=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/sources-v2.txt" 2>/dev/null)
+  case "$subs_total" in ''|*[!0-9]*) subs_total=0 ;; esac
+  subs_enabled=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/sources-applied.txt" 2>/dev/null)
+  case "$subs_enabled" in ''|*[!0-9]*) subs_enabled=0 ;; esac
+  bl_count=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/blacklist.txt" 2>/dev/null)
+  case "$bl_count" in ''|*[!0-9]*) bl_count=0 ;; esac
+  wl_count=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/whitelist.txt" 2>/dev/null)
+  case "$wl_count" in ''|*[!0-9]*) wl_count=0 ;; esac
+  printf 'tproxy_mode=%s\ndns_policy_block_dot_853=%s\n' "$tproxy_mode" "$dot_mode"
+  printf 'subscriptions_enabled=%s\nsubscriptions_total=%s\n' "$subs_enabled" "$subs_total"
+  printf 'blacklist_entries=%s\nwhitelist_entries=%s\n' "$bl_count" "$wl_count"
+} > "$stage/summary-facts.txt" 2>/dev/null
+
+# 6c. Redacted log tails, staged separately so the summary can shrink only
+#     these lines when the 24 KB budget is tight. Every line is capped at 240
+#     characters before redaction, and the whole file passes verify_stage().
+{
+  printf '## 日志尾部（脱敏，单行 ≤240 字符）\n'
+  summary_log_tail service.log "$AGH/service.log" "$SUMMARY_SERVICE_LINES"
+  summary_log_tail bin.log "$AGH/bin.log" "$SUMMARY_BIN_LINES"
+  [ ! -r "$AGH/debug.log" ] || summary_log_tail debug.log "$AGH/debug.log" "$SUMMARY_DEBUG_LINES"
+
+  printf '\n## 最近一次 WebUI 任务（脱敏）\n'
+  jobs_dir=$STATE/webui-jobs
+  latest_job=$("$BB" ls -t "$jobs_dir"/*.log 2>/dev/null | "$BB" head -n 1)
+  job_exit=unknown
+  if [ -n "$latest_job" ] && [ -r "$latest_job" ]; then
+    job_exit=$("$BB" awk -F= '/^JOB_DONE=/ { print $2 }' "$latest_job" 2>/dev/null | "$BB" tail -n 1 | "$BB" tr -d '[:space:]')
+    case "$job_exit" in ''|*[!0-9]*) job_exit=unknown ;; esac
+    printf 'job_exit_code=%s\n' "$job_exit"
+    printf '===== %s (last %s lines) =====\n' "${latest_job##*/}" "$SUMMARY_JOB_LINES"
+    "$BB" tail -n "$SUMMARY_JOB_LINES" "$latest_job" 2>/dev/null |
+      "$BB" awk '{ print substr($0, 1, 240) }'
+  else
+    printf 'job_exit_code=unknown\n(no job log)\n'
+  fi
+} > "$stage/summary-logs.txt" 2>/dev/null
+
 # 7. Bundle description for the support thread.
 {
   printf 'AdBlock Pro sanitized diagnostic bundle\n'
@@ -475,9 +661,15 @@ if ! verify_stage; then
   exit 3
 fi
 
-# 7c. Compact plain-text summary for the in-app feedback form. It reuses the
-#     same staged, redacted files (never logs, never archives) and is capped.
+# 7c. Compact v2 plain-text summary for the in-app feedback form. The five
+#     fact sections and the structured v2 block are never truncated; when the
+#     24 KB budget is tight only whole lines of the redacted log tails are
+#     dropped (newest lines kept). Header/meta fields describe the final size.
 if [ "$SUMMARY" = 1 ]; then
+  head_file=$stage/summary-head.txt
+  logs_out=$stage/summary-logs-out.txt
+  trunc_flag=$stage/summary-truncated
+  final_file=$stage/summary-final.txt
   {
     printf '# AdBlock Pro 脱敏诊断摘要\n'
     printf '# schema_version=1 generated_at=%s\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -491,7 +683,46 @@ if [ "$SUMMARY" = 1 ]; then
     cat "$stage/iptables-summary.txt" 2>/dev/null
     printf '\n## 网络诊断\n'
     cat "$stage/network.txt" 2>/dev/null
-  } | "$BB" head -c "$SUMMARY_MAX" 2>/dev/null
+    printf '\n'
+    cat "$stage/summary-facts.txt" 2>/dev/null
+  } > "$head_file" 2>/dev/null
+  used=$("$BB" wc -c < "$head_file" 2>/dev/null | "$BB" tr -d '[:space:]') || used=0
+  case "$used" in ''|*[!0-9]*) used=$SUMMARY_MAX ;; esac
+  # Reserve room for the meta header; only log lines are ever shrunk.
+  budget=$((SUMMARY_MAX - used - 300))
+  [ "$budget" -gt 0 ] || budget=0
+  "$BB" awk -v budget="$budget" -v flag="$trunc_flag" '
+    { lines[NR] = $0; len[NR] = length($0) + 1 }
+    END {
+      used = 0; start = NR + 1
+      for (i = NR; i >= 1; i--) {
+        if (used + len[i] > budget) break
+        used += len[i]; start = i
+      }
+      printf "%s", (start > 1 ? "yes" : "no") > flag
+      for (i = start; i <= NR; i++) print lines[i]
+    }
+  ' "$stage/summary-logs.txt" > "$logs_out" 2>/dev/null
+  truncated=$(cat "$trunc_flag" 2>/dev/null)
+  case "$truncated" in yes|no) ;; *) truncated=no ;; esac
+
+  {
+    printf '# AdBlock Pro 脱敏诊断摘要 v2\n'
+    printf 'diagnostic_version=2\n'
+    printf 'generated_at_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf 'generated_at_local=%s\n' "$(date '+%Y-%m-%d %H:%M:%S %z')"
+    printf 'redaction_status=pass\n'
+    printf 'truncated=%s\n' "$truncated"
+    # Fixed-width placeholder keeps total_size_bytes exact after substitution.
+    printf 'total_size_bytes=0000000000\n\n'
+    cat "$head_file" 2>/dev/null
+    cat "$logs_out" 2>/dev/null
+  } > "$final_file" 2>/dev/null
+  total=$("$BB" wc -c < "$final_file" 2>/dev/null | "$BB" tr -d '[:space:]') || total=0
+  case "$total" in ''|*[!0-9]*) total=0 ;; esac
+  "$BB" sed "s/total_size_bytes=0000000000/total_size_bytes=$(printf '%010d' "$total")/" \
+    "$final_file" > "$final_file.tmp" 2>/dev/null && mv -f "$final_file.tmp" "$final_file"
+  cat "$final_file" 2>/dev/null | "$BB" head -c "$SUMMARY_MAX" 2>/dev/null
   exit 0
 fi
 
