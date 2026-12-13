@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
@@ -40,6 +40,10 @@ function fixture(t) {
   writeFileSync(bb, `#!/bin/sh
 if [ "$1" = --list ]; then printf '%s\\n' sh awk flock nohup setuidgid inotifyd; exit 0; fi
 case "$1" in
+  # Kernel-style /proc/$p/exe: our fake tree stores readlink() output in a
+  # sibling .link file so the exact target string (including " (deleted)") is
+  # under the test's control, just like the real kernel.
+  readlink) shift; if [ -f "$1.link" ]; then cat "$1.link"; exit 0; fi; exec readlink "$@" ;;
   flock) shift; [ "$1" != -n ] || shift; shift; exec "$@" ;;
   sh) shift; exec bash "$@" ;;
   setuidgid) shift; shift; exec bash "$@" ;;
@@ -101,7 +105,14 @@ kill() {
   case "$1" in
     -0) command kill -0 "$2" 2>/dev/null ;;
     -9) rm -f "$FAKE_PROC/$2/cmdline"; return 0 ;;
-    *) [ "\${STUBBORN:-0}" = 1 ] || rm -f "$FAKE_PROC/$1/cmdline"; return 0 ;;
+    *)
+      # Simulate a PID being reused while terminate_core_pid() waits: keep the
+      # cmdline alive and change /proc/$p/stat starttime on the first signal.
+      if [ -n "\${REUSE_STARTTIME:-}" ] && [ -f "$FAKE_PROC/$1/stat" ]; then
+        printf '%s (abp-dns) 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 %s 1\\n' \\
+          "$1" "$REUSE_STARTTIME" > "$FAKE_PROC/$1/stat"
+      fi
+      [ "\${STUBBORN:-0}" = 1 ] || rm -f "$FAKE_PROC/$1/cmdline"; return 0 ;;
   esac
 }
 `;
@@ -149,6 +160,33 @@ ensure_service_watchdog() { :; }
     setPid(pid);
     return pid;
   };
+  // /proc/$p/stat: field 20 after the final ')' is starttime. The fake tree
+  // keeps enough fields for the shell parser to reach it.
+  const setStarttime = (pid, value) => {
+    mkdirSync(path.dirname(procFile(pid)), { recursive: true });
+    writeFileSync(path.join(proc, String(pid), 'stat'),
+      `${pid} (abp-dns) ${Array.from({ length: 19 }, () => '1').join(' ')} ${value} 1\n`);
+  };
+  const exeFile = pid => path.join(proc, String(pid), 'exe');
+  const writeExeTarget = (pid, target) => {
+    mkdirSync(path.dirname(procFile(pid)), { recursive: true });
+    writeFileSync(`${exeFile(pid)}.link`, `${shellPath(target)}\n`);
+  };
+  // A healthy current core: /proc/$p/exe reports the on-disk binary path and
+  // resolves to the same dev:inode (hard link), so is_current_abp_dns() holds.
+  const setCurrentExe = pid => {
+    writeExeTarget(pid, path.join(bin, 'abp-dns'));
+    try { linkSync(path.join(bin, 'abp-dns'), exeFile(pid)); }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+    setStarttime(pid, 70781);
+  };
+  // An upgraded-but-not-restarted core: the kernel reports " (deleted)" for a
+  // replaced binary; the link no longer resolves to the on-disk inode.
+  const setReplacedExe = pid => {
+    writeExeTarget(pid, `${path.join(bin, 'abp-dns')} (deleted)`);
+    writeFileSync(exeFile(pid), '');
+    setStarttime(pid, 70781);
+  };
   const cleanup = () => {
     for (const pid of ['38870', '48888', '661', '662']) {
       if (existsSync(procFile(pid))) writeFileSync(procFile(pid), '');
@@ -158,7 +196,8 @@ ensure_service_watchdog() { :; }
   return {
     run, read, calls: () => read(calls), kills: () => read(killCalls),
     iptables: () => read(iptablesCalls), pidFile, procFile, spawnProc,
-    spawnOrphan, setPid, bin, agh, proc, cleanup,
+    spawnOrphan, setPid, setStarttime, setCurrentExe, setReplacedExe,
+    bin, agh, proc, cleanup,
   };
 }
 
@@ -333,6 +372,7 @@ test('start reaps an orphan abp-dns when agh.pid drifted, then starts a fresh co
 test('orphan scan never signals the confirmed running abp-dns in agh.pid', t => {
   const f = fixture(t);
   f.spawnProc(38870, [`${shellPath(f.bin)}/abp-dns`, '-config', 'abp-dns.json']);
+  f.setCurrentExe(38870);
   f.spawnOrphan(661, [`${shellPath(f.bin)}/AdGuardHome`, '-c', 'AdGuardHome.yaml']);
 
   const res = f.run(['start']);
@@ -342,5 +382,61 @@ test('orphan scan never signals the confirmed running abp-dns in agh.pid', t => 
   assert.match(f.calls(), /abp-dns 已运行；检查 DNS 接管/);
   assert.equal(readFileSync(f.pidFile, 'utf8').trim(), '38870');
   assert.equal(existsSync(f.procFile(661)), false);
+  f.cleanup();
+});
+
+// Q1: the cheap grep -l prefilter can match an "sh -c ..." wrapper whose
+// arguments merely contain our binary path. argv[0] exactness (plus the exe
+// check) must reject it instead of signalling an unrelated process.
+test('orphan scan never kills an sh -c wrapper mentioning the core path', t => {
+  const f = fixture(t);
+  f.spawnOrphan(661, ['sh', '-c', `echo ${shellPath(f.bin)}/abp-dns -config abp-dns.json`]);
+
+  const res = f.run(['start']);
+  assert.equal(res.status, 0, [res.stderr, f.calls(), 'KILLS:', f.kills()].join('\n'));
+  assert.doesNotMatch(f.kills(), /kill 661/, 'wrapper process untouched');
+  assert.match(f.read(f.procFile(661)), /abp-dns/, 'wrapper still alive');
+  assert.match(f.calls(), /🟢 DNS 防护运行中/);
+  f.cleanup();
+});
+
+// Q2: if the PID is reused during the SIGTERM wait, starttime changes and a
+// forced SIGKILL must never hit the new owner of that PID.
+test('terminate_core_pid skips kill -9 when starttime changed during the wait', t => {
+  const f = fixture(t);
+  f.spawnProc(38870, [`${shellPath(f.bin)}/abp-dns`, '-config', 'abp-dns.json']);
+  f.setStarttime(38870, 70781);
+  f.setCurrentExe(38870);
+
+  const res = f.run(['stop'], { STUBBORN: '1', REUSE_STARTTIME: '99999' });
+  assert.equal(res.status, 0, [res.stderr, f.calls(), 'KILLS:', f.kills()].join('\n'));
+  assert.match(f.kills(), /^kill 38870$/m, 'graceful SIGTERM was sent');
+  assert.doesNotMatch(f.kills(), /kill -9/, 'no SIGKILL after PID reuse');
+  assert.match(f.calls(), /终止 DNS 核心期间 PID 已复用，跳过强制终止/);
+  f.cleanup();
+});
+
+// Q3: after an upgrade + soft reboot, agh.pid can still point at a live older
+// abp-dns whose binary was replaced (" (deleted)"). It must be stopped and a
+// fresh core launched instead of being treated as the current instance.
+test('start replaces a superseded abp-dns named in agh.pid', t => {
+  const f = fixture(t);
+  f.spawnProc(38870, [`${shellPath(f.bin)}/abp-dns`, '-config', 'abp-dns.json']);
+  f.setReplacedExe(38870);
+
+  const res = f.run(['start']);
+  assert.equal(res.status, 0, [
+    res.stderr, f.calls(), 'KILLS:', f.kills(),
+    'PROC:', readdirSync(f.proc).join(' '),
+  ].join('\n'));
+  assert.match(f.calls(), /启动前停止旧版 abp-dns \[PID: 38870\]/);
+  assert.match(f.kills(), /^kill 38870$/m);
+  assert.equal(existsSync(f.procFile(38870)), false, 'superseded core exited before restart');
+  assert.doesNotMatch(f.calls(), /abp-dns 已运行；检查 DNS 接管/);
+  const newPid = readFileSync(f.pidFile, 'utf8').trim();
+  assert.match(newPid, /^\d+$/);
+  assert.notEqual(newPid, '38870', 'PID file now names the fresh core');
+  assert.match(f.read(f.procFile(newPid)), /abp-dns/);
+  assert.match(f.calls(), /🟢 DNS 防护运行中/);
   f.cleanup();
 });
