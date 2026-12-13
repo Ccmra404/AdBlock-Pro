@@ -181,6 +181,26 @@ terminate_core_pid() {
   return 0
 }
 
+# A soft reboot can also leave the legacy daemon as an orphan: agh.pid points
+# at a dead PID (or is missing) while the old process keeps holding 5591/3000.
+# Scan /proc for that case, but never match on basename alone. Linux keeps the
+# original argv in /proc/$p/cmdline even after the binary was removed, so
+# is_legacy_adguardhome() can still verify the full $BIN_DIR/AdGuardHome path
+# and cannot touch an AdGuardHome belonging to another module.
+terminate_orphan_legacy_cores() {
+  local proc_dir p known_pid
+  known_pid=$(cat "$PID_FILE" 2>/dev/null) || known_pid=''
+  for proc_dir in /proc/[0-9]*; do
+    p=${proc_dir##*/}
+    [ "$p" = "$known_pid" ] && continue
+    is_legacy_adguardhome "$p" || continue
+    log "Stopping orphan legacy AdGuardHome before core transition [PID: $p]" \
+      "核心切换前清理游离旧版 AdGuardHome [PID: $p]"
+    terminate_core_pid "$p" || return 1
+  done
+  return 0
+}
+
 # setuidgid may briefly keep its own cmdline before exec replaces it with the core.
 wait_for_adguardhome() {
   local candidate=$1 waited=0 timeout=10
@@ -248,6 +268,8 @@ start_adguardhome() {
     terminate_core_pid "$legacy_pid" || return 1
     rm -f "$PID_FILE"
   fi
+  # The PID file can be stale while the old daemon survives as an orphan.
+  terminate_orphan_legacy_cores || return 1
   # A live PID is not sufficient: the firewall may have been removed by
   # the crash watchdog or a previous listener timeout.
   if [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then
@@ -351,6 +373,8 @@ stop_adguardhome() {
     log "Cannot remove DNS redirect; leaving resolver running" "无法移除 DNS 重定向，保留解析服务运行以防断网"
     return 1
   fi
+  # Only safe once redirects are gone: an orphan may still be serving DNS.
+  terminate_orphan_legacy_cores || return 1
   if [ -r "$PID_FILE" ]; then
     pid=$(cat "$PID_FILE")
     if is_core_pid "$pid"; then

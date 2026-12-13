@@ -138,14 +138,19 @@ ensure_service_watchdog() { :; }
   const read = file => (existsSync(file) ? readFileSync(file, 'utf8') : '');
   const pidFile = path.join(bin, 'agh.pid');
   const procFile = pid => path.join(proc, String(pid), 'cmdline');
-  const spawnProc = (pid, command) => {
+  const spawnOrphan = (pid, command) => {
     mkdirSync(path.dirname(procFile(pid)), { recursive: true });
     writeFileSync(procFile(pid), command.join('\0') + '\0');
-    writeFileSync(pidFile, String(pid) + '\n');
+    return pid;
+  };
+  const setPid = pid => writeFileSync(pidFile, String(pid) + '\n');
+  const spawnProc = (pid, command) => {
+    spawnOrphan(pid, command);
+    setPid(pid);
     return pid;
   };
   const cleanup = () => {
-    for (const pid of ['38870', '48888']) {
+    for (const pid of ['38870', '48888', '661', '662']) {
       if (existsSync(procFile(pid))) writeFileSync(procFile(pid), '');
     }
   };
@@ -153,7 +158,7 @@ ensure_service_watchdog() { :; }
   return {
     run, read, calls: () => read(calls), kills: () => read(killCalls),
     iptables: () => read(iptablesCalls), pidFile, procFile, spawnProc,
-    bin, agh, proc, cleanup,
+    spawnOrphan, setPid, bin, agh, proc, cleanup,
   };
 }
 
@@ -231,5 +236,73 @@ test('stop keeps the original behaviour for a live abp-dns core', t => {
   assert.doesNotMatch(f.kills(), /kill -9/);
   assert.equal(existsSync(f.pidFile), false);
   assert.match(f.calls(), /abp-dns 已停止 \[PID: 38870\]/);
+  f.cleanup();
+});
+
+// An upgraded install can write a fresh agh.pid while the legacy daemon from
+// before the soft reboot survives as an orphan holding 5591/3000. The PID file
+// then points at a dead PID, so the lifecycle must scan /proc instead.
+test('start cleans an orphan legacy core when agh.pid points at a dead PID', t => {
+  const f = fixture(t);
+  f.spawnOrphan(661, [`${shellPath(f.bin)}/AdGuardHome`, '-c', 'AdGuardHome.yaml']);
+  f.setPid(5798);
+
+  const res = f.run(['start']);
+  assert.equal(res.status, 0, [
+    res.stderr, f.calls(), 'KILLS:', f.kills(),
+    'PROC:', readdirSync(f.proc).join(' '),
+    'BINLOG:', f.read(path.join(f.agh, 'bin.log')),
+  ].join('\n'));
+  assert.match(f.calls(), /核心切换前清理游离旧版 AdGuardHome \[PID: 661\]/);
+  assert.match(f.kills(), /^kill 661$/m);
+  assert.equal(existsSync(f.procFile(661)), false, 'orphan exited before abp-dns started');
+  assert.doesNotMatch(f.kills(), /kill 5798/, 'dead PID is never signalled');
+  const newPid = readFileSync(f.pidFile, 'utf8').trim();
+  assert.match(newPid, /^\d+$/);
+  assert.match(f.read(f.procFile(newPid)), /abp-dns/, 'new core bound successfully');
+  assert.match(f.calls(), /🟢 DNS 防护运行中 \[PID: \d+\]/);
+  f.cleanup();
+});
+
+test('start cleans an orphan legacy core when agh.pid is missing', t => {
+  const f = fixture(t);
+  f.spawnOrphan(661, [`${shellPath(f.bin)}/AdGuardHome`, '-c', 'AdGuardHome.yaml']);
+
+  const res = f.run(['start']);
+  assert.equal(res.status, 0, res.stderr + '\n' + f.calls());
+  assert.match(f.kills(), /^kill 661$/m);
+  assert.equal(existsSync(f.procFile(661)), false);
+  assert.match(f.calls(), /🟢 DNS 防护运行中/);
+  f.cleanup();
+});
+
+test('stop cleans an orphan legacy core while ignoring a stale PID file', t => {
+  const f = fixture(t);
+  f.spawnOrphan(661, [`${shellPath(f.bin)}/AdGuardHome`, '-c', 'AdGuardHome.yaml']);
+  f.setPid(5798);
+
+  const res = f.run(['stop']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(f.kills(), /^kill 661$/m);
+  assert.equal(existsSync(f.procFile(661)), false);
+  assert.match(f.calls(), /PID 文件失效，未终止其他进程/);
+  assert.equal(existsSync(f.pidFile), false, 'stale PID file is cleaned');
+  assert.match(f.calls(), /desc:🔴 已停止/);
+  f.cleanup();
+});
+
+test('orphan scan never kills another module AdGuardHome by basename alone', t => {
+  const f = fixture(t);
+  f.spawnOrphan(661, ['/data/adb/other_module/bin/AdGuardHome', '-c', 'other.yaml']);
+  f.spawnOrphan(662, [`${shellPath(f.bin)}/AdGuardHome`, '-c', 'AdGuardHome.yaml']);
+  f.setPid(5798);
+
+  const res = f.run(['start']);
+  assert.equal(res.status, 0, res.stderr + '\n' + f.calls());
+  assert.match(f.kills(), /^kill 662$/m, 'our orphan was stopped');
+  assert.doesNotMatch(f.kills(), /kill 661/, 'unrelated module daemon untouched');
+  assert.match(f.read(f.procFile(661)), /other_module/, 'other module still alive');
+  assert.equal(existsSync(f.procFile(662)), false);
+  assert.match(f.calls(), /🟢 DNS 防护运行中/);
   f.cleanup();
 });
