@@ -443,6 +443,10 @@ verify_stage() {
           token = substr(line, RSTART, RLENGTH)
           if (token !~ /\[redacted\]$/) { print "qname-value"; exit }
         }
+        if (match(line, /[Dd][Oo][Mm][Aa][Ii][Nn][[:space:]]*=[[:space:]]*[^[:space:],;]+/)) {
+          token = substr(line, RSTART, RLENGTH)
+          if (token !~ /\[redacted\]$/) { print "domain-value"; exit }
+        }
         if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]*[?][^[:space:]]/)) { print "url-query"; exit }
         if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]+@/)) {
           token = substr(line, RSTART, RLENGTH)

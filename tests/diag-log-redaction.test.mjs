@@ -118,6 +118,24 @@ test('the pre-flight scan aborts the export when a qname slips past redaction', 
   assert.match(r.stderr, /qname-value/);
 });
 
+test('the pre-flight scan aborts the export when a domain label slips past redaction', t => {
+  const f = fixture(t);
+  const extra = path.join(f.dir, 'unredacted-domain.txt');
+  writeFileSync(extra, 'resolved domain=leaked-host.example status=ok\n');
+  const r = f.run([], { ABP_DIAG_EXTRA_TEXT: shellPath(extra) });
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /domain-value/);
+});
+
+test('the pre-flight scan aborts the export when a domain label slips past redaction', t => {
+  const f = fixture(t);
+  const extra = path.join(f.dir, 'unredacted-domain.txt');
+  writeFileSync(extra, 'resolved domain=leaked-host.example status=ok\n');
+  const r = f.run([], { ABP_DIAG_EXTRA_TEXT: shellPath(extra) });
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /domain-value/);
+});
+
 test('the pre-flight scan aborts the export when a subscription field keeps its host', t => {
   const f = fixture(t);
   const extra = path.join(f.dir, 'unredacted-sub.txt');
