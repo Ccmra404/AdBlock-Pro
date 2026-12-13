@@ -183,15 +183,18 @@ terminate_core_pid() {
 
 # A soft reboot can also leave the legacy daemon as an orphan: agh.pid points
 # at a dead PID (or is missing) while the old process keeps holding 5591/3000.
-# Scan /proc for that case, but never match on basename alone. Linux keeps the
-# original argv in /proc/$p/cmdline even after the binary was removed, so
-# is_legacy_adguardhome() can still verify the full $BIN_DIR/AdGuardHome path
-# and cannot touch an AdGuardHome belonging to another module.
+# A single grep -l pass over /proc cmdlines produces candidates cheaply; the
+# precise is_legacy_adguardhome() check on each candidate remains the only kill
+# authority. It verifies the full $BIN_DIR/AdGuardHome path in /proc/$p/cmdline
+# -- Linux keeps argv even after the binary is removed -- so a matching
+# basename alone can never kill another module's daemon.
 terminate_orphan_legacy_cores() {
-  local proc_dir p known_pid
+  local proc_file p dir known_pid candidates
   known_pid=$(cat "$PID_FILE" 2>/dev/null) || known_pid=''
-  for proc_dir in /proc/[0-9]*; do
-    p=${proc_dir##*/}
+  candidates=$("$BB" grep -l -F -- "$BIN_DIR/AdGuardHome" /proc/[0-9]*/cmdline 2>/dev/null) || candidates=''
+  for proc_file in $candidates; do
+    dir=${proc_file%/*}
+    p=${dir##*/}
     [ "$p" = "$known_pid" ] && continue
     is_legacy_adguardhome "$p" || continue
     log "Stopping orphan legacy AdGuardHome before core transition [PID: $p]" \
