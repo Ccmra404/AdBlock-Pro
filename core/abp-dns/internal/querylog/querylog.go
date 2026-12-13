@@ -405,7 +405,6 @@ func (l *Log) ensureCurrentWeekLocked() {
 	l.week = cur
 	l.dirty = true
 }
-}
 
 // LoadStats restores cumulative counters from path if it exists. Missing files are ignored.
 func (l *Log) LoadStats(path string) error {
