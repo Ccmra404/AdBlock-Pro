@@ -300,7 +300,8 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .action-row:is(:hover,:focus-visible){background:var(--primary-container);color:var(--on-primary-container);border-color:color-mix(in srgb,var(--primary) 26%,transparent)}
 .action-row:focus-visible{outline-offset:-3px}
 .action-row>svg:first-child{box-sizing:border-box;width:38px;height:38px;padding:9px;border-radius:12px;background:var(--icon-well);color:var(--primary)}
-.action-row>svg:last-child{width:20px;height:20px;color:var(--muted)}
+.action-row>svg:last-child{width:20px;height:20px;color:var(--muted);transition:transform var(--motion-fast) var(--motion-ease)}
+.action-row[aria-expanded="true"]>svg:last-child{transform:rotate(90deg)}
 .action-row strong,.action-row small{display:block;overflow-wrap:anywhere}
 .action-row strong{font-size:var(--label-size);font-weight:550;line-height:1.4}
 .action-row small{margin-top:2px;color:var(--muted);font-size:var(--support-size);line-height:var(--support-line)}

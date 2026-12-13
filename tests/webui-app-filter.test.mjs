@@ -38,6 +38,27 @@ test('settings add a lazy card and only opening it reads exclusions and apps', a
   assert.match(h.panel.innerHTML, /VPN 旁路/); assert.match(h.panel.innerHTML, /共享 UID/);
 });
 
+test('opening application selection closes DNS peers and exposes a close action', async () => {
+  const h = harness();
+  h.state.dnsOpen = true;
+  h.state.dnsPolicyOpen = true;
+  const click = action => h.handlers.click({ target: { closest(selector) {
+    return selector === '[data-action], [data-filter]' ? { dataset: { action } } : null;
+  } } });
+  const opening = click('app-filter-open');
+  assert.equal(h.state.appFilterOpen, true);
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsPolicyOpen, false);
+  assert.match(h.panel.innerHTML, /选择应用/);
+  assert.match(h.panel.innerHTML, /data-action="app-filter-close"/);
+  h.catalogue.shift().resolve([]);
+  h.pending.shift().resolve({ errno: 0, stdout: '' });
+  await opening;
+  await click('app-filter-close');
+  assert.equal(h.state.appFilterOpen, false);
+  assert.equal(h.panel.innerHTML, '');
+});
+
 test('reading deduplicates exclusions and preserves unavailable and other user entries', async () => {
   const h = harness(); h.state.apps = [visible];
   await load(h, 'excluded\t0:com.example.music\nexcluded\t10:com.example.work\nexcluded\t0:com.example.gone\nexcluded\t0:com.example.gone\n');

@@ -16,12 +16,13 @@ function harness() {
   const pending = [], handlers = {};
   const panel = { innerHTML: '', scrollIntoView() { this.scrolled = true; } };
   const toast = { textContent: '', hidden: true };
+  const policyTrigger = { attrs: {}, setAttribute(name, value) { this.attrs[name] = value; } };
   const context = vm.createContext({
     TextEncoder, btoa: s => Buffer.from(s, 'binary').toString('base64'),
     document: {
       documentElement: {}, body: {},
       addEventListener(n, fn) { handlers[n] = fn; },
-      querySelector(s) { return s === '#dns-policy-panel' ? panel : s === '#toast' ? toast : null; },
+      querySelector(s) { return s === '#dns-policy-panel' ? panel : s === '#toast' ? toast : s === '[data-action="dns-policy-open"]' ? policyTrigger : null; },
       querySelectorAll() { return []; },
     },
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
@@ -35,7 +36,7 @@ function harness() {
   const click = action => handlers.click({ target: { closest(selector) {
     return selector === '[data-action], [data-filter]' ? { dataset: { action } } : null;
   } } });
-  return { context, pending, handlers, panel, toast, change, click, ...api };
+  return { context, pending, handlers, panel, toast, policyTrigger, change, click, ...api };
 }
 async function load(h, info = policy()) {
   const read = h.loadDNSPolicy();
@@ -113,6 +114,54 @@ test('closed settings entries reopen and load their panels', async () => {
   assert.equal(h.state.policyLoaded, true);
   await h.click('backup-open');
   assert.equal(h.state.backupOpen, true);
+});
+
+test('opening one DNS panel closes its siblings', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {}; loadDNS = async () => {}; loadDNSPolicy = async () => {}; loadAppFilter = async () => {}; loadApplications = async () => {};', h.context);
+  h.state.appFilterOpen = true;
+  h.state.dnsOpen = true;
+  await h.click('dns-policy-open');
+  assert.equal(h.state.dnsPolicyOpen, true);
+  assert.equal(h.state.appFilterOpen, false);
+  assert.equal(h.state.dnsOpen, false);
+
+  h.state.dnsPolicyOpen = true;
+  h.state.appFilterOpen = true;
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, true);
+  assert.equal(h.state.appFilterOpen, false);
+  assert.equal(h.state.dnsPolicyOpen, false);
+
+  h.state.dnsOpen = true;
+  h.state.dnsPolicyOpen = true;
+  await h.click('app-filter-open');
+  assert.equal(h.state.appFilterOpen, true);
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsPolicyOpen, false);
+});
+
+test('maintenance panels are mutually exclusive', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {}; openAI = async () => { state.aiSettingsOpen = true; };', h.context);
+  h.state.page = 'manage';
+  h.state.aiSettingsOpen = true;
+  await h.click('backup-open');
+  assert.equal(h.state.backupOpen, true);
+  assert.equal(h.state.aiSettingsOpen, false);
+
+  h.state.backupOpen = true;
+  h.state.aiSettingsOpen = false;
+  await h.click('ai-settings');
+  assert.equal(h.state.aiSettingsOpen, true);
+  assert.equal(h.state.backupOpen, false);
+});
+
+test('renderDNSPolicy keeps the trigger aria-expanded in sync', () => {
+  const h = harness();
+  h.state.dnsPolicyOpen = true;
+  h.renderDNSPolicy();
+  assert.equal(h.policyTrigger.attrs['aria-expanded'], 'true');
 });
 
 test('policy info is read from the DNS helper and rendered with its current values', async () => {

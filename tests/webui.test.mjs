@@ -749,6 +749,17 @@ test('select fields use the themed custom chevron instead of the native arrow', 
   assert.doesNotMatch(style, /:root\[data-ui-style="miuix"\] \.field\{[^}]*background:var\(--surface-high\)/);
   assert.match(appCss, /\.observation-card \.field\{background-color:var\(--surface\);border:0\}/);
   assert.match(appCss, /:root\[data-ui-style="miuix"\] \.observation-card \.field\{background-color:var\(--surface\)\}/);
+  assert.match(appCss, /#subscription-add-host:empty,#rules-more-host:empty\{display:none\}/);
+});
+
+test('expandable action rows rotate their chevron and renderers sync aria-expanded', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8');
+  assert.match(style, /\.action-row>svg:last-child\{[^}]*transition:transform var\(--motion-fast\) var\(--motion-ease\)/);
+  assert.match(style, /\.action-row\[aria-expanded="true"\]>svg:last-child\{transform:rotate\(90deg\)\}/);
+  assert.match(source, /function renderDNSSettings\(\)[\s\S]*?setAttribute\('aria-expanded', String\(state\.dnsOpen\)\)/);
+  assert.match(source, /function renderAISettings\(\)[\s\S]*?setAttribute\('aria-expanded', String\(state\.aiSettingsOpen\)\)/);
+  assert.match(source, /function renderDNSPolicy\(\)[\s\S]*?setAttribute\('aria-expanded', String\(state\.dnsPolicyOpen\)\)/);
 });
 
 test('backup groups mix action rows and disclosure rows under the same separator rule', () => {

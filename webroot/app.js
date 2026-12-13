@@ -1312,6 +1312,8 @@ function dnsSettingsMarkup() {
 function renderDNSSettings() {
   pageFragments.delete('manage');
   const node = $('#dns-settings-panel'); if (node) node.innerHTML = dnsSettingsMarkup();
+  const trigger = $('[data-action="dns-settings"]');
+  if (trigger) trigger.setAttribute('aria-expanded', String(state.dnsOpen));
   if (state.busy) setBusy(true);
 }
 function dnsPolicyFeedbackMarkup() {
@@ -1358,6 +1360,8 @@ function renderDNSPolicy() {
   const node = $('#dns-policy-panel'); if (node) node.innerHTML = dnsPolicyMarkup();
   const summary = $('[data-action="dns-policy-open"] small');
   if (summary) summary.textContent = dnsPolicySummary();
+  const trigger = $('[data-action="dns-policy-open"]');
+  if (trigger) trigger.setAttribute('aria-expanded', String(state.dnsPolicyOpen));
   if (state.busy) setBusy(true);
 }
 let dnsPolicyRequestId = 0;
@@ -1539,7 +1543,7 @@ async function setPerAppTproxy(enabled) {
 }
 function appFilterMarkup() {
   if (!state.appFilterOpen) return '';
-  return `<div id="app-filter-editor" class="panel settings-editor">${tproxyCardMarkup()}<p class="field-help">显示主用户应用；修改后立即应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><details class="more-help"><summary>过滤范围与效果说明</summary><p>已保存但当前列表不可见的排除项也会保留。开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></details></div>`;
+  return `<div id="app-filter-editor" class="panel settings-editor"><div class="panel-head"><div><h2 class="section-title">选择应用</h2><p class="section-sub">按应用控制模块 DNS 接管范围</p></div><button type="button" class="btn" data-action="app-filter-close">收起</button></div>${tproxyCardMarkup()}<p class="field-help">显示主用户应用；修改后立即应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><details class="more-help"><summary>过滤范围与效果说明</summary><p>已保存但当前列表不可见的排除项也会保留。开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></details></div>`;
 }
 function renderAppFilter() {
   pageFragments.delete('manage');
@@ -1550,6 +1554,24 @@ function renderAppFilter() {
     if (summary) summary.textContent = appFilterScopeSummary();
   });
   if (state.busy) setBusy(true);
+}
+function closeSettingsPanels(keys) {
+  const targets = {
+    appFilterOpen: ['#app-filter-panel', 'app-filter-open'],
+    dnsOpen: ['#dns-settings-panel', 'dns-settings'],
+    dnsPolicyOpen: ['#dns-policy-panel', 'dns-policy-open'],
+    backupOpen: ['#backup-panel', 'backup-open'],
+    aiSettingsOpen: ['#ai-settings-panel', 'ai-settings'],
+  };
+  for (const key of keys) {
+    const target = targets[key];
+    if (!target) continue;
+    state[key] = false;
+    const panel = $(target[0]);
+    if (panel) panel.innerHTML = '';
+    $$(`[data-action="${target[1]}"]`).forEach(button => button.setAttribute('aria-expanded', 'false'));
+  }
+  if (keys.length) pageFragments.delete('manage');
 }
 function renderAppFilterResults() {
   pageFragments.delete('manage');
@@ -2345,6 +2367,8 @@ function aiSettingsMarkup() {
 function renderAISettings() {
   pageFragments.delete('manage');
   const panel = $('#ai-settings-panel'); if (panel) panel.innerHTML = aiSettingsMarkup();
+  const trigger = $('[data-action="ai-settings"]');
+  if (trigger) trigger.setAttribute('aria-expanded', String(state.aiSettingsOpen));
 }
 function revealAI(selector = '#ai-panel') {
   const panel = $(selector);
@@ -2381,6 +2405,7 @@ async function openAI(settings = false) {
   try {
     state.aiConfig = await aiCall('status');
     if (settings || !state.aiConfig.configured) {
+      closeSettingsPanels(['backupOpen']);
       state.aiSettingsOpen = true; pageFragments.delete('manage');
       if (state.page !== 'manage') navigate('manage'); else render(true);
       renderAISettings(); revealAI('#ai-settings-panel');
@@ -3809,9 +3834,11 @@ document.addEventListener('click', async event => {
   }
   switch (button.dataset.action) {
     case 'app-filter-open':
+      if (!state.appFilterOpen) closeSettingsPanels(['dnsOpen', 'dnsPolicyOpen']);
       state.appFilterOpen = !state.appFilterOpen; renderAppFilter();
       if (state.appFilterOpen) await Promise.allSettled([loadAppFilter(), loadApplications()]);
       break;
+    case 'app-filter-close': state.appFilterOpen = false; renderAppFilter(); break;
     case 'app-filter-reload': await Promise.allSettled([loadAppFilter(), loadApplications(true)]); break;
     case 'app-filter-page': if (Number.isInteger(Number(button.dataset.page))) { state.appFilterPage = Number(button.dataset.page); renderAppFilterResults(); } break;
     case 'ai-open': void openAI(); break;
@@ -3820,11 +3847,12 @@ document.addEventListener('click', async event => {
         state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true);
         break;
       }
+      closeSettingsPanels(['backupOpen']);
       void openAI(true); break;
     case 'ai-settings-close': state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'ai-view-results': state.aiOpen = true; renderAI(); revealAI(); break;
     case 'ai-back-observation': if (!state.aiBusy) { state.aiOpen = false; state.observationResultsOpen = true; const raw = $('#observe-results'); if (raw) raw.open = true; renderAI(); revealAI('#observe-results'); } break;
-    case 'ai-settings-toggle': void openAI(true); break;
+    case 'ai-settings-toggle': closeSettingsPanels(['backupOpen']); void openAI(true); break;
     case 'ai-deepseek': { const f = $('#ai-config-form'); if (f) { f.elements.endpoint.value = 'https://api.deepseek.com/chat/completions'; f.elements.model.value = 'deepseek-flash'; f.elements.key.value = ''; } break; }
     case 'ai-clear': confirm('删除 AI 配置？', '删除本机保存的接口密钥，不影响 DNS 或个人规则。', '删除配置', async () => { try { await aiCall('clear'); state.aiConfig = null; state.aiSettingsOpen = true; renderAISettings(); } catch (e) { toast(e.message); } }); break;
     case 'ai-analyze': requestAIAnalysis(); break;
@@ -3965,6 +3993,7 @@ document.addEventListener('click', async event => {
         $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'false');
         render(true); break;
       }
+      closeSettingsPanels(['appFilterOpen', 'dnsPolicyOpen']);
       state.dnsOpen = true;
       $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'true');
       await loadDNS();
@@ -3986,6 +4015,7 @@ document.addEventListener('click', async event => {
       renderDNSSettings(); break;
     case 'dns-policy-open':
       if (state.dnsPolicyOpen) { state.dnsPolicyOpen = false; pageFragments.delete('manage'); render(true); break; }
+      closeSettingsPanels(['appFilterOpen', 'dnsOpen']);
       state.dnsPolicyOpen = true; pageFragments.delete('manage'); render(true);
       await loadDNSPolicy();
       $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3993,6 +4023,7 @@ document.addEventListener('click', async event => {
     case 'dns-policy-close': state.dnsPolicyOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'backup-open':
       if (state.backupOpen) { state.backupOpen = false; pageFragments.delete('manage'); render(true); break; }
+      closeSettingsPanels(['aiSettingsOpen']);
       state.backupOpen = true; pageFragments.delete('manage'); render(true);
       $('#backup-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       break;
