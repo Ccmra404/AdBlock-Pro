@@ -1033,3 +1033,101 @@ func TestLoadStatsWaitsForInFlightSave(t *testing.T) {
 		t.Fatal("a load that matches the counters must not leave the state dirty")
 	}
 }
+
+func TestISOWeekStartUsesLocalMonday(t *testing.T) {
+	start, ok := isoWeekStart("2026-W50")
+	if !ok {
+		t.Fatal("2026-W50 must parse")
+	}
+	if start.Weekday() != time.Monday {
+		t.Fatalf("week start weekday = %v, want Monday", start.Weekday())
+	}
+	if got := start.Format("2006-01-02 15:04"); got != "2026-12-07 00:00" {
+		t.Fatalf("2026-W50 starts at %s, want 2026-12-07 00:00", got)
+	}
+	if start.Location() != time.Local {
+		t.Fatalf("week start location = %v, want the device local zone", start.Location())
+	}
+	for _, bad := range []string{"", "2026", "2026-W00", "2026-W54", "W50"} {
+		if _, ok := isoWeekStart(bad); ok {
+			t.Fatalf("isoWeekStart(%q) accepted a malformed week", bad)
+		}
+	}
+}
+
+func TestShouldRollOverOnlyMovesForward(t *testing.T) {
+	cases := []struct {
+		stored, current string
+		want            bool
+		why             string
+	}{
+		{"2026-W50", "2026-W50", false, "same week"},
+		{"2026-W50", "2026-W51", true, "next week"},
+		{"2026-W51", "2026-W50", false, "timezone moved the clock back a week"},
+		{"2026-W52", "2027-W01", true, "iso year rolls over"},
+		{"2027-W01", "2026-W52", false, "iso year moved back"},
+		{"2000-W01", "2026-W50", true, "stale snapshot"},
+		{"garbage", "2026-W50", true, "unknown stored week is replaced"},
+		{"2026-W50", "garbage", false, "unknown current week keeps the data"},
+	}
+	for _, c := range cases {
+		if got := shouldRollOver(c.stored, c.current); got != c.want {
+			t.Fatalf("shouldRollOver(%q, %q) = %v, want %v (%s)", c.stored, c.current, got, c.want, c.why)
+		}
+	}
+}
+
+func TestTimezoneStepBackKeepsCounters(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "ads.example", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "ok.example"})
+
+	// A device that moves from a later zone to an earlier one reports an
+	// earlier week for a moment. The counters on screen still belong to the
+	// week being displayed and must not be wiped.
+	l.mu.Lock()
+	l.week = "2099-W01"
+	l.mu.Unlock()
+
+	if !l.Add(Entry{QName: "later.example"}) {
+		t.Fatal("Add after the clock stepped back failed")
+	}
+	if got := l.Stats().Total; got != 3 {
+		t.Fatalf("Total after a backwards step = %d, want the counters preserved (3)", got)
+	}
+	l.mu.RLock()
+	week := l.week
+	l.mu.RUnlock()
+	if week == "2099-W01" {
+		t.Fatalf("the week label was not refreshed after the step back: %q", week)
+	}
+}
+
+func TestTimezoneLocationsResolveWithOffsets(t *testing.T) {
+	// The binary embeds the IANA database (time/tzdata), so these lookups must
+	// not depend on the host's /usr/share/zoneinfo layout — Android 17 has none.
+	cases := []struct {
+		zone      string
+		january   int
+		july      int
+		why       string
+	}{
+		{"Asia/Shanghai", 8 * 3600, 8 * 3600, "no daylight saving"},
+		{"Europe/London", 0, 3600, "BST in July"},
+		{"America/New_York", -5 * 3600, -4 * 3600, "EDT in July"},
+	}
+	for _, c := range cases {
+		loc, err := time.LoadLocation(c.zone)
+		if err != nil {
+			t.Fatalf("LoadLocation(%q): %v", c.zone, err)
+		}
+		jan := time.Date(2026, time.January, 15, 12, 0, 0, 0, loc)
+		jul := time.Date(2026, time.July, 15, 12, 0, 0, 0, loc)
+		if _, off := jan.Zone(); off != c.january {
+			t.Fatalf("%s January offset = %d, want %d (%s)", c.zone, off, c.january, c.why)
+		}
+		if _, off := jul.Zone(); off != c.july {
+			t.Fatalf("%s July offset = %d, want %d (%s)", c.zone, off, c.july, c.why)
+		}
+	}
+}
