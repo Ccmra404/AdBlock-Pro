@@ -17,6 +17,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -33,6 +34,22 @@ import (
 )
 
 const version = "0.1.0"
+
+// logStatsSaveError reports a failed stats snapshot at most once an hour: the
+// save runs every five minutes, so an unwritable path would otherwise spam the
+// log forever while the counters silently never reach disk.
+var statsSaveLogMu sync.Mutex
+var statsSaveLoggedAt time.Time
+
+func logStatsSaveError(err error) {
+	statsSaveLogMu.Lock()
+	defer statsSaveLogMu.Unlock()
+	if time.Since(statsSaveLoggedAt) < time.Hour {
+		return
+	}
+	statsSaveLoggedAt = time.Now()
+	log.Printf("stats: cannot persist counters: %v (further failures are logged at most hourly)", err)
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -240,7 +257,9 @@ func run(args []string) error {
 	statsDone := make(chan struct{})
 	defer func() {
 		close(statsDone)
-		_ = qlog.SaveStats(statsPath)
+		if err := qlog.SaveStats(statsPath); err != nil {
+			logStatsSaveError(err)
+		}
 	}()
 	go func() {
 		ticker := time.NewTicker(5 * time.Minute)
@@ -250,7 +269,9 @@ func run(args []string) error {
 			case <-statsDone:
 				return
 			case <-ticker.C:
-				_ = qlog.SaveStats(statsPath)
+				if err := qlog.SaveStats(statsPath); err != nil {
+					logStatsSaveError(err)
+				}
 			}
 		}
 	}()

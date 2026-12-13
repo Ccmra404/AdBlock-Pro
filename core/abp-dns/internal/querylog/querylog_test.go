@@ -837,3 +837,199 @@ func BenchmarkAdd(b *testing.B) {
 		l.Add(Entry{QName: "ads.example", ClientIP: "10.0.0.1", Verdict: VerdictBlocked, DurationMS: 1})
 	}
 }
+
+// readPersisted decodes the stats file a save or reset just produced.
+func readPersisted(t *testing.T, path string) persistedStats {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read stats file: %v", err)
+	}
+	var s persistedStats
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatalf("decode stats file %q: %v", raw, err)
+	}
+	return s
+}
+
+func TestResetStatsDuringInFlightSaveKeepsZeroFile(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "first.example"})
+	path := filepath.Join(t.TempDir(), "stats.json")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	writer := func(target string, s persistedStats) error {
+		close(entered)
+		<-release
+		return writeStatsFile(target, s)
+	}
+	saveDone := make(chan error, 1)
+	go func() { saveDone <- l.saveStats(path, writer) }()
+	<-entered
+
+	resetDone := make(chan error, 1)
+	go func() { resetDone <- l.resetStats(path, writeStatsFile) }()
+	select {
+	case err := <-resetDone:
+		t.Fatalf("ResetStats returned while the save still held the write phase: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-saveDone; err != nil {
+		t.Fatalf("in-flight SaveStats: %v", err)
+	}
+	if err := <-resetDone; err != nil {
+		t.Fatalf("ResetStats: %v", err)
+	}
+
+	if got := readPersisted(t, path); got.Total != 0 || got.Blocked != 0 || got.Allowed != 0 {
+		t.Fatalf("stats file after reset = %+v, want the zeroed snapshot", got)
+	}
+	l.mu.RLock()
+	dirty, savedTotal := l.dirty, l.savedTotal
+	l.mu.RUnlock()
+	if savedTotal != 0 || dirty {
+		t.Fatalf("state after reset: savedTotal=%d dirty=%v, want 0/false", savedTotal, dirty)
+	}
+}
+
+func TestSaveStatsRolloverDuringWriteKeepsDirty(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "first.example"})
+	path := filepath.Join(t.TempDir(), "stats.json")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	writer := func(target string, s persistedStats) error {
+		close(entered)
+		<-release
+		return writeStatsFile(target, s)
+	}
+	saveDone := make(chan error, 1)
+	go func() { saveDone <- l.saveStats(path, writer) }()
+	<-entered
+
+	// A rollover between snapshot and rename must leave the new week unsaved.
+	l.mu.Lock()
+	l.week = "2000-W01"
+	l.mu.Unlock()
+	close(release)
+	if err := <-saveDone; err != nil {
+		t.Fatalf("SaveStats across a rollover: %v", err)
+	}
+
+	l.mu.RLock()
+	dirty := l.dirty
+	l.mu.RUnlock()
+	if !dirty {
+		t.Fatal("a rollover during the write must keep the state dirty")
+	}
+
+	// The next save persists the new week instead of trusting the old snapshot.
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("SaveStats after rollover: %v", err)
+	}
+	l.mu.RLock()
+	dirty = l.dirty
+	l.mu.RUnlock()
+	if dirty {
+		t.Fatal("state stayed dirty after the new week was written")
+	}
+}
+
+func TestResetStatsWriteFailureIsRetried(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "first.example", Verdict: VerdictBlocked})
+
+	root := t.TempDir()
+	path := filepath.Join(root, "missing", "stats.json")
+	if err := l.ResetStats(path); err == nil {
+		t.Fatal("ResetStats succeeded with a missing parent directory")
+	}
+	l.mu.RLock()
+	dirty := l.dirty
+	l.mu.RUnlock()
+	if !dirty {
+		t.Fatal("a reset whose write failed must stay dirty")
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create stats directory: %v", err)
+	}
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("SaveStats after the directory appeared: %v", err)
+	}
+	if got := readPersisted(t, path); got.Total != 0 || got.Blocked != 0 {
+		t.Fatalf("retried reset wrote %+v, want zeroed counters", got)
+	}
+}
+
+func TestResetStatsWithoutPathStillNeedsAWrite(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "first.example", Verdict: VerdictBlocked})
+
+	if err := l.ResetStats(""); err != nil {
+		t.Fatalf("ResetStats without a path: %v", err)
+	}
+	l.mu.RLock()
+	dirty := l.dirty
+	l.mu.RUnlock()
+	if !dirty {
+		t.Fatal("a reset without a path has not reached disk and must stay dirty")
+	}
+
+	path := filepath.Join(t.TempDir(), "stats.json")
+	if err := writeStatsFile(path, persistedStats{Week: isoWeekNow(), Total: 7, Blocked: 7}); err != nil {
+		t.Fatalf("seed stale stats file: %v", err)
+	}
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("SaveStats after an unwritten reset: %v", err)
+	}
+	if got := readPersisted(t, path); got.Total != 0 || got.Blocked != 0 {
+		t.Fatalf("stale file survived the reset: %+v", got)
+	}
+}
+
+func TestLoadStatsWaitsForInFlightSave(t *testing.T) {
+	l := newTestLog(t, 8)
+	l.Add(Entry{QName: "first.example"})
+	path := filepath.Join(t.TempDir(), "stats.json")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	writer := func(target string, s persistedStats) error {
+		close(entered)
+		<-release
+		return writeStatsFile(target, s)
+	}
+	saveDone := make(chan error, 1)
+	go func() { saveDone <- l.saveStats(path, writer) }()
+	<-entered
+
+	loadDone := make(chan error, 1)
+	go func() { loadDone <- l.LoadStats(path) }()
+	select {
+	case err := <-loadDone:
+		t.Fatalf("LoadStats read the file while a save was in flight: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-saveDone; err != nil {
+		t.Fatalf("in-flight SaveStats: %v", err)
+	}
+	if err := <-loadDone; err != nil {
+		t.Fatalf("LoadStats: %v", err)
+	}
+	if got := l.Stats().Total; got != 1 {
+		t.Fatalf("Total after load = %d, want the saved snapshot", got)
+	}
+	l.mu.RLock()
+	dirty := l.dirty
+	l.mu.RUnlock()
+	if dirty {
+		t.Fatal("a load that matches the counters must not leave the state dirty")
+	}
+}
