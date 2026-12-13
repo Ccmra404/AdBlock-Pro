@@ -40,5 +40,5 @@
 
 - **真机实测范围**：本轮在 **REDMI K90 Pro Max（Android 17 / HyperOS / KernelSU / ARM64）** 完成候选包安装、重启与 DNS / TPROXY / 配置保留验收；Magisk（含外部 WebUI 宿主）与 APatch 最新环境尚未完成同轮独立实测。
 - **未覆盖项**：Magisk / APatch 全矩阵、真实 WebView 文件选择器、所有 ROM 的 TPROXY / NFQUEUE 行为、长时间稳定性与完整视觉矩阵仍需后续验证。CI 通过不代表所有 Root 管理器和设备均已实测。
-- **升级**：通过 Root 管理器覆盖安装并重启即可。订阅、个人名单、上游 DNS 与界面偏好会保留；首次升级自动迁移受支持的旧版 AdGuard Home 配置字段，原 `AdGuardHome.yaml` 保留供查阅。升级前建议在「设置 → 配置备份」导出完整备份。
+- **升级**：通过 Root 管理器覆盖安装并重启即可。订阅、个人名单、上游 DNS 与界面偏好会保留；首次升级自动迁移受支持的旧版 AdGuard Home 配置字段，原 `AdGuardHome.yaml` 保留供查阅。升级前建议在「设置 → 备份与恢复」导出完整备份。
 - **降级**：**不建议在无备份的情况下直接降级。** v0.15.1 使用 `abp-dns.json`，旧版本使用 `AdGuardHome.yaml`；如需回到 v0.15.0 或更早版本，请先保留当前配置备份与对应旧版安装包，并按[使用指南](https://github.com/Ccmra404/AdBlock-Pro/blob/main/docs/guide.md#从旧版-adguard-home-核心升级或回退)确认兼容性。配置文件包含账号与密钥，请勿公开。

@@ -136,7 +136,7 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.1-arm64.zip
 **配置与安全提示**：
 
 - 模块 WebUI 是日常管理入口；高级 DNS 配置保存在 `/data/adb/adblockpro/abp-dns.json`，请勿在核心运行或远程编辑时覆盖复杂配置。
-- 覆盖升级会保留现有订阅、个人名单与偏好；升级前建议在「设置 → 配置备份」导出完整备份。
+- 覆盖升级会保留现有订阅、个人名单与偏好；升级前建议在「设置 → 备份与恢复」导出完整备份。
 - 备份可能包含账号、AI 密钥与个人名单，请勿公开 `/data/adb/adblockpro/admin.auth`、AI API 密钥或完整配置备份。
 
 ## 工作原理及限制
