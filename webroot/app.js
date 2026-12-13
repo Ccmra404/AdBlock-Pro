@@ -150,7 +150,7 @@ Object.assign(state, { trustedWifiOpen: false, trustedWifiLoaded: false, trusted
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, noticeIndex: 0, noticeOpen: false, noticeAutoOpened: false, feedbackOpen: false, feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '' });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
-Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '', catalogPreview: {} });
+Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
 let domainCheckRequestId = 0;
 let appFilterRequestId = 0;
 const AI_PENDING_KEY = 'abp-ai-job';
@@ -883,23 +883,6 @@ function sortCatalogItems(items) {
   for (const item of items) (catalogBrandMatches(item, brand) ? matched : rest).push(item);
   return matched.length ? [...matched, ...rest] : items;
 }
-function parseNetNewPreview(raw) {
-  const payload = String(raw || '').split(/\r?\n/).map(line => line.trim()).find(line => line.startsWith('{')) || '';
-  let data;
-  try { data = JSON.parse(payload); } catch { throw new Error('净增预览格式无效'); }
-  if (!data || typeof data !== 'object' || Array.isArray(data) || !['total', 'net_new', 'duplicate'].every(key => Number.isInteger(data[key]) && data[key] >= 0)) {
-    throw new Error('净增预览格式无效');
-  }
-  return { total: data.total, net_new: data.net_new, duplicate: data.duplicate };
-}
-function formatNetNewPreview(data) {
-  return `共 ${fmt(data.total)} 条 · 预计净增 ${fmt(data.net_new)} 条（重复 ${fmt(data.duplicate)} 条）`;
-}
-function catalogPreviewMarkup(id) {
-  const preview = state.catalogPreview?.[id];
-  const tone = preview?.status === 'error' ? ' is-error' : preview?.status === 'loading' ? ' is-loading' : '';
-  return `<small class="catalog-netnew${tone}" data-catalog-netnew="${esc(id)}">${esc(preview?.text || '')}</small>`;
-}
 function isFilterStatusReadable(status) {
   // AdBlockPro DNS (Go) serializes empty nil filter slices as JSON null.
   const isFilterList = value => Array.isArray(value) || value === null;
@@ -1118,10 +1101,7 @@ function subscriptionAddMarkup() {
     const actionBtn = isShared
       ? `<button type="button" class="btn" data-action="catalog-open-shared">前往共享规则库</button>`
       : `<button type="button" class="btn ${added ? '' : 'btn-primary'}" data-action="catalog-add" data-catalog-id="${esc(item.id)}" ${added ? 'disabled' : ''}>${added ? '已添加' : '添加'}</button>`;
-    const previewBtn = isShared
-      ? ''
-      : `<button type="button" class="btn btn-plain catalog-preview-btn" data-action="catalog-preview" data-catalog-id="${esc(item.id)}" aria-label="${esc(`预览 ${item.name} 的净增规则`)}">预览净增</button>`;
-    return `<div class="catalog-row"><div class="source-copy"><strong>${esc(item.name)} <span class="tag">${esc(item.category)}</span>${brandBadge}</strong><small>${esc(item.description)}${notes ? ` · ${esc(notes)}` : ''}</small>${isShared ? '' : catalogPreviewMarkup(item.id)}</div><div class="catalog-actions">${previewBtn}${actionBtn}</div></div>`;
+    return `<div class="catalog-row"><div class="source-copy"><strong>${esc(item.name)} <span class="tag">${esc(item.category)}</span>${brandBadge}</strong><small>${esc(item.description)}${notes ? ` · ${esc(notes)}` : ''}</small></div><div class="catalog-actions">${actionBtn}</div></div>`;
   }).join('');
   return `<section id="subscription-add-panel" class="panel">${tabs}<div class="sub-catalog-head"><p class="field-help">${state.catalog ? `推荐目录修订 ${esc(state.catalog.revision)} · 仅在打开或刷新时读取` : '正在加载推荐规则目录…'}</p><button type="button" class="btn" data-action="catalog-refresh" ${state.catalogLoading ? 'disabled' : ''}>${state.catalogLoading ? '刷新中…' : '刷新目录'}</button></div>${state.catalogError ? `<p class="notice warn">${esc(state.catalogError)}</p>` : ''}<div class="catalog-list">${rows || `<div class="empty-state">${state.catalogLoading ? '正在读取推荐规则…' : '暂无可用推荐规则'}</div>`}</div></section>`;
 }
@@ -2629,7 +2609,7 @@ function updateSourcesView() {
   const addHost = $('#subscription-add-host');
   if (addHost) {
     const mode = state.subscriptionAddMode || '';
-    const catalogSig = mode === 'catalog' ? sigHash(JSON.stringify([state.catalog?.revision || 0, state.catalogLoading, state.catalogError, state.catalogPreview || {}, [...buildUnifiedSubscriptions().knownUrls]])) : '';
+    const catalogSig = mode === 'catalog' ? sigHash(JSON.stringify([state.catalog?.revision || 0, state.catalogLoading, state.catalogError, [...buildUnifiedSubscriptions().knownUrls]])) : '';
     if (mode !== 'custom' || addHost.dataset?.addMode !== mode || !addHost.innerHTML) {
       if (addHost.dataset?.addMode !== mode || (mode === 'catalog' && addHost.dataset?.catalogSig !== catalogSig)) {
         addHost.innerHTML = subscriptionAddMarkup();
@@ -2816,7 +2796,6 @@ async function loadRuleCatalog(refresh = false, { silent = false } = {}) {
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取推荐规则目录失败');
     const next = parseCatalogJson(result.stdout || '');
     state.catalog = next;
-    state.catalogPreview = {};
     if (refresh) catalogAutoRefreshed = true;
     if (refresh && !silent) toast(next.revision > prevRev && prevRev > 0 ? `推荐目录已更新至修订 ${next.revision}` : `推荐目录已是最新（修订 ${next.revision}）`);
     else if (refresh && silent && next.revision > prevRev && prevRev > 0) toast(`推荐目录已更新至修订 ${next.revision}`);
@@ -2834,20 +2813,6 @@ async function openRuleCatalog() {
   if (!state.catalog && !state.catalogLoading) await loadRuleCatalog(false);
   if (!catalogAutoRefreshed && state.subscriptionAddMode === 'catalog') void loadRuleCatalog(true, { silent: true });
 }
-async function previewCatalogNetNew(id) {
-  if (!BRAND_PATTERN.test(id || '')) return;
-  state.catalogPreview[id] = { status: 'loading', text: '正在计算净增…' };
-  updateSourcesView();
-  try {
-    const result = await exec(`${COMMAND} --preview-net-new ${id}`);
-    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '后端不可用');
-    state.catalogPreview[id] = { status: 'ok', text: formatNetNewPreview(parseNetNewPreview(result.stdout || '')) };
-  } catch (error) {
-    state.catalogPreview[id] = { status: 'error', text: `无法预览净增：${error.message || '后端不可用'}` };
-  }
-  updateSourcesView();
-}
-
 const listPending = {};
 async function loadList(kind, force = false) {
   if (!Object.prototype.hasOwnProperty.call(listRequestIds, kind)) throw new Error('Unsupported list');
@@ -4032,7 +3997,6 @@ document.addEventListener('click', async event => {
       break;
     }
     case 'catalog-refresh': await loadRuleCatalog(true); break;
-    case 'catalog-preview': await previewCatalogNetNew(button.dataset.catalogId || ''); break;
     case 'catalog-open-shared': {
       state.rulesView = 'shared';
       state.subscriptionAddMode = '';

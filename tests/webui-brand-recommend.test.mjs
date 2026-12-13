@@ -19,7 +19,7 @@ function harness() {
   vm.runInContext(source, context);
   return {
     context, pending, handlers,
-    ...vm.runInContext('({state,parseCatalogJson,subscriptionAddMarkup,sortCatalogItems,catalogDeviceBrand,catalogBrandMatches,parseNetNewPreview,formatNetNewPreview,catalogPreviewMarkup,previewCatalogNetNew})', context),
+    ...vm.runInContext('({state,parseCatalogJson,subscriptionAddMarkup,sortCatalogItems,catalogDeviceBrand,catalogBrandMatches})', context),
   };
 }
 
@@ -55,43 +55,18 @@ test('an unknown or missing device brand never falsely highlights an OEM rule', 
   assert.equal(h.catalogDeviceBrand(), '');
 });
 
-test('net-new preview parses the helper JSON and renders one compact line', () => {
+test('catalog cards keep the title, description and add action without any net-new preview UI', () => {
   const h = harness();
-  const data = h.parseNetNewPreview('{"total":12,"net_new":5,"duplicate":7}\n[!] note on stderr');
-  assert.deepEqual({ ...data }, { total: 12, net_new: 5, duplicate: 7 });
-  const text = h.formatNetNewPreview(data);
-  assert.equal(text, '共 12 条 · 预计净增 5 条（重复 7 条）');
-  h.state.catalogPreview['native-xiaomi'] = { status: 'ok', text };
-  const markup = h.catalogPreviewMarkup('native-xiaomi');
-  assert.match(markup, /data-catalog-netnew="native-xiaomi"/);
-  assert.match(markup, /共 12 条 · 预计净增 5 条（重复 7 条）/);
-  assert.throws(() => h.parseNetNewPreview('not json'), /格式无效/);
-  assert.throws(() => h.parseNetNewPreview('{"total":1,"net_new":-1,"duplicate":0}'), /格式无效/);
-});
-
-test('previewing a catalog item calls --preview-net-new and degrades without blocking add', async () => {
-  const h = harness();
-  const ok = h.previewCatalogNetNew('native-xiaomi');
-  assert.match(h.pending[0].command, /bindhosts\.sh --preview-net-new native-xiaomi$/);
-  assert.equal(h.state.catalogPreview['native-xiaomi'].status, 'loading');
-  h.pending.shift().resolve({ errno: 0, stdout: '{"total":3,"net_new":2,"duplicate":1}' });
-  await ok;
-  assert.equal(h.state.catalogPreview['native-xiaomi'].status, 'ok');
-  assert.equal(h.state.catalogPreview['native-xiaomi'].text, '共 3 条 · 预计净增 2 条（重复 1 条）');
-
-  const zero = h.previewCatalogNetNew('native-xiaomi');
-  h.pending.shift().resolve({ errno: 0, stdout: '{"total":0,"net_new":0,"duplicate":0}' });
-  await zero;
-  assert.equal(h.state.catalogPreview['native-xiaomi'].text, '共 0 条 · 预计净增 0 条（重复 0 条）');
-
-  const offline = h.previewCatalogNetNew('native-xiaomi');
-  h.pending.shift().resolve({ errno: 1, stdout: '', stderr: 'offline' });
-  await offline;
-  assert.equal(h.state.catalogPreview['native-xiaomi'].status, 'error');
-  assert.match(h.state.catalogPreview['native-xiaomi'].text, /无法预览净增/);
-
-  await h.previewCatalogNetNew('bad;cmd');
-  assert.equal(h.pending.length, 0, 'invalid ids never reach the shell');
+  h.state.catalog = h.parseCatalogJson(catalogRaw);
+  h.state.subscriptionAddMode = 'catalog';
+  const markup = h.subscriptionAddMarkup();
+  assert.doesNotMatch(markup, /catalog-preview|catalog-netnew|预览净增|净增/);
+  assert.ok(addIndex(markup, 'native-xiaomi') >= 0, 'the add button remains');
+  assert.match(markup, /小米 \/ Redmi \/ POCO 设备遥测/);
+  assert.match(markup, /HaGeZi 维护的小米设备与系统内置遥测拦截规则/);
+  assert.equal((markup.match(/data-action="catalog-add"/g) || []).length,
+    h.state.catalog.items.filter(item => item.special !== 'shared').length,
+    'every non-shared catalog row offers exactly one add action');
 });
 
 test('webroot keeps zero fetch() and XMLHttpRequest usage', () => {
