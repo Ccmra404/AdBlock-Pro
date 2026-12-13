@@ -160,6 +160,9 @@ const OBSERVATION_PAGE_SIZE = 10;
 const LIST_PAGE_SIZE = 10;
 const LIST_PAGINATION_THRESHOLD = 20;
 const LOG_CACHE_MS = 15000;
+// Five consecutive bridge/poll failures means the resumed job is no longer
+// observable; keep the UI locked only while progress is actually readable.
+const JOB_POLL_FAIL_LIMIT = 5;
 const OBSERVE_SESSION_KEY = 'abp-observation-session';
 let lastJobId = 0;
 function nextJobId() { lastJobId = Math.max(Date.now(), lastJobId + 1); return String(lastJobId); }
@@ -2985,18 +2988,53 @@ function progress(stage, elapsed, result = 'running') {
   state.progress = { stage, elapsed, result };
   drawProgress();
 }
+function abandonPendingJob(action, message) {
+  localStorage.removeItem('abp-pending-job');
+  if (action === '--observe') {
+    localStorage.removeItem(OBSERVE_SESSION_KEY);
+    state.observation = null;
+    state.observationError = message;
+  }
+  state.job = null;
+  setBusy(false);
+  syncStatusView();
+  toast(message);
+}
 async function monitorJob(id, action) {
   const start = Date.now();
+  let pollFailures = 0;
   while (Date.now() - start < 10 * 60 * 1000) {
     const elapsed = Date.now() - start;
     await sleep(document.hidden ? 6000 : elapsed < 20000 ? 1500 : elapsed < 90000 ? 2500 : 4500);
     let result;
-    try { result = await exec(`${JOB} poll ${id}`); } catch (error) { if (action === '--update') progress('读取进度遇到连接错误，后台任务可能仍在运行', '稍后可在日志中查看'); continue; }
+    try { result = await exec(`${JOB} poll ${id}`); } catch (error) {
+      pollFailures += 1;
+      if (pollFailures >= JOB_POLL_FAIL_LIMIT) {
+        abandonPendingJob(action, '连续多次无法读取任务进度，已解除界面锁定；请查看运行日志。');
+        if (action === '--observe') render();
+        return -1;
+      }
+      if (action === '--update') progress('读取进度遇到连接错误，后台任务可能仍在运行', '稍后可在日志中查看');
+      continue;
+    }
     if (Number(result.errno) !== 0) {
+      pollFailures += 1;
+      if (pollFailures >= JOB_POLL_FAIL_LIMIT) {
+        abandonPendingJob(action, '连续多次无法读取任务进度，已解除界面锁定；请查看运行日志。');
+        if (action === '--observe') render();
+        return -1;
+      }
       if (action === '--update') progress('暂时无法读取任务进度，正在重试', '后台任务仍可能运行');
       continue;
     }
+    pollFailures = 0;
     const body = result.stdout || '';
+    const invalid = body.match(/(?:^|\n)JOB_INVALID=([a-z-]+)\s*$/);
+    if (invalid) {
+      abandonPendingJob(action, '后台任务已结束或记录已失效，已解除界面锁定；请查看运行日志。');
+      if (action === '--observe') render();
+      return -1;
+    }
     if (action === '--observe') {
       const started = body.match(/OBSERVE_START_EPOCH=(\d+)/);
       if (started && state.observation) {
@@ -3097,14 +3135,14 @@ async function monitorJob(id, action) {
       }
     }
   }
-  setBusy(false); state.job = null;
   if (action === '--observe' && state.sniObserve) {
     state.sniObserve = false;
     await exec(`${COMMAND} --sni-observe off`).catch(() => {});
   }
-  syncStatusView();
+  abandonPendingJob(action, '等待超时，已解除界面锁定；后台任务可能仍在运行，请先查看运行日志。');
+  if (action === '--observe') render();
   if (action === '--update') progress('任务仍在后台运行；可到运行日志继续查看', '等待超时', 'failed');
-  toast('等待超时，后台任务可能仍在运行；请查看日志，不要重复操作。');
+  return -1;
 }
 async function startJob(action, argument = '', metadata = {}) {
   if (state.job || jobStarting) throw new Error('已有后台任务正在运行，请先等待当前操作完成');

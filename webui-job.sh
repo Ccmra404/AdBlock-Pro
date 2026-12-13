@@ -32,7 +32,7 @@ prune_jobs() {
     printf '%s\n' "$id"
   done | "$BB" sort -nr | "$BB" tail -n +201 | while IFS= read -r id; do
     case "$id" in ''|*[!0-9]*) continue ;; esac
-    rm -f "$DIR/$id.log" "$DIR/$id.done" "$DIR/$id.action"
+    rm -f "$DIR/$id.log" "$DIR/$id.done" "$DIR/$id.action" "$DIR/$id.pid"
   done
 }
 
@@ -316,7 +316,7 @@ case "$1" in
    [ -f "$file" ] || continue
    key=${file##*/}; key=${key%.done}
    case "$key" in ''|*[!0-9]*) continue ;; esac
-   rm -f "$DIR/$key.log" "$DIR/$key.done" "$DIR/$key.action" || exit 1
+   rm -f "$DIR/$key.log" "$DIR/$key.done" "$DIR/$key.action" "$DIR/$key.pid" || exit 1
   done
   echo '已清空已完成任务日志；进行中任务、规则历史与当前规则未更改。'
   ;;
@@ -340,6 +340,11 @@ case "$1" in
   printf '%s\n%s\n' "$3" "$log_argument" > "$DIR/$2.action.tmp" && mv "$DIR/$2.action.tmp" "$DIR/$2.action" || exit 1
   case "$3" in --apply-personal) echo "正在应用个人名单，无需下载订阅…" > "$DIR/$2.log" ;; --observe) echo "准备临时观察 $4 秒 DNS 域名…" > "$DIR/$2.log" ;; --dns-policy) echo "正在保存 DNS 引擎策略，运行中的解析服务会短暂重启…" > "$DIR/$2.log" ;; clear-app-cache) echo "正在清理应用缓存并强制停止该应用…" > "$DIR/$2.log" ;; *) echo '任务已提交，正在等待下载或校验结果…' > "$DIR/$2.log" ;; esac
   "$BB" nohup "$BB" sh "$0" worker "$2" "$3" "$4" "${5:-}" </dev/null >/dev/null 2>&1 &
+  job_pid=$!
+  # poll uses this to distinguish a running worker from a job whose process
+  # died before it could write .done (reboot, OOM kill, timeout).
+  printf '%s\n' "$job_pid" > "$DIR/$2.pid.tmp" 2>/dev/null &&
+    mv "$DIR/$2.pid.tmp" "$DIR/$2.pid" 2>/dev/null || rm -f "$DIR/$2.pid.tmp"
   echo started
   ;;
  worker)
@@ -394,9 +399,17 @@ case "$1" in
  poll)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  [ -f "$DIR/$2.log" ] || exit 1
+  if [ ! -f "$DIR/$2.log" ]; then
+    printf 'JOB_INVALID=missing-log\n'
+    exit 0
+  fi
   tail -c 12000 "$DIR/$2.log"
-  if [ -f "$DIR/$2.done" ]; then printf '\nJOB_DONE='; cat "$DIR/$2.done"; fi
+  if [ -f "$DIR/$2.done" ]; then printf '\nJOB_DONE='; cat "$DIR/$2.done"; exit 0; fi
+  pid=$(cat "$DIR/$2.pid" 2>/dev/null)
+  case "$pid" in
+    ''|*[!0-9]*) ;;
+    *) kill -0 "$pid" 2>/dev/null || printf '\nJOB_INVALID=worker-exited\n' ;;
+  esac
   ;;
  observe-result)
   case "$2" in ''|*[!0-9]*) exit 1 ;; esac

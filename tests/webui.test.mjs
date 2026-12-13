@@ -68,7 +68,7 @@ function harness() {
   });
   vm.runInContext(source, context);
   const methods = vm.runInContext(
-    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation })', context);
+    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, abandonPendingJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation })', context);
   return { ...methods, pending, controls, timers, serviceRows, heroDescription, hero, heroSymbol, heroTitle, heroBadge, heroStat, heroStatValue, heroChips, context };
 }
 const status = (state, mode = 'balanced') =>
@@ -786,3 +786,60 @@ test('maintenance tools no longer offer a manual stats reset', () => {
   assert.equal(vm.runInContext('typeof resetStats', h.context), 'undefined', 'the dead handler is gone');
 });
 
+test('stale pending job marker clears the resumed lock and storage', async () => {
+  const h = harness();
+  h.context.setTimeout = callback => setImmediate(callback);
+  vm.runInContext(`
+    state.job = {id:'123', action:'--update'};
+    localStorage.setItem('abp-pending-job', '123:--update');
+    syncStatusView = () => {};
+    refreshStatus = async () => {};
+    loadLogs = async () => {};
+  `, h.context);
+  const completed = h.monitorJob('123', '--update');
+  await new Promise(setImmediate);
+  h.pending.shift().resolve({errno:0, stdout:'partial output\nJOB_INVALID=worker-exited'});
+  assert.equal(await completed, -1);
+  assert.equal(h.state.busy, false);
+  assert.equal(h.state.job, null);
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
+});
+
+test('repeated poll failures release a resumed job instead of locking the UI', async () => {
+  const h = harness();
+  h.context.setTimeout = callback => setImmediate(callback);
+  vm.runInContext(`
+    state.job = {id:'124', action:'--update'};
+    localStorage.setItem('abp-pending-job', '124:--update');
+    syncStatusView = () => {};
+    refreshStatus = async () => {};
+    loadLogs = async () => {};
+  `, h.context);
+  const completed = h.monitorJob('124', '--update');
+  for (let i = 0; i < 5; i++) {
+    for (let tick = 0; tick < 5 && !h.pending.length; tick++) await new Promise(setImmediate);
+    assert.ok(h.pending.length, 'poll request ' + (i + 1) + ' was issued');
+    h.pending.shift().resolve({errno:1, stdout:''});
+  }
+  assert.equal(await completed, -1);
+  assert.equal(h.state.busy, false);
+  assert.equal(h.state.job, null);
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
+});
+
+test('monitor timeout abandons the pending job before unlocking', () => {
+  const h = harness();
+  h.context.setTimeout = callback => setImmediate(callback);
+  vm.runInContext(`
+    state.job = {id:'125', action:'--apply-personal'};
+    localStorage.setItem('abp-pending-job', '125:--apply-personal');
+    syncStatusView = () => {};
+    refreshStatus = async () => {};
+    loadLogs = async () => {};
+  `, h.context);
+  h.abandonPendingJob('--apply-personal', '等待超时，已解除界面锁定');
+  assert.equal(h.state.busy, false);
+  assert.equal(h.state.job, null);
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
+  assert.match(source, /abandonPendingJob\(action, '等待超时/);
+});

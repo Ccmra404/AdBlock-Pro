@@ -181,3 +181,35 @@ test('recent handles >64KiB logs and UTF-8 Chinese summaries cleanly', t => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trimEnd(), '1791000000200\tsuccess\t--update\t\t完成更新：已加载规则 12968 条');
 });
+test('poll distinguishes missing logs and dead workers from a running job', t => {
+  const fixture = rootFixture(t);
+  fixture.addBusybox('Magisk');
+  const dir = mkdtempSync(path.join(tmpdir(), 'adblockpro-jobs-stale-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(fixture.dir, 'webui-job.sh');
+  writeFileSync(script, source.replace('DIR=/data/adb/bindhosts_personal/webui-jobs', 'DIR=' + JSON.stringify(shellPath(dir))));
+
+  const missing = spawnSync('bash', [shellPath(script), 'poll', '1791000000400'], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.match(missing.stdout, /JOB_INVALID=missing-log/);
+
+  const stale = '1791000000401';
+  writeFileSync(path.join(dir, stale + '.log'), 'partial output\n');
+  writeFileSync(path.join(dir, stale + '.pid'), process.pid + '\n');
+  const live = spawnSync('bash', [shellPath(script), 'poll', stale], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(live.status, 0, live.stderr);
+  assert.doesNotMatch(live.stdout, /JOB_INVALID=/);
+
+  writeFileSync(path.join(dir, stale + '.pid'), '99999999\n');
+  const dead = spawnSync('bash', [shellPath(script), 'poll', stale], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(dead.status, 0, dead.stderr);
+  assert.match(dead.stdout, /partial output/);
+  assert.match(dead.stdout, /JOB_INVALID=worker-exited/);
+  assert.doesNotMatch(dead.stdout, /JOB_DONE=/);
+
+  writeFileSync(path.join(dir, stale + '.done'), '0\n');
+  const finished = spawnSync('bash', [shellPath(script), 'poll', stale], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(finished.status, 0, finished.stderr);
+  assert.match(finished.stdout, /JOB_DONE=0/);
+  assert.doesNotMatch(finished.stdout, /JOB_INVALID=/);
+});
