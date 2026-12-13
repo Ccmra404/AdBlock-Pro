@@ -34,6 +34,17 @@ test('unconfigured analysis routes to settings without starting a request', asyn
   assert.match(h.nodes.get('#ai-settings-panel').innerHTML, /id="ai-config-form"/);
   assert.equal(h.pending.length, 0); assert.equal(h.nodes.get('#modal').innerHTML, undefined);
 });
+test('a backup panel opened while AI status is pending wins the accordion', async () => {
+  const h = harness(); ready(h);
+  vm.runInContext('navigate = page => { state.page = page; }; render = () => {};', h.context);
+  h.nodes.set('#ai-settings-panel', { innerHTML: '' });
+  h.state.backupOpen = true;
+  const opening = h.openAI(true);
+  h.pending.shift().resolve({ errno: 0, stdout: '{"configured":false}' });
+  await opening;
+  assert.equal(h.state.aiSettingsOpen, false);
+});
+
 test('settings and result surfaces do not repeat configuration or the analysis button', () => {
   const h = harness(); ready(h); h.state.aiSettingsOpen = true; h.state.aiResults = result.results;
   h.state.lists.blacklist = ['ads.example'];

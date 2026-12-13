@@ -1357,7 +1357,8 @@ function dnsPolicyMarkup() {
 }
 function renderDNSPolicy() {
   pageFragments.delete('manage');
-  const node = $('#dns-policy-panel'); if (node) node.innerHTML = dnsPolicyMarkup();
+  const node = $('#dns-policy-panel');
+  if (node) node.innerHTML = state.dnsPolicyOpen ? dnsPolicyMarkup() : '';
   const summary = $('[data-action="dns-policy-open"] small');
   if (summary) summary.textContent = dnsPolicySummary();
   const trigger = $('[data-action="dns-policy-open"]');
@@ -2405,6 +2406,7 @@ async function openAI(settings = false) {
   try {
     state.aiConfig = await aiCall('status');
     if (settings || !state.aiConfig.configured) {
+      if (state.backupOpen) return;
       closeSettingsPanels(['backupOpen']);
       state.aiSettingsOpen = true; pageFragments.delete('manage');
       if (state.page !== 'manage') navigate('manage'); else render(true);

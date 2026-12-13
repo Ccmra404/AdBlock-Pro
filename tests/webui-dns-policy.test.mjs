@@ -39,6 +39,7 @@ function harness() {
   return { context, pending, handlers, panel, toast, policyTrigger, change, click, ...api };
 }
 async function load(h, info = policy()) {
+  h.state.dnsPolicyOpen = true;
   const read = h.loadDNSPolicy();
   h.pending.shift().resolve({ errno: 0, stdout: info });
   await read;
@@ -157,15 +158,21 @@ test('maintenance panels are mutually exclusive', async () => {
   assert.equal(h.state.backupOpen, false);
 });
 
-test('renderDNSPolicy keeps the trigger aria-expanded in sync', () => {
+test('renderDNSPolicy keeps the trigger aria-expanded in sync and clears a closed panel', () => {
   const h = harness();
   h.state.dnsPolicyOpen = true;
   h.renderDNSPolicy();
   assert.equal(h.policyTrigger.attrs['aria-expanded'], 'true');
+  h.state.dnsPolicyOpen = false;
+  h.panel.innerHTML = 'stale';
+  h.renderDNSPolicy();
+  assert.equal(h.policyTrigger.attrs['aria-expanded'], 'false');
+  assert.equal(h.panel.innerHTML, '');
 });
 
 test('policy info is read from the DNS helper and rendered with its current values', async () => {
   const h = harness();
+  h.state.dnsPolicyOpen = true;
   assert.match(h.dnsPolicyMarkup(), /拦截与缓存策略/);
   const read = h.loadDNSPolicy();
   const request = h.pending.shift();
@@ -182,6 +189,7 @@ test('policy info is read from the DNS helper and rendered with its current valu
 
 test('malformed policy output never enables the controls', async () => {
   const h = harness();
+  h.state.dnsPolicyOpen = true;
   for (const output of ['', 'block_mode=ip', policy().replace('optimistic_cache=on', 'optimistic_cache=maybe'), policy().replace('available=1', 'available=2')]) {
     const read = h.loadDNSPolicy();
     h.pending.shift().resolve({ errno: 0, stdout: output });
