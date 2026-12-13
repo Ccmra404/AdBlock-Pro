@@ -4005,6 +4005,7 @@ document.addEventListener('click', async event => {
       closeSettingsPanels(['appFilterOpen', 'dnsPolicyOpen']);
       state.dnsOpen = true;
       $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'true');
+      renderDNSSettings();
       await loadDNS();
       if (state.dnsOpen) $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       break;

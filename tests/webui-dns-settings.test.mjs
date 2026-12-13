@@ -161,12 +161,13 @@ test('closing the DNS panel during cache cleanup keeps the operation lock', asyn
   assert.equal(h.state.dnsLoading, false);
   assert.equal(h.state.dnsBusy, true, 'cache cleanup lock survives closing the panel');
 
-  h.state.dnsOpen = true;
-  await h.loadDNS();
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, true);
+  assert.match(h.panel.innerHTML, /DNS 上游设置/);
+  assert.match(h.panel.innerHTML, /data-action="dns-cache-clear" disabled/);
   assert.equal(h.pending.length, 0, 'a reopen must not start a read while cache cleanup is running');
   h.clearDNSCache();
   assert.equal(h.pending.length, 0, 'a second cache cleanup must not start');
-  assert.match(h.dnsSettingsMarkup(), /data-action="dns-cache-clear" disabled/);
 
   clear.resolve({ errno: 0, stdout: '[+] DNS 缓存已清理。' });
   await new Promise(setImmediate);
@@ -175,5 +176,29 @@ test('closing the DNS panel during cache cleanup keeps the operation lock', asyn
   status.resolve({ errno: 0, stdout: 'state=active\ndns_filter_json={}\ndns_core_running=1\ndns_health=active\ndns_cache_entries=0\n' });
   await clearing;
   assert.equal(h.state.dnsBusy, false);
-  assert.doesNotMatch(h.dnsSettingsMarkup(), /data-action="dns-cache-clear" disabled/);
+  assert.doesNotMatch(h.panel.innerHTML, /data-action="dns-cache-clear" disabled/);
+});
+test('closing during a DNS test invalidates the old result and a reopen loads fresh state', async () => {
+  const h = harness(); await load(h);
+  vm.runInContext('render = () => {};', h.context);
+  const testing = h.testDNS();
+  const testRequest = h.pending.shift();
+  assert.match(testRequest.command, / dns-test /);
+  assert.equal(h.state.dnsLoading, true);
+
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsLoading, false);
+
+  const reopening = h.click('dns-settings');
+  const fresh = h.pending.shift();
+  assert.match(fresh.command, / dns-info$/);
+  testRequest.resolve({ errno: 0, stdout: JSON.stringify([{ server: 'old.example', ok: true }]) });
+  await testing;
+  assert.equal(h.state.dnsResults.length, 0, 'late old test result is ignored');
+
+  fresh.resolve({ errno: 0, stdout: JSON.stringify(initial()) });
+  await reopening;
+  assert.equal(h.state.dnsInfo.config.upstream_mode, 'parallel');
+  assert.equal(h.state.dnsLoading, false);
 });
