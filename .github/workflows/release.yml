@@ -127,8 +127,10 @@ jobs:
             "$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ABP_KEY_ALIAS" \
               --ks-pass env:ABP_KEYSTORE_PASSWORD --key-pass env:ABP_KEY_PASSWORD --out "$out" "$unsigned"
             rm -f "$keystore"
-            "$build_tools/apksigner" verify --print-certs "$out" > "$report"
-            echo 'signing=release keystore' >> "$report"
+            {
+              echo 'signing=release keystore'
+              "$build_tools/apksigner" verify --print-certs "$out"
+            } > "$report"
           else
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/main ]; then
               echo '::error::正式发布必须内置 Release 签名的伴侣 APK：缺少 ABP_KEYSTORE_B64 / ABP_KEYSTORE_PASSWORD / ABP_KEY_ALIAS / ABP_KEY_PASSWORD。'
@@ -160,6 +162,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     outputs:
       version: ${{ steps.assemble.outputs.version }}
+      signing: ${{ steps.assemble.outputs.signing }}
     env:
       ARTIFACT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -240,6 +243,15 @@ jobs:
             *) echo "Invalid module release version: $TAG" >&2; exit 1 ;;
           esac
           echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          # A publishable package may never carry the debug fallback APK. This
+          # is the second gate after build-companion, so adding another trigger
+          # (tag push, schedule, manual run) cannot silently ship it.
+          signing_flavour="$(sed -n '1s/^signing=\([a-z]*\).*/\1/p' companion/signing.txt)"
+          echo "signing=$signing_flavour" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$signing_flavour" != release ]; then
+            echo "::error::refusing to package a main-branch build with a non-release companion APK (signing=$signing_flavour)"
+            exit 1
+          fi
           stage="$(mktemp -d)"
           mkdir -p "$stage/bin/data/filters" "$stage/licenses" dist
           cp module.prop action.sh customize.sh post-fs-data.sh service.sh uninstall.sh bindhosts.sh webui-config.sh webui-job.sh settings.conf config-blacklist.txt config-whitelist.txt LICENSE THIRD_PARTY_NOTICES.md "$stage/"
@@ -300,6 +312,10 @@ jobs:
       - name: Verify publication preconditions and artifact checksum
         run: |
           set -euo pipefail
+          if [ "${{ needs.package.outputs.signing }}" != release ]; then
+            echo "::error::refusing to publish: companion APK is ${{ needs.package.outputs.signing }}, not Release-signed"
+            exit 1
+          fi
           python3 tools/release_guard.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --sha "$GITHUB_SHA"
           (cd dist && sha256sum -c "AdBlock-Pro-$TAG-arm64.zip.sha256")
           python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --require-combined-helper --require-companion-apk --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
