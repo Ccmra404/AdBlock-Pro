@@ -41,7 +41,9 @@ test('settings and result surfaces do not repeat configuration or the analysis b
   const results = h.aiPanelMarkup(); assert.match(results, /AI 分析结果/); assert.match(results, /已保存到个人名单/);
   assert.doesNotMatch(results, /ai-config-form|ai-analyze|接口地址|name="key"/);
   assert.match(h.aiSettingsMarkup(), /ai-config-form/);
+  assert.match(h.aiSettingsMarkup(), /data-action="ai-settings-close"/);
   assert.match(h.managePage(), /id="ai-settings-panel"/);
+  assert.match(h.managePage(), /data-action="ai-settings"[^>]*aria-expanded="true"[^>]*aria-controls="ai-settings-panel"/);
 });
 test('AI settings summarize saved endpoint, model, and hidden key status', () => {
   const h = harness(); ready(h); h.state.aiSettingsOpen = true;

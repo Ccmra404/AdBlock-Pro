@@ -77,6 +77,44 @@ test('the DNS policy subpage uses the shared panel shell and close action', () =
   assert.doesNotMatch(html, /^<div class="settings-editor/);
 });
 
+test('settings entries collapse on a second click and the AI subpage has a close action', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {};', h.context);
+  for (const [action, key] of [
+    ['dns-settings', 'dnsOpen'],
+    ['trusted-wifi-open', 'trustedWifiOpen'],
+    ['dns-policy-open', 'dnsPolicyOpen'],
+    ['backup-open', 'backupOpen'],
+  ]) {
+    h.state[key] = true;
+    await h.click(action);
+    assert.equal(h.state[key], false, `${action} should collapse when already open`);
+  }
+  h.state.page = 'manage';
+  h.state.aiSettingsOpen = true;
+  await h.click('ai-settings');
+  assert.equal(h.state.aiSettingsOpen, false, 'AI settings entry should collapse when already open');
+  h.state.aiSettingsOpen = true;
+  await h.click('ai-settings-close');
+  assert.equal(h.state.aiSettingsOpen, false, 'AI close action should collapse the subpage');
+});
+
+test('closed settings entries reopen and load their panels', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {}; loadDNS = async () => { state.dnsLoaded = true; }; loadTrustedWifi = async () => { state.wifiLoaded = true; }; loadDNSPolicy = async () => { state.policyLoaded = true; };', h.context);
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, true);
+  assert.equal(h.state.dnsLoaded, true);
+  await h.click('trusted-wifi-open');
+  assert.equal(h.state.trustedWifiOpen, true);
+  assert.equal(h.state.wifiLoaded, true);
+  await h.click('dns-policy-open');
+  assert.equal(h.state.dnsPolicyOpen, true);
+  assert.equal(h.state.policyLoaded, true);
+  await h.click('backup-open');
+  assert.equal(h.state.backupOpen, true);
+});
+
 test('policy info is read from the DNS helper and rendered with its current values', async () => {
   const h = harness();
   assert.match(h.dnsPolicyMarkup(), /拦截与缓存策略/);

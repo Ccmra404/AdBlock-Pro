@@ -738,6 +738,19 @@ test('settings subpages and mixed Miuix rows keep their spacing and separators',
   assert.doesNotMatch(appCss, /\.settings-stack>:is\(/);
 });
 
+test('select fields use the themed custom chevron instead of the native arrow', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const appCss = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
+  assert.match(style, /select\.field\{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:2\.5rem;background-image:url\("data:image\/svg\+xml/);
+  assert.match(style, /stroke='%23645F6C'[^"]*"\);background-position:right 14px center;background-size:16px 16px;background-repeat:no-repeat\}/);
+  assert.match(style, /:root\[data-theme="dark"\] select\.field\{background-image:url\("data:image\/svg\+xml[^\n]*stroke='%23CAC4D0'/);
+  assert.match(style, /@media \(prefers-color-scheme: dark\)\{\s*:root:not\(\[data-theme="light"\]\) select\.field\{background-image:url\("data:image\/svg\+xml/);
+  assert.match(style, /:root\[data-ui-style="miuix"\] \.field\{[^}]*background-color:var\(--surface-high\)/);
+  assert.doesNotMatch(style, /:root\[data-ui-style="miuix"\] \.field\{[^}]*background:var\(--surface-high\)/);
+  assert.match(appCss, /\.observation-card \.field\{background-color:var\(--surface\);border:0\}/);
+  assert.match(appCss, /:root\[data-ui-style="miuix"\] \.observation-card \.field\{background-color:var\(--surface\)\}/);
+});
+
 test('backup groups mix action rows and disclosure rows under the same separator rule', () => {
   const h = harness();
   h.state.backupOpen = true;

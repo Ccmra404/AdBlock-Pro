@@ -2071,7 +2071,7 @@ function managePage() {
         <h2 class="section-title group-title">维护与工具</h2>
         <div class="action-list m3-group">
           ${actionRow('download', '备份与恢复', '导出、恢复与恢复默认设置', `data-action="backup-open" aria-expanded="${state.backupOpen}" aria-controls="backup-panel"`)}
-          ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', 'data-action="ai-settings"')}
+          ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', `data-action="ai-settings" aria-expanded="${state.aiSettingsOpen}" aria-controls="ai-settings-panel"`)}
           ${actionRow('refresh', '重启 DNS 核心', '重新启动本机过滤服务', 'data-action="restart"')}
           ${actionRow('power', '紧急解除接管', '让系统 DNS 恢复原有路径', 'data-action="disable-takeover"', true)}
         </div>
@@ -2340,7 +2340,7 @@ function aiSettingsMarkup() {
   const c = state.aiConfig;
   const saved = c?.configured ? `<div class="notice ai-config-status" role="status"><span><b>当前配置已保存</b><br>接口：${esc(c.endpoint)}<br>模型：${esc(c.model)}<br>API 密钥：${c.has_key === false ? '未设置' : '已保存（不回显）'}</span></div>` : '<div class="notice ai-config-status" role="status">尚未配置 AI 接口。</div>';
   const settings = state.aiSettingsOpen ? `<form id="ai-config-form" class="ai-form"><label>服务商预设<select class="field" id="ai-provider-preset"><option value="">选择后填入接口地址</option><option value="deepseek">DeepSeek</option><option value="siliconflow">硅基流动</option><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="ollama">Ollama（本机）</option></select></label><label>接口地址<input class="field" name="endpoint" type="url" required maxlength="2048" value="${esc(c?.endpoint || 'https://api.deepseek.com/chat/completions')}" placeholder="https://…/v1/chat/completions"></label><label>模型名称<input class="field" name="model" required maxlength="120" value="${esc(c?.model || 'deepseek-flash')}" placeholder="服务商提供的模型 ID"></label><label>API 密钥<input class="field" name="key" type="password" maxlength="4096" autocomplete="new-password" placeholder="${c?.configured ? '留空保留原密钥；换接口需重新填写' : '在本机填写，不要发到聊天或 GitHub'}"></label><p class="field-help">填写模型 ID；本机或局域网 IP 可用 HTTP，密钥可留空。公网接口需使用 HTTPS 和密钥。请求会发送所选域名到配置的服务。</p><div class="btn-row"><button class="btn btn-primary" ${state.aiBusy ? 'disabled' : ''}>保存配置</button><button class="btn" type="button" data-action="ai-deepseek" ${state.aiBusy ? 'disabled' : ''}>填入 DeepSeek 预设</button><button class="btn btn-danger" type="button" data-action="ai-clear" ${!c?.configured || state.aiBusy ? 'disabled' : ''}>删除密钥与配置</button></div></form>` : '';
-  return `<section class="panel ai-settings"><div class="panel-head"><div><h2 class="section-title">AI 接口设置</h2><p class="section-sub">配置一次，在名单页分析选中的域名</p></div></div>${saved}${settings}<p class="field-help">密钥不会回显；留空保存时保留原密钥。保存后返回「名单 → 域名观察」操作。不会自动发送域名或调用付费接口。</p></section>`;
+  return `<section class="panel ai-settings"><div class="panel-head"><div><h2 class="section-title">AI 接口设置</h2><p class="section-sub">配置一次，在名单页分析选中的域名</p></div><button type="button" class="btn" data-action="ai-settings-close">收起</button></div>${saved}${settings}<p class="field-help">密钥不会回显；留空保存时保留原密钥。保存后返回「名单 → 域名观察」操作。不会自动发送域名或调用付费接口。</p></section>`;
 }
 function renderAISettings() {
   pageFragments.delete('manage');
@@ -3815,7 +3815,13 @@ document.addEventListener('click', async event => {
     case 'app-filter-reload': await Promise.allSettled([loadAppFilter(), loadApplications(true)]); break;
     case 'app-filter-page': if (Number.isInteger(Number(button.dataset.page))) { state.appFilterPage = Number(button.dataset.page); renderAppFilterResults(); } break;
     case 'ai-open': void openAI(); break;
-    case 'ai-settings': void openAI(true); break;
+    case 'ai-settings':
+      if (state.page === 'manage' && state.aiSettingsOpen) {
+        state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true);
+        break;
+      }
+      void openAI(true); break;
+    case 'ai-settings-close': state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'ai-view-results': state.aiOpen = true; renderAI(); revealAI(); break;
     case 'ai-back-observation': if (!state.aiBusy) { state.aiOpen = false; state.observationResultsOpen = true; const raw = $('#observe-results'); if (raw) raw.open = true; renderAI(); revealAI('#observe-results'); } break;
     case 'ai-settings-toggle': void openAI(true); break;
@@ -3953,16 +3959,43 @@ document.addEventListener('click', async event => {
       });
       break;
     }
-    case 'dns-settings': state.dnsOpen = true; await loadDNS(); $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
-    case 'trusted-wifi-open': state.trustedWifiOpen = true; pageFragments.delete('manage'); render(true); await loadTrustedWifi(true); $('#trusted-wifi-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+    case 'dns-settings':
+      if (state.dnsOpen) {
+        state.dnsOpen = false; pageFragments.delete('manage');
+        $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'false');
+        render(true); break;
+      }
+      state.dnsOpen = true;
+      $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'true');
+      await loadDNS();
+      $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    case 'trusted-wifi-open':
+      if (state.trustedWifiOpen) { state.trustedWifiOpen = false; pageFragments.delete('manage'); render(true); break; }
+      state.trustedWifiOpen = true; pageFragments.delete('manage'); render(true);
+      await loadTrustedWifi(true);
+      $('#trusted-wifi-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
     case 'trusted-wifi-close': state.trustedWifiOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'trusted-wifi-add': await addTrustedWifiFromInput(); break;
     case 'trusted-wifi-add-current': await addCurrentTrustedWifi(); break;
     case 'trusted-wifi-remove': await removeTrustedWifi(button.dataset.ssid); break;
-    case 'dns-close': state.dnsOpen = false; renderDNSSettings(); break;
-    case 'dns-policy-open': state.dnsPolicyOpen = true; pageFragments.delete('manage'); render(true); await loadDNSPolicy(); $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+    case 'dns-close':
+      state.dnsOpen = false;
+      $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'false');
+      renderDNSSettings(); break;
+    case 'dns-policy-open':
+      if (state.dnsPolicyOpen) { state.dnsPolicyOpen = false; pageFragments.delete('manage'); render(true); break; }
+      state.dnsPolicyOpen = true; pageFragments.delete('manage'); render(true);
+      await loadDNSPolicy();
+      $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
     case 'dns-policy-close': state.dnsPolicyOpen = false; pageFragments.delete('manage'); render(true); break;
-    case 'backup-open': state.backupOpen = true; pageFragments.delete('manage'); render(true); $('#backup-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+    case 'backup-open':
+      if (state.backupOpen) { state.backupOpen = false; pageFragments.delete('manage'); render(true); break; }
+      state.backupOpen = true; pageFragments.delete('manage'); render(true);
+      $('#backup-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
     case 'backup-close': state.backupOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'observe-open': state.observationOpen = true; pageFragments.delete('lists'); render(true); $('#domain-observation')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); break;
     case 'observe-close': state.observationOpen = false; pageFragments.delete('lists'); render(true); break;

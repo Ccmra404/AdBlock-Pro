@@ -64,7 +64,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .search-field .field{border-radius:999px}
 .search-field{position:relative;display:flex;align-items:center;margin-top:.5rem;min-width:0}
 .search-field>svg{position:absolute;left:.875rem;width:18px;height:18px;color:var(--muted);pointer-events:none}
-.search-field>.field{width:100%;padding-left:2.5rem;background:var(--surface);border:0}
+.search-field>.field{width:100%;padding-left:2.5rem;background-color:var(--surface);border:0}
 .domain-form{display:flex;align-items:center;gap:.5rem;min-width:0}
 .domain-form .field{flex:1 1 120px;min-width:0}
 .btn-icon-round{width:var(--touch);height:var(--touch);padding:0;flex:none;border-radius:50%}
@@ -129,7 +129,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .more-help p{max-width:48em;margin:2px 0 8px;color:var(--muted);font-size:var(--support-size);line-height:var(--support-line)}
 .observation-card{background-color:var(--primary-container);background-image:var(--hero-sheen);color:var(--on-primary-container);border:1px solid color-mix(in srgb,var(--primary) 18%,transparent);border-radius:var(--radius-hero)}
 .observation-card .section-sub,.observation-card .field-help,.observation-card .observe-controls label,.observation-card .more-help>summary{color:var(--on-primary-container)}
-.observation-card .field{background:var(--surface);border:0}
+.observation-card .field{background-color:var(--surface);border:0}
 .observation-head{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:.5rem}
 .observation-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:16px;background:var(--primary);color:var(--on-primary)}
 .observation-icon svg{width:24px;height:24px}
@@ -298,7 +298,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 :root[data-ui-style="miuix"] .log-filters{border-radius:12px}
 :root[data-ui-style="miuix"] .log-filter{border-radius:9px}
 :root[data-ui-style="miuix"] .observation-icon{border-radius:14px}
-:root[data-ui-style="miuix"] .observation-card .field{background:var(--surface)}
+:root[data-ui-style="miuix"] .observation-card .field{background-color:var(--surface)}
 
 .paste-import>summary{cursor:pointer;font-weight:650;padding:2px 0;transition:transform 120ms var(--motion-ease)}.paste-import .stack{margin-top:12px}.paste-import .field-label{display:grid;gap:7px}.paste-import textarea.field{min-height:120px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.dns-cache-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--card-border);margin-top:8px}.dns-cache-row .field-help{margin:2px 0 0}@media(max-width:500px){.dns-cache-row{align-items:flex-start;flex-direction:column}}
 
@@ -381,7 +381,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .feedback-label-row{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;font-size:.8125rem;font-weight:650;color:var(--ink)}
 .feedback-counter{color:var(--muted);font-size:.75rem;font-weight:550;font-variant-numeric:tabular-nums}
 .feedback-optional{color:var(--muted);font-size:.75rem;font-weight:500}
-.feedback-card .field{background:var(--surface)}
+.feedback-card .field{background-color:var(--surface)}
 .feedback-text-card textarea.field{min-height:8rem;resize:vertical}
 .feedback-diag-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
 .feedback-diag-head strong{display:block;font-size:.875rem;color:var(--ink)}
