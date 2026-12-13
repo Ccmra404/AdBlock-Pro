@@ -134,6 +134,53 @@ is_our_adguardhome() {
   "$BB" tr '\000' ' ' < "/proc/$candidate/cmdline" | "$BB" grep -Fq "$BIN_DIR/abp-dns"
 }
 
+# A soft reboot restarts only the Android framework (Zygote); the Linux kernel
+# and detached daemons survive. A user upgrading from v0.15.0 can therefore
+# still have the legacy AdGuardHome binary running with its PID in agh.pid,
+# holding ports 5591/3000. Matching only $BIN_DIR/abp-dns leaves that process
+# alive and every new core exits on a listening-port collision.
+is_legacy_adguardhome() {
+  candidate=$1
+  case "$candidate" in ''|*[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$candidate/cmdline" ] || return 1
+  "$BB" tr '\000' ' ' < "/proc/$candidate/cmdline" | "$BB" grep -Fq "$BIN_DIR/AdGuardHome"
+}
+
+is_core_pid() {
+  is_our_adguardhome "$1" || is_legacy_adguardhome "$1"
+}
+
+# SIGTERM is asynchronous. An immediate restart can race the previous process
+# for the DNS listening port, so wait for confirmed exit before continuing.
+# Returns 0 only once the PID is gone, or if it was never a core process.
+terminate_core_pid() {
+  local pid=$1 waited=0
+  is_core_pid "$pid" || return 1
+  kill "$pid" 2>/dev/null || {
+    is_core_pid "$pid" || return 0
+    log "Could not stop resolver" "无法终止 DNS 核心"
+    return 1
+  }
+  while [ "$waited" -lt 6 ]; do
+    is_core_pid "$pid" || return 0
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if is_core_pid "$pid"; then
+    kill -9 "$pid" 2>/dev/null || {
+      is_core_pid "$pid" || return 0
+      log "Resolver did not exit" "DNS 核心未退出"
+      return 1
+    }
+    sleep 1
+  fi
+  if is_core_pid "$pid"; then
+    log "Resolver is still running; keeping PID for recovery" "DNS 核心仍在运行，保留 PID 以便恢复"
+    return 1
+  fi
+  return 0
+}
+
 # setuidgid may briefly keep its own cmdline before exec replaces it with the core.
 wait_for_adguardhome() {
   local candidate=$1 waited=0 timeout=10
@@ -190,6 +237,17 @@ ensure_service_watchdog() {
 
 start_adguardhome() {
   start_requested || return 75
+  # After a soft reboot an upgraded install can still have the legacy
+  # AdGuardHome daemon alive in agh.pid, holding ports 5591/3000. Stop it and
+  # confirm it exited before launching abp-dns, otherwise the new core exits
+  # on a bind collision and the start is reported as failed.
+  if [ -r "$PID_FILE" ] && is_legacy_adguardhome "$(cat "$PID_FILE")"; then
+    legacy_pid=$(cat "$PID_FILE")
+    log "Stopping legacy AdGuardHome before start [PID: $legacy_pid]" \
+      "启动前停止旧版 AdGuardHome [PID: $legacy_pid]"
+    terminate_core_pid "$legacy_pid" || return 1
+    rm -f "$PID_FILE"
+  fi
   # A live PID is not sufficient: the firewall may have been removed by
   # the crash watchdog or a previous listener timeout.
   if [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then
@@ -295,27 +353,8 @@ stop_adguardhome() {
   fi
   if [ -r "$PID_FILE" ]; then
     pid=$(cat "$PID_FILE")
-    if is_our_adguardhome "$pid"; then
-      # SIGTERM is asynchronous. An immediate restart can race the previous
-      # process for the DNS listening port, so wait for confirmed exit first.
-      kill "$pid" 2>/dev/null || {
-        is_our_adguardhome "$pid" && { log "Could not stop resolver" "无法终止 DNS 核心"; return 1; }
-      }
-      waited=0
-      while is_our_adguardhome "$pid" && [ "$waited" -lt 6 ]; do
-        sleep 1
-        waited=$((waited + 1))
-      done
-      if is_our_adguardhome "$pid"; then
-        kill -9 "$pid" 2>/dev/null || {
-          is_our_adguardhome "$pid" && { log "Resolver did not exit" "DNS 核心未退出"; return 1; }
-        }
-        sleep 1
-      fi
-      if is_our_adguardhome "$pid"; then
-        log "Resolver is still running; keeping PID for recovery" "DNS 核心仍在运行，保留 PID 以便恢复"
-        return 1
-      fi
+    if is_core_pid "$pid"; then
+      terminate_core_pid "$pid" || return 1
       log "abp-dns stopped [PID: $pid]" "abp-dns 已停止 [PID: $pid]"
     else
       log "Stale PID file; unrelated process untouched" "PID 文件失效，未终止其他进程"
