@@ -72,11 +72,13 @@ test('presets only edit the draft and keep current fallback and mode', async () 
 test('testing sends only draft/revision and never starts a configuration write', async () => {
   const h = harness(); await load(h); h.fillDNSPreset('plain');
   const check = h.testDNS(); await h.testDNS(); assert.equal(h.pending.length, 1);
+  assert.equal(h.state.dnsLoading, true);
+  assert.equal(h.state.dnsBusy, false);
   const call = h.pending.shift(); assert.match(call.command, / dns-test /);
   const encoded = call.command.match(/'([^']+)'$/)[1], payload = JSON.parse(Buffer.from(encoded, 'base64').toString());
   assert.equal(payload.revision, initial().revision); assert.deepEqual(payload.config, JSON.parse(JSON.stringify(h.state.dnsDraft)));
   call.resolve({errno:0,stdout:JSON.stringify([{server:'223.5.5.5',ok:true}])}); await check;
-  assert.match(h.state.dnsMessage, /尚未更改/); assert.equal(h.state.dnsBusy, false); assert.equal(h.pending.length, 0);
+  assert.match(h.state.dnsMessage, /尚未更改/); assert.equal(h.state.dnsLoading, false); assert.equal(h.state.dnsBusy, false); assert.equal(h.pending.length, 0);
 });
 test('failed or malformed tests do not show a passing result or retain previous results', async () => {
   const h = harness(); await load(h);
@@ -143,4 +145,35 @@ test('clearing the DNS cache runs the shell action, refreshes status and toasts'
   assert.equal(h.state.dnsBusy, false);
   assert.match(h.state.dnsMessage, /DNS 缓存已清理/);
   assert.match(toast.textContent, /DNS 缓存已清理/);
+});
+test('closing the DNS panel during cache cleanup keeps the operation lock', async () => {
+  const h = harness(); await load(h);
+  vm.runInContext('render = () => {};', h.context);
+  const toast = { textContent: '', hidden: true };
+  h.context.document.querySelector = selector => selector === '#toast' ? toast : selector === '#dns-settings-panel' ? h.panel : null;
+  const clearing = h.clearDNSCache();
+  const clear = h.pending.shift();
+  assert.match(clear.command, /--clear-cache$/);
+  assert.equal(h.state.dnsBusy, true);
+
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsLoading, false);
+  assert.equal(h.state.dnsBusy, true, 'cache cleanup lock survives closing the panel');
+
+  h.state.dnsOpen = true;
+  await h.loadDNS();
+  assert.equal(h.pending.length, 0, 'a reopen must not start a read while cache cleanup is running');
+  h.clearDNSCache();
+  assert.equal(h.pending.length, 0, 'a second cache cleanup must not start');
+  assert.match(h.dnsSettingsMarkup(), /data-action="dns-cache-clear" disabled/);
+
+  clear.resolve({ errno: 0, stdout: '[+] DNS 缓存已清理。' });
+  await new Promise(setImmediate);
+  const status = h.pending.shift();
+  assert.match(status.command, /--status$/);
+  status.resolve({ errno: 0, stdout: 'state=active\ndns_filter_json={}\ndns_core_running=1\ndns_health=active\ndns_cache_entries=0\n' });
+  await clearing;
+  assert.equal(h.state.dnsBusy, false);
+  assert.doesNotMatch(h.dnsSettingsMarkup(), /data-action="dns-cache-clear" disabled/);
 });

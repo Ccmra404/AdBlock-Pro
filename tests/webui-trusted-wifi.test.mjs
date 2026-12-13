@@ -70,6 +70,38 @@ test('Settings shows one compact trusted Wi-Fi sub-entry row and never inlines t
   assert.match(h.managePage(), /未配置/);
 });
 
+test('closing a pending trusted Wi-Fi read invalidates it and a reopen starts fresh', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {};', h.context);
+  h.state.trustedWifiOpen = true;
+  const first = h.loadTrustedWifi(true);
+  const firstList = h.pending.shift();
+  assert.match(firstList.command, /--get-trusted-wifi$/);
+  assert.equal(h.state.trustedWifiLoading, true);
+
+  await h.handlers.click({ target: { closest(selector) {
+    return selector === '[data-action], [data-filter]' ? { dataset: { action: 'trusted-wifi-close' } } : null;
+  } } });
+  assert.equal(h.state.trustedWifiOpen, false);
+  assert.equal(h.state.trustedWifiLoading, false);
+
+  h.state.trustedWifiOpen = true;
+  const second = h.loadTrustedWifi(true);
+  const secondList = h.pending.shift();
+  firstList.resolve({ errno: 0, stdout: 'Old\n' });
+  await first;
+  assert.deepEqual(Array.from(h.state.trustedWifiList), [], 'late old list is ignored');
+
+  secondList.resolve({ errno: 0, stdout: 'New\n' });
+  await flush();
+  const current = h.pending.shift();
+  assert.match(current.command, /--current-wifi-ssid$/);
+  current.resolve({ errno: 0, stdout: 'NewCurrent\n' });
+  await second;
+  assert.deepEqual(Array.from(h.state.trustedWifiList), ['New']);
+  assert.equal(h.state.trustedWifiCurrent, 'NewCurrent');
+});
+
 test('the trusted Wi-Fi action sits among switch rows in one grouped list', () => {
   const h = harness();
   const html = h.managePage();
