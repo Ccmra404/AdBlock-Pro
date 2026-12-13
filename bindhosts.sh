@@ -884,7 +884,9 @@ save_snapshot() {
   stamp=$(date '+%Y%m%d%H%M%S')
   key="$stamp-$count"
   stage="$HISTORY/.stage.$$"
-  abp_mkdir_p "$stage" "$stage/state" || return 1
+  # $stage/bin must exist before the userfilters copy below: cp -R cannot
+  # create the parent of its destination.
+  abp_mkdir_p "$stage" "$stage/state" "$stage/bin" || return 1
   cp "$AGH/abp-dns.json" "$stage/abp-dns.json" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/dns-cache" ] || cp -R "$AGH/dns-cache" "$stage/dns-cache" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/userfilters" ] || cp -R "$AGH/bin/userfilters" "$stage/bin/userfilters" || { rm -rf "$stage"; return 1; }
