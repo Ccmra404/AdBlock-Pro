@@ -93,6 +93,18 @@ type Query struct {
 type Log struct {
 	mu sync.RWMutex
 
+	// saveMu serializes whole save operations (snapshot + file write) so that
+	// snapshots always reach disk in the order they were taken. It is held
+	// across the write, but never together with mu for longer than the snapshot
+	// copy, keeping the hot statistics lock short.
+	saveMu sync.Mutex
+
+	// dirty is set whenever the in-memory counters change and cleared only
+	// after a snapshot of the current week has reached disk. savedTotal stays
+	// for observability, but the flag is what decides a save: comparing two
+	// fields made "0 == 0" look persisted after a failed reset.
+	dirty bool
+
 	savedTotal uint64
 	savedWeek  string
 	week       string
@@ -172,6 +184,7 @@ func (l *Log) Add(e Entry) bool {
 		e.Verdict = VerdictAllowed
 	}
 	l.total++
+	l.dirty = true
 	if e.Verdict == VerdictBlocked {
 		l.blocked++
 	} else {
@@ -341,7 +354,13 @@ func (l *Log) ensureCurrentWeekLocked() {
 		l.dropped = 0
 		l.savedTotal = 0
 		l.durationSum = 0
+		// The per-domain rankings describe the same ISO week as the counters,
+		// so they must roll over together. Otherwise domains from the previous
+		// week keep showing up in the current week's top lists.
+		clear(l.queried)
+		clear(l.blockedDomains)
 		l.week = cur
+		l.dirty = true
 	}
 }
 
@@ -350,6 +369,11 @@ func (l *Log) LoadStats(path string) error {
 	if l == nil || path == "" {
 		return nil
 	}
+	// Reading a file that a concurrent save is about to replace would load a
+	// value the save then overwrites, so the read joins the save sequence.
+	l.saveMu.Lock()
+	defer l.saveMu.Unlock()
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -365,13 +389,14 @@ func (l *Log) LoadStats(path string) error {
 	defer l.mu.Unlock()
 	cur := isoWeekNow()
 	l.week = cur
-	l.savedWeek = cur
 	if s.Week != "" && s.Week != cur {
+		// A file from another week is not our baseline: the current week still
+		// has to be written.
+		l.dirty = true
 		return nil
 	}
 	if s.Total > l.total {
 		l.total = s.Total
-		l.savedTotal = s.Total
 	}
 	if s.Blocked > l.blocked {
 		l.blocked = s.Blocked
@@ -379,20 +404,38 @@ func (l *Log) LoadStats(path string) error {
 	if s.Allowed > l.allowed {
 		l.allowed = s.Allowed
 	}
+	l.savedTotal = s.Total
+	l.savedWeek = s.Week
+	l.dirty = l.total != s.Total || l.blocked != s.Blocked || l.allowed != s.Allowed
 	return nil
 }
 
 // SaveStats atomically writes cumulative counters to path if changed since last
-// save. The write happens under the lock so a concurrent ResetStats can never
-// be undone by a snapshot taken before the reset.
+// save. The snapshot is copied under mu; the file write and rename happen
+// outside it. saveMu serializes the whole operation, so an older snapshot can
+// never land after (and overwrite) a newer one, and a concurrent ResetStats can
+// never be undone by a snapshot taken before the reset.
 func (l *Log) SaveStats(path string) error {
+	return l.saveStats(path, writeStatsFile)
+}
+
+// saveStats carries the save logic with the writer injected. Tests use it to
+// hold a snapshot inside the write phase; production always passes
+// writeStatsFile and keeps no test-only state on the Log.
+func (l *Log) saveStats(path string, write func(string, persistedStats) error) error {
 	if l == nil || path == "" {
 		return nil
 	}
+	if write == nil {
+		write = writeStatsFile
+	}
+	l.saveMu.Lock()
+	defer l.saveMu.Unlock()
+
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.ensureCurrentWeekLocked()
-	if l.total == l.savedTotal && l.week == l.savedWeek {
+	if !l.dirty {
+		l.mu.Unlock()
 		return nil
 	}
 	s := persistedStats{
@@ -401,11 +444,21 @@ func (l *Log) SaveStats(path string) error {
 		Blocked: l.blocked,
 		Allowed: l.allowed,
 	}
-	if err := writeStatsFile(path, s); err != nil {
+	l.mu.Unlock()
+
+	if err := write(path, s); err != nil {
 		return err
+	}
+
+	l.mu.Lock()
+	// A rollover or a new query during the write must leave the state dirty so
+	// the newest counters are persisted by the next call.
+	if l.week == s.Week && l.total == s.Total {
+		l.dirty = false
 	}
 	l.savedTotal = s.Total
 	l.savedWeek = s.Week
+	l.mu.Unlock()
 	return nil
 }
 
@@ -413,25 +466,50 @@ func (l *Log) SaveStats(path string) error {
 // atomically writes the zeroed snapshot to path when path is non-empty. Query
 // log entries are kept: only the counters shown on the overview are reset.
 func (l *Log) ResetStats(path string) error {
+	return l.resetStats(path, writeStatsFile)
+}
+
+// resetStats carries the reset logic with the writer injected, mirroring
+// saveStats so a test can hold the write phase without a production test field.
+func (l *Log) resetStats(path string, write func(string, persistedStats) error) error {
 	if l == nil {
 		return nil
 	}
+	if write == nil {
+		write = writeStatsFile
+	}
+	l.saveMu.Lock()
+	defer l.saveMu.Unlock()
+
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.total = 0
 	l.blocked = 0
 	l.allowed = 0
 	l.dropped = 0
-	l.savedTotal = 0
-	l.week = isoWeekNow()
-	l.savedWeek = l.week
 	l.durationSum = 0
 	clear(l.queried)
 	clear(l.blockedDomains)
+	l.week = isoWeekNow()
+	// The zeroed counters are not on disk yet: stay dirty until a write
+	// succeeds, whatever path this call got (an empty path used to record the
+	// reset as persisted without writing anything).
+	l.dirty = true
 	if path == "" {
+		l.mu.Unlock()
 		return nil
 	}
-	return writeStatsFile(path, persistedStats{Week: l.week})
+	s := persistedStats{Week: l.week}
+	l.mu.Unlock()
+
+	if err := write(path, s); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	l.savedTotal = 0
+	l.savedWeek = s.Week
+	l.dirty = false
+	l.mu.Unlock()
+	return nil
 }
 
 // writeStatsFile commits s to path through a temporary file so readers never
@@ -476,6 +554,9 @@ func (l *Log) TopQueried(limit int) []DomainCount {
 	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	if l.week != "" && l.week != isoWeekNow() {
+		return []DomainCount{}
+	}
 	return topDomains(l.queried, limit)
 }
 
@@ -487,6 +568,9 @@ func (l *Log) TopBlocked(limit int) []DomainCount {
 	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	if l.week != "" && l.week != isoWeekNow() {
+		return []DomainCount{}
+	}
 	return topDomains(l.blockedDomains, limit)
 }
 

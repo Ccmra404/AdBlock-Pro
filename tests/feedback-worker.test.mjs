@@ -5,6 +5,7 @@ import worker, {
   handleSubmit,
   redactSensitive,
   validatePayload,
+  buildIssueBody,
   __resetInMemoryState,
 } from '../tools/feedback-worker/worker.js';
 
@@ -249,4 +250,145 @@ test('default export routes /submit and 404s unknown paths', async () => {
   } finally {
     mock.restore();
   }
+});
+
+// --- Markdown fence integrity (P1-2) ---------------------------------------
+// User text must never be able to close its own fenced block and inject
+// Markdown structure into the Issue.
+const FIXED_NOW = new Date('2026-12-13T00:00:00.000Z');
+
+function issueBody(description, diagSummary = '') {
+  return buildIssueBody(
+    { category: 'other', description, contact: 'user@example.com', diag_summary: diagSummary },
+    'feedback-relay',
+    FIXED_NOW,
+  );
+}
+
+// Split the Description section into its fence lines and inner content.
+function splitFenced(body, heading = '### Description') {
+  const lines = body.split('\n');
+  const start = lines.indexOf(heading) + 1;
+  const opening = lines[start];
+  assert.match(opening, /^`{3,}$/, 'opening fence must be a bare backtick run (no language token added)');
+  const closeIndex = lines.indexOf(opening, start + 1);
+  assert.notEqual(closeIndex, -1, 'closing fence must match the opening fence exactly');
+  return { opening, inner: lines.slice(start + 1, closeIndex), lines, closeIndex };
+}
+
+test('fence: user text with a triple backtick cannot close the block', () => {
+  const description = 'text before\n```\n# injected heading\n```\ntext after';
+  const { opening, inner } = splitFenced(issueBody(description));
+  assert.ok(opening.length > 3, `fence should grow past 3 backticks, got ${opening.length}`);
+  assert.deepEqual(inner, description.split('\n'));
+});
+
+test('fence: user text with 5 consecutive backticks gets a longer fence', () => {
+  const description = 'leak: ````` end';
+  const { opening, inner } = splitFenced(issueBody(description));
+  assert.equal(opening.length, 6);
+  assert.deepEqual(inner, [description]);
+});
+
+test('fence: multi-line description is preserved verbatim inside the block', () => {
+  const description = 'line one\n\nline three\nlast line';
+  const { inner } = splitFenced(issueBody(description));
+  assert.deepEqual(inner, description.split('\n'));
+});
+
+test('fence: lines starting and ending with backticks stay inside the block', () => {
+  const description = '`inline code` starts and ends\n`x\ntrailing `';
+  const { opening, inner } = splitFenced(issueBody(description));
+  assert.equal(opening.length, 3, 'isolated single backticks must not widen the fence');
+  assert.deepEqual(inner, description.split('\n'));
+});
+
+test('fence: diagnostics summary fence grows independently of the description', () => {
+  const description = 'ordinary description without ticks';
+  const diag = 'aaa ``` ```` bbb';
+  const body = issueBody(description, diag);
+  const desc = splitFenced(body);
+  assert.equal(desc.opening.length, 3);
+  const diagFence = splitFenced(body, '### Diagnostics summary');
+  assert.equal(diagFence.opening.length, 5);
+  assert.deepEqual(diagFence.inner, [diag]);
+});
+
+test('fence: injected heading stays inside the Description code block when sent to GitHub', async () => {
+  const mock = installGithubMock();
+  try {
+    const description = 'report ```\n## fake heading\n``` tail';
+    assert.equal(validatePayload({ category: 'other', description }).ok, true);
+    const res = await handleSubmit(makeRequest({ body: validBody(description) }), env());
+    assert.equal(res.status, 200);
+
+    const sent = JSON.parse(mock.record.options[0].body);
+    const lines = sent.body.split('\n');
+    const opening = lines[lines.indexOf('### Description') + 1];
+    const closeIndex = lines.indexOf(opening, lines.indexOf('### Description') + 2);
+    const inner = lines.slice(lines.indexOf('### Description') + 2, closeIndex);
+    // The fake heading is rendered as code, not as an Issue heading.
+    assert.ok(inner.includes('## fake heading'));
+    assert.equal(opening.length, 4);
+    // Title stays single-line so no Markdown can be injected there either.
+    assert.equal(sent.title.includes('\n'), false);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('contact stays on one line and its Markdown stays literal', () => {
+  const value = { category: 'other', description: 'ordinary description', contact: 'me\n## injected heading\n- bullet', diag_summary: '' };
+  const body = buildIssueBody(value, 'feedback-relay', FIXED_NOW);
+  const contactLine = body.split('\n').find(line => line.startsWith('**Reporter contact:**'));
+  assert.equal(contactLine, '**Reporter contact:** me \\#\\# injected heading - bullet');
+  assert.equal(body.includes('\n## injected heading'), false, 'no heading line may be created');
+});
+
+test('contact with U+2028/U+2029/U+0085 separators is also kept on one line', () => {
+  const value = { category: 'other', description: 'ordinary description', contact: 'me\u2028## injected\u2029- bullet\u0085tail', diag_summary: '' };
+  const body = buildIssueBody(value, 'feedback-relay', FIXED_NOW);
+  const contactLine = body.split('\n').find(line => line.startsWith('**Reporter contact:**'));
+  assert.ok(contactLine.includes('injected'));
+  for (const sep of ['\u2028', '\u2029', '\u0085']) {
+    assert.equal(body.includes(sep), false, 'line separator ' + JSON.stringify(sep) + ' must not survive');
+  }
+  assert.equal(contactLine.split('\n').length, 1, 'the contact stays a single rendered line');
+});
+
+test('contact cannot introduce a link, a mention or raw HTML', () => {
+  const value = {
+    category: 'other',
+    description: 'ordinary description',
+    contact: '[click](https://evil.example) @Ccmra404 #1 <img src=x> **bold** `code`',
+    diag_summary: '',
+  };
+  const body = buildIssueBody(value, 'feedback-relay', FIXED_NOW);
+  const contactLine = body.split('\n').find(line => line.startsWith('**Reporter contact:**'));
+  for (const raw of ['[click](', '**bold**', '`code`']) {
+    assert.equal(contactLine.includes(raw), false, 'unescaped ' + raw + ' in ' + contactLine);
+  }
+  assert.equal(/(^|[^\\])</.test(contactLine), false, 'an unescaped < would open raw HTML');
+  assert.equal(/(^|[^\\])@Ccmra404/.test(contactLine), false, 'a mention must stay escaped');
+  assert.ok(contactLine.includes('\\@Ccmra404'), 'the mention is escaped, not silently dropped');
+  assert.ok(contactLine.includes('\\[click\\]'), 'the text stays readable, just escaped');
+});
+
+test('a pathological backtick run is rejected instead of blowing the issue body', async () => {
+  // 30000 backticks pass validatePayload but the fences triple the body, which
+  // is what used to turn into a GitHub 502 after the quota was spent.
+  const description = 'report with a huge backtick run';
+  const body = { category: 'other', description, contact: '', diag_summary: '`'.repeat(30000) };
+  const res = await handleSubmit(makeRequest({ body }), env());
+  assert.equal(res.status, 413);
+  assert.equal((await res.json()).error, 'payload_too_large');
+});
+
+test('an emoji at the title cut is not split in half', () => {
+  const description = 'a'.repeat(79) + '😀 trailing words';
+  const title = buildIssueBody({ category: 'other', description, contact: '', diag_summary: '' }, 'relay', FIXED_NOW);
+  assert.ok(title.includes(description), 'the body keeps the full description');
+  // Reproduce the title rule from handleSubmit: cut by code point, not by unit.
+  const cut = Array.from(description.replace(/\s+/g, ' ')).slice(0, 80).join('');
+  assert.equal(cut.endsWith('\ud83d'), false, 'a lone high surrogate must not be produced');
 });

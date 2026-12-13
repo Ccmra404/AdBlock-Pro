@@ -14,6 +14,9 @@ for (const action of ['--factory-reset', '--update', '--observe', '--invalid']) 
       localStorage:{getItem:k => storage.get(k), removeItem:k => storage.delete(k)},
       render() {}, syncStatusView() {}, refreshStatus() {},
       loadNotices() {},
+      // init() probes the bundled companion app through the Root bridge; this
+      // test only exercises pending-job recovery, so the probe is a no-op stub.
+      detectCompanionApp() { return Promise.resolve(); },
       loadSources() { loads.push('sources'); },
       loadList(kind) { loads.push('list:' + kind); },
       monitorAI() {},

@@ -153,6 +153,37 @@ function escape_regex(s,   i, c, out, special) {
   }
   return out
 }
+# A sensitive URL keeps only its scheme; host, path, query and embedded
+# credentials are all dropped, because a subscription host can be a per-user
+# node. Public list and notice URLs (no query string, no userinfo, not a
+# subscription field or fetch line) pass through untouched so support can still
+# see which public resource failed.
+function redact_urls(line, force,   out, pos, rest, token, sp, hostpart, cut, q, host, at) {
+  out = ""
+  while ((pos = match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\//)) > 0) {
+    out = out substr(line, 1, pos - 1)
+    rest = substr(line, pos)
+    match(rest, /[^[:space:]]+/)
+    token = substr(rest, RSTART, RLENGTH)
+    line = substr(rest, RSTART + RLENGTH)
+    if (force == 0 && index(token, "?") == 0 && index(token, "@") == 0) {
+      out = out token
+      continue
+    }
+    sp = index(token, "//") + 1
+    hostpart = substr(token, sp + 1)
+    cut = index(hostpart, "/")
+    q = index(hostpart, "?")
+    if (cut == 0 || (q > 0 && q < cut)) cut = q
+    host = cut > 0 ? substr(hostpart, 1, cut - 1) : hostpart
+    at = index(host, "@")
+    if (at > 0) host = substr(host, at + 1)
+    # A per-user subscription host is itself identifying, so a sensitive URL
+    # keeps neither the host nor the path.
+    out = out substr(token, 1, sp) "[redacted-host]" (cut > 0 ? "/[redacted-path]" : "")
+  }
+  return out line
+}
 function ci(s,   i, c, out) {
   out = ""
   for (i = 1; i <= length(s); i++) {
@@ -198,6 +229,15 @@ BEGIN {
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]*[:=][[:space:]]*[^[:space:],;"]+/, " ssid=[redacted]", line)
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]+"[^"]*"/, " ssid=[redacted]", line)
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]+[^[:space:],;"]+/, " ssid=[redacted]", line)
+  # Query names identify what the user browsed; the log keeps the label only.
+  gsub(/[Qq][Nn][Aa][Mm][Ee][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "qname=[redacted]", line)
+  gsub(/[Dd][Oo][Mm][Aa][Ii][Nn][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "domain=[redacted]", line)
+  # Subscription endpoints carry an account token in the path, and their host may
+  # be a per-user node. Only explicit field identifiers and the engine fetch log
+  # line are treated as sensitive: a broad word such as "registry" would redact
+  # public rule URLs again, which the existing contract forbids.
+  force_url = line ~ /subscription_url|rule_source_url|fetcher_url|update_url|[Ff]etcher: download/ ? 1 : 0
+  line = redact_urls(line, force_url)
   gsub(/:\/\/[^\/:[:space:]@]+:[^@[:space:]\/]+@/, "://[redacted]@", line)
   print line
 }
@@ -398,6 +438,25 @@ verify_stage() {
         if (match(line, /[^A-Za-z0-9][Ss][Ss][Ii][Dd][[:space:]]*[:=][[:space:]]*"?[^"[:space:],;]+/)) {
           token = substr(line, RSTART, RLENGTH)
           if (token !~ /\[redacted\]"?$/) { print "ssid-value"; exit }
+        }
+        if (match(line, /[Qq][Nn][Aa][Mm][Ee][[:space:]]*=[[:space:]]*[^[:space:],;]+/)) {
+          token = substr(line, RSTART, RLENGTH)
+          if (token !~ /\[redacted\]$/) { print "qname-value"; exit }
+        }
+        if (match(line, /[Dd][Oo][Mm][Aa][Ii][Nn][[:space:]]*=[[:space:]]*[^[:space:],;]+/)) {
+          token = substr(line, RSTART, RLENGTH)
+          if (token !~ /\[redacted\]$/) { print "domain-value"; exit }
+        }
+        if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]*[?][^[:space:]]/)) { print "url-query"; exit }
+        if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]+@/)) {
+          token = substr(line, RSTART, RLENGTH)
+          if (token !~ /\[redacted\]@$/) { print "url-credential"; exit }
+        }
+        if (line ~ /subscription_url|rule_source_url|fetcher_url|update_url|[Ff]etcher: download/) {
+          if (match(line, /[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]+/)) {
+            token = substr(line, RSTART, RLENGTH)
+            if (token !~ /^[Hh][Tt][Tt][Pp][Ss]?:\/\/\[redacted-host\]/) { print "subscription-url"; exit }
+          }
         }
         for (i = 1; i <= ns; i++) {
           if (index(line, secrets[i]) > 0) { print "known-secret"; exit }

@@ -28,7 +28,7 @@ const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(i
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
-Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false, companionInstalled: null, companionBundled: false, companionInstalling: false, companionGuideDismissed: typeof localStorage !== 'undefined' && localStorage.getItem('abp-companion-guide-dismissed') === '1' });
+Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false, companionInstalled: null, companionBundled: false, companionInstalling: false, companionDetectError: '', companionGuideDismissed: typeof localStorage !== 'undefined' && localStorage.getItem('abp-companion-guide-dismissed') === '1' });
 
 const COMPANION_PKG = 'com.ccmra.adblockpro';
 const COMPANION_DISMISSED_KEY = 'abp-companion-guide-dismissed';
@@ -62,19 +62,52 @@ function companionAboutRowMarkup() {
   const actionAttr = state.companionBundled ? 'data-action="install-companion-app"' : 'data-action="open-companion-download"';
   return actionRow('shield', '获取独立伴侣 App', '快捷磁贴 · 原生应用名与图标 · 零联网权限', actionAttr, false, `<span class="companion-about-tag">${tagText}</span>`);
 }
+// The Root bridge resolves { errno, stdout, stderr }; some legacy hosts answer
+// with a bare string. Normalise both so no caller ever inspects "[object Object]".
+function execOutcome(result) {
+  if (typeof result === 'string') return { valid: true, ok: true, errno: 0, stdout: result, stderr: '' };
+  if (!result || typeof result !== 'object') return { valid: false, ok: false, errno: null, stdout: '', stderr: '' };
+  const has = key => Object.prototype.hasOwnProperty.call(result, key);
+  const stdoutOk = result.stdout === undefined || result.stdout === null || typeof result.stdout === 'string';
+  const stderrOk = result.stderr === undefined || result.stderr === null || typeof result.stderr === 'string';
+  // A result carrying neither errno nor stdout is not a bridge answer at all.
+  if ((!has('errno') && !has('stdout')) || !stdoutOk || !stderrOk) return { valid: false, ok: false, errno: null, stdout: '', stderr: '' };
+  const errno = result.errno === undefined || result.errno === null || result.errno === '' ? 0 : Number(result.errno);
+  if (!Number.isFinite(errno)) return { valid: false, ok: false, errno: null, stdout: '', stderr: '' };
+  return { valid: true, ok: errno === 0, errno, stdout: result.stdout || '', stderr: result.stderr || '' };
+}
 async function detectCompanionApp() {
   if (standaloneHost()) { state.companionInstalled = true; return; }
+  // companionInstalled: true = installed, false = checked and absent,
+  // null = the check itself failed, so the guide stays hidden instead of
+  // prompting every user of a host whose shell bridge is broken.
+  const refresh = () => {
+    pageFragments.delete('home');
+    pageFragments.delete('manage');
+    if (state.page === 'home' || state.page === 'manage') render();
+  };
   try {
-    const out = await exec(`pm path ${COMPANION_PKG} 2>/dev/null || true; [ -s /data/adb/modules/bindhosts_personal/AdBlock-Pro.apk ] || [ -s /data/adb/modules/bindhosts_personal/bin/companion.apk ] && echo __ABP_BUNDLED__ || true`);
-    const text = String(out || '');
-    state.companionInstalled = /(^|\n)package:/.test(text);
-    state.companionBundled = text.includes('__ABP_BUNDLED__');
-  } catch {
+    const raw = await exec(`pm path ${COMPANION_PKG} 2>/dev/null || true; [ -s /data/adb/modules/bindhosts_personal/AdBlock-Pro.apk ] || [ -s /data/adb/modules/bindhosts_personal/bin/companion.apk ] && echo __ABP_BUNDLED__ || true`);
+    const out = execOutcome(raw);
+    if (!out.valid) {
+      state.companionInstalled = null;
+      state.companionBundled = false;
+      state.companionDetectError = '检测返回结构异常';
+    } else if (!out.ok) {
+      state.companionInstalled = null;
+      state.companionBundled = false;
+      state.companionDetectError = `检测命令退出码 ${out.errno}`;
+    } else {
+      state.companionInstalled = /(^|\n)package:/.test(out.stdout);
+      state.companionBundled = out.stdout.includes('__ABP_BUNDLED__');
+      state.companionDetectError = '';
+    }
+  } catch (e) {
     state.companionInstalled = null;
+    state.companionBundled = false;
+    state.companionDetectError = e?.message || '检测命令无法执行';
   }
-  pageFragments.delete('home');
-  pageFragments.delete('manage');
-  if (state.page === 'home' || state.page === 'manage') render();
+  refresh();
 }
 async function installCompanionApp() {
   if (state.companionInstalling) return;
@@ -84,16 +117,25 @@ async function installCompanionApp() {
   render();
   try {
     const raw = await exec('sh /data/adb/modules/bindhosts_personal/scripts/install-companion.sh');
+    const out = execOutcome(raw);
+    const lastLine = out.stdout.trim().split('\n').filter(Boolean).pop() || '';
     let res = null;
-    try { res = JSON.parse(String(raw || '').trim().split('\n').pop() || '{}'); } catch { res = {}; }
-    if (res.ok) {
+    try { res = lastLine ? JSON.parse(lastLine) : null; } catch { res = null; }
+    if (!out.valid) {
+      toast('安装失败：安装脚本返回结构异常，请手动安装');
+    } else if (!out.ok) {
+      toast(`安装失败：安装脚本退出码 ${out.errno}，请手动安装`);
+    } else if (!res || typeof res !== 'object') {
+      toast('安装失败：安装脚本没有返回可识别结果，请手动安装');
+    } else if (res.ok === true) {
       state.companionInstalled = true;
-      toast(res.message || '伴侣 App 安装成功');
+      toast(typeof res.message === 'string' && res.message ? res.message : '伴侣 App 安装成功');
     } else if (res.error === 'missing') {
       state.companionBundled = false;
       await openExternalUrl(`${PROJECT_URL}/releases/latest`, '伴侣 App 下载');
     } else {
-      toast(res.message || '安装失败，请尝试手动安装');
+      const detail = typeof res.message === 'string' && res.message ? res.message : (typeof res.error === 'string' && res.error ? `错误：${res.error}` : '');
+      toast(detail ? `安装失败：${detail}` : '安装失败，请尝试手动安装');
     }
   } catch (e) {
     toast(e?.message || '安装失败');
@@ -1459,20 +1501,10 @@ async function clearDNSCache() {
     state.dnsBusy = false; renderDNSSettings();
   }
 }
-// Zeroes the cumulative DNS counters in the core. The reset also rewrites
-// stats.json so a restart does not restore the old totals; the query log and
-// rule engine stay untouched.
-async function resetStats() {
-  if (state.busy) return;
-  try {
-    const result = await exec(`${COMMAND} --reset-stats`);
-    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '重置统计数据失败');
-    await refreshStatus(true, true);
-    toast('统计数据已重置');
-  } catch (error) {
-    toast(error.message || '重置统计数据失败');
-  }
-}
+// Zeroing the cumulative counters is no longer offered from the WebUI: the
+// weekly statistics reset themselves on the ISO rollover, so the manual entry
+// and its handler were removed here. `bindhosts.sh --reset-stats` stays
+// available for CLI use.
 function validAppFilterKey(key) { return typeof key === 'string' && key.length <= 265 && /^(0|[1-9][0-9]{0,4}):[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(key) && Number(key.split(':')[0]) <= 21473; }
 let appFilterCache = null;
 function appFilterEntries() {
@@ -3978,7 +4010,6 @@ document.addEventListener('click', async event => {
     case 'dns-restore': await saveDNS(true); break;
     case 'update': perform('--update'); break;
     case 'restart': confirm('重启 DNS 核心', '会重启本模块的 AdBlockPro DNS 服务，可能短暂中断 DNS 解析。', '重启', () => perform('--restart')); break;
-    case 'stats-reset': confirm('重置统计数据？', '将清零累计 DNS 查询与拦截计数，查询日志与规则保持不变。', '重置统计', () => resetStats()); break;
     case 'backup-export': perform('--backup-export'); break;
     case 'backup-restore': {
       const filename = $('#backup-filename')?.value.trim() || '';

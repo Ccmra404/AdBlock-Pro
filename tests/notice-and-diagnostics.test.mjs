@@ -5,7 +5,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { rootFixture, shellPath } from './shell-fixture.mjs';
+import { rootFixture, shellPath, nativePath } from './shell-fixture.mjs';
 
 const noticeSource = readFileSync(new URL('../scripts/notice.sh', import.meta.url), 'utf8');
 const diagSource = readFileSync(new URL('../scripts/diag-export.sh', import.meta.url), 'utf8');
@@ -380,7 +380,7 @@ for (const archiver of ['auto', 'tar']) {
     const r = f.run([], { ABP_DIAG_ARCHIVER: archiver });
     assert.equal(r.status, 0, r.stderr);
     const archive = r.stdout.trim().split('\n').pop();
-    assert.ok(existsSync(archive), 'archive exists: ' + archive);
+    assert.ok(existsSync(nativePath(archive)), 'archive exists: ' + archive);
     assert.match(path.basename(archive), /^adblock-pro-diag-20261212-101112(-\d+)?\.(zip|tar\.gz)$/);
     if (archiver === 'tar') assert.match(archive, /\.tar\.gz$/);
 

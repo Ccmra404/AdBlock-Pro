@@ -2,6 +2,7 @@
 """Validate a candidate installer without executing it or reading device data."""
 import argparse
 import hashlib
+import io
 from pathlib import Path
 import re
 import ssl
@@ -30,7 +31,29 @@ REQUIRED = {
 CA_SHA256 = 'a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505'
 
 
-def validate(path, version, version_code, require_combined_helper=False):
+def validate_companion_apk(archive):
+    """The installer offers a one-click companion app, so the ZIP must carry it.
+
+    Only structure and signing presence are checked here; the package name and
+    version come from the release workflow's aapt2/apksigner steps, which are
+    the authoritative checks for the exact APK that gets bundled.
+    """
+    if 'AdBlock-Pro.apk' not in archive.namelist():
+        raise ValueError('module ZIP is missing the bundled companion APK')
+    blob = archive.read('AdBlock-Pro.apk')
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as apk:
+            if 'AndroidManifest.xml' not in apk.namelist():
+                raise ValueError('bundled companion APK has no AndroidManifest.xml')
+    except zipfile.BadZipFile as error:
+        raise ValueError('bundled companion APK is not a readable ZIP') from error
+    # install-companion.sh needs an APK Android will accept; minSdk 26 means the
+    # v2 signature block must be present. A debug-signed build still has one.
+    if b'APK Sig Block 42' not in blob[-131072:]:
+        raise ValueError('bundled companion APK is not signed (no APK signature block)')
+
+
+def validate(path, version, version_code, require_combined_helper=False, require_companion_apk=False):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         if any(item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for item in archive.infolist()):
@@ -47,6 +70,8 @@ def validate(path, version, version_code, require_combined_helper=False):
                 raise ValueError('private AI configuration/results in ZIP')
         if not REQUIRED.issubset(names):
             raise ValueError('missing installer files: ' + ', '.join(sorted(REQUIRED - set(names))))
+        if require_companion_apk:
+            validate_companion_apk(archive)
         if archive.testzip() is not None:
             raise ValueError('corrupt ZIP entry')
         dex = archive.read('bin/adblock-apps.dex')
@@ -90,8 +115,10 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--version-code', required=True)
     parser.add_argument('--require-combined-helper', action='store_true')
+    parser.add_argument('--require-companion-apk', action='store_true',
+                        help='require the bundled, signed companion APK inside the module ZIP')
     args = parser.parse_args()
-    validate(args.path, args.version, args.version_code, args.require_combined_helper)
+    validate(args.path, args.version, args.version_code, args.require_combined_helper, args.require_companion_apk)
     print('Installer ZIP integrity, ARM64, metadata and credential checks passed.')
 
 

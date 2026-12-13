@@ -23,6 +23,7 @@ on:
       - "certs/**"
       - "webroot/**"
       - "META-INF/**"
+      - "app/**"
       - "core/abp-dns/**"
       - "bin/data/filters/**"
       - "tests/**"
@@ -78,11 +79,90 @@ jobs:
             bin/adblock-apps.dex
           if-no-files-found: error
           retention-days: 1
+  # The installer offers a one-click companion app, so the module ZIP must ship
+  # the APK built from this exact commit. Stable publications only accept a
+  # build signed with the repository release keystore (ABP_KEYSTORE_B64 and
+  # friends); development packages fall back to the debug-signed APK and say so.
+  build-companion:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          build-root-directory: app
+      - name: Build the companion APKs
+        run: gradle assembleDebug assembleRelease
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: build-tools;35.0.0
+      - name: Sign the companion APK or select the debug fallback
+        env:
+          ABP_KEYSTORE_B64: ${{ secrets.ABP_KEYSTORE_B64 }}
+          ABP_KEYSTORE_PASSWORD: ${{ secrets.ABP_KEYSTORE_PASSWORD }}
+          ABP_KEY_ALIAS: ${{ secrets.ABP_KEY_ALIAS }}
+          ABP_KEY_PASSWORD: ${{ secrets.ABP_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          unsigned=build/outputs/apk/release/app-release-unsigned.apk
+          debug_apk=build/outputs/apk/debug/app-debug.apk
+          mkdir -p "$GITHUB_WORKSPACE/companion"
+          out="$GITHUB_WORKSPACE/companion/AdBlock-Pro.apk"
+          report="$GITHUB_WORKSPACE/companion/signing.txt"
+          test -s "$unsigned" || { echo '::error::the release companion APK was not built'; exit 1; }
+          if [ -n "${ABP_KEYSTORE_B64:-}" ]; then
+            for name in ABP_KEYSTORE_PASSWORD ABP_KEY_ALIAS ABP_KEY_PASSWORD; do
+              if [ -z "${!name:-}" ]; then echo "::error::companion signing needs $name"; exit 1; fi
+            done
+            keystore="$RUNNER_TEMP/abp-release.keystore"
+            printf '%s' "$ABP_KEYSTORE_B64" | base64 -d > "$keystore"
+            "$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ABP_KEY_ALIAS" \
+              --ks-pass env:ABP_KEYSTORE_PASSWORD --key-pass env:ABP_KEY_PASSWORD --out "$out" "$unsigned"
+            rm -f "$keystore"
+            {
+              echo 'signing=release keystore'
+              "$build_tools/apksigner" verify --print-certs "$out"
+            } > "$report"
+          else
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+              echo '::error::正式发布必须内置 Release 签名的伴侣 APK：缺少 ABP_KEYSTORE_B64 / ABP_KEYSTORE_PASSWORD / ABP_KEY_ALIAS / ABP_KEY_PASSWORD。'
+              exit 1
+            fi
+            cp "$debug_apk" "$out"
+            {
+              echo 'signing=debug fallback (test package only)'
+              # Record which certificate signed it, so a test package never
+              # circulates without its signature identity being on record.
+              "$build_tools/apksigner" verify --print-certs "$out"
+            } > "$report"
+          fi
+          "$build_tools/aapt2" dump badging "$out" | sed -n '1,3p' >> "$report"
+          pkg=$("$build_tools/aapt2" dump badging "$out" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+          if [ "$pkg" != com.ccmra.adblockpro ]; then echo "::error::unexpected companion package: $pkg"; exit 1; fi
+          cat "$report"
+          test -s "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-apk
+          path: |
+            companion/AdBlock-Pro.apk
+            companion/signing.txt
+          if-no-files-found: error
+          retention-days: 7
   package:
-    needs: build-curl
+    needs: [build-curl, build-companion]
     runs-on: ubuntu-24.04-arm
     outputs:
       version: ${{ steps.assemble.outputs.version }}
+      signing: ${{ steps.assemble.outputs.signing }}
     env:
       ARTIFACT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -91,6 +171,16 @@ jobs:
         with:
           name: adblock-curl-arm64
           path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: companion-apk
+          path: companion
+      - name: Record the bundled companion APK provenance
+        run: |
+          set -euo pipefail
+          cat companion/signing.txt
+          echo '### Companion APK' >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/- /' companion/signing.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.5'
@@ -153,6 +243,15 @@ jobs:
             *) echo "Invalid module release version: $TAG" >&2; exit 1 ;;
           esac
           echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          # A publishable package may never carry the debug fallback APK. This
+          # is the second gate after build-companion, so adding another trigger
+          # (tag push, schedule, manual run) cannot silently ship it.
+          signing_flavour="$(sed -n '1s/^signing=\([a-z]*\).*/\1/p' companion/signing.txt)"
+          echo "signing=$signing_flavour" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$signing_flavour" != release ]; then
+            echo "::error::refusing to package a main-branch build with a non-release companion APK (signing=$signing_flavour)"
+            exit 1
+          fi
           stage="$(mktemp -d)"
           mkdir -p "$stage/bin/data/filters" "$stage/licenses" dist
           cp module.prop action.sh customize.sh post-fs-data.sh service.sh uninstall.sh bindhosts.sh webui-config.sh webui-job.sh settings.conf config-blacklist.txt config-whitelist.txt LICENSE THIRD_PARTY_NOTICES.md "$stage/"
@@ -161,6 +260,8 @@ jobs:
             sed -i "s/^version=.*/version=$TAG/" "$stage/module.prop"
           fi
           cp -a META-INF scripts webroot rules certs "$stage/"
+          cp companion/AdBlock-Pro.apk "$stage/AdBlock-Pro.apk"
+          chmod 644 "$stage/AdBlock-Pro.apk"
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             # Test packages sync the reviewed commit, never an unrelated main snapshot.
             sed -i "s@AdBlock-Pro/main/rules/@AdBlock-Pro/$ARTIFACT_SHA/rules/@" "$stage/scripts/rule-store.sh"
@@ -177,12 +278,14 @@ jobs:
           unzip -t "dist/AdBlock-Pro-$TAG-arm64.zip" | tail -n 1
           zip_entries=$(unzip -Z1 "dist/AdBlock-Pro-$TAG-arm64.zip")
           grep -Fxq "bin/adblock-bootstrap" <<< "$zip_entries"
+          grep -Fxq "AdBlock-Pro.apk" <<< "$zip_entries"
+          grep -Fq '"AdBlock-Pro.apk"' customize.sh
           grep -Fxq "META-INF/com/google/android/update-binary" <<< "$zip_entries"
           if grep -Eq '(^|/)(admin[.]auth|AdGuardHome[.]yaml|abp-dns[.]json)$' <<< "$zip_entries"; then
             echo "SECURITY ERROR: archived credentials/configuration" >&2
             exit 1
           fi
-          python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --require-combined-helper --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
+          python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --require-combined-helper --require-companion-apk --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
           (cd dist && sha256sum "AdBlock-Pro-$TAG-arm64.zip" > "AdBlock-Pro-$TAG-arm64.zip.sha256")
       - uses: actions/upload-artifact@v4
         with:
@@ -209,9 +312,13 @@ jobs:
       - name: Verify publication preconditions and artifact checksum
         run: |
           set -euo pipefail
+          if [ "${{ needs.package.outputs.signing }}" != release ]; then
+            echo "::error::refusing to publish: companion APK is ${{ needs.package.outputs.signing }}, not Release-signed"
+            exit 1
+          fi
           python3 tools/release_guard.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --sha "$GITHUB_SHA"
           (cd dist && sha256sum -c "AdBlock-Pro-$TAG-arm64.zip.sha256")
-          python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --require-combined-helper --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
+          python3 tools/validate_module_zip.py "dist/AdBlock-Pro-$TAG-arm64.zip" --require-combined-helper --require-companion-apk --version "$TAG" --version-code "$(sed -n 's/^versionCode=//p' module.prop)"
       - name: Create a new immutable release
         run: |
           set -euo pipefail
