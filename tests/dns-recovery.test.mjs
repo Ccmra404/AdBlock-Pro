@@ -34,6 +34,9 @@ update_description() { :; }
 `;
   const overrides = `
 is_our_adguardhome() { [ -f "$AGH_DIR/alive" ]; }
+# The fixture models a healthy current core, so start must not treat it as a
+# superseded binary and try to terminate it before the synchronization point.
+is_current_abp_dns() { [ -f "$AGH_DIR/alive" ]; }
 stop_adguardhome() { echo stop >> '${shellPath(calls)}'; }
 wait_for_dns_ready() {
   if [ "$HOLD_START" = 1 ]; then
