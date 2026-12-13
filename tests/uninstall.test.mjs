@@ -43,7 +43,7 @@ is_our_adguardhome() { [ -e '${shellPath(path.join(runtime, 'live'))}' ]; }
 kill() { touch '${shellPath(path.join(runtime, 'killed'))}'; rm '${shellPath(path.join(runtime, 'live'))}'; }
 # Only the stop_adguardhome() body is embedded; the orphan scan is covered by
 # the dedicated lifecycle fixture and is a no-op in this shim.
-terminate_orphan_legacy_cores() { :; }
+terminate_orphan_cores() { :; }
 ${stopBody}
 stop_adguardhome
 `);

@@ -306,3 +306,41 @@ test('orphan scan never kills another module AdGuardHome by basename alone', t =
   assert.match(f.calls(), /🟢 DNS 防护运行中/);
   f.cleanup();
 });
+
+// A future v0.15.1 -> v0.15.2 upgrade leaves an older abp-dns in memory after
+// a soft reboot. If agh.pid drifted, it holds 5591 exactly like the legacy
+// AdGuardHome did, so the scan must cover both core families.
+test('start reaps an orphan abp-dns when agh.pid drifted, then starts a fresh core', t => {
+  const f = fixture(t);
+  f.spawnOrphan(661, [`${shellPath(f.bin)}/abp-dns`, '-config', 'abp-dns.json']);
+  f.setPid(5798);
+
+  const res = f.run(['start']);
+  assert.equal(res.status, 0, [
+    res.stderr, f.calls(), 'KILLS:', f.kills(),
+    'PROC:', readdirSync(f.proc).join(' '),
+  ].join('\n'));
+  assert.match(f.calls(), /核心切换前清理游离旧版 abp-dns \[PID: 661\]/);
+  assert.match(f.kills(), /^kill 661$/m);
+  assert.equal(existsSync(f.procFile(661)), false, 'orphan abp-dns exited before the new core');
+  const newPid = readFileSync(f.pidFile, 'utf8').trim();
+  assert.match(newPid, /^\d+$/);
+  assert.match(f.read(f.procFile(newPid)), /abp-dns/, 'fresh core is live');
+  assert.match(f.calls(), /🟢 DNS 防护运行中/);
+  f.cleanup();
+});
+
+test('orphan scan never signals the confirmed running abp-dns in agh.pid', t => {
+  const f = fixture(t);
+  f.spawnProc(38870, [`${shellPath(f.bin)}/abp-dns`, '-config', 'abp-dns.json']);
+  f.spawnOrphan(661, [`${shellPath(f.bin)}/AdGuardHome`, '-c', 'AdGuardHome.yaml']);
+
+  const res = f.run(['start']);
+  assert.equal(res.status, 0, res.stderr + '\n' + f.calls());
+  assert.doesNotMatch(f.kills(), /kill 38870/, 'confirmed current instance untouched');
+  assert.match(f.kills(), /^kill 661$/m, 'a second orphan is still reaped');
+  assert.match(f.calls(), /abp-dns 已运行；检查 DNS 接管/);
+  assert.equal(readFileSync(f.pidFile, 'utf8').trim(), '38870');
+  assert.equal(existsSync(f.procFile(661)), false);
+  f.cleanup();
+});

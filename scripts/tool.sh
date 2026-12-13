@@ -181,24 +181,30 @@ terminate_core_pid() {
   return 0
 }
 
-# A soft reboot can also leave the legacy daemon as an orphan: agh.pid points
-# at a dead PID (or is missing) while the old process keeps holding 5591/3000.
-# A single grep -l pass over /proc cmdlines produces candidates cheaply; the
-# precise is_legacy_adguardhome() check on each candidate remains the only kill
-# authority. It verifies the full $BIN_DIR/AdGuardHome path in /proc/$p/cmdline
-# -- Linux keeps argv even after the binary is removed -- so a matching
-# basename alone can never kill another module's daemon.
-terminate_orphan_legacy_cores() {
-  local proc_file p dir known_pid candidates
+# A soft reboot can leave a DNS core as an orphan: agh.pid points at a dead PID
+# (or is missing) while the old process keeps holding 5591/3000. That applies
+# both to legacy AdGuardHome (v0.15.0 -> v0.15.1) and to an older abp-dns left
+# by a future upgrade (v0.15.1 -> v0.15.2). A single grep -l pass over /proc
+# cmdlines produces candidates cheaply; the precise is_legacy_adguardhome() /
+# is_our_adguardhome() checks remain the only kill authority, verifying the
+# full $BIN_DIR path in /proc/$p/cmdline (Linux keeps argv even after the
+# binary is removed). The PID file's confirmed instance is never signalled, so
+# a healthy running core is untouched and a matching basename alone can never
+# kill another module's daemon.
+terminate_orphan_cores() {
+  local proc_file p dir known_pid candidates label
   known_pid=$(cat "$PID_FILE" 2>/dev/null) || known_pid=''
-  candidates=$("$BB" grep -l -F -- "$BIN_DIR/AdGuardHome" /proc/[0-9]*/cmdline 2>/dev/null) || candidates=''
+  candidates=$("$BB" grep -l -F -e "$BIN_DIR/AdGuardHome" -e "$BIN_DIR/abp-dns" \
+    /proc/[0-9]*/cmdline 2>/dev/null) || candidates=''
   for proc_file in $candidates; do
     dir=${proc_file%/*}
     p=${dir##*/}
     [ "$p" = "$known_pid" ] && continue
-    is_legacy_adguardhome "$p" || continue
-    log "Stopping orphan legacy AdGuardHome before core transition [PID: $p]" \
-      "核心切换前清理游离旧版 AdGuardHome [PID: $p]"
+    if is_legacy_adguardhome "$p"; then label='旧版 AdGuardHome'
+    elif is_our_adguardhome "$p"; then label='旧版 abp-dns'
+    else continue; fi
+    log "Stopping orphan $label core before core transition [PID: $p]" \
+      "核心切换前清理游离$label [PID: $p]"
     terminate_core_pid "$p" || return 1
   done
   return 0
@@ -271,8 +277,9 @@ start_adguardhome() {
     terminate_core_pid "$legacy_pid" || return 1
     rm -f "$PID_FILE"
   fi
-  # The PID file can be stale while the old daemon survives as an orphan.
-  terminate_orphan_legacy_cores || return 1
+  # The PID file can be stale while a core survives as an orphan (legacy
+  # AdGuardHome or an older abp-dns from a previous upgrade).
+  terminate_orphan_cores || return 1
   # A live PID is not sufficient: the firewall may have been removed by
   # the crash watchdog or a previous listener timeout.
   if [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then
@@ -377,7 +384,7 @@ stop_adguardhome() {
     return 1
   fi
   # Only safe once redirects are gone: an orphan may still be serving DNS.
-  terminate_orphan_legacy_cores || return 1
+  terminate_orphan_cores || return 1
   if [ -r "$PID_FILE" ]; then
     pid=$(cat "$PID_FILE")
     if is_core_pid "$pid"; then
