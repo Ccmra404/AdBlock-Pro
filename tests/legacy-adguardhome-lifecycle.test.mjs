@@ -103,9 +103,11 @@ sleep() { command sleep 0.05; }
 kill() {
   printf 'kill %s\\n' "$*" >> "$KILL_CALLS"
   case "$1" in
-    -0) command kill -0 "$2" 2>/dev/null ;;
+    -0) [ -f "$FAKE_PROC/$2/cmdline" ] && return 0; command kill -0 "$2" 2>/dev/null ;;
     -9) rm -f "$FAKE_PROC/$2/cmdline"; return 0 ;;
     *)
+      # Simulate starttime becoming unreadable after SIGTERM.
+      [ -z "\${DROP_STARTTIME_ON_TERM:-}" ] || rm -f "$FAKE_PROC/$1/stat"
       # Simulate a PID being reused while terminate_core_pid() waits: keep the
       # cmdline alive and change /proc/$p/stat starttime on the first signal.
       if [ -n "\${REUSE_STARTTIME:-}" ] && [ -f "$FAKE_PROC/$1/stat" ]; then
@@ -244,6 +246,7 @@ test('tool.sh start stops legacy AdGuardHome before the new core and starts abp-
 test('start escalates to kill -9 when the legacy daemon ignores SIGTERM', t => {
   const f = fixture(t);
   f.spawnProc(38870, [`${shellPath(f.bin)}/AdGuardHome`, '-c', 'AdGuardHome.yaml']);
+  f.setStarttime(38870, 70781);
 
   const res = f.run(['start'], { STUBBORN: '1' });
   assert.equal(res.status, 0, res.stderr + '\n' + f.calls());
@@ -409,10 +412,55 @@ test('terminate_core_pid skips kill -9 when starttime changed during the wait', 
   f.setCurrentExe(38870);
 
   const res = f.run(['stop'], { STUBBORN: '1', REUSE_STARTTIME: '99999' });
-  assert.equal(res.status, 0, [res.stderr, f.calls(), 'KILLS:', f.kills()].join('\n'));
+  assert.equal(res.status, 1, [res.stderr, f.calls(), 'KILLS:', f.kills()].join('\n'));
   assert.match(f.kills(), /^kill 38870$/m, 'graceful SIGTERM was sent');
   assert.doesNotMatch(f.kills(), /kill -9/, 'no SIGKILL after PID reuse');
   assert.match(f.calls(), /终止 DNS 核心期间 PID 已复用，跳过强制终止/);
+  assert.equal(existsSync(f.pidFile), true, 'failed stop keeps the PID for recovery');
+  f.cleanup();
+});
+
+// Q2 follow-up: an unreadable exe is not proof that the core was superseded.
+// start must keep the possibly healthy process and fail instead of terminating it.
+test('start keeps a core alive when /proc/<pid>/exe is unreadable', t => {
+  const f = fixture(t);
+  f.spawnProc(38870, [`${shellPath(f.bin)}/abp-dns`, '-config', 'abp-dns.json']);
+  f.setStarttime(38870, 70781);
+
+  const res = f.run(['start']);
+  assert.equal(res.status, 1, [res.stderr, f.calls(), 'KILLS:', f.kills()].join('\n'));
+  assert.equal(f.kills(), '', 'no signal was sent to the unverifiable core');
+  assert.match(f.calls(), /无法确认 DNS 核心身份，保留可能健康的进程 \[PID: 38870\]/);
+  assert.equal(existsSync(f.procFile(38870)), true, 'core is left running');
+  f.cleanup();
+});
+
+// Q3 follow-up: without an initial starttime there is no safe SIGKILL proof.
+test('terminate_core_pid never sends kill -9 when the initial starttime is unreadable', t => {
+  const f = fixture(t);
+  f.spawnProc(38870, [`${shellPath(f.bin)}/abp-dns`, '-config', 'abp-dns.json']);
+
+  const res = f.run(['stop'], { STUBBORN: '1' });
+  assert.equal(res.status, 1, [res.stderr, f.calls(), 'KILLS:', f.kills()].join('\n'));
+  assert.match(f.kills(), /^kill 38870$/m, 'graceful SIGTERM was sent');
+  assert.doesNotMatch(f.kills(), /kill -9/, 'no SIGKILL without an initial starttime');
+  assert.match(f.calls(), /无法确认 DNS 核心启动时间，跳过强制终止/);
+  assert.equal(existsSync(f.pidFile), true, 'failed stop keeps the PID for recovery');
+  f.cleanup();
+});
+
+// Q3 follow-up: a starttime read failure after SIGTERM must not turn into SIGKILL.
+test('terminate_core_pid never sends kill -9 when starttime becomes unreadable', t => {
+  const f = fixture(t);
+  f.spawnProc(38870, [`${shellPath(f.bin)}/abp-dns`, '-config', 'abp-dns.json']);
+  f.setStarttime(38870, 70781);
+
+  const res = f.run(['stop'], { STUBBORN: '1', DROP_STARTTIME_ON_TERM: '1' });
+  assert.equal(res.status, 1, [res.stderr, f.calls(), 'KILLS:', f.kills()].join('\n'));
+  assert.match(f.kills(), /^kill 38870$/m, 'graceful SIGTERM was sent');
+  assert.doesNotMatch(f.kills(), /kill -9/, 'no SIGKILL when the second read fails');
+  assert.match(f.calls(), /无法确认 DNS 核心启动时间，跳过强制终止/);
+  assert.equal(existsSync(f.pidFile), true, 'failed stop keeps the PID for recovery');
   f.cleanup();
 });
 

@@ -185,14 +185,21 @@ core_dev_inode() {
 # A soft-rebooted upgrade may leave an older abp-dns alive whose binary was
 # replaced on disk. Only a non-deleted exe whose dev:inode matches the current
 # on-disk core is the running instance of this version.
+# Returns 0 for the current binary, 1 for an explicitly superseded/deleted
+# instance, and 2 when identity cannot be verified (unreadable exe or stat).
+# Callers must not treat 2 as proof that the core is stale.
 is_current_abp_dns() {
   local pid=$1 target on_disk in_memory
   is_our_adguardhome "$pid" || return 1
   target=$(core_exe_target "$pid") || target=''
+  [ -n "$target" ] || return 2
   [ "$target" = "$BIN_DIR/abp-dns" ] || return 1
-  on_disk=$(core_dev_inode "$BIN_DIR/abp-dns") || return 1
-  in_memory=$(core_dev_inode "/proc/$pid/exe") || return 1
-  [ -n "$on_disk" ] && [ "$on_disk" = "$in_memory" ]
+  on_disk=$(core_dev_inode "$BIN_DIR/abp-dns") || on_disk=''
+  [ -n "$on_disk" ] || return 2
+  in_memory=$(core_dev_inode "/proc/$pid/exe") || in_memory=''
+  [ -n "$in_memory" ] || return 2
+  [ "$on_disk" = "$in_memory" ] || return 1
+  return 0
 }
 
 # Field 20 after the final ')' in /proc/$p/stat is starttime (clock ticks at
@@ -213,7 +220,7 @@ core_starttime() {
 # for the DNS listening port, so wait for confirmed exit before continuing.
 # Returns 0 only once the PID is gone, or if it was never a core process.
 terminate_core_pid() {
-  local pid=$1 waited=0 starttime=''
+  local pid=$1 waited=0 starttime='' current=''
   is_core_pid "$pid" || return 1
   starttime=$(core_starttime "$pid") || starttime=''
   kill "$pid" 2>/dev/null || {
@@ -222,27 +229,38 @@ terminate_core_pid() {
     return 1
   }
   while [ "$waited" -lt 6 ]; do
+    ! kill -0 "$pid" 2>/dev/null && return 0
     is_core_pid "$pid" || return 0
     sleep 1
     waited=$((waited + 1))
   done
-  if is_core_pid "$pid"; then
-    # The PID may have exited and been reused during the wait. Only send
-    # SIGKILL when starttime still matches the process we signalled and the
-    # cmdline identity check still holds.
-    if [ -n "$starttime" ] &&
-      [ "$(core_starttime "$pid" 2>/dev/null)" != "$starttime" ]; then
-      log "PID reused while stopping resolver; skipping forced kill" \
-        "终止 DNS 核心期间 PID 已复用，跳过强制终止"
-      return 0
-    fi
-    kill -9 "$pid" 2>/dev/null || {
-      is_core_pid "$pid" || return 0
-      log "Resolver did not exit" "DNS 核心未退出"
-      return 1
-    }
-    sleep 1
+  ! kill -0 "$pid" 2>/dev/null && return 0
+  is_core_pid "$pid" || return 0
+  # Forced termination is only safe when the process we signalled can still be
+  # identified. Missing or changed starttime means PID reuse or unreadable
+  # state; keep the process instead of guessing.
+  if [ -z "$starttime" ]; then
+    log "Cannot verify resolver start time; skipping forced kill" \
+      "无法确认 DNS 核心启动时间，跳过强制终止"
+    return 1
   fi
+  current=$(core_starttime "$pid") || current=''
+  if [ -z "$current" ]; then
+    log "Cannot verify resolver start time; skipping forced kill" \
+      "无法确认 DNS 核心启动时间，跳过强制终止"
+    return 1
+  fi
+  if [ "$current" != "$starttime" ]; then
+    log "PID reused while stopping resolver; skipping forced kill" \
+      "终止 DNS 核心期间 PID 已复用，跳过强制终止"
+    return 1
+  fi
+  kill -9 "$pid" 2>/dev/null || {
+    is_core_pid "$pid" || return 0
+    log "Resolver did not exit" "DNS 核心未退出"
+    return 1
+  }
+  sleep 1
   if is_core_pid "$pid"; then
     log "Resolver is still running; keeping PID for recovery" "DNS 核心仍在运行，保留 PID 以便恢复"
     return 1
@@ -336,6 +354,7 @@ ensure_service_watchdog() {
 }
 
 start_adguardhome() {
+  local current_state=1 current_pid=''
   start_requested || return 75
   # After a soft reboot an upgraded install can still have the legacy
   # AdGuardHome daemon alive in agh.pid, holding ports 5591/3000. Stop it and
@@ -354,7 +373,17 @@ start_adguardhome() {
   # A live PID is not sufficient: it may be an older abp-dns whose binary was
   # replaced by an upgrade, and the firewall may have been removed by the
   # crash watchdog or a previous listener timeout.
-  if [ -r "$PID_FILE" ] && is_current_abp_dns "$(cat "$PID_FILE")"; then
+  if [ -r "$PID_FILE" ]; then
+    is_current_abp_dns "$(cat "$PID_FILE")"
+    current_state=$?
+  fi
+  if [ "$current_state" = 2 ]; then
+    current_pid=$(cat "$PID_FILE")
+    log "Cannot verify running resolver identity; keeping it alive [PID: $current_pid]" \
+      "无法确认 DNS 核心身份，保留可能健康的进程 [PID: $current_pid]"
+    return 1
+  fi
+  if [ "$current_state" = 0 ]; then
     adg_pid=$(cat "$PID_FILE")
     log "abp-dns is already running; checking DNS takeover" "abp-dns 已运行；检查 DNS 接管"
   else
@@ -538,7 +567,19 @@ __locked)
       ;;
     recover)
       start_requested || exit 75
-      if [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then exit 75; fi
+      recover_state=1
+      if [ -r "$PID_FILE" ]; then
+        is_current_abp_dns "$(cat "$PID_FILE")"
+        recover_state=$?
+      fi
+      case "$recover_state" in
+        0) exit 75 ;;
+        2)
+          log "Cannot verify running resolver identity; skipping recovery" \
+            "无法确认 DNS 核心身份，跳过自动恢复"
+          exit 75
+          ;;
+      esac
       # Unknown is never permission to reattach DNS. Cleanup is the watchdog's
       # first job; recovery only starts after positively verified absence.
       [ "$("$SCRIPT_DIR/iptables.sh" status 2>/dev/null)" = absent ] || exit 75
