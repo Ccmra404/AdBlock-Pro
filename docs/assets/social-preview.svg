@@ -10,7 +10,7 @@
   <g font-family="Arial,Helvetica,sans-serif">
     <text x="84" y="320" font-size="102" font-weight="700" fill="#18181B">AdBlock Pro</text>
     <text x="90" y="398" font-size="44" fill="#202124">Android DNS, under your control.</text>
-    <text x="90" y="472" font-size="28" fill="#5F6368">Powered by AdGuard Home</text>
+    <text x="90" y="472" font-size="28" fill="#5F6368">Powered by AdBlockPro DNS</text>
     <rect x="90" y="522" width="500" height="64" rx="32" fill="#202124"/>
     <text x="340" y="562" font-size="26" text-anchor="middle" fill="#fff">KernelSU · Magisk · APatch</text>
   </g>

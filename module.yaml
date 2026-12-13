@@ -1,12 +1,12 @@
 schemaVersion: 1
 id: bindhosts_personal
 name: AdBlock Pro
-summary: Local DNS ad blocking for rooted Android, powered by AdGuard Home, with per-app filtering, VPN/TUN compatibility bypass, domain observation and optional AI-assisted analysis.
+summary: Local DNS ad blocking for rooted Android with the lightweight, self-developed AdBlockPro DNS core, per-app TPROXY takeover, trusted Wi-Fi auto-pause, VPN/TUN compatibility, domain observation and optional AI-assisted analysis.
 description: docs/kernelsu-listing.md
 license: GPL-3.0-only
 homepage: https://github.com/Ccmra404/AdBlock-Pro
 support: https://github.com/Ccmra404/AdBlock-Pro/issues
-tags: [adblocking, dns, privacy, android, root, kernelsu, magisk, apatch, adguard-home, networking]
+tags: [adblocking, dns, privacy, android, root, kernelsu, magisk, apatch, tproxy, networking]
 authors:
   - name: Ccmra404
     url: https://github.com/Ccmra404

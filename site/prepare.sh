@@ -9,7 +9,7 @@ cp site/en/index.html "$out/en/"
 cp site/support/index.html "$out/support/"
 cp site/assets/style.css site/assets/main.js docs/assets/logo.svg docs/assets/social-preview.svg "$out/assets/"
 cp docs/assets/support/alipay.jpg docs/assets/support/wechat.png "$out/assets/support/"
-for img in home-overview.png rules-dark.png settings-vpn-app-filter.png app-filter-demo.png home-observation.png ai-analysis-demo.png; do
+for img in overview.png rules-dark.png settings-miuix-light.png app-filter-tproxy.png dns-policy.png feedback.png trusted-wifi.png companion-entry.png; do
   cp "docs/assets/screenshots/$img" "$out/assets/screenshots/"
 done
 rsvg-convert -w 1280 -h 640 "$out/assets/social-preview.svg" -o "$out/assets/social-preview.png"

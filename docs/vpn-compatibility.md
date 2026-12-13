@@ -19,7 +19,7 @@
 
 不要同时更改 DNS、订阅和 IPv6 开关，否则无法判断是哪项设置影响结果。本次验证保留了原有模块配置、订阅和 FlClash DNS 设置。
 
-如果访问或分流异常，在同一页面恢复原来的 **系统代理** 设置，再停止并重新启动代理核心。不要靠反复重启 AdGuard Home 排查代理问题。
+如果访问或分流异常，在同一页面恢复原来的 **系统代理** 设置，再停止并重新启动代理核心。不要靠反复重启 AdBlockPro DNS 排查代理问题。
 
 ## 判断测试结果
 
@@ -32,9 +32,9 @@
 
 ## 使用 VPN/TUN 自动兼容
 
-模块默认开启 **系统设置 → VPN/TUN 自动兼容**。模块每 5 秒检查 `tun*` 和 `wg*`，也读取已安装的 NetProxy 服务状态。检测到活动接口、运行中的 NetProxy TUN 或非 `Direct` 模式的 NetProxy eBPF（如 `Rule`/`Proxy`），或暂时无法确认代理状态时，会旁路本模块的 DNS 重定向，AdGuard Home 核心继续运行；仅在未检测到活动 `tun*`/`wg*` 接口且确认 NetProxy 处于 `eBPF + Direct` 模式时保持本模块 DNS 接管共存。代理连续 3 次确认停止（或切回 `eBPF + Direct`），且核心与 TCP、UDP 监听均就绪后，根据已保存的 DNS 接管偏好恢复。
+模块默认开启 **系统设置 → VPN/TUN 自动兼容**。模块每 5 秒检查 `tun*` 和 `wg*`，也读取已安装的 NetProxy 服务状态。检测到活动接口、运行中的 NetProxy TUN 或非 `Direct` 模式的 NetProxy eBPF（如 `Rule`/`Proxy`），或暂时无法确认代理状态时，会旁路本模块的 DNS 重定向，AdBlockPro DNS 核心继续运行；仅在未检测到活动 `tun*`/`wg*` 接口且确认 NetProxy 处于 `eBPF + Direct` 模式时保持本模块 DNS 接管共存。代理连续 3 次确认停止（或切回 `eBPF + Direct`），且核心与 TCP、UDP 监听均就绪后，根据已保存的 DNS 接管偏好恢复。
 
-NetProxy 安装后处于停止状态不会触发旁路。网络诊断会显示 NetProxy 的后端状态。旁路期间 AdGuard Home 的本地 DNS 监听仍可用（默认 `127.0.0.1:5591`）。要同时使用代理和过滤，需要验证 NetProxy 将目标查询实际送到这个地址，并检查 AdGuard Home 的上游查询能正常出站。[NetProxy 8.7.4 路由与 DNS 配置](https://github.com/Fanju6/NetProxy-Magisk/blob/9b5a94d6858f92775958994bdc4fc988205c3c4c/docs/config/routing.md)
+NetProxy 安装后处于停止状态不会触发旁路。网络诊断会显示 NetProxy 的后端状态。旁路期间 AdBlockPro DNS 的本地 DNS 监听仍可用（默认 `127.0.0.1:5591`）。要同时使用代理和过滤，需要验证 NetProxy 将目标查询实际送到这个地址，并检查 AdBlockPro DNS 的上游查询能正常出站。[NetProxy 8.7.4 路由与 DNS 配置](https://github.com/Fanju6/NetProxy-Magisk/blob/9b5a94d6858f92775958994bdc4fc988205c3c4c/docs/config/routing.md)
 
 此选项会旁路整台设备的模块 DNS 接管。分应用 VPN 也会暂时旁路其他应用的模块 DNS。接口仍处于活动状态时，旁路会继续。用户手动关闭 DNS 接管后，自动恢复不会重新开启。若用户启用了模块 IPv6 DNS 接管或阻断，旁路期间也会移除相应规则。
 
@@ -42,7 +42,7 @@ NetProxy 安装后处于停止状态不会触发旁路。网络诊断会显示 N
 
 ## 自动兼容模式真机验收
 
-2026-10-23 在 Redmi K90 Pro Max、Android 17、KernelSU、FlClash 上，使用候选提交 `71b4324` 完成安装和重启验收。VPN 连接时，模块识别到活动 TUN 接口，DNS 重定向变为 `absent`，AdGuard Home 仍运行。VPN 断开后，模块等待约 15 秒再恢复 DNS 重定向。
+2026-10-23 在 Redmi K90 Pro Max、Android 17、KernelSU、FlClash 上，使用候选提交 `71b4324` 完成安装和重启验收。VPN 连接时，模块识别到活动 TUN 接口，DNS 重定向变为 `absent`，当时的 AdGuard Home 核心仍运行。VPN 断开后，模块等待约 15 秒再恢复 DNS 重定向。
 
 VPN 连接期间百度可访问，但外网检测曾短暂超时，GitHub 请求也出现过一次超时；当时模块重定向已暂停。因此这些超时不能归因于模块 DNS 接管，也不能据本次验收认定所有 VPN 网络延迟都已解决。VPN 断开后，普通网络访问恢复。验收结束时，VPN 兼容与 DNS 接管偏好均恢复为关闭。
 
