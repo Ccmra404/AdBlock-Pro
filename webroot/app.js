@@ -1568,6 +1568,9 @@ function closeSettingsPanels(keys) {
     const target = targets[key];
     if (!target) continue;
     state[key] = false;
+    if (key === 'appFilterOpen') { appFilterRequestId += 1; state.appFilterLoading = false; }
+    if (key === 'dnsOpen') { dnsRequestId += 1; state.dnsBusy = false; }
+    if (key === 'dnsPolicyOpen') { dnsPolicyRequestId += 1; state.dnsPolicyBusy = false; }
     const panel = $(target[0]);
     if (panel) panel.innerHTML = '';
     $$(`[data-action="${target[1]}"]`).forEach(button => button.setAttribute('aria-expanded', 'false'));
@@ -3836,11 +3839,12 @@ document.addEventListener('click', async event => {
   }
   switch (button.dataset.action) {
     case 'app-filter-open':
-      if (!state.appFilterOpen) closeSettingsPanels(['dnsOpen', 'dnsPolicyOpen']);
-      state.appFilterOpen = !state.appFilterOpen; renderAppFilter();
-      if (state.appFilterOpen) await Promise.allSettled([loadAppFilter(), loadApplications()]);
+      if (state.appFilterOpen) { closeSettingsPanels(['appFilterOpen']); renderAppFilter(); break; }
+      closeSettingsPanels(['dnsOpen', 'dnsPolicyOpen']);
+      state.appFilterOpen = true; renderAppFilter();
+      await Promise.allSettled([loadAppFilter(), loadApplications()]);
       break;
-    case 'app-filter-close': state.appFilterOpen = false; renderAppFilter(); break;
+    case 'app-filter-close': closeSettingsPanels(['appFilterOpen']); renderAppFilter(); break;
     case 'app-filter-reload': await Promise.allSettled([loadAppFilter(), loadApplications(true)]); break;
     case 'app-filter-page': if (Number.isInteger(Number(button.dataset.page))) { state.appFilterPage = Number(button.dataset.page); renderAppFilterResults(); } break;
     case 'ai-open': void openAI(); break;
@@ -3990,39 +3994,32 @@ document.addEventListener('click', async event => {
       break;
     }
     case 'dns-settings':
-      if (state.dnsOpen) {
-        state.dnsOpen = false; pageFragments.delete('manage');
-        $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'false');
-        render(true); break;
-      }
+      if (state.dnsOpen) { closeSettingsPanels(['dnsOpen']); render(true); break; }
       closeSettingsPanels(['appFilterOpen', 'dnsPolicyOpen']);
       state.dnsOpen = true;
       $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'true');
       await loadDNS();
-      $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (state.dnsOpen) $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       break;
     case 'trusted-wifi-open':
       if (state.trustedWifiOpen) { state.trustedWifiOpen = false; pageFragments.delete('manage'); render(true); break; }
       state.trustedWifiOpen = true; pageFragments.delete('manage'); render(true);
       await loadTrustedWifi(true);
-      $('#trusted-wifi-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (state.trustedWifiOpen) $('#trusted-wifi-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       break;
     case 'trusted-wifi-close': state.trustedWifiOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'trusted-wifi-add': await addTrustedWifiFromInput(); break;
     case 'trusted-wifi-add-current': await addCurrentTrustedWifi(); break;
     case 'trusted-wifi-remove': await removeTrustedWifi(button.dataset.ssid); break;
-    case 'dns-close':
-      state.dnsOpen = false;
-      $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'false');
-      renderDNSSettings(); break;
+    case 'dns-close': closeSettingsPanels(['dnsOpen']); renderDNSSettings(); break;
     case 'dns-policy-open':
-      if (state.dnsPolicyOpen) { state.dnsPolicyOpen = false; pageFragments.delete('manage'); render(true); break; }
+      if (state.dnsPolicyOpen) { closeSettingsPanels(['dnsPolicyOpen']); render(true); break; }
       closeSettingsPanels(['appFilterOpen', 'dnsOpen']);
       state.dnsPolicyOpen = true; pageFragments.delete('manage'); render(true);
       await loadDNSPolicy();
-      $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (state.dnsPolicyOpen) $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       break;
-    case 'dns-policy-close': state.dnsPolicyOpen = false; pageFragments.delete('manage'); render(true); break;
+    case 'dns-policy-close': closeSettingsPanels(['dnsPolicyOpen']); render(true); break;
     case 'backup-open':
       if (state.backupOpen) { state.backupOpen = false; pageFragments.delete('manage'); render(true); break; }
       closeSettingsPanels(['aiSettingsOpen']);

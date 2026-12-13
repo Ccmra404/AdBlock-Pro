@@ -7,16 +7,24 @@ const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8
   .replace(/^import[^\n]*\n/, '').replace(/\ninit\(\);[\s\S]*$/, '\n');
 function harness() {
   const pending = [], catalogue = [], handlers = {}, panel = { innerHTML: '' }, results = { innerHTML: '' }, toast = {};
+  const actionTrigger = { attrs: {}, setAttribute(name, value) { this.attrs[name] = value; }, querySelector() { return null; } };
   const context = vm.createContext({
     document: { documentElement: {}, body: {}, addEventListener(name, fn) { handlers[name] = fn; },
-      querySelector(selector) { return selector === '#app-filter-panel' ? panel : selector === '#app-filter-results' ? results : selector === '#toast' ? toast : null; }, querySelectorAll() { return []; } },
+      querySelector(selector) {
+        if (selector === '#app-filter-panel') return panel;
+        if (selector === '#app-filter-results') return results;
+        if (selector === '#toast') return toast;
+        if (selector === '[data-action="app-filter-open"]') return actionTrigger;
+        return null;
+      },
+      querySelectorAll(selector) { return selector === '[data-action="app-filter-open"]' ? [actionTrigger] : []; } },
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} }, window: {},
     exec: command => new Promise(resolve => pending.push({ command, resolve })),
     listApplications: () => new Promise((resolve, reject) => catalogue.push({ resolve, reject })),
     setTimeout, clearTimeout, setInterval() {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
   });
   vm.runInContext(source, context);
-  return { context, pending, catalogue, handlers, panel, results,
+  return { context, pending, catalogue, handlers, panel, results, actionTrigger,
     ...vm.runInContext('({state, managePage, loadAppFilter, setAppFilter, resetAppFilter, monitorJob, appFilterEntries, appFilterMarkup, appFilterResultsMarkup, loadApplications})', context) };
 }
 async function load(h, text = '') {
@@ -36,6 +44,30 @@ test('settings add a lazy card and only opening it reads exclusions and apps', a
   h.catalogue.shift().resolve([visible]); h.pending.shift().resolve({ errno: 0, stdout: '' }); await opening;
   assert.match(h.panel.innerHTML, /参与过滤/); assert.equal(h.state.appFilterLoaded, true);
   assert.match(h.panel.innerHTML, /VPN 旁路/); assert.match(h.panel.innerHTML, /共享 UID/);
+});
+
+test('closing a pending application read invalidates it and a reopen starts fresh', async () => {
+  const h = harness();
+  h.state.appFilterOpen = true;
+  const first = h.loadAppFilter();
+  const firstRequest = h.pending.shift();
+  await h.handlers.click({ target: { closest(selector) {
+    return selector === '[data-action], [data-filter]' ? { dataset: { action: 'app-filter-close' } } : null;
+  } } });
+  assert.equal(h.state.appFilterOpen, false);
+  assert.equal(h.state.appFilterLoading, false);
+  assert.equal(h.actionTrigger.attrs['aria-expanded'], 'false');
+
+  h.state.appFilterOpen = true;
+  const second = h.loadAppFilter();
+  const secondRequest = h.pending.shift();
+  assert.equal(h.actionTrigger.attrs['aria-expanded'], 'true');
+  firstRequest.resolve({ errno: 0, stdout: 'excluded\t0:com.example.old' });
+  await first;
+  assert.equal(h.state.appFilterExcluded.length, 0, 'late old read is ignored');
+  secondRequest.resolve({ errno: 0, stdout: 'excluded\t0:com.example.new' });
+  await second;
+  assert.deepEqual(Array.from(h.state.appFilterExcluded), ['0:com.example.new']);
 });
 
 test('opening application selection closes DNS peers and exposes a close action', async () => {

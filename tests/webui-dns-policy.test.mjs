@@ -23,7 +23,7 @@ function harness() {
       documentElement: {}, body: {},
       addEventListener(n, fn) { handlers[n] = fn; },
       querySelector(s) { return s === '#dns-policy-panel' ? panel : s === '#toast' ? toast : s === '[data-action="dns-policy-open"]' ? policyTrigger : null; },
-      querySelectorAll() { return []; },
+      querySelectorAll(s) { return s === '[data-action="dns-policy-open"]' ? [policyTrigger] : []; },
     },
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
     window: {},
@@ -167,6 +167,47 @@ test('renderDNSPolicy keeps the trigger aria-expanded in sync and clears a close
   h.panel.innerHTML = 'stale';
   h.renderDNSPolicy();
   assert.equal(h.policyTrigger.attrs['aria-expanded'], 'false');
+  assert.equal(h.panel.innerHTML, '');
+});
+
+test('closing a pending policy read invalidates it and a reopen starts fresh', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {};', h.context);
+  h.state.dnsPolicyOpen = true;
+  const first = h.loadDNSPolicy();
+  const firstRequest = h.pending.shift();
+  await h.click('dns-policy-close');
+  assert.equal(h.state.dnsPolicyOpen, false);
+  assert.equal(h.state.dnsPolicyBusy, false);
+  assert.equal(h.policyTrigger.attrs['aria-expanded'], 'false');
+  firstRequest.resolve({ errno: 0, stdout: policy({ block_mode: 'refused' }) });
+  await first;
+  assert.equal(h.state.dnsPolicyInfo, null, 'late old policy read is ignored');
+  assert.equal(h.panel.innerHTML, '');
+
+  h.state.dnsPolicyOpen = true;
+  const second = h.loadDNSPolicy();
+  const secondRequest = h.pending.shift();
+  secondRequest.resolve({ errno: 0, stdout: policy({ block_mode: 'ip' }) });
+  await second;
+  assert.equal(h.state.dnsPolicyInfo.block_mode, 'ip');
+  assert.equal(h.policyTrigger.attrs['aria-expanded'], 'true');
+  assert.match(h.panel.innerHTML, /<option value="ip" selected>/);
+});
+
+test('switching to DNS settings while a policy read is pending invalidates and clears it', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {}; loadDNS = async () => {};', h.context);
+  h.state.dnsPolicyOpen = true;
+  const read = h.loadDNSPolicy();
+  const request = h.pending.shift();
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, true);
+  assert.equal(h.state.dnsPolicyOpen, false);
+  assert.equal(h.state.dnsPolicyBusy, false);
+  request.resolve({ errno: 0, stdout: policy({ block_mode: 'refused' }) });
+  await read;
+  assert.equal(h.state.dnsPolicyInfo, null);
   assert.equal(h.panel.innerHTML, '');
 });
 

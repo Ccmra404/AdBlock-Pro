@@ -40,6 +40,29 @@ test('the settings entry reads current DNS only when opened and can be collapsed
   assert.equal(h.panel.innerHTML, '');
   assert.equal(h.pending.length, 0);
 });
+test('closing a pending DNS read invalidates it and a reopen starts fresh', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {};', h.context);
+  h.state.dnsOpen = true;
+  const first = h.loadDNS();
+  const firstRequest = h.pending.shift();
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsBusy, false);
+  firstRequest.resolve({ errno: 0, stdout: JSON.stringify(initial()) });
+  await first;
+  assert.equal(h.state.dnsInfo, null, 'late old DNS read is ignored');
+
+  h.state.dnsOpen = true;
+  const second = h.loadDNS();
+  const secondRequest = h.pending.shift();
+  const next = initial();
+  next.config.upstream_mode = 'parallel';
+  secondRequest.resolve({ errno: 0, stdout: JSON.stringify(next) });
+  await second;
+  assert.equal(h.state.dnsInfo.config.upstream_mode, 'parallel');
+});
+
 test('presets only edit the draft and keep current fallback and mode', async () => {
   const h = harness(); await load(h); h.fillDNSPreset('doh');
   assert.deepEqual(Array.from(h.state.dnsDraft.upstream_dns), ['https://dns.alidns.com/dns-query','https://doh.pub/dns-query']);
