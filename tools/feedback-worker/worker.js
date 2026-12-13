@@ -18,6 +18,9 @@ const MAX_DESCRIPTION = 2000;
 const MIN_DESCRIPTION = 6;
 const MAX_CONTACT = 120;
 const MAX_DIAG = 49152;
+// GitHub caps an issue body at 65536 characters; keep a margin because the
+// fences and headings expand whatever the reporter sent.
+const MAX_ISSUE_BODY_CHARS = 60000;
 const DEDUP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_REPO = 'Ccmra404/AdBlock-Pro-Feedback';
 const DEFAULT_DAILY_LIMIT = 80;
@@ -177,22 +180,30 @@ function clientIp(request) {
 
 // User-supplied text may itself contain backtick runs. A fixed three-backtick
 // fence would let that text close the block early and inject Markdown
-// structure (headings, mentions, links) into the Issue. Use a fence strictly
-// longer than the longest run found in the text, keeping the language tag.
-function fenceFor(text, lang = '') {
+// structure (headings, mentions, links) into the Issue. The fence is always
+// longer than the longest run found in the text, and it carries no info string
+// (a language token could itself be attacker-controlled and break the fence).
+function fenceFor(text) {
   let longest = 0;
   for (const run of String(text).match(/`+/g) || []) {
     if (run.length > longest) longest = run.length;
   }
-  const fence = '`'.repeat(Math.max(3, longest + 1));
-  return { open: fence + lang, close: fence };
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+// A field rendered outside a fence must not create links, mentions,
+// cross-references or raw HTML, so its Markdown metacharacters stay literal.
+function markdownInline(value) {
+  return String(value).replace(/[\\`*_[\]()<>#@!~|]/g, '\\$&');
 }
 
 export function buildIssueBody(value, ip, now) {
   const descriptionFence = fenceFor(value.description);
-  // contact is free text rendered outside any fence, so a newline in it would
-  // inject Markdown structure into the Issue. Keep it on one line.
-  const contact = String(value.contact || '').replace(/[\r\n]+/g, ' ').trim() || '(none)';
+  // contact is free text rendered outside any fence: collapse every line
+  // separator (CR, LF, U+0085, U+2028, U+2029) and escape Markdown so it can
+  // never inject structure or a link into the Issue.
+  const contactLines = String(value.contact || '').replace(/[\r\n\u2028\u2029\u0085\v\f]+/g, ' ').trim();
+  const contact = markdownInline(contactLines || '(none)');
   const lines = [
     `**Category:** ${value.category}`,
     `**Submitted (UTC):** ${now.toISOString()}`,
@@ -200,13 +211,13 @@ export function buildIssueBody(value, ip, now) {
     `**Source:** ${ip === 'unknown' ? 'unknown' : 'feedback-relay'}`,
     '',
     '### Description',
-    descriptionFence.open,
+    descriptionFence,
     value.description,
-    descriptionFence.close,
+    descriptionFence,
   ];
   if (value.diag_summary) {
     const diagFence = fenceFor(value.diag_summary);
-    lines.push('', '### Diagnostics summary', diagFence.open, value.diag_summary, diagFence.close);
+    lines.push('', '### Diagnostics summary', diagFence, value.diag_summary, diagFence);
   }
   return lines.join('\n');
 }
@@ -270,6 +281,19 @@ export async function handleSubmit(request, env = {}) {
     return json(200, { ok: true, id: existing });
   }
 
+  // Build the body before consuming daily quota: fences make the body up to
+  // three times the reported text, so an oversized one must be rejected
+  // instead of failing at the GitHub API after the quota was spent.
+  const issue = {
+    // Truncate by code point so a surrogate pair is never split.
+    title: `[feedback] ${value.category}: ${Array.from(description.replace(/\s+/g, ' ')).slice(0, 80).join('')}`,
+    body: buildIssueBody({ ...value, description, contact, diag_summary: diag }, ip, new Date()),
+    labels: ['feedback'],
+  };
+  if (issue.body.length > MAX_ISSUE_BODY_CHARS) {
+    return json(413, { ok: false, error: 'payload_too_large' });
+  }
+
   const limit = Number.parseInt(env.DAILY_LIMIT || '', 10) || DEFAULT_DAILY_LIMIT;
   const used = await store.getSeq(dateKey);
   if (used >= limit) {
@@ -279,12 +303,6 @@ export async function handleSubmit(request, env = {}) {
   const next = used + 1;
   await store.setSeq(dateKey, next);
   const receipt = `FB-${dateKey}-${String(next).padStart(4, '0')}`;
-
-  const issue = {
-    title: `[feedback] ${value.category}: ${description.replace(/\s+/g, ' ').slice(0, 80)}`,
-    body: buildIssueBody({ ...value, description, contact, diag_summary: diag }, ip, new Date()),
-    labels: ['feedback'],
-  };
 
   let ghResponse;
   try {
