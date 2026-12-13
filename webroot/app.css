@@ -190,8 +190,9 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .app-filter-copy{flex:1;min-width:0}.app-filter-copy strong,.app-filter-copy small,.app-filter-copy>span{display:block;overflow-wrap:anywhere}.app-filter-copy strong{font-size:var(--label-size);font-weight:600;line-height:1.4}.app-filter-copy small{margin-top:3px;color:var(--muted);font-size:var(--support-size);line-height:var(--support-line)}.app-filter-copy>span{font-size:var(--support-size);margin-top:5px}.app-filter-row .switch input:disabled+.track{opacity:.45}#app-filter-results>.field-help{white-space:pre-wrap}
 .rule-history{width:100%;border-top:1px solid var(--line);padding-top:.75rem}
 .rule-history .field,.backup-restore .field{flex:1 1 9rem;min-width:0}
-.settings-stack>:is(#dns-settings-panel,#ai-settings-panel):empty{display:none}
-.settings-warning,.settings-editor{margin-top:.5rem}
+.settings-warning{margin-top:.5rem}
+.settings-editor{margin-top:var(--space-3)}
+#dns-settings-panel>.panel,#ai-settings-panel>.panel{margin-top:var(--space-3)}
 .settings-help{margin-inline:.25rem}
 .settings-appearance .dropdown-row{grid-template-columns:38px minmax(0,1fr) auto}
 .dropdown-row{cursor:pointer}
@@ -414,8 +415,8 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .feedback-receipt-back{width:100%;min-height:48px}
 
 /* 5-tab UX polish */
-.settings-stack>:is(#dns-settings-panel,#ai-settings-panel,#app-filter-panel,#dns-policy-panel,#backup-panel):empty{display:none}
-.dns-policy-page{display:grid;gap:.5rem;margin-top:var(--group-gap)}
+.settings-stack :is(#trusted-wifi-panel,#dns-settings-panel,#ai-settings-panel,#app-filter-panel,#dns-policy-panel,#backup-panel):empty{display:none}
+.dns-policy-page{display:grid;gap:.5rem;margin-top:var(--space-3)}
 .dns-policy-page>.section-title{margin-bottom:0}
 .dns-policy-page .dns-policy-fields{margin-top:.25rem}
 

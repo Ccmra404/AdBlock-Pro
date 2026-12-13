@@ -722,6 +722,32 @@ test('settings reorganizes into five cohesive groups without duplicate maintenan
   assert.doesNotMatch(html, /data-nav="logs"/, 'the duplicate 运行日志 entry is gone');
   assert.match(html, /data-action="backup-open"/);
   assert.match(html, /data-action="dns-policy-open"/);
+  assert.match(html, /<\/section>\s*<div id="diag-section"><section>/, 'diagnostics is a settings-stack sibling');
+  assert.match(html, /<\/div>\s*<section>\s*<h2 class="section-title group-title">维护与工具<\/h2>/, 'maintenance stays the following group');
+});
+
+test('settings subpages and mixed Miuix rows keep their spacing and separators', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const appCss = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
+  assert.match(style, /:root\[data-ui-style="miuix"\] :is\(\.m3-group,\.rows,\.action-list\)>:is\(\.m3-row,\.rowitem,\.action-row\)\+:is\(\.m3-row,\.rowitem,\.action-row\)\{border-top:1px solid var\(--outline-variant\)\}/);
+  assert.match(style, /\.settings-subpage\{margin-top:var\(--space-3\)\}/);
+  assert.match(appCss, /\.settings-editor\{margin-top:var\(--space-3\)\}/);
+  assert.match(appCss, /\.dns-policy-page\{display:grid;gap:\.5rem;margin-top:var\(--space-3\)\}/);
+  assert.match(appCss, /#dns-settings-panel>\.panel,#ai-settings-panel>\.panel\{margin-top:var\(--space-3\)\}/);
+  assert.match(appCss, /\.settings-stack :is\(#trusted-wifi-panel,#dns-settings-panel,#ai-settings-panel,#app-filter-panel,#dns-policy-panel,#backup-panel\):empty\{display:none\}/);
+  assert.doesNotMatch(appCss, /\.settings-stack>:is\(/);
+});
+
+test('backup groups mix action rows and disclosure rows under the same separator rule', () => {
+  const h = harness();
+  h.state.backupOpen = true;
+  const html = h.managePage();
+  const backupStart = html.indexOf('id="backup-panel"');
+  const groupStart = html.indexOf('<div class="action-list m3-group">', backupStart);
+  const groupEnd = html.indexOf('</section>', groupStart);
+  const group = html.slice(groupStart, groupEnd);
+  assert.match(group, /data-action="backup-export"/);
+  assert.match(group, /class="m3-row group-disclosure"/);
 });
 
 test('maintenance tools no longer offer a manual stats reset', () => {

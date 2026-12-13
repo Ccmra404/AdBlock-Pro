@@ -65,6 +65,16 @@ test('Settings expose block mode, optimistic cache and the collapsible DoH bypas
   assert.match(settings, /data-toggle="policy-canary"/);
   assert.match(settings, /阻断 DoT（853）/);
   assert.match(settings, /拦截 DoH Canary/);
+  assert.match(settings, /<div id="dns-policy-panel"><section class="panel settings-subpage dns-policy-page">/);
+});
+
+test('the DNS policy subpage uses the shared panel shell and close action', () => {
+  const h = harness();
+  const html = h.dnsPolicyMarkup();
+  assert.match(html, /^<section class="panel settings-subpage dns-policy-page">/);
+  assert.match(html, /<div class="panel-head"><div><h2 class="section-title">拦截与缓存策略<\/h2>/);
+  assert.match(html, /data-action="dns-policy-close">收起<\/button>/);
+  assert.doesNotMatch(html, /^<div class="settings-editor/);
 });
 
 test('policy info is read from the DNS helper and rendered with its current values', async () => {

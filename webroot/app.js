@@ -1329,9 +1329,8 @@ function dnsPolicyMarkup() {
   const available = Boolean(state.dnsPolicyLoaded && info?.available);
   const disabled = Boolean(state.dnsPolicyBusy || state.busy || !available);
   const modes = [['ip', '0.0.0.0（默认）'], ['nxdomain', 'NXDOMAIN'], ['refused', 'REFUSED']];
-  return `<div class="settings-editor dns-policy-page">
-    <h2 class="section-title">拦截与缓存策略</h2>
-    <p class="section-sub">作用于本机 DNS 引擎；保存后会短暂重启解析服务。打开即自动读取，切换开关后立即应用。</p>
+  return `<section class="panel settings-subpage dns-policy-page">
+    <div class="panel-head"><div><h2 class="section-title">拦截与缓存策略</h2><p class="section-sub">作用于本机 DNS 引擎；保存后会短暂重启解析服务。打开即自动读取，切换开关后立即应用。</p></div><button type="button" class="btn" data-action="dns-policy-close">收起</button></div>
     ${state.dnsPolicyBusy ? '<p class="field-help" role="status">正在读取 DNS 引擎策略…</p>' : ''}
     ${state.dnsPolicyLoaded && info && !info.available ? '<p class="notice warn">当前无法读取 abp-dns.json，策略修改已停用；请先确认 DNS 核心已正确安装。</p>' : ''}
     <fieldset class="dns-policy-fields" ${disabled ? 'disabled' : ''}>
@@ -1352,7 +1351,7 @@ function dnsPolicyMarkup() {
       </details>
     </fieldset>
     <div id="dns-policy-feedback" aria-live="polite">${dnsPolicyFeedbackMarkup()}</div>
-  </div>`;
+  </section>`;
 }
 function renderDNSPolicy() {
   pageFragments.delete('manage');
@@ -1717,6 +1716,7 @@ function feedbackFormMarkup() {
           <span class="feedback-label-row"><span>发生了什么</span><span id="feedback-counter" class="feedback-counter">${count} / 2000</span></span>
           <textarea class="field" id="feedback-text" maxlength="2000" placeholder="如：打开 XX App 仍有开屏广告" aria-required="true">${esc(state.feedbackText)}</textarea>
         </label>
+        <p class="field-help feedback-attach-hint">暂不支持直接附截图；如需附图可留联系方式或在 GitHub Issue 补充。</p>
         <label class="feedback-field" for="feedback-contact">
           <span class="feedback-label-row"><span>联系方式</span><span class="feedback-optional">选填 · 仅开发者可见</span></span>
           <input class="field" id="feedback-contact" type="text" maxlength="120" autocomplete="off" value="${esc(state.feedbackContact)}" placeholder="酷安 ID / 邮箱，方便回访">
@@ -2066,9 +2066,9 @@ function managePage() {
         </div>
         <div data-appearance-overlay>${appearanceMenuMarkup()}</div>
       </section>
+      <div id="diag-section">${diagnosticsMarkup()}</div>
       <section>
         <h2 class="section-title group-title">维护与工具</h2>
-        <div id="diag-section">${diagnosticsMarkup()}</div>
         <div class="action-list m3-group">
           ${actionRow('download', '备份与恢复', '导出、恢复与恢复默认设置', `data-action="backup-open" aria-expanded="${state.backupOpen}" aria-controls="backup-panel"`)}
           ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', 'data-action="ai-settings"')}

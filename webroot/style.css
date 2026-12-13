@@ -532,9 +532,7 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 :root[data-ui-style="miuix"] .m3-group>.m3-row,
 :root[data-ui-style="miuix"] .rows .rowitem,
 :root[data-ui-style="miuix"] .action-row{border:0;box-shadow:none;border-radius:0;background:transparent}
-:root[data-ui-style="miuix"] .m3-group>.m3-row+.m3-row,
-:root[data-ui-style="miuix"] .rows .rowitem+.rowitem,
-:root[data-ui-style="miuix"] .action-row+.action-row{border-top:1px solid var(--outline-variant)}
+:root[data-ui-style="miuix"] :is(.m3-group,.rows,.action-list)>:is(.m3-row,.rowitem,.action-row)+:is(.m3-row,.rowitem,.action-row){border-top:1px solid var(--outline-variant)}
 :root[data-ui-style="miuix"] .rowicon{width:28px;height:28px;border:0;background:transparent;color:var(--on-surface)}
 :root[data-ui-style="miuix"] .rowicon svg{width:22px;height:22px}
 :root[data-ui-style="miuix"] .action-row{grid-template-columns:28px minmax(0,1fr) 20px}
@@ -597,6 +595,6 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 .observation-entry .action-row{background:var(--primary-container);color:var(--on-primary-container);border-color:color-mix(in srgb,var(--primary) 18%,transparent)}
 .observation-entry .action-row small{color:var(--on-primary-container);opacity:.78}
 .list-tab-panel{min-width:0}
-.settings-subpage{margin-top:var(--group-gap)}
+.settings-subpage{margin-top:var(--space-3)}
 :root[data-ui-style="miuix"] .segmented{border-radius:12px}
 :root[data-ui-style="miuix"] .segment{border-radius:10px}

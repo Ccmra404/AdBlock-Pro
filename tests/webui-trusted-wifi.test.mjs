@@ -70,6 +70,16 @@ test('Settings shows one compact trusted Wi-Fi sub-entry row and never inlines t
   assert.match(h.managePage(), /未配置/);
 });
 
+test('the trusted Wi-Fi action sits among switch rows in one grouped list', () => {
+  const h = harness();
+  const html = h.managePage();
+  const start = html.indexOf('<div class="rows m3-group">');
+  const end = html.indexOf('</section>', start);
+  const group = html.slice(start, end);
+  assert.match(group, /class="rowitem"/);
+  assert.match(group, /data-action="trusted-wifi-open"/);
+});
+
 test('opening the sub-page reads the saved list and the current SSID without location permission', async () => {
   const h = harness();
   await openPanel(h);
