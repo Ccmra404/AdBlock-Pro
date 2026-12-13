@@ -174,6 +174,16 @@ test('diag-export.sh --summary emits a bounded plain-text summary without secret
   assert.match(r.stdout, /module_version_code=77/);
   assert.match(r.stdout, /"engine":"abp-dns"/);
   assert.match(r.stdout, /diag_ipv4_iptables_backend=nf_tables/);
+  // The WebUI promises "automatically attach sanitized logs": the summary must
+  // really carry the redacted log tails and the triage sections.
+  assert.match(r.stdout, /## 日志尾部（脱敏/);
+  assert.match(r.stdout, /===== service.log \(last 25 lines\) =====/);
+  assert.match(r.stdout, /===== bin.log \(last 30 lines\) =====/);
+  assert.match(r.stdout, /### 进程与权限现场/);
+  assert.match(r.stdout, /## 最近一次 WebUI 任务（脱敏）/);
+  assert.match(r.stdout, /### 时区、策略与统计/);
+  assert.match(r.stdout, /diagnostic_version=2/);
+  assert.match(r.stdout, /redaction_status=pass/);
   assertNoSecrets(r.stdout, f.secrets);
   assert.doesNotMatch(r.stdout, /^admin\.auth$|querylog\.json|blacklist\.txt|whitelist\.txt/m,
     'forbidden file names stay out of the summary');
@@ -193,6 +203,7 @@ test('--preview prints the sanitized summary and never touches the network', t =
   assert.match(r.stdout, /附带脱敏诊断摘要：是/);
   assert.match(r.stdout, /----- 脱敏诊断摘要 -----/);
   assert.match(r.stdout, /module_version=v0\.15\.0/);
+  assert.match(r.stdout, /## 日志尾部（脱敏/);
   assertNoSecrets(r.stdout, f.secrets);
   assert.deepEqual(f.calls(), [], 'preview must not call curl');
 });

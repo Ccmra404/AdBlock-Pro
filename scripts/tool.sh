@@ -127,11 +127,176 @@ wait_for_dns_ready() {
   return 1
 }
 
-is_our_adguardhome() {
-  candidate=$1
-  case "$candidate" in ''|*[!0-9]*) return 1 ;; esac
+# argv[0] is the only trustworthy identity marker in /proc/$p/cmdline: a
+# "sh -c '... $BIN_DIR/abp-dns ...'" wrapper carries the path as an argument
+# but is not the core itself. Read the first NUL-separated field exactly.
+core_argv0() {
+  local candidate=$1
   [ -r "/proc/$candidate/cmdline" ] || return 1
-  "$BB" tr '\000' ' ' < "/proc/$candidate/cmdline" | "$BB" grep -Fq "$BIN_DIR/abp-dns"
+  "$BB" tr '\000' '\n' < "/proc/$candidate/cmdline" | "$BB" sed -n '1p'
+}
+
+# /proc/$p/exe keeps the original path even after the binary was replaced;
+# the kernel then appends " (deleted)". When the link is readable it must
+# point at our own binary (current or replaced), otherwise it is not ours.
+core_exe_target() {
+  "$BB" readlink "/proc/$1/exe" 2>/dev/null || readlink "/proc/$1/exe" 2>/dev/null
+}
+
+core_exe_matches() {
+  local target
+  target=$(core_exe_target "$1") || target=''
+  [ -n "$target" ] || return 0
+  case "$target" in
+    "$2"|"$2 (deleted)") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+core_identity_matches() {
+  local candidate=$1 expected=$2
+  case "$candidate" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$(core_argv0 "$candidate")" = "$expected" ] || return 1
+  core_exe_matches "$candidate" "$expected"
+}
+
+is_our_adguardhome() {
+  core_identity_matches "$1" "$BIN_DIR/abp-dns"
+}
+
+# A soft reboot restarts only the Android framework (Zygote); the Linux kernel
+# and detached daemons survive. A user upgrading from v0.15.0 can therefore
+# still have the legacy AdGuardHome binary running with its PID in agh.pid,
+# holding ports 5591/3000. Matching only $BIN_DIR/abp-dns leaves that process
+# alive and every new core exits on a listening-port collision.
+is_legacy_adguardhome() {
+  core_identity_matches "$1" "$BIN_DIR/AdGuardHome"
+}
+
+is_core_pid() {
+  is_our_adguardhome "$1" || is_legacy_adguardhome "$1"
+}
+
+core_dev_inode() {
+  "$BB" stat -L -c '%d:%i' "$1" 2>/dev/null ||
+    stat -L -c '%d:%i' "$1" 2>/dev/null
+}
+
+# A soft-rebooted upgrade may leave an older abp-dns alive whose binary was
+# replaced on disk. Only a non-deleted exe whose dev:inode matches the current
+# on-disk core is the running instance of this version.
+# Returns 0 for the current binary, 1 for an explicitly superseded/deleted
+# instance, and 2 when identity cannot be verified (unreadable exe or stat).
+# Callers must not treat 2 as proof that the core is stale.
+is_current_abp_dns() {
+  local pid=$1 target on_disk in_memory
+  is_our_adguardhome "$pid" || return 1
+  target=$(core_exe_target "$pid") || target=''
+  [ -n "$target" ] || return 2
+  [ "$target" = "$BIN_DIR/abp-dns" ] || return 1
+  on_disk=$(core_dev_inode "$BIN_DIR/abp-dns") || on_disk=''
+  [ -n "$on_disk" ] || return 2
+  in_memory=$(core_dev_inode "/proc/$pid/exe") || in_memory=''
+  [ -n "$in_memory" ] || return 2
+  [ "$on_disk" = "$in_memory" ] || return 1
+  return 0
+}
+
+# Field 20 after the final ')' in /proc/$p/stat is starttime (clock ticks at
+# process start). Comparing it before SIGKILL prevents killing a reused PID.
+core_starttime() {
+  local line rest
+  [ -r "/proc/$1/stat" ] || return 1
+  IFS= read -r line < "/proc/$1/stat" || return 1
+  rest=${line##*) }
+  # Intentional word splitting: stat fields are space separated.
+  # shellcheck disable=SC2086
+  set -- $rest
+  [ "$#" -ge 20 ] || return 1
+  printf '%s\n' "${20}"
+}
+
+# SIGTERM is asynchronous. An immediate restart can race the previous process
+# for the DNS listening port, so wait for confirmed exit before continuing.
+# Returns 0 only once the PID is gone, or if it was never a core process.
+terminate_core_pid() {
+  local pid=$1 waited=0 starttime='' current=''
+  is_core_pid "$pid" || return 1
+  starttime=$(core_starttime "$pid") || starttime=''
+  kill "$pid" 2>/dev/null || {
+    is_core_pid "$pid" || return 0
+    log "Could not stop resolver" "无法终止 DNS 核心"
+    return 1
+  }
+  while [ "$waited" -lt 6 ]; do
+    ! kill -0 "$pid" 2>/dev/null && return 0
+    is_core_pid "$pid" || return 0
+    sleep 1
+    waited=$((waited + 1))
+  done
+  ! kill -0 "$pid" 2>/dev/null && return 0
+  is_core_pid "$pid" || return 0
+  # Forced termination is only safe when the process we signalled can still be
+  # identified. Missing or changed starttime means PID reuse or unreadable
+  # state; keep the process instead of guessing.
+  if [ -z "$starttime" ]; then
+    log "Cannot verify resolver start time; skipping forced kill" \
+      "无法确认 DNS 核心启动时间，跳过强制终止"
+    return 1
+  fi
+  current=$(core_starttime "$pid") || current=''
+  if [ -z "$current" ]; then
+    log "Cannot verify resolver start time; skipping forced kill" \
+      "无法确认 DNS 核心启动时间，跳过强制终止"
+    return 1
+  fi
+  if [ "$current" != "$starttime" ]; then
+    log "PID reused while stopping resolver; skipping forced kill" \
+      "终止 DNS 核心期间 PID 已复用，跳过强制终止"
+    return 1
+  fi
+  kill -9 "$pid" 2>/dev/null || {
+    is_core_pid "$pid" || return 0
+    log "Resolver did not exit" "DNS 核心未退出"
+    return 1
+  }
+  sleep 1
+  if is_core_pid "$pid"; then
+    log "Resolver is still running; keeping PID for recovery" "DNS 核心仍在运行，保留 PID 以便恢复"
+    return 1
+  fi
+  return 0
+}
+
+# A soft reboot can leave a DNS core as an orphan: agh.pid points at a dead PID
+# (or is missing) while the old process keeps holding 5591/3000. That applies
+# both to legacy AdGuardHome (v0.15.0 -> v0.15.1) and to an older abp-dns left
+# by a future upgrade (v0.15.1 -> v0.15.2). A single grep -l pass over /proc
+# cmdlines produces candidates cheaply; the precise is_legacy_adguardhome() /
+# is_our_adguardhome() checks remain the only kill authority. They verify
+# argv[0] exactly (Linux keeps argv even after the binary is removed) plus,
+# when readable, /proc/$p/exe pointing at our binary or its " (deleted)"
+# replacement. The PID file's confirmed instance and the current shell are
+# never signalled, so a healthy running core is untouched and neither a
+# matching basename nor an sh -c wrapper can kill an unrelated process.
+terminate_orphan_cores() {
+  local proc_file p dir known_pid candidates label
+  known_pid=$(cat "$PID_FILE" 2>/dev/null) || known_pid=''
+  candidates=$("$BB" grep -l -F -e "$BIN_DIR/AdGuardHome" -e "$BIN_DIR/abp-dns" \
+    /proc/[0-9]*/cmdline 2>/dev/null) || candidates=''
+  for proc_file in $candidates; do
+    dir=${proc_file%/*}
+    p=${dir##*/}
+    [ "$p" = "$known_pid" ] && continue
+    [ "$p" = "$$" ] && continue
+    if is_legacy_adguardhome "$p"; then label='旧版 AdGuardHome'
+    elif is_our_adguardhome "$p"; then label='旧版 abp-dns'
+    else continue; fi
+    log "Stopping orphan $label core before core transition [PID: $p]" \
+      "核心切换前清理游离$label [PID: $p]"
+    terminate_core_pid "$p" || return 1
+  done
+  return 0
 }
 
 # setuidgid may briefly keep its own cmdline before exec replaces it with the core.
@@ -189,13 +354,48 @@ ensure_service_watchdog() {
 }
 
 start_adguardhome() {
+  local current_state=1 current_pid=''
   start_requested || return 75
-  # A live PID is not sufficient: the firewall may have been removed by
-  # the crash watchdog or a previous listener timeout.
-  if [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then
+  # After a soft reboot an upgraded install can still have the legacy
+  # AdGuardHome daemon alive in agh.pid, holding ports 5591/3000. Stop it and
+  # confirm it exited before launching abp-dns, otherwise the new core exits
+  # on a bind collision and the start is reported as failed.
+  if [ -r "$PID_FILE" ] && is_legacy_adguardhome "$(cat "$PID_FILE")"; then
+    legacy_pid=$(cat "$PID_FILE")
+    log "Stopping legacy AdGuardHome before start [PID: $legacy_pid]" \
+      "启动前停止旧版 AdGuardHome [PID: $legacy_pid]"
+    terminate_core_pid "$legacy_pid" || return 1
+    rm -f "$PID_FILE"
+  fi
+  # The PID file can be stale while a core survives as an orphan (legacy
+  # AdGuardHome or an older abp-dns from a previous upgrade).
+  terminate_orphan_cores || return 1
+  # A live PID is not sufficient: it may be an older abp-dns whose binary was
+  # replaced by an upgrade, and the firewall may have been removed by the
+  # crash watchdog or a previous listener timeout.
+  if [ -r "$PID_FILE" ]; then
+    is_current_abp_dns "$(cat "$PID_FILE")"
+    current_state=$?
+  fi
+  if [ "$current_state" = 2 ]; then
+    current_pid=$(cat "$PID_FILE")
+    log "Cannot verify running resolver identity; keeping it alive [PID: $current_pid]" \
+      "无法确认 DNS 核心身份，保留可能健康的进程 [PID: $current_pid]"
+    return 1
+  fi
+  if [ "$current_state" = 0 ]; then
     adg_pid=$(cat "$PID_FILE")
     log "abp-dns is already running; checking DNS takeover" "abp-dns 已运行；检查 DNS 接管"
   else
+    # agh.pid still points at a superseded core: stop it before launching the
+    # new binary, otherwise it keeps holding 5591/3000 across the upgrade.
+    if [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then
+      superseded_pid=$(cat "$PID_FILE")
+      log "Stopping superseded abp-dns before start [PID: $superseded_pid]" \
+        "启动前停止旧版 abp-dns [PID: $superseded_pid]"
+      terminate_core_pid "$superseded_pid" || return 1
+      rm -f "$PID_FILE"
+    fi
     export SSL_CERT_DIR="/system/etc/security/cacerts/"
     export TZ="$timezone"
     [ ! -f "$AGH_DIR/bin.log" ] || mv "$AGH_DIR/bin.log" "$AGH_DIR/bin.log.bak"
@@ -293,29 +493,12 @@ stop_adguardhome() {
     log "Cannot remove DNS redirect; leaving resolver running" "无法移除 DNS 重定向，保留解析服务运行以防断网"
     return 1
   fi
+  # Only safe once redirects are gone: an orphan may still be serving DNS.
+  terminate_orphan_cores || return 1
   if [ -r "$PID_FILE" ]; then
     pid=$(cat "$PID_FILE")
-    if is_our_adguardhome "$pid"; then
-      # SIGTERM is asynchronous. An immediate restart can race the previous
-      # process for the DNS listening port, so wait for confirmed exit first.
-      kill "$pid" 2>/dev/null || {
-        is_our_adguardhome "$pid" && { log "Could not stop resolver" "无法终止 DNS 核心"; return 1; }
-      }
-      waited=0
-      while is_our_adguardhome "$pid" && [ "$waited" -lt 6 ]; do
-        sleep 1
-        waited=$((waited + 1))
-      done
-      if is_our_adguardhome "$pid"; then
-        kill -9 "$pid" 2>/dev/null || {
-          is_our_adguardhome "$pid" && { log "Resolver did not exit" "DNS 核心未退出"; return 1; }
-        }
-        sleep 1
-      fi
-      if is_our_adguardhome "$pid"; then
-        log "Resolver is still running; keeping PID for recovery" "DNS 核心仍在运行，保留 PID 以便恢复"
-        return 1
-      fi
+    if is_core_pid "$pid"; then
+      terminate_core_pid "$pid" || return 1
       log "abp-dns stopped [PID: $pid]" "abp-dns 已停止 [PID: $pid]"
     else
       log "Stale PID file; unrelated process untouched" "PID 文件失效，未终止其他进程"
@@ -384,7 +567,19 @@ __locked)
       ;;
     recover)
       start_requested || exit 75
-      if [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then exit 75; fi
+      recover_state=1
+      if [ -r "$PID_FILE" ]; then
+        is_current_abp_dns "$(cat "$PID_FILE")"
+        recover_state=$?
+      fi
+      case "$recover_state" in
+        0) exit 75 ;;
+        2)
+          log "Cannot verify running resolver identity; skipping recovery" \
+            "无法确认 DNS 核心身份，跳过自动恢复"
+          exit 75
+          ;;
+      esac
       # Unknown is never permission to reattach DNS. Cleanup is the watchdog's
       # first job; recovery only starts after positively verified absence.
       [ "$("$SCRIPT_DIR/iptables.sh" status 2>/dev/null)" = absent ] || exit 75

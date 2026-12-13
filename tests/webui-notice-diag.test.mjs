@@ -273,6 +273,8 @@ test('Settings shows only the single 问题反馈 entry and no diagnostic export
   const html = h.managePage();
   assert.match(html, /id="diag-section"/);
   assert.match(html, /诊断与反馈/);
+  assert.match(html, /<\/section>\s*<div id="diag-section"><section>/, 'diagnostics is a settings-stack sibling');
+  assert.match(html, /<\/div>\s*<section>\s*<h2 class="section-title group-title">维护与工具<\/h2>/, 'maintenance stays the following group');
   assert.match(html, /问题反馈/);
   assert.match(html, /反馈漏拦、误杀或断网问题，自动附带脱敏日志/);
   assert.match(html, /data-action="feedback-open"/);
@@ -297,6 +299,7 @@ test('opening the feedback sheet renders the 2x2 grid, counter, switch and actio
   assert.match(html, /直接提交给开发者，无需登录 GitHub/);
   assert.match(html, /class="feedback-close"[^>]*>×<\/button>/);
   assert.match(html, /class="feedback-kind-grid"/);
+  assert.match(html, /暂不支持直接附截图；如需附图可留联系方式或在 GitHub Issue 补充。/);
   for (const text of ['广告漏拦', '页面误杀', '断网 \/ 代理冲突', '其他建议']) {
     assert.ok(html.includes(text), 'kind option: ' + text);
   }

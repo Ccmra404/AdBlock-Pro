@@ -22,6 +22,12 @@ import (
 	"syscall"
 	"time"
 
+	// Android ships tzdata under /apex, not /usr/share/zoneinfo, so resolving
+	// TZ (settings.conf sets Asia/Shanghai) fails and time falls back to UTC:
+	// log lines looked eight hours old and the weekly counters rolled over at
+	// 08:00 local. The embedded database makes the zone resolvable everywhere.
+	_ "time/tzdata"
+
 	"github.com/miekg/dns"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/api"
@@ -51,7 +57,26 @@ func logStatsSaveError(err error) {
 	log.Printf("stats: cannot persist counters: %v (further failures are logged at most hourly)", err)
 }
 
+// warnUnresolvableTZ reports a TZ value the runtime cannot resolve. Without it
+// Go silently falls back to UTC, which shifts log timestamps and the weekly
+// statistics boundary without any hint in the log.
+func warnUnresolvableTZ() {
+	tz := os.Getenv("TZ")
+	if tz == "" {
+		return
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		log.Printf("time: cannot resolve TZ=%q (%v); log timestamps and the weekly reset use %s", tz, err, time.Local)
+		return
+	}
+	if loc.String() != tz {
+		log.Printf("time: TZ=%q resolved to %q", tz, loc)
+	}
+}
+
 func main() {
+	warnUnresolvableTZ()
 	if err := run(os.Args[1:]); err != nil {
 		log.Fatalf("abp-dns: %v", err)
 	}

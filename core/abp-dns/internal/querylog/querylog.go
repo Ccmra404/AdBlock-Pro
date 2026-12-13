@@ -336,6 +336,40 @@ type persistedStats struct {
 	Allowed uint64 `json:"allowed"`
 }
 
+// isoWeekStart returns the local Monday 00:00 of the ISO week named by week
+// ("2026-W50"). ok is false for an empty or malformed value.
+func isoWeekStart(week string) (time.Time, bool) {
+	var year, number int
+	if _, err := fmt.Sscanf(week, "%d-W%d", &year, &number); err != nil {
+		return time.Time{}, false
+	}
+	if number < 1 || number > 53 {
+		return time.Time{}, false
+	}
+	// 4 January always falls in ISO week 1, and ISO weeks start on Monday.
+	jan4 := time.Date(year, time.January, 4, 0, 0, 0, 0, time.Local)
+	monday := jan4.AddDate(0, 0, -((int(jan4.Weekday()) + 6) % 7))
+	return monday.AddDate(0, 0, (number-1)*7), true
+}
+
+// shouldRollOver reports whether current is a strictly later week than stored.
+// Anything else (same week, an earlier week after a timezone change, or an
+// unparsable value) must keep the accumulated counters.
+func shouldRollOver(stored, current string) bool {
+	if current == stored {
+		return false
+	}
+	newStart, okNew := isoWeekStart(current)
+	if !okNew {
+		return false
+	}
+	oldStart, okOld := isoWeekStart(stored)
+	if !okOld {
+		return true
+	}
+	return newStart.After(oldStart)
+}
+
 func isoWeekNow() string {
 	y, w := time.Now().ISOWeek()
 	return fmt.Sprintf("%04d-W%02d", y, w)
@@ -347,21 +381,29 @@ func (l *Log) ensureCurrentWeekLocked() {
 		l.week = cur
 		return
 	}
-	if l.week != cur {
-		l.total = 0
-		l.blocked = 0
-		l.allowed = 0
-		l.dropped = 0
-		l.savedTotal = 0
-		l.durationSum = 0
-		// The per-domain rankings describe the same ISO week as the counters,
-		// so they must roll over together. Otherwise domains from the previous
-		// week keep showing up in the current week's top lists.
-		clear(l.queried)
-		clear(l.blockedDomains)
-		l.week = cur
-		l.dirty = true
+	if l.week == cur {
+		return
 	}
+	if !shouldRollOver(l.week, cur) {
+		// A timezone change (or a clock that stepped backwards) can produce an
+		// earlier week string. The counters still describe what the overview is
+		// showing, so relabel the week instead of wiping them.
+		l.week = cur
+		return
+	}
+	l.total = 0
+	l.blocked = 0
+	l.allowed = 0
+	l.dropped = 0
+	l.savedTotal = 0
+	l.durationSum = 0
+	// The per-domain rankings describe the same ISO week as the counters,
+	// so they must roll over together. Otherwise domains from the previous
+	// week keep showing up in the current week's top lists.
+	clear(l.queried)
+	clear(l.blockedDomains)
+	l.week = cur
+	l.dirty = true
 }
 
 // LoadStats restores cumulative counters from path if it exists. Missing files are ignored.

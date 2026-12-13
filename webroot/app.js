@@ -28,7 +28,7 @@ const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(i
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
-Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false, companionInstalled: null, companionBundled: false, companionInstalling: false, companionDetectError: '', companionGuideDismissed: typeof localStorage !== 'undefined' && localStorage.getItem('abp-companion-guide-dismissed') === '1' });
+Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsLoading: false, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false, companionInstalled: null, companionBundled: false, companionInstalling: false, companionDetectError: '', companionGuideDismissed: typeof localStorage !== 'undefined' && localStorage.getItem('abp-companion-guide-dismissed') === '1' });
 
 const COMPANION_PKG = 'com.ccmra.adblockpro';
 const COMPANION_DISMISSED_KEY = 'abp-companion-guide-dismissed';
@@ -150,7 +150,7 @@ Object.assign(state, { trustedWifiOpen: false, trustedWifiLoaded: false, trusted
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
 Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, noticeIndex: 0, noticeOpen: false, noticeAutoOpened: false, feedbackOpen: false, feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '' });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
-Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '', catalogPreview: {} });
+Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
 let domainCheckRequestId = 0;
 let appFilterRequestId = 0;
 const AI_PENDING_KEY = 'abp-ai-job';
@@ -883,23 +883,6 @@ function sortCatalogItems(items) {
   for (const item of items) (catalogBrandMatches(item, brand) ? matched : rest).push(item);
   return matched.length ? [...matched, ...rest] : items;
 }
-function parseNetNewPreview(raw) {
-  const payload = String(raw || '').split(/\r?\n/).map(line => line.trim()).find(line => line.startsWith('{')) || '';
-  let data;
-  try { data = JSON.parse(payload); } catch { throw new Error('净增预览格式无效'); }
-  if (!data || typeof data !== 'object' || Array.isArray(data) || !['total', 'net_new', 'duplicate'].every(key => Number.isInteger(data[key]) && data[key] >= 0)) {
-    throw new Error('净增预览格式无效');
-  }
-  return { total: data.total, net_new: data.net_new, duplicate: data.duplicate };
-}
-function formatNetNewPreview(data) {
-  return `共 ${fmt(data.total)} 条 · 预计净增 ${fmt(data.net_new)} 条（重复 ${fmt(data.duplicate)} 条）`;
-}
-function catalogPreviewMarkup(id) {
-  const preview = state.catalogPreview?.[id];
-  const tone = preview?.status === 'error' ? ' is-error' : preview?.status === 'loading' ? ' is-loading' : '';
-  return `<small class="catalog-netnew${tone}" data-catalog-netnew="${esc(id)}">${esc(preview?.text || '')}</small>`;
-}
 function isFilterStatusReadable(status) {
   // AdBlockPro DNS (Go) serializes empty nil filter slices as JSON null.
   const isFilterList = value => Array.isArray(value) || value === null;
@@ -1118,10 +1101,7 @@ function subscriptionAddMarkup() {
     const actionBtn = isShared
       ? `<button type="button" class="btn" data-action="catalog-open-shared">前往共享规则库</button>`
       : `<button type="button" class="btn ${added ? '' : 'btn-primary'}" data-action="catalog-add" data-catalog-id="${esc(item.id)}" ${added ? 'disabled' : ''}>${added ? '已添加' : '添加'}</button>`;
-    const previewBtn = isShared
-      ? ''
-      : `<button type="button" class="btn btn-plain catalog-preview-btn" data-action="catalog-preview" data-catalog-id="${esc(item.id)}" aria-label="${esc(`预览 ${item.name} 的净增规则`)}">预览净增</button>`;
-    return `<div class="catalog-row"><div class="source-copy"><strong>${esc(item.name)} <span class="tag">${esc(item.category)}</span>${brandBadge}</strong><small>${esc(item.description)}${notes ? ` · ${esc(notes)}` : ''}</small>${isShared ? '' : catalogPreviewMarkup(item.id)}</div><div class="catalog-actions">${previewBtn}${actionBtn}</div></div>`;
+    return `<div class="catalog-row"><div class="source-copy"><strong>${esc(item.name)} <span class="tag">${esc(item.category)}</span>${brandBadge}</strong><small>${esc(item.description)}${notes ? ` · ${esc(notes)}` : ''}</small></div><div class="catalog-actions">${actionBtn}</div></div>`;
   }).join('');
   return `<section id="subscription-add-panel" class="panel">${tabs}<div class="sub-catalog-head"><p class="field-help">${state.catalog ? `推荐目录修订 ${esc(state.catalog.revision)} · 仅在打开或刷新时读取` : '正在加载推荐规则目录…'}</p><button type="button" class="btn" data-action="catalog-refresh" ${state.catalogLoading ? 'disabled' : ''}>${state.catalogLoading ? '刷新中…' : '刷新目录'}</button></div>${state.catalogError ? `<p class="notice warn">${esc(state.catalogError)}</p>` : ''}<div class="catalog-list">${rows || `<div class="empty-state">${state.catalogLoading ? '正在读取推荐规则…' : '暂无可用推荐规则'}</div>`}</div></section>`;
 }
@@ -1320,18 +1300,20 @@ function sharedRulesPage() {
     <section class="panel"><div class="panel-head"><div><h2 class="section-title">共享规则</h2><p class="section-sub">10007、秋风 AdGuard 全规则和本规则库共同构成模块基础</p></div>${tag(`${state.sharedRules.length} 条`)}</div><p class="field-help">来源状态：${esc(sharedStateText)} · 修订 ${esc(state.sharedRevision || '—')} · ${state.sharedUpdatedAt ? new Date(state.sharedUpdatedAt * 1000).toLocaleString('zh-CN') : '随模块预置'}。同步会读取 GitHub 上已确认的规则，保留本机个人黑白名单；放行名单可以覆盖共享规则。</p><div class="btn-row"><button class="btn btn-primary" data-action="shared-sync" ${syncing ? 'disabled' : ''}>${syncing ? '正在同步…' : '同步并应用'}</button>${sharedToggleButtons}<button class="btn" data-action="shared-submit-candidate">提交候选${selectedCount ? `（${fmt(selectedCount)}）` : ''}</button></div><p class="field-help">候选只包含你在域名观察中勾选的域名。按钮会复制 GitHub 草稿链接；检查内容后由你手动提交，维护者审核通过后才会进入共享规则。</p>${state.sharedError ? `<div class="notice warn">${esc(state.sharedError)}</div>` : ''}<input id="shared-search" class="field" type="search" value="${esc(state.sharedSearch)}" placeholder="搜索共享域名" aria-label="搜索共享域名"><div id="shared-results">${sharedResultsMarkup()}</div></section>`;
 }
 function dnsFeedbackMarkup() {
-  return `${state.dnsBusy ? '<p class="field-help" role="status">正在读取或测试 DNS，请稍候…</p>' : ''}${state.dnsError ? `<p class="notice warn" role="alert">${esc(state.dnsError)}</p>` : ''}${state.dnsMessage ? `<p class="field-help" role="status">${esc(state.dnsMessage)}</p>` : ''}${state.dnsResults.length ? `<div class="dns-test-results">${state.dnsResults.map(row => `<div><code>${esc(row.server)}</code><strong class="${row.ok ? 'status-good' : 'status-bad'}">${row.ok ? '测试通过' : '测试失败'}</strong></div>`).join('')}</div><p class="field-help">这里只验证所填 DNS 的测试查询；通过不代表所有域名都能访问或广告一定消失。</p>` : ''}`;
+  return `${state.dnsLoading || state.dnsBusy ? '<p class="field-help" role="status">正在读取、测试或清理 DNS，请稍候…</p>' : ''}${state.dnsError ? `<p class="notice warn" role="alert">${esc(state.dnsError)}</p>` : ''}${state.dnsMessage ? `<p class="field-help" role="status">${esc(state.dnsMessage)}</p>` : ''}${state.dnsResults.length ? `<div class="dns-test-results">${state.dnsResults.map(row => `<div><code>${esc(row.server)}</code><strong class="${row.ok ? 'status-good' : 'status-bad'}">${row.ok ? '测试通过' : '测试失败'}</strong></div>`).join('')}</div><p class="field-help">这里只验证所填 DNS 的测试查询；通过不代表所有域名都能访问或广告一定消失。</p>` : ''}`;
 }
 function dnsSettingsMarkup() {
   if (!state.dnsOpen) return '';
   const info = state.dnsInfo, c = state.dnsDraft;
   const cacheEntries = /^\d+$/.test(String(state.status?.dns_cache_entries ?? '')) ? fmt(state.status.dns_cache_entries) : '—';
-  const fields = c ? `<fieldset ${state.dnsBusy || !info?.editable ? 'disabled' : ''}><div class="btn-row"><button type="button" class="btn" data-action="dns-preset" data-preset="plain">填入国内普通 DNS</button><button type="button" class="btn" data-action="dns-preset" data-preset="doh">填入阿里 + 腾讯 DoH</button></div><p class="field-help">预设只填入草稿，测试并保存后生效。</p><div class="dns-fields">${[['upstream_dns','上游 DNS'],['bootstrap_dns','引导 DNS'],['fallback_dns','备用 DNS']].map(([key,label]) => `<label class="${key === 'upstream_dns' ? 'dns-wide' : ''}">${label}<textarea class="field" data-dns-field="${key}" spellcheck="false" autocapitalize="none" rows="3">${esc(c[key].join('\n'))}</textarea></label>`).join('')}<label class="dns-wide">查询模式<select class="field" data-dns-field="upstream_mode">${[['load_balance','负载均衡'],['parallel','并行查询'],['fastest_addr','最快地址（额外探测）']].map(([value,label])=>`<option value="${value}" ${c.upstream_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div><details class="more-help"><summary>字段说明与保存规则</summary><p>上游 DNS 用于日常解析，每行一个地址；引导 DNS 用于解析加密 DNS 的主机名，填写 IP 地址；备用 DNS 可留空，填写普通 IP 时回退使用明文查询。预设会保留当前查询模式及备用 DNS；保存前会重新测试并保留操作前的私有恢复点，只修改上游、引导、备用和查询模式。</p></details><div class="btn-row"><button type="button" class="btn" data-action="dns-test">测试草稿</button><button type="submit" class="btn btn-primary">测试并保存</button><button type="button" class="btn" data-action="dns-restore" ${info?.backup_available ? '' : 'disabled'}>恢复上次配置</button></div></fieldset>` : '';
-  return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">DNS 上游设置</h2><p class="section-sub">修改本地核心的上游解析；不改变系统私人 DNS 或 VPN</p></div><button type="button" class="btn" data-action="dns-close">收起</button></div>${info && !info.editable ? '<p class="notice warn">当前使用高级 DNS 配置，此处只读；请在 abp-dns.json 中管理，避免覆盖复杂规则。</p>' : ''}<form id="dns-settings-form">${fields}</form><div id="dns-feedback" aria-live="polite">${dnsFeedbackMarkup()}</div><div class="dns-cache-row"><div><strong>DNS 缓存条目</strong><span class="field-help">当前上游响应缓存 ${cacheEntries} 条；清理后首次查询会重新向上游解析。</span></div><button type="button" class="btn" data-action="dns-cache-clear" ${state.dnsBusy ? 'disabled' : ''}>清理 DNS 缓存</button></div><button type="button" class="btn btn-plain" data-action="dns-reload" ${state.dnsBusy ? 'disabled' : ''}>重新读取当前配置（放弃草稿）</button></section>`;
+  const fields = c ? `<fieldset ${state.dnsLoading || state.dnsBusy || !info?.editable ? 'disabled' : ''}><div class="btn-row"><button type="button" class="btn" data-action="dns-preset" data-preset="plain">填入国内普通 DNS</button><button type="button" class="btn" data-action="dns-preset" data-preset="doh">填入阿里 + 腾讯 DoH</button></div><p class="field-help">预设只填入草稿，测试并保存后生效。</p><div class="dns-fields">${[['upstream_dns','上游 DNS'],['bootstrap_dns','引导 DNS'],['fallback_dns','备用 DNS']].map(([key,label]) => `<label class="${key === 'upstream_dns' ? 'dns-wide' : ''}">${label}<textarea class="field" data-dns-field="${key}" spellcheck="false" autocapitalize="none" rows="3">${esc(c[key].join('\n'))}</textarea></label>`).join('')}<label class="dns-wide">查询模式<select class="field" data-dns-field="upstream_mode">${[['load_balance','负载均衡'],['parallel','并行查询'],['fastest_addr','最快地址（额外探测）']].map(([value,label])=>`<option value="${value}" ${c.upstream_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div><details class="more-help"><summary>字段说明与保存规则</summary><p>上游 DNS 用于日常解析，每行一个地址；引导 DNS 用于解析加密 DNS 的主机名，填写 IP 地址；备用 DNS 可留空，填写普通 IP 时回退使用明文查询。预设会保留当前查询模式及备用 DNS；保存前会重新测试并保留操作前的私有恢复点，只修改上游、引导、备用和查询模式。</p></details><div class="btn-row"><button type="button" class="btn" data-action="dns-test">测试草稿</button><button type="submit" class="btn btn-primary">测试并保存</button><button type="button" class="btn" data-action="dns-restore" ${info?.backup_available ? '' : 'disabled'}>恢复上次配置</button></div></fieldset>` : '';
+  return `<section class="panel"><div class="panel-head"><div><h2 class="section-title">DNS 上游设置</h2><p class="section-sub">修改本地核心的上游解析；不改变系统私人 DNS 或 VPN</p></div><button type="button" class="btn" data-action="dns-close">收起</button></div>${info && !info.editable ? '<p class="notice warn">当前使用高级 DNS 配置，此处只读；请在 abp-dns.json 中管理，避免覆盖复杂规则。</p>' : ''}<form id="dns-settings-form">${fields}</form><div id="dns-feedback" aria-live="polite">${dnsFeedbackMarkup()}</div><div class="dns-cache-row"><div><strong>DNS 缓存条目</strong><span class="field-help">当前上游响应缓存 ${cacheEntries} 条；清理后首次查询会重新向上游解析。</span></div><button type="button" class="btn" data-action="dns-cache-clear" ${state.dnsLoading || state.dnsBusy ? 'disabled' : ''}>清理 DNS 缓存</button></div><button type="button" class="btn btn-plain" data-action="dns-reload" ${state.dnsLoading || state.dnsBusy ? 'disabled' : ''}>重新读取当前配置（放弃草稿）</button></section>`;
 }
 function renderDNSSettings() {
   pageFragments.delete('manage');
   const node = $('#dns-settings-panel'); if (node) node.innerHTML = dnsSettingsMarkup();
+  const trigger = $('[data-action="dns-settings"]');
+  if (trigger) trigger.setAttribute('aria-expanded', String(state.dnsOpen));
   if (state.busy) setBusy(true);
 }
 function dnsPolicyFeedbackMarkup() {
@@ -1349,9 +1331,8 @@ function dnsPolicyMarkup() {
   const available = Boolean(state.dnsPolicyLoaded && info?.available);
   const disabled = Boolean(state.dnsPolicyBusy || state.busy || !available);
   const modes = [['ip', '0.0.0.0（默认）'], ['nxdomain', 'NXDOMAIN'], ['refused', 'REFUSED']];
-  return `<div class="settings-editor dns-policy-page">
-    <h2 class="section-title">拦截与缓存策略</h2>
-    <p class="section-sub">作用于本机 DNS 引擎；保存后会短暂重启解析服务。打开即自动读取，切换开关后立即应用。</p>
+  return `<section class="panel settings-subpage dns-policy-page">
+    <div class="panel-head"><div><h2 class="section-title">拦截与缓存策略</h2><p class="section-sub">作用于本机 DNS 引擎；保存后会短暂重启解析服务。打开即自动读取，切换开关后立即应用。</p></div><button type="button" class="btn" data-action="dns-policy-close">收起</button></div>
     ${state.dnsPolicyBusy ? '<p class="field-help" role="status">正在读取 DNS 引擎策略…</p>' : ''}
     ${state.dnsPolicyLoaded && info && !info.available ? '<p class="notice warn">当前无法读取 abp-dns.json，策略修改已停用；请先确认 DNS 核心已正确安装。</p>' : ''}
     <fieldset class="dns-policy-fields" ${disabled ? 'disabled' : ''}>
@@ -1372,13 +1353,16 @@ function dnsPolicyMarkup() {
       </details>
     </fieldset>
     <div id="dns-policy-feedback" aria-live="polite">${dnsPolicyFeedbackMarkup()}</div>
-  </div>`;
+  </section>`;
 }
 function renderDNSPolicy() {
   pageFragments.delete('manage');
-  const node = $('#dns-policy-panel'); if (node) node.innerHTML = dnsPolicyMarkup();
+  const node = $('#dns-policy-panel');
+  if (node) node.innerHTML = state.dnsPolicyOpen ? dnsPolicyMarkup() : '';
   const summary = $('[data-action="dns-policy-open"] small');
   if (summary) summary.textContent = dnsPolicySummary();
+  const trigger = $('[data-action="dns-policy-open"]');
+  if (trigger) trigger.setAttribute('aria-expanded', String(state.dnsPolicyOpen));
   if (state.busy) setBusy(true);
 }
 let dnsPolicyRequestId = 0;
@@ -1420,9 +1404,9 @@ async function submitDNSPolicy() {
 }
 let dnsRequestId = 0;
 async function loadDNS(preserveDraft = false) {
-  if (state.dnsBusy) return;
+  if (state.dnsLoading || state.dnsBusy) return;
   const requestId = ++dnsRequestId;
-  state.dnsBusy = true; state.dnsError = ''; state.dnsResults = []; renderDNSSettings();
+  state.dnsLoading = true; state.dnsError = ''; state.dnsResults = []; renderDNSSettings();
   try {
     const result = await exec(`${JOB} dns-info`);
     if (requestId !== dnsRequestId) return;
@@ -1434,11 +1418,11 @@ async function loadDNS(preserveDraft = false) {
   } catch (error) {
     if (requestId === dnsRequestId) { state.dnsInfo = null; state.dnsError = `${error.message || '读取失败'}；草稿未写入，请重新读取后再操作。`; }
   } finally {
-    if (requestId === dnsRequestId) { state.dnsBusy = false; renderDNSSettings(); }
+    if (requestId === dnsRequestId) { state.dnsLoading = false; renderDNSSettings(); }
   }
 }
 function fillDNSPreset(preset) {
-  if (state.busy || state.dnsBusy || !state.dnsInfo?.editable || !state.dnsDraft) return;
+  if (state.busy || state.dnsLoading || state.dnsBusy || !state.dnsInfo?.editable || !state.dnsDraft) return;
   if (!['plain','doh'].includes(preset)) return;
   state.dnsDraft.upstream_dns = preset === 'doh' ? ['https://dns.alidns.com/dns-query','https://doh.pub/dns-query'] : ['223.5.5.5','119.29.29.29'];
   state.dnsDraft.bootstrap_dns = ['223.5.5.5','119.29.29.29'];
@@ -1452,11 +1436,11 @@ function dnsEditPayload() {
   return encoded;
 }
 async function testDNS() {
-  if (state.busy || state.dnsBusy) return;
+  if (state.busy || state.dnsLoading || state.dnsBusy) return;
   let payload;
   try { payload = dnsEditPayload(); } catch (error) { state.dnsError = error.message; renderDNSSettings(); return; }
   const requestId = ++dnsRequestId;
-  state.dnsBusy = true; state.dnsError = ''; state.dnsResults = []; state.dnsMessage = ''; renderDNSSettings();
+  state.dnsLoading = true; state.dnsError = ''; state.dnsResults = []; state.dnsMessage = ''; renderDNSSettings();
   try {
     const result = await exec(`${JOB} dns-test ${shellArg(payload)}`);
     if (requestId !== dnsRequestId) return;
@@ -1468,11 +1452,11 @@ async function testDNS() {
   } catch (error) {
     if (requestId === dnsRequestId) state.dnsError = error.message || 'DNS 测试失败';
   } finally {
-    if (requestId === dnsRequestId) { state.dnsBusy = false; renderDNSSettings(); }
+    if (requestId === dnsRequestId) { state.dnsLoading = false; renderDNSSettings(); }
   }
 }
 async function saveDNS(restore = false) {
-  if (state.busy || state.dnsBusy) return;
+  if (state.busy || state.dnsLoading || state.dnsBusy) return;
   try {
     const payload = restore ? aiPayload({ revision: state.dnsInfo?.revision }) : dnsEditPayload();
     if (restore && !state.dnsInfo.backup_available) throw new Error('尚无 DNS 恢复点');
@@ -1484,7 +1468,7 @@ async function saveDNS(restore = false) {
   } catch (error) { state.dnsError = error.message; renderDNSSettings(); }
 }
 async function clearDNSCache() {
-  if (state.busy || state.dnsBusy) return;
+  if (state.busy || state.dnsBusy || state.dnsLoading) return;
   state.dnsBusy = true; state.dnsError = ''; state.dnsMessage = ''; renderDNSSettings();
   try {
     const result = await exec(`${COMMAND} --clear-cache`);
@@ -1560,7 +1544,7 @@ async function setPerAppTproxy(enabled) {
 }
 function appFilterMarkup() {
   if (!state.appFilterOpen) return '';
-  return `<div id="app-filter-editor" class="panel settings-editor">${tproxyCardMarkup()}<p class="field-help">显示主用户应用；修改后立即应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><details class="more-help"><summary>过滤范围与效果说明</summary><p>已保存但当前列表不可见的排除项也会保留。开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></details></div>`;
+  return `<div id="app-filter-editor" class="panel settings-editor"><div class="panel-head"><div><h2 class="section-title">选择应用</h2><p class="section-sub">按应用控制模块 DNS 接管范围</p></div><button type="button" class="btn" data-action="app-filter-close">收起</button></div>${tproxyCardMarkup()}<p class="field-help">显示主用户应用；修改后立即应用，无需更新订阅。</p><div class="app-filter-tools"><input id="app-filter-search" class="field" type="search" value="${esc(state.appFilterQuery)}" placeholder="搜索应用名称或包名" aria-label="搜索应用名称或包名"><button type="button" class="btn" data-action="app-filter-reload" ${state.appFilterLoading || state.appFilterBusy || state.appsLoading ? 'disabled' : ''}>刷新 / 重试</button></div><div id="app-filter-results" aria-live="polite">${appFilterResultsMarkup()}</div><details class="more-help"><summary>过滤范围与效果说明</summary><p>已保存但当前列表不可见的排除项也会保留。开关表示模块 DNS 接管范围；接管关闭或 VPN 旁路时不接管流量。系统 DNS 缓存和已有连接可能延后效果；共享 UID 的应用会一起受影响，应用自带加密 DNS 可能绕过模块。开关不代表应用广告已消失。</p></details></div>`;
 }
 function renderAppFilter() {
   pageFragments.delete('manage');
@@ -1571,6 +1555,27 @@ function renderAppFilter() {
     if (summary) summary.textContent = appFilterScopeSummary();
   });
   if (state.busy) setBusy(true);
+}
+function closeSettingsPanels(keys) {
+  const targets = {
+    appFilterOpen: ['#app-filter-panel', 'app-filter-open'],
+    dnsOpen: ['#dns-settings-panel', 'dns-settings'],
+    dnsPolicyOpen: ['#dns-policy-panel', 'dns-policy-open'],
+    backupOpen: ['#backup-panel', 'backup-open'],
+    aiSettingsOpen: ['#ai-settings-panel', 'ai-settings'],
+  };
+  for (const key of keys) {
+    const target = targets[key];
+    if (!target) continue;
+    state[key] = false;
+    if (key === 'appFilterOpen') { appFilterRequestId += 1; state.appFilterLoading = false; }
+    if (key === 'dnsOpen') { dnsRequestId += 1; state.dnsLoading = false; }
+    if (key === 'dnsPolicyOpen') { dnsPolicyRequestId += 1; state.dnsPolicyBusy = false; }
+    const panel = $(target[0]);
+    if (panel) panel.innerHTML = '';
+    $$(`[data-action="${target[1]}"]`).forEach(button => button.setAttribute('aria-expanded', 'false'));
+  }
+  if (keys.length) pageFragments.delete('manage');
 }
 function renderAppFilterResults() {
   pageFragments.delete('manage');
@@ -1737,6 +1742,7 @@ function feedbackFormMarkup() {
           <span class="feedback-label-row"><span>发生了什么</span><span id="feedback-counter" class="feedback-counter">${count} / 2000</span></span>
           <textarea class="field" id="feedback-text" maxlength="2000" placeholder="如：打开 XX App 仍有开屏广告" aria-required="true">${esc(state.feedbackText)}</textarea>
         </label>
+        <p class="field-help feedback-attach-hint">暂不支持直接附截图；如需附图可留联系方式或在 GitHub Issue 补充。</p>
         <label class="feedback-field" for="feedback-contact">
           <span class="feedback-label-row"><span>联系方式</span><span class="feedback-optional">选填 · 仅开发者可见</span></span>
           <input class="field" id="feedback-contact" type="text" maxlength="120" autocomplete="off" value="${esc(state.feedbackContact)}" placeholder="酷安 ID / 邮箱，方便回访">
@@ -2002,6 +2008,13 @@ async function loadTrustedWifi(withCurrent = false) {
   state.trustedWifiLoading = false;
   renderTrustedWifi();
 }
+function closeTrustedWifiPanel() {
+  state.trustedWifiOpen = false;
+  trustedWifiRequestId += 1;
+  state.trustedWifiLoading = false;
+  pageFragments.delete('manage');
+  render(true);
+}
 async function saveTrustedWifi(next, message) {
   if (state.trustedWifiBusy) return;
   if (!state.trustedWifiLoaded) { toast('请先等待信任 Wi-Fi 列表读取完成'); return; }
@@ -2086,12 +2099,12 @@ function managePage() {
         </div>
         <div data-appearance-overlay>${appearanceMenuMarkup()}</div>
       </section>
+      <div id="diag-section">${diagnosticsMarkup()}</div>
       <section>
         <h2 class="section-title group-title">维护与工具</h2>
-        <div id="diag-section">${diagnosticsMarkup()}</div>
         <div class="action-list m3-group">
           ${actionRow('download', '备份与恢复', '导出、恢复与恢复默认设置', `data-action="backup-open" aria-expanded="${state.backupOpen}" aria-controls="backup-panel"`)}
-          ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', 'data-action="ai-settings"')}
+          ${actionRow('settings', 'AI 域名分析', 'DeepSeek 或自定义兼容接口', `data-action="ai-settings" aria-expanded="${state.aiSettingsOpen}" aria-controls="ai-settings-panel"`)}
           ${actionRow('refresh', '重启 DNS 核心', '重新启动本机过滤服务', 'data-action="restart"')}
           ${actionRow('power', '紧急解除接管', '让系统 DNS 恢复原有路径', 'data-action="disable-takeover"', true)}
         </div>
@@ -2360,11 +2373,13 @@ function aiSettingsMarkup() {
   const c = state.aiConfig;
   const saved = c?.configured ? `<div class="notice ai-config-status" role="status"><span><b>当前配置已保存</b><br>接口：${esc(c.endpoint)}<br>模型：${esc(c.model)}<br>API 密钥：${c.has_key === false ? '未设置' : '已保存（不回显）'}</span></div>` : '<div class="notice ai-config-status" role="status">尚未配置 AI 接口。</div>';
   const settings = state.aiSettingsOpen ? `<form id="ai-config-form" class="ai-form"><label>服务商预设<select class="field" id="ai-provider-preset"><option value="">选择后填入接口地址</option><option value="deepseek">DeepSeek</option><option value="siliconflow">硅基流动</option><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="ollama">Ollama（本机）</option></select></label><label>接口地址<input class="field" name="endpoint" type="url" required maxlength="2048" value="${esc(c?.endpoint || 'https://api.deepseek.com/chat/completions')}" placeholder="https://…/v1/chat/completions"></label><label>模型名称<input class="field" name="model" required maxlength="120" value="${esc(c?.model || 'deepseek-flash')}" placeholder="服务商提供的模型 ID"></label><label>API 密钥<input class="field" name="key" type="password" maxlength="4096" autocomplete="new-password" placeholder="${c?.configured ? '留空保留原密钥；换接口需重新填写' : '在本机填写，不要发到聊天或 GitHub'}"></label><p class="field-help">填写模型 ID；本机或局域网 IP 可用 HTTP，密钥可留空。公网接口需使用 HTTPS 和密钥。请求会发送所选域名到配置的服务。</p><div class="btn-row"><button class="btn btn-primary" ${state.aiBusy ? 'disabled' : ''}>保存配置</button><button class="btn" type="button" data-action="ai-deepseek" ${state.aiBusy ? 'disabled' : ''}>填入 DeepSeek 预设</button><button class="btn btn-danger" type="button" data-action="ai-clear" ${!c?.configured || state.aiBusy ? 'disabled' : ''}>删除密钥与配置</button></div></form>` : '';
-  return `<section class="panel ai-settings"><div class="panel-head"><div><h2 class="section-title">AI 接口设置</h2><p class="section-sub">配置一次，在名单页分析选中的域名</p></div></div>${saved}${settings}<p class="field-help">密钥不会回显；留空保存时保留原密钥。保存后返回「名单 → 域名观察」操作。不会自动发送域名或调用付费接口。</p></section>`;
+  return `<section class="panel ai-settings"><div class="panel-head"><div><h2 class="section-title">AI 接口设置</h2><p class="section-sub">配置一次，在名单页分析选中的域名</p></div><button type="button" class="btn" data-action="ai-settings-close">收起</button></div>${saved}${settings}<p class="field-help">密钥不会回显；留空保存时保留原密钥。保存后返回「名单 → 域名观察」操作。不会自动发送域名或调用付费接口。</p></section>`;
 }
 function renderAISettings() {
   pageFragments.delete('manage');
   const panel = $('#ai-settings-panel'); if (panel) panel.innerHTML = aiSettingsMarkup();
+  const trigger = $('[data-action="ai-settings"]');
+  if (trigger) trigger.setAttribute('aria-expanded', String(state.aiSettingsOpen));
 }
 function revealAI(selector = '#ai-panel') {
   const panel = $(selector);
@@ -2401,6 +2416,8 @@ async function openAI(settings = false) {
   try {
     state.aiConfig = await aiCall('status');
     if (settings || !state.aiConfig.configured) {
+      if (state.backupOpen) return;
+      closeSettingsPanels(['backupOpen']);
       state.aiSettingsOpen = true; pageFragments.delete('manage');
       if (state.page !== 'manage') navigate('manage'); else render(true);
       renderAISettings(); revealAI('#ai-settings-panel');
@@ -2629,7 +2646,7 @@ function updateSourcesView() {
   const addHost = $('#subscription-add-host');
   if (addHost) {
     const mode = state.subscriptionAddMode || '';
-    const catalogSig = mode === 'catalog' ? sigHash(JSON.stringify([state.catalog?.revision || 0, state.catalogLoading, state.catalogError, state.catalogPreview || {}, [...buildUnifiedSubscriptions().knownUrls]])) : '';
+    const catalogSig = mode === 'catalog' ? sigHash(JSON.stringify([state.catalog?.revision || 0, state.catalogLoading, state.catalogError, [...buildUnifiedSubscriptions().knownUrls]])) : '';
     if (mode !== 'custom' || addHost.dataset?.addMode !== mode || !addHost.innerHTML) {
       if (addHost.dataset?.addMode !== mode || (mode === 'catalog' && addHost.dataset?.catalogSig !== catalogSig)) {
         addHost.innerHTML = subscriptionAddMarkup();
@@ -2816,7 +2833,6 @@ async function loadRuleCatalog(refresh = false, { silent = false } = {}) {
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取推荐规则目录失败');
     const next = parseCatalogJson(result.stdout || '');
     state.catalog = next;
-    state.catalogPreview = {};
     if (refresh) catalogAutoRefreshed = true;
     if (refresh && !silent) toast(next.revision > prevRev && prevRev > 0 ? `推荐目录已更新至修订 ${next.revision}` : `推荐目录已是最新（修订 ${next.revision}）`);
     else if (refresh && silent && next.revision > prevRev && prevRev > 0) toast(`推荐目录已更新至修订 ${next.revision}`);
@@ -2834,20 +2850,6 @@ async function openRuleCatalog() {
   if (!state.catalog && !state.catalogLoading) await loadRuleCatalog(false);
   if (!catalogAutoRefreshed && state.subscriptionAddMode === 'catalog') void loadRuleCatalog(true, { silent: true });
 }
-async function previewCatalogNetNew(id) {
-  if (!BRAND_PATTERN.test(id || '')) return;
-  state.catalogPreview[id] = { status: 'loading', text: '正在计算净增…' };
-  updateSourcesView();
-  try {
-    const result = await exec(`${COMMAND} --preview-net-new ${id}`);
-    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '后端不可用');
-    state.catalogPreview[id] = { status: 'ok', text: formatNetNewPreview(parseNetNewPreview(result.stdout || '')) };
-  } catch (error) {
-    state.catalogPreview[id] = { status: 'error', text: `无法预览净增：${error.message || '后端不可用'}` };
-  }
-  updateSourcesView();
-}
-
 const listPending = {};
 async function loadList(kind, force = false) {
   if (!Object.prototype.hasOwnProperty.call(listRequestIds, kind)) throw new Error('Unsupported list');
@@ -3037,7 +3039,7 @@ async function monitorJob(id, action) {
         state.listTab = 'blacklist'; state.dnsPolicyOpen = false; state.backupOpen = false;
         localStorage.removeItem(AI_PENDING_KEY); localStorage.removeItem(OBSERVE_SESSION_KEY);
         ++dnsRequestId;
-        Object.assign(state, { dnsBusy: false, dnsInfo: null, dnsDraft: null, dnsResults: [], dnsError: '', dnsMessage: '', dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyError: '', dnsPolicyMessage: '' });
+        Object.assign(state, { dnsLoading: false, dnsBusy: false, dnsInfo: null, dnsDraft: null, dnsResults: [], dnsError: '', dnsMessage: '', dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyError: '', dnsPolicyMessage: '' });
         const reloads = [loadSources(), loadList('blacklist', true), loadList('whitelist', true)];
         if (state.dnsOpen) reloads.push(loadDNS());
         if (state.page === 'manage') reloads.push(loadDNSPolicy());
@@ -3844,16 +3846,26 @@ document.addEventListener('click', async event => {
   }
   switch (button.dataset.action) {
     case 'app-filter-open':
-      state.appFilterOpen = !state.appFilterOpen; renderAppFilter();
-      if (state.appFilterOpen) await Promise.allSettled([loadAppFilter(), loadApplications()]);
+      if (state.appFilterOpen) { closeSettingsPanels(['appFilterOpen']); renderAppFilter(); break; }
+      closeSettingsPanels(['dnsOpen', 'dnsPolicyOpen']);
+      state.appFilterOpen = true; renderAppFilter();
+      await Promise.allSettled([loadAppFilter(), loadApplications()]);
       break;
+    case 'app-filter-close': closeSettingsPanels(['appFilterOpen']); renderAppFilter(); break;
     case 'app-filter-reload': await Promise.allSettled([loadAppFilter(), loadApplications(true)]); break;
     case 'app-filter-page': if (Number.isInteger(Number(button.dataset.page))) { state.appFilterPage = Number(button.dataset.page); renderAppFilterResults(); } break;
     case 'ai-open': void openAI(); break;
-    case 'ai-settings': void openAI(true); break;
+    case 'ai-settings':
+      if (state.page === 'manage' && state.aiSettingsOpen) {
+        state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true);
+        break;
+      }
+      closeSettingsPanels(['backupOpen']);
+      void openAI(true); break;
+    case 'ai-settings-close': state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'ai-view-results': state.aiOpen = true; renderAI(); revealAI(); break;
     case 'ai-back-observation': if (!state.aiBusy) { state.aiOpen = false; state.observationResultsOpen = true; const raw = $('#observe-results'); if (raw) raw.open = true; renderAI(); revealAI('#observe-results'); } break;
-    case 'ai-settings-toggle': void openAI(true); break;
+    case 'ai-settings-toggle': closeSettingsPanels(['backupOpen']); void openAI(true); break;
     case 'ai-deepseek': { const f = $('#ai-config-form'); if (f) { f.elements.endpoint.value = 'https://api.deepseek.com/chat/completions'; f.elements.model.value = 'deepseek-flash'; f.elements.key.value = ''; } break; }
     case 'ai-clear': confirm('删除 AI 配置？', '删除本机保存的接口密钥，不影响 DNS 或个人规则。', '删除配置', async () => { try { await aiCall('clear'); state.aiConfig = null; state.aiSettingsOpen = true; renderAISettings(); } catch (e) { toast(e.message); } }); break;
     case 'ai-analyze': requestAIAnalysis(); break;
@@ -3988,16 +4000,40 @@ document.addEventListener('click', async event => {
       });
       break;
     }
-    case 'dns-settings': state.dnsOpen = true; await loadDNS(); $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
-    case 'trusted-wifi-open': state.trustedWifiOpen = true; pageFragments.delete('manage'); render(true); await loadTrustedWifi(true); $('#trusted-wifi-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
-    case 'trusted-wifi-close': state.trustedWifiOpen = false; pageFragments.delete('manage'); render(true); break;
+    case 'dns-settings':
+      if (state.dnsOpen) { closeSettingsPanels(['dnsOpen']); render(true); break; }
+      closeSettingsPanels(['appFilterOpen', 'dnsPolicyOpen']);
+      state.dnsOpen = true;
+      $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'true');
+      renderDNSSettings();
+      await loadDNS();
+      if (state.dnsOpen) $('#dns-settings-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    case 'trusted-wifi-open':
+      if (state.trustedWifiOpen) { closeTrustedWifiPanel(); break; }
+      state.trustedWifiOpen = true; pageFragments.delete('manage'); render(true);
+      await loadTrustedWifi(true);
+      if (state.trustedWifiOpen) $('#trusted-wifi-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    case 'trusted-wifi-close': closeTrustedWifiPanel(); break;
     case 'trusted-wifi-add': await addTrustedWifiFromInput(); break;
     case 'trusted-wifi-add-current': await addCurrentTrustedWifi(); break;
     case 'trusted-wifi-remove': await removeTrustedWifi(button.dataset.ssid); break;
-    case 'dns-close': state.dnsOpen = false; renderDNSSettings(); break;
-    case 'dns-policy-open': state.dnsPolicyOpen = true; pageFragments.delete('manage'); render(true); await loadDNSPolicy(); $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
-    case 'dns-policy-close': state.dnsPolicyOpen = false; pageFragments.delete('manage'); render(true); break;
-    case 'backup-open': state.backupOpen = true; pageFragments.delete('manage'); render(true); $('#backup-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+    case 'dns-close': closeSettingsPanels(['dnsOpen']); renderDNSSettings(); break;
+    case 'dns-policy-open':
+      if (state.dnsPolicyOpen) { closeSettingsPanels(['dnsPolicyOpen']); render(true); break; }
+      closeSettingsPanels(['appFilterOpen', 'dnsOpen']);
+      state.dnsPolicyOpen = true; pageFragments.delete('manage'); render(true);
+      await loadDNSPolicy();
+      if (state.dnsPolicyOpen) $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    case 'dns-policy-close': closeSettingsPanels(['dnsPolicyOpen']); render(true); break;
+    case 'backup-open':
+      if (state.backupOpen) { state.backupOpen = false; pageFragments.delete('manage'); render(true); break; }
+      closeSettingsPanels(['aiSettingsOpen']);
+      state.backupOpen = true; pageFragments.delete('manage'); render(true);
+      $('#backup-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
     case 'backup-close': state.backupOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'observe-open': state.observationOpen = true; pageFragments.delete('lists'); render(true); $('#domain-observation')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); break;
     case 'observe-close': state.observationOpen = false; pageFragments.delete('lists'); render(true); break;
@@ -4032,7 +4068,6 @@ document.addEventListener('click', async event => {
       break;
     }
     case 'catalog-refresh': await loadRuleCatalog(true); break;
-    case 'catalog-preview': await previewCatalogNetNew(button.dataset.catalogId || ''); break;
     case 'catalog-open-shared': {
       state.rulesView = 'shared';
       state.subscriptionAddMode = '';
@@ -4405,7 +4440,7 @@ document.addEventListener('input', event => {
   if (event.target.matches('#trusted-wifi-input')) { state.trustedWifiInput = event.target.value; return; }
   if (event.target.matches('#observation-search')) { state.observationSearch = event.target.value; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); }
   if (event.target.matches('#app-filter-search')) { state.appFilterQuery = event.target.value; state.appFilterPage = 0; renderAppFilterResults(); }
-  if (event.target.matches('[data-dns-field]') && state.dnsDraft && !state.dnsBusy && !state.busy) {
+  if (event.target.matches('[data-dns-field]') && state.dnsDraft && !state.dnsLoading && !state.dnsBusy && !state.busy) {
     const key = event.target.dataset.dnsField;
     if (['upstream_dns','bootstrap_dns','fallback_dns','upstream_mode'].includes(key)) {
       state.dnsDraft[key] = key === 'upstream_mode' ? event.target.value : event.target.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);

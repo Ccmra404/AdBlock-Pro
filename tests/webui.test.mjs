@@ -722,6 +722,56 @@ test('settings reorganizes into five cohesive groups without duplicate maintenan
   assert.doesNotMatch(html, /data-nav="logs"/, 'the duplicate 运行日志 entry is gone');
   assert.match(html, /data-action="backup-open"/);
   assert.match(html, /data-action="dns-policy-open"/);
+  assert.match(html, /<\/section>\s*<div id="diag-section"><section>/, 'diagnostics is a settings-stack sibling');
+  assert.match(html, /<\/div>\s*<section>\s*<h2 class="section-title group-title">维护与工具<\/h2>/, 'maintenance stays the following group');
+});
+
+test('settings subpages and mixed Miuix rows keep their spacing and separators', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const appCss = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
+  assert.match(style, /:root\[data-ui-style="miuix"\] :is\(\.m3-group,\.rows,\.action-list\)>:is\(\.m3-row,\.rowitem,\.action-row\)\+:is\(\.m3-row,\.rowitem,\.action-row\)\{border-top:1px solid var\(--outline-variant\)\}/);
+  assert.match(style, /\.settings-subpage\{margin-top:var\(--space-3\)\}/);
+  assert.match(appCss, /\.settings-editor\{margin-top:var\(--space-3\)\}/);
+  assert.match(appCss, /\.dns-policy-page\{display:grid;gap:\.5rem;margin-top:var\(--space-3\)\}/);
+  assert.match(appCss, /#dns-settings-panel>\.panel,#ai-settings-panel>\.panel\{margin-top:var\(--space-3\)\}/);
+  assert.match(appCss, /\.settings-stack :is\(#trusted-wifi-panel,#dns-settings-panel,#ai-settings-panel,#app-filter-panel,#dns-policy-panel,#backup-panel\):empty\{display:none\}/);
+  assert.doesNotMatch(appCss, /\.settings-stack>:is\(/);
+});
+
+test('select fields use the themed custom chevron instead of the native arrow', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const appCss = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
+  assert.match(style, /select\.field\{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:2\.5rem;background-image:url\("data:image\/svg\+xml/);
+  assert.match(style, /stroke='%23645F6C'[^"]*"\);background-position:right 14px center;background-size:16px 16px;background-repeat:no-repeat\}/);
+  assert.match(style, /:root\[data-theme="dark"\] select\.field\{background-image:url\("data:image\/svg\+xml[^\n]*stroke='%23CAC4D0'/);
+  assert.match(style, /@media \(prefers-color-scheme: dark\)\{\s*:root:not\(\[data-theme="light"\]\) select\.field\{background-image:url\("data:image\/svg\+xml/);
+  assert.match(style, /:root\[data-ui-style="miuix"\] \.field\{[^}]*background-color:var\(--surface-high\)/);
+  assert.doesNotMatch(style, /:root\[data-ui-style="miuix"\] \.field\{[^}]*background:var\(--surface-high\)/);
+  assert.match(appCss, /\.observation-card \.field\{background-color:var\(--surface\);border:0\}/);
+  assert.match(appCss, /:root\[data-ui-style="miuix"\] \.observation-card \.field\{background-color:var\(--surface\)\}/);
+  assert.match(appCss, /#subscription-add-host:empty,#rules-more-host:empty\{display:none\}/);
+});
+
+test('expandable action rows rotate their chevron and renderers sync aria-expanded', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8');
+  assert.match(style, /\.action-row>svg:last-child\{[^}]*transition:transform var\(--motion-fast\) var\(--motion-ease\)/);
+  assert.match(style, /\.action-row\[aria-expanded="true"\]>svg:last-child\{transform:rotate\(90deg\)\}/);
+  assert.match(source, /function renderDNSSettings\(\)[\s\S]*?setAttribute\('aria-expanded', String\(state\.dnsOpen\)\)/);
+  assert.match(source, /function renderAISettings\(\)[\s\S]*?setAttribute\('aria-expanded', String\(state\.aiSettingsOpen\)\)/);
+  assert.match(source, /function renderDNSPolicy\(\)[\s\S]*?setAttribute\('aria-expanded', String\(state\.dnsPolicyOpen\)\)/);
+});
+
+test('backup groups mix action rows and disclosure rows under the same separator rule', () => {
+  const h = harness();
+  h.state.backupOpen = true;
+  const html = h.managePage();
+  const backupStart = html.indexOf('id="backup-panel"');
+  const groupStart = html.indexOf('<div class="action-list m3-group">', backupStart);
+  const groupEnd = html.indexOf('</section>', groupStart);
+  const group = html.slice(groupStart, groupEnd);
+  assert.match(group, /data-action="backup-export"/);
+  assert.match(group, /class="m3-row group-disclosure"/);
 });
 
 test('maintenance tools no longer offer a manual stats reset', () => {

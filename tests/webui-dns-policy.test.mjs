@@ -16,13 +16,14 @@ function harness() {
   const pending = [], handlers = {};
   const panel = { innerHTML: '', scrollIntoView() { this.scrolled = true; } };
   const toast = { textContent: '', hidden: true };
+  const policyTrigger = { attrs: {}, setAttribute(name, value) { this.attrs[name] = value; } };
   const context = vm.createContext({
     TextEncoder, btoa: s => Buffer.from(s, 'binary').toString('base64'),
     document: {
       documentElement: {}, body: {},
       addEventListener(n, fn) { handlers[n] = fn; },
-      querySelector(s) { return s === '#dns-policy-panel' ? panel : s === '#toast' ? toast : null; },
-      querySelectorAll() { return []; },
+      querySelector(s) { return s === '#dns-policy-panel' ? panel : s === '#toast' ? toast : s === '[data-action="dns-policy-open"]' ? policyTrigger : null; },
+      querySelectorAll(s) { return s === '[data-action="dns-policy-open"]' ? [policyTrigger] : []; },
     },
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
     window: {},
@@ -35,9 +36,10 @@ function harness() {
   const click = action => handlers.click({ target: { closest(selector) {
     return selector === '[data-action], [data-filter]' ? { dataset: { action } } : null;
   } } });
-  return { context, pending, handlers, panel, toast, change, click, ...api };
+  return { context, pending, handlers, panel, toast, policyTrigger, change, click, ...api };
 }
 async function load(h, info = policy()) {
+  h.state.dnsPolicyOpen = true;
   const read = h.loadDNSPolicy();
   h.pending.shift().resolve({ errno: 0, stdout: info });
   await read;
@@ -65,10 +67,153 @@ test('Settings expose block mode, optimistic cache and the collapsible DoH bypas
   assert.match(settings, /data-toggle="policy-canary"/);
   assert.match(settings, /阻断 DoT（853）/);
   assert.match(settings, /拦截 DoH Canary/);
+  assert.match(settings, /<div id="dns-policy-panel"><section class="panel settings-subpage dns-policy-page">/);
+});
+
+test('the DNS policy subpage uses the shared panel shell and close action', () => {
+  const h = harness();
+  const html = h.dnsPolicyMarkup();
+  assert.match(html, /^<section class="panel settings-subpage dns-policy-page">/);
+  assert.match(html, /<div class="panel-head"><div><h2 class="section-title">拦截与缓存策略<\/h2>/);
+  assert.match(html, /data-action="dns-policy-close">收起<\/button>/);
+  assert.doesNotMatch(html, /^<div class="settings-editor/);
+});
+
+test('settings entries collapse on a second click and the AI subpage has a close action', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {};', h.context);
+  for (const [action, key] of [
+    ['dns-settings', 'dnsOpen'],
+    ['trusted-wifi-open', 'trustedWifiOpen'],
+    ['dns-policy-open', 'dnsPolicyOpen'],
+    ['backup-open', 'backupOpen'],
+  ]) {
+    h.state[key] = true;
+    await h.click(action);
+    assert.equal(h.state[key], false, `${action} should collapse when already open`);
+  }
+  h.state.page = 'manage';
+  h.state.aiSettingsOpen = true;
+  await h.click('ai-settings');
+  assert.equal(h.state.aiSettingsOpen, false, 'AI settings entry should collapse when already open');
+  h.state.aiSettingsOpen = true;
+  await h.click('ai-settings-close');
+  assert.equal(h.state.aiSettingsOpen, false, 'AI close action should collapse the subpage');
+});
+
+test('closed settings entries reopen and load their panels', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {}; loadDNS = async () => { state.dnsLoaded = true; }; loadTrustedWifi = async () => { state.wifiLoaded = true; }; loadDNSPolicy = async () => { state.policyLoaded = true; };', h.context);
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, true);
+  assert.equal(h.state.dnsLoaded, true);
+  await h.click('trusted-wifi-open');
+  assert.equal(h.state.trustedWifiOpen, true);
+  assert.equal(h.state.wifiLoaded, true);
+  await h.click('dns-policy-open');
+  assert.equal(h.state.dnsPolicyOpen, true);
+  assert.equal(h.state.policyLoaded, true);
+  await h.click('backup-open');
+  assert.equal(h.state.backupOpen, true);
+});
+
+test('opening one DNS panel closes its siblings', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {}; loadDNS = async () => {}; loadDNSPolicy = async () => {}; loadAppFilter = async () => {}; loadApplications = async () => {};', h.context);
+  h.state.appFilterOpen = true;
+  h.state.dnsOpen = true;
+  await h.click('dns-policy-open');
+  assert.equal(h.state.dnsPolicyOpen, true);
+  assert.equal(h.state.appFilterOpen, false);
+  assert.equal(h.state.dnsOpen, false);
+
+  h.state.dnsPolicyOpen = true;
+  h.state.appFilterOpen = true;
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, true);
+  assert.equal(h.state.appFilterOpen, false);
+  assert.equal(h.state.dnsPolicyOpen, false);
+
+  h.state.dnsOpen = true;
+  h.state.dnsPolicyOpen = true;
+  await h.click('app-filter-open');
+  assert.equal(h.state.appFilterOpen, true);
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsPolicyOpen, false);
+});
+
+test('maintenance panels are mutually exclusive', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {}; openAI = async () => { state.aiSettingsOpen = true; };', h.context);
+  h.state.page = 'manage';
+  h.state.aiSettingsOpen = true;
+  await h.click('backup-open');
+  assert.equal(h.state.backupOpen, true);
+  assert.equal(h.state.aiSettingsOpen, false);
+
+  h.state.backupOpen = true;
+  h.state.aiSettingsOpen = false;
+  await h.click('ai-settings');
+  assert.equal(h.state.aiSettingsOpen, true);
+  assert.equal(h.state.backupOpen, false);
+});
+
+test('renderDNSPolicy keeps the trigger aria-expanded in sync and clears a closed panel', () => {
+  const h = harness();
+  h.state.dnsPolicyOpen = true;
+  h.renderDNSPolicy();
+  assert.equal(h.policyTrigger.attrs['aria-expanded'], 'true');
+  h.state.dnsPolicyOpen = false;
+  h.panel.innerHTML = 'stale';
+  h.renderDNSPolicy();
+  assert.equal(h.policyTrigger.attrs['aria-expanded'], 'false');
+  assert.equal(h.panel.innerHTML, '');
+});
+
+test('closing a pending policy read invalidates it and a reopen starts fresh', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {};', h.context);
+  h.state.dnsPolicyOpen = true;
+  const first = h.loadDNSPolicy();
+  const firstRequest = h.pending.shift();
+  await h.click('dns-policy-close');
+  assert.equal(h.state.dnsPolicyOpen, false);
+  assert.equal(h.state.dnsPolicyBusy, false);
+  assert.equal(h.policyTrigger.attrs['aria-expanded'], 'false');
+  firstRequest.resolve({ errno: 0, stdout: policy({ block_mode: 'refused' }) });
+  await first;
+  assert.equal(h.state.dnsPolicyInfo, null, 'late old policy read is ignored');
+  assert.equal(h.panel.innerHTML, '');
+
+  h.state.dnsPolicyOpen = true;
+  const second = h.loadDNSPolicy();
+  const secondRequest = h.pending.shift();
+  secondRequest.resolve({ errno: 0, stdout: policy({ block_mode: 'ip' }) });
+  await second;
+  assert.equal(h.state.dnsPolicyInfo.block_mode, 'ip');
+  assert.equal(h.policyTrigger.attrs['aria-expanded'], 'true');
+  assert.match(h.panel.innerHTML, /<option value="ip" selected>/);
+});
+
+test('switching to DNS settings while a policy read is pending invalidates and clears it', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {}; loadDNS = async () => {};', h.context);
+  h.state.dnsPolicyOpen = true;
+  const read = h.loadDNSPolicy();
+  const request = h.pending.shift();
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, true);
+  assert.equal(h.state.dnsPolicyOpen, false);
+  assert.equal(h.state.dnsPolicyBusy, false);
+  request.resolve({ errno: 0, stdout: policy({ block_mode: 'refused' }) });
+  await read;
+  assert.equal(h.state.dnsPolicyInfo, null);
+  assert.equal(h.panel.innerHTML, '');
 });
 
 test('policy info is read from the DNS helper and rendered with its current values', async () => {
   const h = harness();
+  h.state.dnsPolicyOpen = true;
   assert.match(h.dnsPolicyMarkup(), /拦截与缓存策略/);
   const read = h.loadDNSPolicy();
   const request = h.pending.shift();
@@ -85,6 +230,7 @@ test('policy info is read from the DNS helper and rendered with its current valu
 
 test('malformed policy output never enables the controls', async () => {
   const h = harness();
+  h.state.dnsPolicyOpen = true;
   for (const output of ['', 'block_mode=ip', policy().replace('optimistic_cache=on', 'optimistic_cache=maybe'), policy().replace('available=1', 'available=2')]) {
     const read = h.loadDNSPolicy();
     h.pending.shift().resolve({ errno: 0, stdout: output });

@@ -34,6 +34,17 @@ test('unconfigured analysis routes to settings without starting a request', asyn
   assert.match(h.nodes.get('#ai-settings-panel').innerHTML, /id="ai-config-form"/);
   assert.equal(h.pending.length, 0); assert.equal(h.nodes.get('#modal').innerHTML, undefined);
 });
+test('a backup panel opened while AI status is pending wins the accordion', async () => {
+  const h = harness(); ready(h);
+  vm.runInContext('navigate = page => { state.page = page; }; render = () => {};', h.context);
+  h.nodes.set('#ai-settings-panel', { innerHTML: '' });
+  h.state.backupOpen = true;
+  const opening = h.openAI(true);
+  h.pending.shift().resolve({ errno: 0, stdout: '{"configured":false}' });
+  await opening;
+  assert.equal(h.state.aiSettingsOpen, false);
+});
+
 test('settings and result surfaces do not repeat configuration or the analysis button', () => {
   const h = harness(); ready(h); h.state.aiSettingsOpen = true; h.state.aiResults = result.results;
   h.state.lists.blacklist = ['ads.example'];
@@ -41,7 +52,9 @@ test('settings and result surfaces do not repeat configuration or the analysis b
   const results = h.aiPanelMarkup(); assert.match(results, /AI 分析结果/); assert.match(results, /已保存到个人名单/);
   assert.doesNotMatch(results, /ai-config-form|ai-analyze|接口地址|name="key"/);
   assert.match(h.aiSettingsMarkup(), /ai-config-form/);
+  assert.match(h.aiSettingsMarkup(), /data-action="ai-settings-close"/);
   assert.match(h.managePage(), /id="ai-settings-panel"/);
+  assert.match(h.managePage(), /data-action="ai-settings"[^>]*aria-expanded="true"[^>]*aria-controls="ai-settings-panel"/);
 });
 test('AI settings summarize saved endpoint, model, and hidden key status', () => {
   const h = harness(); ready(h); h.state.aiSettingsOpen = true;

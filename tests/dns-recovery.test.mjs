@@ -34,6 +34,17 @@ update_description() { :; }
 `;
   const overrides = `
 is_our_adguardhome() { [ -f "$AGH_DIR/alive" ]; }
+# The fixture models a healthy current core by default, so start must not treat
+# it as a superseded binary and try to terminate it before the synchronization
+# point. CURRENT_STATE=1 models an explicitly superseded core; 2 models an
+# identity that cannot be verified.
+is_current_abp_dns() {
+  case "\${CURRENT_STATE:-0}" in
+    1) return 1 ;;
+    2) return 2 ;;
+    *) [ -f "$AGH_DIR/alive" ] ;;
+  esac
+}
 stop_adguardhome() { echo stop >> '${shellPath(calls)}'; }
 wait_for_dns_ready() {
   if [ "$HOLD_START" = 1 ]; then
@@ -95,6 +106,19 @@ test('a live core is never duplicated by recovery', t => {
   const f = fixture(t); f.request('run:manual'); writeFileSync(path.join(f.agh, 'alive'), '');
   assert.equal(f.run(['recover']).status, 75);
   assert.equal(f.output(), '');
+});
+
+test('recovery proceeds when agh.pid names an explicitly superseded core', t => {
+  const f = fixture(t); f.request('run:manual'); writeFileSync(path.join(f.agh, 'alive'), '');
+  assert.equal(f.run(['recover'], { CURRENT_STATE: '1' }).status, 0);
+  assert.match(f.output(), /start/);
+});
+
+test('recovery skips an unverifiable core without starting or killing it', t => {
+  const f = fixture(t); f.request('run:manual'); writeFileSync(path.join(f.agh, 'alive'), '');
+  assert.equal(f.run(['recover'], { CURRENT_STATE: '2' }).status, 75);
+  assert.doesNotMatch(f.output(), /^start$/m);
+  assert.match(f.output(), /无法确认 DNS 核心身份，跳过自动恢复/);
 });
 
 test('only an acquired recovery attempt returns failed-attempt code 2', t => {

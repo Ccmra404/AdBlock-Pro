@@ -40,6 +40,29 @@ test('the settings entry reads current DNS only when opened and can be collapsed
   assert.equal(h.panel.innerHTML, '');
   assert.equal(h.pending.length, 0);
 });
+test('closing a pending DNS read invalidates it and a reopen starts fresh', async () => {
+  const h = harness();
+  vm.runInContext('render = () => {};', h.context);
+  h.state.dnsOpen = true;
+  const first = h.loadDNS();
+  const firstRequest = h.pending.shift();
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsBusy, false);
+  firstRequest.resolve({ errno: 0, stdout: JSON.stringify(initial()) });
+  await first;
+  assert.equal(h.state.dnsInfo, null, 'late old DNS read is ignored');
+
+  h.state.dnsOpen = true;
+  const second = h.loadDNS();
+  const secondRequest = h.pending.shift();
+  const next = initial();
+  next.config.upstream_mode = 'parallel';
+  secondRequest.resolve({ errno: 0, stdout: JSON.stringify(next) });
+  await second;
+  assert.equal(h.state.dnsInfo.config.upstream_mode, 'parallel');
+});
+
 test('presets only edit the draft and keep current fallback and mode', async () => {
   const h = harness(); await load(h); h.fillDNSPreset('doh');
   assert.deepEqual(Array.from(h.state.dnsDraft.upstream_dns), ['https://dns.alidns.com/dns-query','https://doh.pub/dns-query']);
@@ -49,11 +72,13 @@ test('presets only edit the draft and keep current fallback and mode', async () 
 test('testing sends only draft/revision and never starts a configuration write', async () => {
   const h = harness(); await load(h); h.fillDNSPreset('plain');
   const check = h.testDNS(); await h.testDNS(); assert.equal(h.pending.length, 1);
+  assert.equal(h.state.dnsLoading, true);
+  assert.equal(h.state.dnsBusy, false);
   const call = h.pending.shift(); assert.match(call.command, / dns-test /);
   const encoded = call.command.match(/'([^']+)'$/)[1], payload = JSON.parse(Buffer.from(encoded, 'base64').toString());
   assert.equal(payload.revision, initial().revision); assert.deepEqual(payload.config, JSON.parse(JSON.stringify(h.state.dnsDraft)));
   call.resolve({errno:0,stdout:JSON.stringify([{server:'223.5.5.5',ok:true}])}); await check;
-  assert.match(h.state.dnsMessage, /尚未更改/); assert.equal(h.state.dnsBusy, false); assert.equal(h.pending.length, 0);
+  assert.match(h.state.dnsMessage, /尚未更改/); assert.equal(h.state.dnsLoading, false); assert.equal(h.state.dnsBusy, false); assert.equal(h.pending.length, 0);
 });
 test('failed or malformed tests do not show a passing result or retain previous results', async () => {
   const h = harness(); await load(h);
@@ -120,4 +145,60 @@ test('clearing the DNS cache runs the shell action, refreshes status and toasts'
   assert.equal(h.state.dnsBusy, false);
   assert.match(h.state.dnsMessage, /DNS 缓存已清理/);
   assert.match(toast.textContent, /DNS 缓存已清理/);
+});
+test('closing the DNS panel during cache cleanup keeps the operation lock', async () => {
+  const h = harness(); await load(h);
+  vm.runInContext('render = () => {};', h.context);
+  const toast = { textContent: '', hidden: true };
+  h.context.document.querySelector = selector => selector === '#toast' ? toast : selector === '#dns-settings-panel' ? h.panel : null;
+  const clearing = h.clearDNSCache();
+  const clear = h.pending.shift();
+  assert.match(clear.command, /--clear-cache$/);
+  assert.equal(h.state.dnsBusy, true);
+
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsLoading, false);
+  assert.equal(h.state.dnsBusy, true, 'cache cleanup lock survives closing the panel');
+
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, true);
+  assert.match(h.panel.innerHTML, /DNS 上游设置/);
+  assert.match(h.panel.innerHTML, /data-action="dns-cache-clear" disabled/);
+  assert.equal(h.pending.length, 0, 'a reopen must not start a read while cache cleanup is running');
+  h.clearDNSCache();
+  assert.equal(h.pending.length, 0, 'a second cache cleanup must not start');
+
+  clear.resolve({ errno: 0, stdout: '[+] DNS 缓存已清理。' });
+  await new Promise(setImmediate);
+  const status = h.pending.shift();
+  assert.match(status.command, /--status$/);
+  status.resolve({ errno: 0, stdout: 'state=active\ndns_filter_json={}\ndns_core_running=1\ndns_health=active\ndns_cache_entries=0\n' });
+  await clearing;
+  assert.equal(h.state.dnsBusy, false);
+  assert.doesNotMatch(h.panel.innerHTML, /data-action="dns-cache-clear" disabled/);
+});
+test('closing during a DNS test invalidates the old result and a reopen loads fresh state', async () => {
+  const h = harness(); await load(h);
+  vm.runInContext('render = () => {};', h.context);
+  const testing = h.testDNS();
+  const testRequest = h.pending.shift();
+  assert.match(testRequest.command, / dns-test /);
+  assert.equal(h.state.dnsLoading, true);
+
+  await h.click('dns-settings');
+  assert.equal(h.state.dnsOpen, false);
+  assert.equal(h.state.dnsLoading, false);
+
+  const reopening = h.click('dns-settings');
+  const fresh = h.pending.shift();
+  assert.match(fresh.command, / dns-info$/);
+  testRequest.resolve({ errno: 0, stdout: JSON.stringify([{ server: 'old.example', ok: true }]) });
+  await testing;
+  assert.equal(h.state.dnsResults.length, 0, 'late old test result is ignored');
+
+  fresh.resolve({ errno: 0, stdout: JSON.stringify(initial()) });
+  await reopening;
+  assert.equal(h.state.dnsInfo.config.upstream_mode, 'parallel');
+  assert.equal(h.state.dnsLoading, false);
 });
