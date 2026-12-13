@@ -254,6 +254,28 @@ test('payload strings with quotes, backslashes and newlines round-trip safely', 
   assert.equal(body.contact, contact);
 });
 
+test('a carriage return inside the description keeps the payload valid JSON', t => {
+  const f = feedbackFixture(t);
+  writeFileSync(f.response, JSON.stringify({ ok: true, id: 'FB-20261212-CR01' }) + '\n');
+  // A CR pasted from Windows lands mid-line, where the old escaper let it
+  // through and the worker answered invalid_json.
+  const description = 'first part\rsecond part with enough text';
+  const r = f.run(['submit', '--kind', 'other', '--description', b64(description), '--diag', '0']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(f.body()).description, description);
+});
+
+test('a carriage return inside the description keeps the payload valid JSON', t => {
+  const f = feedbackFixture(t);
+  writeFileSync(f.response, JSON.stringify({ ok: true, id: 'FB-20261212-CR01' }) + '\n');
+  // A CR pasted from Windows lands mid-line, where the old escaper let it
+  // through and the worker answered invalid_json.
+  const description = 'first part\rsecond part with enough text';
+  const r = f.run(['submit', '--kind', 'other', '--description', b64(description), '--diag', '0']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(f.body()).description, description);
+});
+
 test('offline submit keeps the built payload and returns a clean error', t => {
   const f = feedbackFixture(t);
   const description = '断网时也要保留这段描述';

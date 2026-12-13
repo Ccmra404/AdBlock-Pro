@@ -121,6 +121,8 @@ json_escape_file() {
         if (c == "\\") out = out "\\\\"
         else if (c == "\"") out = out "\\\""
         else if (c == "\t") out = out "\\t"
+        # A lone CR inside a line would make the JSON invalid (RFC 8259).
+        else if (c == "\r") out = out "\\r"
         else if (c ~ /[\001-\010\013\014\016-\037\177]/) out = out ""
         else out = out c
       }
