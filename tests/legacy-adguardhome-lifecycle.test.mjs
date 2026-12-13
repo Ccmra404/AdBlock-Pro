@@ -69,6 +69,11 @@ case "$1" in disable) exit "\${IPT_DISABLE_FAIL:-0}" ;; status) printf '%s\\n' "
 printf 'vpn-compat %s\\n' "$*" >> "\${IPT_CALLS:-/dev/null}"
 exit 0
 `);
+  // stop_adguardhome() executes iptables.sh directly, so POSIX hosts need the
+  // executable bit (MSYS on Windows does not enforce it).
+  chmodSync(path.join(scripts, 'iptables.sh'), 0o755);
+  chmodSync(path.join(scripts, 'vpn-compat.sh'), 0o755);
+  chmodSync(path.join(scripts, 'detach.sh'), 0o755);
   writeFileSync(path.join(agh, 'settings.conf'), 'redir_port=5591\ntimezone="Asia/Shanghai"\n');
 
   const prefix = `#!/usr/bin/env bash
