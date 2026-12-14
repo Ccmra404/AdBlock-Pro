@@ -638,8 +638,67 @@ clear_app_cache() {
   echo "[+] 已清理 $pkg 的缓存并强制停止应用；登录状态、文件和数据库未改动。"
 }
 
+# Number of rules the running core actually loaded. The authoritative field is
+# the top-level "active_rules_count" (0 is a valid answer, not "missing"); older
+# cores only report per-list metadata, so the fallback sums the enabled entries
+# of "filters" and never touches "whitelist_filters" or disabled lists.
+# BusyBox awk only: no jq, no GNU awk extensions.
 rules_count() {
-  printf '%s' "$1" | "$BB" grep -Eo '"rules_count"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" awk -F: '{ n += $2 } END { print n + 0 }'
+  printf '%s' "$1" | "$BB" awk '
+    { json = json $0 "\n" }
+    END {
+      seen = 0; active = 0; total = 0
+      filters_depth = 0; element = 0; enabled = 0; count = 0
+      depth = 0; quoted = 0; escaped = 0; start = 1
+      for (i = 1; i <= length(json); i++) {
+        c = substr(json, i, 1)
+        if (quoted) {
+          if (escaped) { escaped = 0; continue }
+          if (c == "\\") { escaped = 1; continue }
+          if (c != "\"") continue
+          quoted = 0
+          # Only a string followed by ":" is a key; string values are ignored.
+          key = substr(json, start, i - start)
+          window = substr(json, i + 1, 64)
+          if (window !~ /^[[:space:]]*:/) continue
+          if (depth == 1 && key == "active_rules_count") {
+            value = window
+            sub(/^[[:space:]]*:[[:space:]]*/, "", value)
+            sub(/[^0-9].*$/, "", value)
+            if (value != "") { active = value + 0; seen = 1 }
+          } else if (depth == 1 && key == "filters") {
+            if (window ~ /^[[:space:]]*:[[:space:]]*\[/) filters_depth = 2
+          } else if (filters_depth && depth == 3) {
+            if (key == "enabled") {
+              enabled = (window ~ /^[[:space:]]*:[[:space:]]*true/)
+            } else if (key == "rules_count") {
+              value = window
+              sub(/^[[:space:]]*:[[:space:]]*/, "", value)
+              sub(/[^0-9].*$/, "", value)
+              count = value + 0
+            }
+          }
+          continue
+        }
+        if (c == "\"") { quoted = 1; start = i + 1; continue }
+        if (c == "{" || c == "[") {
+          depth++
+          if (c == "{" && filters_depth && depth == 3) { element = 1; enabled = 0; count = 0 }
+          continue
+        }
+        if (c == "}" || c == "]") {
+          if (c == "}" && element && depth == 3) {
+            if (enabled) total += count
+            element = 0
+          }
+          depth--
+          if (depth < 2) filters_depth = 0
+        }
+      }
+      # %.0f keeps very large counts as plain digits on every awk; "print"
+      # could switch to exponent notation for a non-integral internal value.
+      printf "%.0f\n", (seen ? active : total)
+    }'
 }
 
 history_text() {

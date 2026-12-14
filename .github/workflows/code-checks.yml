@@ -24,6 +24,12 @@ jobs:
           for script in action.sh bindhosts.sh customize.sh post-fs-data.sh service.sh uninstall.sh webui-config.sh webui-job.sh scripts/*.sh tools/build_app_catalogue.sh; do
             bash -n "$script"
           done
+      - name: BusyBox awk compatibility dependency
+        # tests/active-rule-count.test.mjs exercises rules_count() with the real
+        # BusyBox awk; it skips cleanly when busybox is not installed.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox
       - name: WebUI async state regression tests
         run: node --test tests/*.test.mjs
       - name: DNS firewall regression tests with mksh

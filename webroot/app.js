@@ -941,6 +941,7 @@ function buildUnifiedSubscriptions() {
       const enabled = filter.enabled === true;
       const pendingRemove = Boolean(sourceUrl && pendingRemoveSet.has(sourceUrl));
       const rulesCount = filter.rules_count != null && Number.isFinite(Number(filter.rules_count)) ? Number(filter.rules_count) : null;
+      const loadStatus = typeof filter.status === 'string' ? filter.status : '';
       const lastUpdated = typeof filter.last_updated === 'string' && filter.last_updated.trim() ? filter.last_updated.trim() : '';
       knownUrls.add(url);
       if (sourceUrl) {
@@ -959,6 +960,7 @@ function buildUnifiedSubscriptions() {
         list: filter.list,
         name: filter.name || sourceMeta?.label || url,
         rulesCount,
+        loadStatus,
         lastUpdated,
         origin: isLocalMirror ? 'module' : 'external',
         pendingReplaceTo: sourceUrl ? (pendingReplaceByOld.get(sourceUrl) || '') : '',
@@ -1026,6 +1028,15 @@ function subscriptionCompanionNote(item) {
   if (item.pendingReplaceTo) return `待更新替换为 ${hostOf(item.pendingReplaceTo)}`;
   return '';
 }
+// A list that could not be loaded is not an empty upstream list: report the
+// reason instead of "0 条规则", which reads as if the subscription itself had
+// no rules. The status comes from the core; unknown values stay silent.
+function subscriptionLoadNote(item) {
+  if (!item.enabled) return '';
+  if (item.loadStatus === 'cache_missing') return '缓存缺失，待更新';
+  if (item.loadStatus === 'parse_error') return '规则解析失败，请更新';
+  return '';
+}
 function externalSubscriptionsSignature() {
   return sigHash(JSON.stringify([
     Boolean(state.status),
@@ -1058,7 +1069,9 @@ function externalSubscriptionsMarkup() {
     const statusBadge = pending ? `<span class="tag ${statusClass}">${statusLabel}</span>` : '';
     const typeLabel = item.list === 'allow' ? '放行订阅' : '拦截订阅';
     const metaParts = [typeLabel];
-    if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} 条规则`);
+    const loadNote = subscriptionLoadNote(item);
+    if (loadNote) metaParts.push(loadNote);
+    else if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} 条规则`);
     const updatedText = formatSubscriptionTime(item.lastUpdated);
     if (updatedText) metaParts.push(`更新于 ${updatedText}`);
     else if (item.status === 'pending_remove') metaParts.push(item.registered ? 'AdBlockPro DNS 尚未移除，待完成删除' : 'AdBlockPro DNS 已移除，待完成模块目录清理');
@@ -1070,7 +1083,7 @@ function externalSubscriptionsMarkup() {
     const detailOpen = state.subscriptionDetailKey === item.key;
     const editBtn = item.sourceUrl && item.status !== 'pending_remove' ? `<button class="btn" type="button" data-action="subscription-edit-open" data-sub-key="${esc(item.key)}">修改链接</button>` : '';
     const manageMenu = manageOpen ? `<div class="source-menu sub-manage-menu"><button class="btn" type="button" data-action="sub-detail-toggle" data-sub-key="${esc(item.key)}">${detailOpen ? '收起详情' : '详情'}</button><button class="btn" type="button" data-action="subscription-rename-open" data-sub-key="${esc(item.key)}">改名</button>${editBtn}<button class="btn" type="button" data-action="sub-copy-url" data-url="${esc(item.rawAddress)}">复制原始地址</button><button class="btn btn-danger" type="button" data-action="subscription-remove" data-sub-key="${esc(item.key)}">删除</button></div>` : '';
-    const detailBox = detailOpen ? `<div class="sub-detail-box"><div class="sub-full-url-wrap"><small>原始地址</small><code class="sub-full-url">${esc(item.rawAddress)}</code></div>${item.pendingReplaceTo ? `<div class="sub-full-url-wrap"><small>待更新替换为</small><code class="sub-full-url">${esc(item.pendingReplaceTo)}</code></div>` : ''}<p class="field-help">来源：${item.origin === 'module' ? '模块订阅管理' : 'AdBlockPro DNS 外部订阅'} · 类型：${typeLabel}${item.rulesCount !== null ? ` · 已加载 ${fmt(item.rulesCount)} 条` : ''}${updatedText ? ` · 最近更新 ${updatedText}` : ''}${note ? ` · ${note}` : ''}</p></div>` : '';
+    const detailBox = detailOpen ? `<div class="sub-detail-box"><div class="sub-full-url-wrap"><small>原始地址</small><code class="sub-full-url">${esc(item.rawAddress)}</code></div>${item.pendingReplaceTo ? `<div class="sub-full-url-wrap"><small>待更新替换为</small><code class="sub-full-url">${esc(item.pendingReplaceTo)}</code></div>` : ''}<p class="field-help">来源：${item.origin === 'module' ? '模块订阅管理' : 'AdBlockPro DNS 外部订阅'} · 类型：${typeLabel}${loadNote ? ` · ${loadNote}` : item.rulesCount !== null ? ` · 已加载 ${fmt(item.rulesCount)} 条` : ''}${updatedText ? ` · 最近更新 ${updatedText}` : ''}${note ? ` · ${note}` : ''}</p></div>` : '';
     const primaryControl = item.status === 'pending_remove'
       ? `<button class="btn sub-cancel-btn" type="button" data-action="pending-remove-retry" data-sub-key="${esc(item.key)}">重试清理</button>`
       : item.registered
