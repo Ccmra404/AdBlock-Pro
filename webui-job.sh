@@ -408,7 +408,22 @@ case "$1" in
   pid=$(cat "$DIR/$2.pid" 2>/dev/null)
   case "$pid" in
     ''|*[!0-9]*) ;;
-    *) kill -0 "$pid" 2>/dev/null || printf '\nJOB_INVALID=worker-exited\n' ;;
+    *)
+      if kill -0 "$pid" 2>/dev/null; then
+        # A reboot recycles PIDs, so a live PID is only our worker when its
+        # argv still names this script, the worker stage and this job ID.
+        # Unreadable procfs (hidepid) falls back to trusting kill -0.
+        proc_cmdline="${ABP_PROC_DIR:-/proc}/$pid/cmdline"
+        if [ -r "$proc_cmdline" ] && cmdline=$("$BB" tr '\000' ' ' < "$proc_cmdline" 2>/dev/null); then
+          case "$cmdline" in
+            *webui-job.sh*worker*" $2 "*) ;;
+            *) printf '\nJOB_INVALID=worker-exited\n' ;;
+          esac
+        fi
+      else
+        printf '\nJOB_INVALID=worker-exited\n'
+      fi
+      ;;
   esac
   ;;
  observe-result)

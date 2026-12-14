@@ -24,7 +24,7 @@ const initialUiStyle = normalizeUiStyle(localStorage.getItem('abp-ui-style'));
 const initialFontScale = normalizeFontScale(localStorage.getItem('abp-font-scale'));
 const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedia?.('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
-const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, listTab: 'blacklist', busy: false, job: null, observation: null, observationOpen: false, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
+const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, listTab: 'blacklist', busy: false, job: null, jobStalled: false, observation: null, observationOpen: false, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
@@ -160,9 +160,11 @@ const OBSERVATION_PAGE_SIZE = 10;
 const LIST_PAGE_SIZE = 10;
 const LIST_PAGINATION_THRESHOLD = 20;
 const LOG_CACHE_MS = 15000;
-// Five consecutive bridge/poll failures means the resumed job is no longer
-// observable; keep the UI locked only while progress is actually readable.
+// Five consecutive bridge/poll failures mean the bridge is unreachable, not
+// that the job ended: keep the lock and the pending marker, pause polling and
+// let the user re-check or explicitly force-unlock.
 const JOB_POLL_FAIL_LIMIT = 5;
+let jobStallResolve = null;
 const OBSERVE_SESSION_KEY = 'abp-observation-session';
 let lastJobId = 0;
 function nextJobId() { lastJobId = Math.max(Date.now(), lastJobId + 1); return String(lastJobId); }
@@ -489,7 +491,7 @@ function layout(content) {
     syncNoticeBell();
     return;
   }
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="job-banner" class="job-banner" role="region" aria-label="后台任务状态" hidden></div><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function summaryText() {
   const s = state.status;
@@ -2961,7 +2963,7 @@ async function withButtonPending(button, action) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  const controls = $$('.btn, .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-sub-toggle], [data-app-filter], [data-policy-field], form input, form textarea, form select, form button');
+  const controls = $$('.btn:not([data-action="job-retry"]):not([data-action="job-abandon"]), .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-sub-toggle], [data-app-filter], [data-policy-field], form input, form textarea, form select, form button');
   for (const control of controls) {
     if (busy) {
       if (!control.disabled) {
@@ -2989,6 +2991,8 @@ function progress(stage, elapsed, result = 'running') {
   drawProgress();
 }
 function abandonPendingJob(action, message) {
+  state.jobStalled = false;
+  jobStallResolve = null;
   localStorage.removeItem('abp-pending-job');
   if (action === '--observe') {
     localStorage.removeItem(OBSERVE_SESSION_KEY);
@@ -2996,12 +3000,55 @@ function abandonPendingJob(action, message) {
     state.observationError = message;
   }
   state.job = null;
+  syncJobBanner();
   setBusy(false);
   syncStatusView();
   toast(message);
 }
+function jobBannerMarkup() {
+  return `<div class="notice warn" role="alert"><div><strong>与后台通信暂时中断，原任务可能仍在运行</strong><p class="field-help">已暂停自动刷新任务进度，界面保持锁定以避免重复提交。可重新检查状态；若确认无法恢复，再放弃等待并到运行日志核对结果。</p></div></div><div class="btn-row"><button type="button" class="btn" data-action="job-retry">重新检查状态</button><button type="button" class="btn btn-plain" data-action="job-abandon">放弃等待并解锁</button></div>`;
+}
+function syncJobBanner() {
+  const el = $('#job-banner');
+  if (!el) return;
+  if (state.jobStalled) { el.innerHTML = jobBannerMarkup(); el.hidden = false; }
+  else { el.innerHTML = ''; el.hidden = true; }
+}
+function retryPendingJob() {
+  if (!state.job || !state.jobStalled || !jobStallResolve) return false;
+  const resolve = jobStallResolve; jobStallResolve = null;
+  resolve('retry');
+  return true;
+}
+function forceAbandonPendingJob() {
+  const job = state.job;
+  if (!job) return false;
+  if (state.jobStalled) {
+    const resolve = jobStallResolve; jobStallResolve = null;
+    state.jobStalled = false;
+    syncJobBanner();
+    if (resolve) { resolve('abandon'); return true; }
+  }
+  abandonPendingJob(job.action, '已解除锁定，请前往日志确认原任务是否仍在运行或已完成');
+  if (job.action === '--observe') render();
+  return true;
+}
+async function handlePollStall(action) {
+  state.jobStalled = true;
+  syncJobBanner();
+  toast('与后台通信暂时中断，原任务可能仍在运行');
+  if (action === '--update') progress('与后台通信暂时中断，原任务可能仍在运行', '可重新检查状态');
+  const decision = await new Promise(resolve => { jobStallResolve = resolve; });
+  jobStallResolve = null;
+  state.jobStalled = false;
+  syncJobBanner();
+  if (decision === 'retry') return 'retry';
+  abandonPendingJob(action, '已解除锁定，请前往日志确认原任务是否仍在运行或已完成');
+  if (action === '--observe') render();
+  return 'abandon';
+}
 async function monitorJob(id, action) {
-  const start = Date.now();
+  let start = Date.now();
   let pollFailures = 0;
   while (Date.now() - start < 10 * 60 * 1000) {
     const elapsed = Date.now() - start;
@@ -3010,9 +3057,9 @@ async function monitorJob(id, action) {
     try { result = await exec(`${JOB} poll ${id}`); } catch (error) {
       pollFailures += 1;
       if (pollFailures >= JOB_POLL_FAIL_LIMIT) {
-        abandonPendingJob(action, '连续多次无法读取任务进度，已解除界面锁定；请查看运行日志。');
-        if (action === '--observe') render();
-        return -1;
+        if (await handlePollStall(action) !== 'retry') return -1;
+        start = Date.now(); pollFailures = 0;
+        continue;
       }
       if (action === '--update') progress('读取进度遇到连接错误，后台任务可能仍在运行', '稍后可在日志中查看');
       continue;
@@ -3020,9 +3067,9 @@ async function monitorJob(id, action) {
     if (Number(result.errno) !== 0) {
       pollFailures += 1;
       if (pollFailures >= JOB_POLL_FAIL_LIMIT) {
-        abandonPendingJob(action, '连续多次无法读取任务进度，已解除界面锁定；请查看运行日志。');
-        if (action === '--observe') render();
-        return -1;
+        if (await handlePollStall(action) !== 'retry') return -1;
+        start = Date.now(); pollFailures = 0;
+        continue;
       }
       if (action === '--update') progress('暂时无法读取任务进度，正在重试', '后台任务仍可能运行');
       continue;
@@ -3031,6 +3078,10 @@ async function monitorJob(id, action) {
     const body = result.stdout || '';
     const invalid = body.match(/(?:^|\n)JOB_INVALID=([a-z-]+)\s*$/);
     if (invalid) {
+      if (action === '--observe' && state.sniObserve) {
+        state.sniObserve = false;
+        await exec(`${COMMAND} --sni-observe off`).catch(() => {});
+      }
       abandonPendingJob(action, '后台任务已结束或记录已失效，已解除界面锁定；请查看运行日志。');
       if (action === '--observe') render();
       return -1;
@@ -3107,7 +3158,7 @@ async function monitorJob(id, action) {
         state.personalApplyMessage = code === 0 ? (state.status?.filtering_enabled === 'false' ? '个人名单已应用；过滤当前关闭，开启过滤后生效。' : '个人名单已应用，未更新其他订阅。') : '名单已保存，但应用失败；可点“应用名单”重试，详情见运行日志。';
         pageFragments.delete('lists');
       }
-      state.job = null; setBusy(false);
+      state.job = null; state.jobStalled = false; syncJobBanner(); setBusy(false);
       if (action === '--dns-save' || action === '--dns-restore') {
         state.dnsMessage = code === 0 ? (action === '--dns-save' ? 'DNS 设置已保存，已保留操作前恢复点。' : '已恢复上次 DNS 配置。') : 'DNS 操作未完成，请查看运行日志；当前配置将重新读取。';
         await loadDNS(code !== 0);
@@ -3871,7 +3922,8 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action], [data-filter]');
   if (button?.dataset.action === 'observe-shortcut') { openObservationFromHome(); return; }
   const noticeAction = button?.dataset.action === 'notice-bell' || button?.dataset.action === 'notice-ack' || button?.dataset.action === 'notice-link';
-  if (!button || (state.busy && button.dataset.action !== 'theme' && !noticeAction && !button.dataset.filter)) return;
+  const jobControl = button?.dataset.action === 'job-retry' || button?.dataset.action === 'job-abandon';
+  if (!button || (state.busy && button.dataset.action !== 'theme' && !noticeAction && !jobControl && !button.dataset.filter)) return;
   if (button.dataset.filter) {
     state.logFilter = button.dataset.filter;
     state.logPage = 0;
@@ -4266,6 +4318,8 @@ document.addEventListener('click', async event => {
       catch (e) { toast(e.message); }
       break;
     }
+    case 'job-retry': retryPendingJob(); break;
+    case 'job-abandon': confirm('放弃等待后台任务？', '界面将立即解锁，但原任务可能仍在设备上运行；请稍后到运行日志确认最终结果。', '放弃等待并解锁', () => { forceAbandonPendingJob(); }); break;
     case 'logs-refresh': loadLogs(true).then(() => toast('日志已刷新')).catch(e => toast(e.message)); break;
     case 'logs-copy': try { await copyRecentLogs(); } catch (e) { toast(e.message || '复制日志失败'); } break;
     case 'logs-clear': confirm('清空操作日志？', '只删除本模块的操作记录，不会影响规则历史或当前过滤配置。', '清空日志', async () => { try { const r = await exec(`${JOB} clear`); if (Number(r.errno)) throw new Error(textOf(r)); logsGeneration += 1; state.logsLoadedAt = 0; lastLogsStdout = null; await loadLogs(true); toast('操作日志已清空'); } catch (e) { toast(e.message); } }); break;
