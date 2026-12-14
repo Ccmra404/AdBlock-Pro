@@ -45,13 +45,14 @@ import com.ccmra.adblockpro.web.StartupPreflight
 import com.ccmra.adblockpro.web.StartupResult
 import com.ccmra.adblockpro.web.WebAssetPath
 import com.ccmra.adblockpro.widget.AdBlockWidgetProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var emptyRetry: Button
     private lateinit var emptyProgress: ProgressBar
     private var loadJob: Job? = null
+    private var loadGeneration = 0
     private val preflight = StartupPreflight()
     private var bridge: KsuBridge? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -251,16 +253,25 @@ class MainActivity : ComponentActivity() {
     /**
      * Runs the startup preflight off the UI thread and shows either the WebUI or
      * the failure card for the exact state. A retry cancels the previous load,
-     * so a slow first grant can never race a fresh one.
+     * which interrupts and kills its blocking `su` child, and the generation
+     * token keeps a superseded coroutine from touching the UI.
      */
     private fun load() {
         loadJob?.cancel()
+        val generation = ++loadGeneration
         showWaiting()
         loadJob = scope.launch {
-            val result = withContext(Dispatchers.IO) { preflight.run() }
+            val result = try {
+                runInterruptible(Dispatchers.IO) { preflight.run() }
+            } catch (_: CancellationException) {
+                // Superseded or destroyed; the newer load owns the card.
+                return@launch
+            }
+            if (generation != loadGeneration) return@launch
             when (result) {
                 is StartupResult.Ready -> showWebUi(result.html)
                 is StartupResult.Failure -> showFailure(result.reason)
+                StartupResult.Cancelled -> Unit
             }
         }
     }

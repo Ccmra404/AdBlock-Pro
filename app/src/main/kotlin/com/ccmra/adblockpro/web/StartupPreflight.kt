@@ -9,8 +9,12 @@ internal enum class StartupFailure {
 }
 
 internal sealed interface StartupResult {
-    data class Ready(val html: ByteArray) : StartupResult
+    /** Plain class: comparing the `ByteArray` payload would be misleading anyway. */
+    class Ready(val html: ByteArray) : StartupResult
     data class Failure(val reason: StartupFailure) : StartupResult
+
+    /** The caller was cancelled; nothing ran to completion and no state is valid. */
+    data object Cancelled : StartupResult
 }
 
 /**
@@ -22,6 +26,9 @@ internal sealed interface StartupResult {
  * Waiting for it is the whole point of [ROOT_TIMEOUT_MS]: killing `su` early
  * cancels the prompt, which is why file reads keep their own short timeout.
  *
+ * Run it inside `runInterruptible(Dispatchers.IO)` so a cancelled load kills the
+ * blocking `su` child instead of leaving it waiting for the prompt.
+ *
  * Both dependencies are injectable so the state machine runs as a plain JVM
  * unit test, without a device, `su` or a WebView.
  */
@@ -31,35 +38,46 @@ internal class StartupPreflight(
 ) {
 
     fun run(): StartupResult {
-        checkRoot()?.let { return it }
-        if (!isModuleEnabled()) return StartupResult.Failure(StartupFailure.MODULE_UNAVAILABLE)
+        val root = runCommand(ROOT_CHECK_COMMAND, ROOT_TIMEOUT_MS)
+        if (isCancelled(root)) return StartupResult.Cancelled
+        rootFailure(root)?.let { return StartupResult.Failure(it) }
+
+        val module = runCommand(MODULE_CHECK_COMMAND, SHORT_TIMEOUT_MS)
+        if (isCancelled(module)) return StartupResult.Cancelled
+        if (module.timedOut || module.code != 0) {
+            return StartupResult.Failure(StartupFailure.MODULE_UNAVAILABLE)
+        }
+
         val html = readAsset(WebAssetPath.INDEX)
+        if (isCancelled()) return StartupResult.Cancelled
         if (html == null || html.isEmpty()) {
             return StartupResult.Failure(StartupFailure.ASSET_LOAD_FAILED)
         }
         return StartupResult.Ready(html)
     }
 
-    /** `su -c id` is answered as soon as the user taps Allow or Deny in the prompt. */
-    private fun checkRoot(): StartupResult.Failure? {
-        val result = runCommand(ROOT_CHECK_COMMAND, ROOT_TIMEOUT_MS)
-        return when {
-            result.timedOut -> StartupResult.Failure(StartupFailure.ROOT_TIMEOUT)
-            result.suUnavailable -> StartupResult.Failure(StartupFailure.ROOT_DENIED)
-            result.code != 0 -> StartupResult.Failure(StartupFailure.ROOT_DENIED)
-            !isRootUid(result.stdout) -> StartupResult.Failure(StartupFailure.ROOT_DENIED)
-            else -> null
-        }
+    /**
+     * `su -c id` is answered as soon as the user taps Allow or Deny in the prompt.
+     * A refusal is always [StartupFailure.ROOT_DENIED]; a slow prompt is not.
+     */
+    private fun rootFailure(result: ShellOutput): StartupFailure? = when {
+        result.timedOut -> StartupFailure.ROOT_TIMEOUT
+        result.suUnavailable -> StartupFailure.ROOT_DENIED
+        result.code != 0 -> StartupFailure.ROOT_DENIED
+        !isRootUid(result.stdout) -> StartupFailure.ROOT_DENIED
+        else -> null
     }
 
-    private fun isModuleEnabled(): Boolean {
-        val result = runCommand(MODULE_CHECK_COMMAND, SHORT_TIMEOUT_MS)
-        return !result.timedOut && result.code == 0
-    }
+    /**
+     * Cancellation wins over every failure state, and consumes the interrupt flag
+     * a cancelled `runInterruptible` block leaves behind on its IO thread.
+     */
+    private fun isCancelled(result: ShellOutput? = null): Boolean =
+        result?.cancelled == true || Thread.interrupted()
 
-    /** Magisk and KernelSU both report `uid=0(root)`; anything else is not root. */
+    /** Magisk and KernelSU both report `uid=0(root)`; `uid=01` must not pass. */
     private fun isRootUid(stdout: ByteArray): Boolean =
-        String(stdout, Charsets.UTF_8).contains(ROOT_UID_TOKEN)
+        ROOT_UID_PATTERN.containsMatchIn(String(stdout, Charsets.UTF_8))
 
     companion object {
         /**
@@ -72,11 +90,11 @@ internal class StartupPreflight(
         const val SHORT_TIMEOUT_MS = 4_000L
 
         private const val ROOT_CHECK_COMMAND = "id"
-        private const val ROOT_UID_TOKEN = "uid=0"
+        private val ROOT_UID_PATTERN = Regex("""\buid=0\b""")
 
         private const val MODULE_DIR = "/data/adb/modules/bindhosts_personal"
 
-        private val MODULE_CHECK_COMMAND =
+        private const val MODULE_CHECK_COMMAND =
             "[ -d $MODULE_DIR ] && [ ! -e $MODULE_DIR/disable ] && [ ! -e $MODULE_DIR/remove ]"
     }
 }

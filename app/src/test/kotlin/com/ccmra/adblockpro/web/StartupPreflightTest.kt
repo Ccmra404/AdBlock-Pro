@@ -2,6 +2,7 @@ package com.ccmra.adblockpro.web
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,7 +18,15 @@ class StartupPreflightTest {
         stdout: String = "",
         timedOut: Boolean = false,
         suUnavailable: Boolean = false,
-    ) = ShellOutput(code, stdout.toByteArray(Charsets.UTF_8), "", timedOut, suUnavailable)
+        cancelled: Boolean = false,
+    ) = ShellOutput(
+        code,
+        stdout.toByteArray(Charsets.UTF_8),
+        "",
+        timedOut,
+        suUnavailable,
+        cancelled,
+    )
 
     private fun preflight(
         root: () -> ShellOutput = { shell(stdout = ROOT_ID_OUTPUT) },
@@ -82,6 +91,86 @@ class StartupPreflightTest {
         val result = preflight(root = { shell(stdout = "uid=2000(shell) gid=2000(shell)") })
 
         assertEquals(StartupFailure.ROOT_DENIED, failureOf(result))
+    }
+
+    @Test
+    fun `a uid that only starts with 0 is not root`() {
+        val result = preflight(root = { shell(stdout = "uid=01(rootish) gid=01") })
+
+        assertEquals(StartupFailure.ROOT_DENIED, failureOf(result))
+    }
+
+    @Test
+    fun `a cancelled root check returns Cancelled and skips the module check`() {
+        val result = preflight(root = { shell(code = -1, cancelled = true) })
+
+        assertEquals(StartupResult.Cancelled, result)
+        assertEquals(listOf(Call(ROOT_COMMAND, 65_000L)), calls)
+        assertTrue("a cancelled prompt must not read the webroot", assetReads.isEmpty())
+    }
+
+    @Test
+    fun `cancellation wins over a timeout flag`() {
+        val result = preflight(root = { shell(code = -1, timedOut = true, cancelled = true) })
+
+        assertEquals(StartupResult.Cancelled, result)
+    }
+
+    @Test
+    fun `an interrupted thread returns Cancelled and consumes the flag`() {
+        val result: StartupResult
+        val flagLeftSet: Boolean
+        try {
+            result = preflight(root = {
+                Thread.currentThread().interrupt()
+                shell(stdout = ROOT_ID_OUTPUT)
+            })
+            flagLeftSet = Thread.currentThread().isInterrupted
+        } finally {
+            // Never leave the test thread interrupted for the next test.
+            Thread.interrupted()
+        }
+
+        assertEquals(StartupResult.Cancelled, result)
+        assertFalse("the interrupt flag must be consumed", flagLeftSet)
+        assertEquals(listOf(Call(ROOT_COMMAND, 65_000L)), calls)
+    }
+
+    @Test
+    fun `a cancelled module check returns Cancelled and skips the index read`() {
+        val result = preflight(module = { shell(code = -1, cancelled = true) })
+
+        assertEquals(StartupResult.Cancelled, result)
+        assertTrue(assetReads.isEmpty())
+    }
+
+    @Test
+    fun `a retry after a cancelled run still reaches the webroot`() {
+        var first = true
+        var cancellations = 0
+        val preflight = StartupPreflight(
+            runCommand = { command, timeoutMs ->
+                calls += Call(command, timeoutMs)
+                if (command == ROOT_COMMAND && first) {
+                    first = false
+                    cancellations++
+                    shell(code = -1, cancelled = true)
+                } else if (command == ROOT_COMMAND) {
+                    shell(stdout = ROOT_ID_OUTPUT)
+                } else {
+                    shell()
+                }
+            },
+            readAsset = { path ->
+                assetReads += path
+                "index".toByteArray()
+            },
+        )
+
+        assertEquals(StartupResult.Cancelled, preflight.run())
+        assertEquals(1, cancellations)
+        assertTrue("a fresh run must reach the webroot", preflight.run() is StartupResult.Ready)
+        assertEquals(listOf(WebAssetPath.INDEX), assetReads)
     }
 
     /**
