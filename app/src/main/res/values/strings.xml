@@ -11,7 +11,7 @@
     <string name="startup_waiting_message">请在 Magisk / KernelSU 的授权弹窗中点击允许，授权完成后会自动加载</string>
     <string name="startup_root_timeout_message">等待 Root 授权超时，请在 Magisk / KernelSU 弹窗中点击允许，或前往管理器手动授权</string>
     <string name="startup_root_timeout_action">重新检测</string>
-    <string name="startup_root_denied_message">未获取到 Root 权限，请检查设备 Root 状态或在管理器中取消拒绝</string>
+    <string name="startup_root_denied_message">未获取到 Root 权限，请检查设备 Root 状态或在管理器中取消拒绝。如果刚刚在管理器中完成授权（尤其是使用 Zygisk Next 等隐藏模块时），请先强行停止本应用再重新打开。</string>
     <string name="startup_root_denied_action">重新检测</string>
     <string name="startup_module_unavailable_message">未检测到已启用的 AdBlock-Pro 模块，请先刷入并重启</string>
     <string name="startup_module_unavailable_action">重新检测</string>
