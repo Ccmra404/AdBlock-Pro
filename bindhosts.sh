@@ -695,7 +695,9 @@ rules_count() {
           if (depth < 2) filters_depth = 0
         }
       }
-      print (seen ? active : total)
+      # %.0f keeps very large counts as plain digits on every awk; "print"
+      # could switch to exponent notation for a non-integral internal value.
+      printf "%.0f\n", (seen ? active : total)
     }'
 }
 

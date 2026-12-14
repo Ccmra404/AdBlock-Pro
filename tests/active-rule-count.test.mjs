@@ -19,20 +19,91 @@ const rulesCountFunction = bindhostsSource.slice(
 );
 const diagSource = readFileSync(new URL('../scripts/diag-export.sh', import.meta.url), 'utf8');
 
-function rulesCount(t, json) {
+// Real BusyBox awk when the machine has one (CI installs it, see
+// .github/workflows/code-checks.yml); otherwise the busybox subtest skips
+// instead of pretending to pass.
+function busyboxAwk() {
+  const probe = spawnSync('busybox', ['awk', 'BEGIN { print 1 }'], { encoding: 'utf8', timeout: 15000 });
+  if (probe.error || probe.status !== 0 || probe.stdout.trim() !== '1') return '';
+  return 'busybox';
+}
+const BUSYBOX = busyboxAwk();
+
+// countRunner builds one throwaway bindhosts fixture and returns a function
+// that runs the real rules_count() body with either the fixture busybox shim
+// (which execs the host awk) or a real busybox binary.
+function countRunner(t, bb = '') {
   const root = rootFixture(t);
   root.addBusybox('Magisk');
   const script = path.join(root.dir, 'count.sh');
   writeFileSync(script, ['BB=$ABP_BB', rulesCountFunction, 'rules_count "$1"', ''].join('\n'));
-  const result = spawnSync('bash', [shellPath(script), json], {
-    encoding: 'utf8',
-    timeout: 15000,
-    env: { ...root.env('Magisk'), ABP_BB: shellPath(root.paths.Magisk) },
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stderr, '', 'rules_count must not warn: it feeds a numeric field');
-  return result.stdout.trim();
+  const command = bb || shellPath(root.paths.Magisk);
+  return payload => {
+    const result = spawnSync('bash', [shellPath(script), payload], {
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...root.env('Magisk'), ABP_BB: command },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '', 'rules_count must not warn: it feeds a numeric field');
+    return result.stdout.trim();
+  };
 }
+
+function rulesCount(t, payload) {
+  return countRunner(t)(payload);
+}
+
+const json = value => JSON.stringify(value);
+const filter = overrides => ({
+  id: 1, name: 'a', url: 'https://lists.example/a.txt', enabled: true, rules_count: 100, ...overrides,
+});
+
+// Every payload the scanner must survive. "payload" is the exact response body
+// text, so raw JSON literals and JSON.stringify output are both covered.
+const EDGE_CASES = [
+  ['authoritative count beats stale per-list counts',
+    json({ enabled: true, interval: 1, filters: [filter({ rules_count: 345000 }), filter({ id: 2, enabled: false, rules_count: 3900 })], whitelist_filters: [], user_rules: [], active_rules_count: 7 }),
+    '7'],
+  ['a paused engine reports zero', json({ enabled: false, filters: [filter({ rules_count: 345000 })], whitelist_filters: [], user_rules: [], active_rules_count: 0 }), '0'],
+  ['very large authoritative count', json({ filters: [], whitelist_filters: [], active_rules_count: 1500000 }), '1500000'],
+  ['very large fallback count', json({ filters: [filter({ rules_count: 1500000 })], whitelist_filters: [] }), '1500000'],
+  ['large fallback sum', json({ filters: [filter({ rules_count: 1200000 }), filter({ id: 2, rules_count: 300000 })], whitelist_filters: [] }), '1500000'],
+  // Two backslashes before the closing quote: "escaped\\\\" is the JSON text for
+  // the value escaped\, so the quote after them really closes the string.
+  ['two backslashes before the closing quote (authoritative)',
+    json({ filters: [filter({ name: 'escaped\\\\' })], whitelist_filters: [], active_rules_count: 1500000 }),
+    '1500000'],
+  ['two backslashes before the closing quote (fallback)',
+    json({ filters: [filter({ name: 'escaped\\\\', rules_count: 12345 })], whitelist_filters: [] }),
+    '12345'],
+  // Three backslashes mean the quote is escaped and the string continues.
+  ['three backslashes keep the string open',
+    json({ filters: [filter({ name: 'odd\\"quote', rules_count: 12345 })], whitelist_filters: [] }),
+    '12345'],
+  ['a name that looks like JSON does not confuse the scanner',
+    '{"filters":[{"name":"fake \\"enabled\\":true ] }","enabled":true,"rules_count":5}],"active_rules_count":2}',
+    '2'],
+  ['shuffled keys with whitelist_filters first',
+    json({ whitelist_filters: [filter({ id: 3, rules_count: 800 })], user_rules: [], filters: [filter({ rules_count: 6 })] }),
+    '6'],
+  ['shuffled keys with active_rules_count last',
+    json({ whitelist_filters: [filter({ id: 3, rules_count: 800 })], user_rules: [], filters: [filter({ rules_count: 6 })], active_rules_count: 11 }),
+    '11'],
+  ['rules_count before enabled',
+    json({ filters: [filter({ rules_count: 6 }), filter({ id: 2, enabled: false, rules_count: 9999 })], whitelist_filters: [] }),
+    '6'],
+  ['rules_count before enabled=false',
+    json({ filters: [filter({ rules_count: 6, enabled: false })], whitelist_filters: [] }),
+    '0'],
+  ['empty arrays', '{"filters":[],"whitelist_filters":[]}', '0'],
+  ['null arrays', '{"filters":null,"whitelist_filters":null}', '0'],
+  ['null filters with a live count', json({ filters: null, whitelist_filters: [], active_rules_count: 1500000 }), '1500000'],
+  ['empty filters with whitelist rules only', json({ filters: [], whitelist_filters: [filter({ id: 3, rules_count: 800 })] }), '0'],
+  ['personal rules never join the fallback', json({ filters: [], whitelist_filters: [filter({ id: 3, rules_count: 50 })], user_rules: ['||personal.example^'] }), '0'],
+  ['null active count falls back', json({ filters: [filter({ rules_count: 9 })], whitelist_filters: [], active_rules_count: null }), '9'],
+  ['empty response', '', '0'],
+];
 
 test('rules_count prefers the authoritative active_rules_count, including zero', t => {
   const stale = '{"id":1,"name":"a","url":"https://lists.example/a.txt","enabled":true,"rules_count":345000},'
@@ -55,6 +126,20 @@ test('the legacy fallback sums only enabled filters and never whitelist_filters'
   assert.equal(rulesCount(t, '{"filters":[],"whitelist_filters":[]}'), '0');
   assert.equal(rulesCount(t, '{"filters":null,"whitelist_filters":null}'), '0');
   assert.equal(rulesCount(t, ''), '0');
+});
+
+test('rules_count survives large counts, escaped backslashes, shuffled keys and empty or null arrays', t => {
+  const count = countRunner(t);
+  for (const [name, payload, expected] of EDGE_CASES) {
+    assert.equal(count(payload), expected, name);
+  }
+});
+
+test('rules_count behaves identically on real busybox awk', { skip: BUSYBOX ? false : 'busybox not installed' }, t => {
+  const count = countRunner(t, BUSYBOX);
+  for (const [name, payload, expected] of EDGE_CASES) {
+    assert.equal(count(payload), expected, name);
+  }
 });
 
 function diagFixture(t, statsJson) {
