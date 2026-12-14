@@ -10,7 +10,10 @@
 //   - simple "*" wildcards
 //
 // Comments ("!", "#"), cosmetic rules ("##"), regex rules ("/.../") and
-// URL/path rules are ignored safely.
+// URL/path rules are ignored safely. Rules carrying any other modifier
+// (for example "$domain=", "$third-party", "$client=", "$denyallow=") or
+// an invalid "$dnstype=" value are ignored in full, so an unsupported
+// modifier can never widen a scoped rule into a global one.
 //
 // Precedence (highest first):
 //
@@ -379,9 +382,14 @@ func parseLine(listID string, personal bool, line string) []*rule {
 	// reporting in Result.Rule.
 	raw := line
 
-	// AdBlock modifiers ($important, $dnstype=...).
+	// AdBlock modifiers ($important, $dnstype=...). hasModifiers tracks
+	// whether a "$" was present at all: "||example.com^$" has modifiers
+	// (an empty list) and must be rejected, while "||example.com^" has
+	// none and is a plain rule.
 	var mods string
+	hasModifiers := false
 	if i := strings.IndexByte(line, '$'); i >= 0 {
+		hasModifiers = true
 		mods = line[i+1:]
 		line = strings.TrimSpace(line[:i])
 		if line == "" {
@@ -412,7 +420,12 @@ func parseLine(listID string, personal bool, line string) []*rule {
 				if strings.Contains(pattern, "*") {
 					kind = matchWildcard
 				}
-				out = append(out, buildRule(listID, personal, raw, pattern, kind, false, mods))
+				r := buildRule(listID, personal, raw, pattern, kind, false, mods, hasModifiers)
+				if r == nil {
+					// Unsupported/invalid modifier: skip the whole line.
+					return nil
+				}
+				out = append(out, r)
 			}
 			return out
 		}
@@ -437,7 +450,11 @@ func parseLine(listID string, personal bool, line string) []*rule {
 	if pattern == "" {
 		return nil
 	}
-	return []*rule{buildRule(listID, personal, raw, pattern, kind, allow, mods)}
+	r := buildRule(listID, personal, raw, pattern, kind, allow, mods, hasModifiers)
+	if r == nil {
+		return nil
+	}
+	return []*rule{r}
 }
 
 // parsePattern normalizes an AdBlock/hosts domain token into a pattern and
@@ -476,34 +493,51 @@ func parsePattern(token string) (string, matchKind) {
 	return pattern, matchSuffix
 }
 
-func buildRule(listID string, personal bool, raw, pattern string, kind matchKind, allow bool, mods string) *rule {
+// buildRule returns nil when the rule carries an unsupported or invalid
+// modifier; callers must then drop the rule instead of applying it unscoped.
+func buildRule(listID string, personal bool, raw, pattern string, kind matchKind, allow bool, mods string, hasModifiers bool) *rule {
 	important := false
-	include, exclude := parseModifiers(mods, &important)
+	var include, exclude map[uint16]struct{}
+	if hasModifiers {
+		var ok bool
+		include, exclude, ok = parseModifiers(mods, &important)
+		if !ok {
+			return nil
+		}
+	}
 	r := newRule(listID, personal, raw, pattern, kind, allow, important)
 	r.include = include
 	r.exclude = exclude
 	return r
 }
 
-func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint16]struct{}) {
+// parseModifiers parses the part after "$". It reports ok = false for an
+// empty modifier list, for modifiers abp-dns does not implement, and for any
+// invalid $dnstype= value. The AdGuard DNS spec also defines modifiers such
+// as $client and $denyallow which abp-dns does not implement yet; per that
+// syntax an unsupported modifier skips the entire rule rather than widening
+// its scope, so a page-scoped exception like
+// "@@.doubleclick.net^$domain=mcstatic.com" must never become a global allow.
+func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint16]struct{}, bool) {
 	if mods == "" {
-		return nil, nil
+		return nil, nil, false
 	}
 	var include, exclude map[uint16]struct{}
 	for _, mod := range strings.Split(mods, ",") {
 		mod = strings.TrimSpace(mod)
 		if mod == "" {
-			continue
+			return nil, nil, false
 		}
 		switch {
 		case strings.EqualFold(mod, "important"):
 			*important = true
 		case strings.HasPrefix(strings.ToLower(mod), "dnstype="):
 			spec := mod[len("dnstype="):]
+			count := 0
 			for _, part := range strings.Split(spec, "|") {
 				part = strings.TrimSpace(part)
 				if part == "" {
-					continue
+					return nil, nil, false
 				}
 				neg := strings.HasPrefix(part, "~")
 				if neg {
@@ -511,7 +545,9 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 				}
 				rrtype, ok := dns.StringToType[strings.ToUpper(part)]
 				if !ok {
-					continue
+					// An unknown DNS type would otherwise leave the type
+					// filter empty and match every query type.
+					return nil, nil, false
 				}
 				if neg {
 					if exclude == nil {
@@ -524,13 +560,19 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 					}
 					include[rrtype] = struct{}{}
 				}
+				count++
+			}
+			if count == 0 {
+				return nil, nil, false
 			}
 		default:
-			// Unknown modifiers are ignored on purpose: filters often carry
-			// browser-specific options that have no DNS meaning.
+			return nil, nil, false
 		}
 	}
-	return include, exclude
+	if len(include) > 0 && len(exclude) > 0 {
+		return nil, nil, false
+	}
+	return include, exclude, true
 }
 
 func normalizeDomain(s string) string {

@@ -238,3 +238,164 @@ func TestGlobMatch(t *testing.T) {
 		}
 	}
 }
+
+// assertNoMatch asserts that a rule was not loaded and cannot match any type.
+func assertNoMatch(t *testing.T, e *Engine, name string) {
+	t.Helper()
+	for _, qtype := range []uint16{0, dns.TypeA, dns.TypeAAAA} {
+		if got := e.Match(name, qtype); got.Verdict != VerdictNone {
+			t.Fatalf("Match(%q, %d) = %+v, want no match (rule should have been skipped)", name, qtype, got)
+		}
+	}
+}
+
+func TestRejectUnsupportedModifiers(t *testing.T) {
+	lines := []string{
+		// Browser-only modifiers that have no DNS meaning.
+		"||example.com^$domain=foo.com",
+		"@@.doubleclick.net^$domain=mcstatic.com",
+		"||example.com^$third-party",
+		"||example.com^$script",
+		"||example.com^$image",
+		"||example.com^$popup",
+		// AdGuard DNS modifiers abp-dns does not implement yet.
+		"||example.com^$client=1.2.3.4",
+		"||example.com^$denyallow=sub.example.com",
+		// Unknown modifier plus supported ones.
+		"||example.com^$important,domain=foo.com",
+		"||example.com^$unknown",
+		// Empty modifier lists and empty segments.
+		"||example.com^$",
+		"||example.com^$important,",
+		"||example.com^$,important",
+	}
+	for _, line := range lines {
+		e := New()
+		if e.AddRule("sub", false, line) {
+			t.Errorf("AddRule(%q) = true, want false", line)
+			continue
+		}
+		if e.Len() != 0 {
+			t.Errorf("AddRule(%q) added %d rules, want 0", line, e.Len())
+		}
+		assertNoMatch(t, e, "example.com")
+		assertNoMatch(t, e, "sub.example.com")
+		assertNoMatch(t, e, "doubleclick.net")
+	}
+}
+
+// TestRejectedAllowDoesNotWidenScope is the regression test for
+// "@@.doubleclick.net^$domain=mcstatic.com" turning into a global allow rule.
+func TestRejectedAllowDoesNotWidenScope(t *testing.T) {
+	e := New()
+	stats := loadLines(t, e, "sub", false,
+		"@@.doubleclick.net^$domain=mcstatic.com",
+		"||doubleclick.net^",
+	)
+	if stats.Added != 1 || stats.Skipped != 1 {
+		t.Fatalf("stats = %+v, want 1 added and 1 skipped", stats)
+	}
+	if e.Len() != 1 {
+		t.Fatalf("Len = %d, want 1", e.Len())
+	}
+	// The blanket block rule must still apply: the scoped allow was dropped.
+	assertVerdict(t, e, "doubleclick.net", dns.TypeA, VerdictBlock, "sub")
+	assertVerdict(t, e, "ad.doubleclick.net", dns.TypeAAAA, VerdictBlock, "sub")
+	// And the domain named only in the dropped $domain= was never a pattern.
+	assertNoMatch(t, e, "mcstatic.com")
+}
+
+func TestRejectInvalidDNSType(t *testing.T) {
+	lines := []string{
+		"||example.com^$dnstype=INVALID",
+		"||example.com^$dnstype=",
+		"||example.com^$dnstype=A|INVALID",
+		"||example.com^$dnstype=A|",
+		"||example.com^$dnstype=~",
+		"@@||example.com^$dnstype=INVALID",
+		"||example.com^$dnstype=A|AAAA|~HTTPS",
+		"||example.com^$dnstype=A,dnstype=~AAAA",
+		"@@||example.com^$dnstype=A|~AAAA",
+	}
+	for _, line := range lines {
+		e := New()
+		if e.AddRule("sub", false, line) {
+			t.Errorf("AddRule(%q) = true, want false", line)
+			continue
+		}
+		if e.Len() != 0 {
+			t.Errorf("AddRule(%q) added %d rules, want 0", line, e.Len())
+		}
+		// Crucially, the rule must not degrade into "all DNS types".
+		assertNoMatch(t, e, "example.com")
+		assertNoMatch(t, e, "www.example.com")
+	}
+}
+
+func TestSupportedModifiersStillApply(t *testing.T) {
+	e := New()
+	stats := loadLines(t, e, "sub", false,
+		"||important.example^$important",
+		"||only-a.example^$dnstype=A",
+		"||lower-case.example^$DNSTYPE=a",
+		"||not-aaaa.example^$dnstype=~AAAA",
+		"||not-a-or-aaaa.example^$dnstype=~A|~AAAA",
+		"||both.example^$dnstype=A|AAAA",
+		"0.0.0.0 ads.example",
+		"@@||ok.example^",
+	)
+	if stats.Added != 8 || stats.Skipped != 0 {
+		t.Fatalf("stats = %+v, want 8 added and 0 skipped", stats)
+	}
+	if e.Len() != 8 {
+		t.Fatalf("Len = %d, want 8", e.Len())
+	}
+
+	assertVerdict(t, e, "important.example", dns.TypeA, VerdictBlock, "sub")
+	assertVerdict(t, e, "only-a.example", dns.TypeA, VerdictBlock, "sub")
+	assertVerdict(t, e, "only-a.example", dns.TypeAAAA, VerdictNone, "")
+	assertVerdict(t, e, "lower-case.example", dns.TypeA, VerdictBlock, "sub")
+	assertVerdict(t, e, "lower-case.example", dns.TypeAAAA, VerdictNone, "")
+	assertVerdict(t, e, "not-aaaa.example", dns.TypeA, VerdictBlock, "sub")
+	assertVerdict(t, e, "not-aaaa.example", dns.TypeAAAA, VerdictNone, "")
+	assertVerdict(t, e, "not-a-or-aaaa.example", dns.TypeA, VerdictNone, "")
+	assertVerdict(t, e, "not-a-or-aaaa.example", dns.TypeAAAA, VerdictNone, "")
+	assertVerdict(t, e, "not-a-or-aaaa.example", dns.TypeTXT, VerdictBlock, "sub")
+	assertVerdict(t, e, "both.example", dns.TypeA, VerdictBlock, "sub")
+	assertVerdict(t, e, "both.example", dns.TypeAAAA, VerdictBlock, "sub")
+	assertVerdict(t, e, "both.example", dns.TypeTXT, VerdictNone, "")
+	assertVerdict(t, e, "ads.example", dns.TypeA, VerdictBlock, "sub")
+	assertVerdict(t, e, "ok.example", dns.TypeA, VerdictAllow, "sub")
+}
+
+func TestLoadStatsCountRejectedModifiersAsSkipped(t *testing.T) {
+	e := New()
+	stats := loadLines(t, e, "mixed", false,
+		"||keep.example^",
+		"||example.com^$third-party",
+		"@@.doubleclick.net^$domain=mcstatic.com",
+		"||invalid.example^$dnstype=INVALID",
+		"||mixed-dnstype.example^$dnstype=A|AAAA|~HTTPS",
+		"||split-dnstype.example^$dnstype=A,dnstype=~AAAA",
+		"0.0.0.0 ads.example",
+	)
+	if stats.Lines != 7 {
+		t.Fatalf("stats.Lines = %d, want 7", stats.Lines)
+	}
+	if stats.Added != 2 {
+		t.Fatalf("stats.Added = %d, want 2 (stats %+v)", stats.Added, stats)
+	}
+	if stats.Skipped != 5 {
+		t.Fatalf("stats.Skipped = %d, want 5 (stats %+v)", stats.Skipped, stats)
+	}
+	if e.Len() != 2 {
+		t.Fatalf("Len = %d, want 2", e.Len())
+	}
+	assertVerdict(t, e, "keep.example", dns.TypeA, VerdictBlock, "mixed")
+	assertVerdict(t, e, "ads.example", dns.TypeA, VerdictBlock, "mixed")
+	assertNoMatch(t, e, "example.com")
+	assertNoMatch(t, e, "doubleclick.net")
+	assertNoMatch(t, e, "invalid.example")
+	assertNoMatch(t, e, "mixed-dnstype.example")
+	assertNoMatch(t, e, "split-dnstype.example")
+}
