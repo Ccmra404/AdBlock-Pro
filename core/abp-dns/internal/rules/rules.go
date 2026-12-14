@@ -569,6 +569,9 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 			return nil, nil, false
 		}
 	}
+	if len(include) > 0 && len(exclude) > 0 {
+		return nil, nil, false
+	}
 	return include, exclude, true
 }
 

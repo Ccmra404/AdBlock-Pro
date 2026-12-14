@@ -313,6 +313,9 @@ func TestRejectInvalidDNSType(t *testing.T) {
 		"||example.com^$dnstype=A|",
 		"||example.com^$dnstype=~",
 		"@@||example.com^$dnstype=INVALID",
+		"||example.com^$dnstype=A|AAAA|~HTTPS",
+		"||example.com^$dnstype=A,dnstype=~AAAA",
+		"@@||example.com^$dnstype=A|~AAAA",
 	}
 	for _, line := range lines {
 		e := New()
@@ -336,15 +339,16 @@ func TestSupportedModifiersStillApply(t *testing.T) {
 		"||only-a.example^$dnstype=A",
 		"||lower-case.example^$DNSTYPE=a",
 		"||not-aaaa.example^$dnstype=~AAAA",
+		"||not-a-or-aaaa.example^$dnstype=~A|~AAAA",
 		"||both.example^$dnstype=A|AAAA",
 		"0.0.0.0 ads.example",
 		"@@||ok.example^",
 	)
-	if stats.Added != 7 || stats.Skipped != 0 {
-		t.Fatalf("stats = %+v, want 7 added and 0 skipped", stats)
+	if stats.Added != 8 || stats.Skipped != 0 {
+		t.Fatalf("stats = %+v, want 8 added and 0 skipped", stats)
 	}
-	if e.Len() != 7 {
-		t.Fatalf("Len = %d, want 7", e.Len())
+	if e.Len() != 8 {
+		t.Fatalf("Len = %d, want 8", e.Len())
 	}
 
 	assertVerdict(t, e, "important.example", dns.TypeA, VerdictBlock, "sub")
@@ -354,6 +358,9 @@ func TestSupportedModifiersStillApply(t *testing.T) {
 	assertVerdict(t, e, "lower-case.example", dns.TypeAAAA, VerdictNone, "")
 	assertVerdict(t, e, "not-aaaa.example", dns.TypeA, VerdictBlock, "sub")
 	assertVerdict(t, e, "not-aaaa.example", dns.TypeAAAA, VerdictNone, "")
+	assertVerdict(t, e, "not-a-or-aaaa.example", dns.TypeA, VerdictNone, "")
+	assertVerdict(t, e, "not-a-or-aaaa.example", dns.TypeAAAA, VerdictNone, "")
+	assertVerdict(t, e, "not-a-or-aaaa.example", dns.TypeTXT, VerdictBlock, "sub")
 	assertVerdict(t, e, "both.example", dns.TypeA, VerdictBlock, "sub")
 	assertVerdict(t, e, "both.example", dns.TypeAAAA, VerdictBlock, "sub")
 	assertVerdict(t, e, "both.example", dns.TypeTXT, VerdictNone, "")
@@ -368,16 +375,18 @@ func TestLoadStatsCountRejectedModifiersAsSkipped(t *testing.T) {
 		"||example.com^$third-party",
 		"@@.doubleclick.net^$domain=mcstatic.com",
 		"||invalid.example^$dnstype=INVALID",
+		"||mixed-dnstype.example^$dnstype=A|AAAA|~HTTPS",
+		"||split-dnstype.example^$dnstype=A,dnstype=~AAAA",
 		"0.0.0.0 ads.example",
 	)
-	if stats.Lines != 5 {
-		t.Fatalf("stats.Lines = %d, want 5", stats.Lines)
+	if stats.Lines != 7 {
+		t.Fatalf("stats.Lines = %d, want 7", stats.Lines)
 	}
 	if stats.Added != 2 {
 		t.Fatalf("stats.Added = %d, want 2 (stats %+v)", stats.Added, stats)
 	}
-	if stats.Skipped != 3 {
-		t.Fatalf("stats.Skipped = %d, want 3 (stats %+v)", stats.Skipped, stats)
+	if stats.Skipped != 5 {
+		t.Fatalf("stats.Skipped = %d, want 5 (stats %+v)", stats.Skipped, stats)
 	}
 	if e.Len() != 2 {
 		t.Fatalf("Len = %d, want 2", e.Len())
@@ -387,4 +396,6 @@ func TestLoadStatsCountRejectedModifiersAsSkipped(t *testing.T) {
 	assertNoMatch(t, e, "example.com")
 	assertNoMatch(t, e, "doubleclick.net")
 	assertNoMatch(t, e, "invalid.example")
+	assertNoMatch(t, e, "mixed-dnstype.example")
+	assertNoMatch(t, e, "split-dnstype.example")
 }
