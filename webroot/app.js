@@ -2992,6 +2992,7 @@ function progress(stage, elapsed, result = 'running') {
 }
 function abandonPendingJob(action, message) {
   state.jobStalled = false;
+  state.jobStallReason = '';
   jobStallResolve = null;
   localStorage.removeItem('abp-pending-job');
   if (action === '--observe') {
@@ -3006,7 +3007,12 @@ function abandonPendingJob(action, message) {
   toast(message);
 }
 function jobBannerMarkup() {
-  return `<div class="notice warn" role="alert"><div><strong>与后台通信暂时中断，原任务可能仍在运行</strong><p class="field-help">已暂停自动刷新任务进度，界面保持锁定以避免重复提交。可重新检查状态；若确认无法恢复，再放弃等待并到运行日志核对结果。</p></div></div><div class="btn-row"><button type="button" class="btn" data-action="job-retry">重新检查状态</button><button type="button" class="btn btn-plain" data-action="job-abandon">放弃等待并解锁</button></div>`;
+  const isTimeout = state.jobStallReason === 'timeout';
+  const title = isTimeout ? '等待已超过 10 分钟，原任务可能仍在后台运行' : '与后台通信暂时中断，原任务可能仍在运行';
+  const desc = isTimeout
+    ? '已暂停自动刷新任务进度，界面保持锁定以避免重复提交。可重新检查状态继续等待；若确认不再等待，再放弃等待并到运行日志核对结果。'
+    : '已暂停自动刷新任务进度，界面保持锁定以避免重复提交。可重新检查状态；若确认无法恢复，再放弃等待并到运行日志核对结果。';
+  return `<div class="notice warn" role="alert"><div><strong>${title}</strong><p class="field-help">${desc}</p></div></div><div class="btn-row"><button type="button" class="btn" data-action="job-retry">重新检查状态</button><button type="button" class="btn btn-plain" data-action="job-abandon">放弃等待并解锁</button></div>`;
 }
 function syncJobBanner() {
   const el = $('#job-banner');
@@ -3026,23 +3032,36 @@ function forceAbandonPendingJob() {
   if (state.jobStalled) {
     const resolve = jobStallResolve; jobStallResolve = null;
     state.jobStalled = false;
+    state.jobStallReason = '';
     syncJobBanner();
     if (resolve) { resolve('abandon'); return true; }
+  }
+  if (job.action === '--observe' && state.sniObserve) {
+    state.sniObserve = false;
+    exec(`${COMMAND} --sni-observe off`).catch(() => {});
   }
   abandonPendingJob(job.action, '已解除锁定，请前往日志确认原任务是否仍在运行或已完成');
   if (job.action === '--observe') render();
   return true;
 }
-async function handlePollStall(action) {
+async function handlePollStall(action, reason = 'disconnect') {
+  const isTimeout = reason === 'timeout';
   state.jobStalled = true;
+  state.jobStallReason = reason;
   syncJobBanner();
-  toast('与后台通信暂时中断，原任务可能仍在运行');
-  if (action === '--update') progress('与后台通信暂时中断，原任务可能仍在运行', '可重新检查状态');
+  const notice = isTimeout ? '等待已超过 10 分钟，原任务可能仍在后台运行' : '与后台通信暂时中断，原任务可能仍在运行';
+  toast(notice);
+  if (action === '--update') progress(notice, '可重新检查状态');
   const decision = await new Promise(resolve => { jobStallResolve = resolve; });
   jobStallResolve = null;
   state.jobStalled = false;
+  state.jobStallReason = '';
   syncJobBanner();
   if (decision === 'retry') return 'retry';
+  if (action === '--observe' && state.sniObserve) {
+    state.sniObserve = false;
+    await exec(`${COMMAND} --sni-observe off`).catch(() => {});
+  }
   abandonPendingJob(action, '已解除锁定，请前往日志确认原任务是否仍在运行或已完成');
   if (action === '--observe') render();
   return 'abandon';
@@ -3050,14 +3069,19 @@ async function handlePollStall(action) {
 async function monitorJob(id, action) {
   let start = Date.now();
   let pollFailures = 0;
-  while (Date.now() - start < 10 * 60 * 1000) {
+  while (true) {
+    if (Date.now() - start >= 10 * 60 * 1000) {
+      if (await handlePollStall(action, 'timeout') !== 'retry') return -1;
+      start = Date.now(); pollFailures = 0;
+      continue;
+    }
     const elapsed = Date.now() - start;
     await sleep(document.hidden ? 6000 : elapsed < 20000 ? 1500 : elapsed < 90000 ? 2500 : 4500);
     let result;
     try { result = await exec(`${JOB} poll ${id}`); } catch (error) {
       pollFailures += 1;
       if (pollFailures >= JOB_POLL_FAIL_LIMIT) {
-        if (await handlePollStall(action) !== 'retry') return -1;
+        if (await handlePollStall(action, 'disconnect') !== 'retry') return -1;
         start = Date.now(); pollFailures = 0;
         continue;
       }
@@ -3067,7 +3091,7 @@ async function monitorJob(id, action) {
     if (Number(result.errno) !== 0) {
       pollFailures += 1;
       if (pollFailures >= JOB_POLL_FAIL_LIMIT) {
-        if (await handlePollStall(action) !== 'retry') return -1;
+        if (await handlePollStall(action, 'disconnect') !== 'retry') return -1;
         start = Date.now(); pollFailures = 0;
         continue;
       }
@@ -3158,7 +3182,7 @@ async function monitorJob(id, action) {
         state.personalApplyMessage = code === 0 ? (state.status?.filtering_enabled === 'false' ? '个人名单已应用；过滤当前关闭，开启过滤后生效。' : '个人名单已应用，未更新其他订阅。') : '名单已保存，但应用失败；可点“应用名单”重试，详情见运行日志。';
         pageFragments.delete('lists');
       }
-      state.job = null; state.jobStalled = false; syncJobBanner(); setBusy(false);
+      state.job = null; state.jobStalled = false; state.jobStallReason = ''; syncJobBanner(); setBusy(false);
       if (action === '--dns-save' || action === '--dns-restore') {
         state.dnsMessage = code === 0 ? (action === '--dns-save' ? 'DNS 设置已保存，已保留操作前恢复点。' : '已恢复上次 DNS 配置。') : 'DNS 操作未完成，请查看运行日志；当前配置将重新读取。';
         await loadDNS(code !== 0);
@@ -3186,14 +3210,6 @@ async function monitorJob(id, action) {
       }
     }
   }
-  if (action === '--observe' && state.sniObserve) {
-    state.sniObserve = false;
-    await exec(`${COMMAND} --sni-observe off`).catch(() => {});
-  }
-  abandonPendingJob(action, '等待超时，已解除界面锁定；后台任务可能仍在运行，请先查看运行日志。');
-  if (action === '--observe') render();
-  if (action === '--update') progress('任务仍在后台运行；可到运行日志继续查看', '等待超时', 'failed');
-  return -1;
 }
 async function startJob(action, argument = '', metadata = {}) {
   if (state.job || jobStarting) throw new Error('已有后台任务正在运行，请先等待当前操作完成');

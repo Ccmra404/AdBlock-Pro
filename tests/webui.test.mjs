@@ -876,19 +876,46 @@ test('explicit force unlock clears the pending marker and points at the logs', a
   assert.match(vm.runInContext('document.querySelector("#toast").textContent', h.context), /已解除锁定，请前往日志确认原任务是否仍在运行或已完成/);
 });
 
-test('monitor timeout abandons the pending job before unlocking', () => {
+test('monitor 10-minute timeout preserves pending lock until explicit re-check completes', async () => {
   const h = harness();
   h.context.setTimeout = callback => setImmediate(callback);
+  let now = 1_000_000;
+  h.context.__now = () => now;
   vm.runInContext(`
+    Date.now = () => __now();
     state.job = {id:'125', action:'--apply-personal'};
     localStorage.setItem('abp-pending-job', '125:--apply-personal');
+    setBusy(true);
     syncStatusView = () => {};
     refreshStatus = async () => {};
     loadLogs = async () => {};
   `, h.context);
-  h.abandonPendingJob('--apply-personal', '等待超时，已解除界面锁定');
+  const completed = h.monitorJob('125', '--apply-personal');
+  for (let tick = 0; tick < 5 && !h.pending.length; tick++) await new Promise(setImmediate);
+  assert.ok(h.pending.length, 'initial poll was issued');
+  now += 10 * 60 * 1000 + 1;
+  h.pending.shift().resolve({errno:0, stdout:'still running\n'});
+  for (let tick = 0; tick < 10 && !h.state.jobStalled; tick++) await new Promise(setImmediate);
+  assert.equal(h.state.jobStalled, true);
+  assert.equal(h.state.jobStallReason, 'timeout');
+  assert.equal(h.state.busy, true, 'UI stays locked after 10-minute timeout');
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), '125:--apply-personal');
+  assert.match(h.jobBannerMarkup(), /等待已超过 10 分钟/);
+  assert.match(h.jobBannerMarkup(), /重新检查状态/);
+  assert.match(h.jobBannerMarkup(), /放弃等待并解锁/);
+  await new Promise(setImmediate);
+  assert.equal(h.pending.length, 0, 'no automatic poll is sent while stalled on timeout');
+  assert.equal(h.retryPendingJob(), true);
+  for (let tick = 0; tick < 10 && !h.pending.length; tick++) await new Promise(setImmediate);
+  assert.ok(h.pending.length, 're-checking resets timer and resumes polling');
+  const poll = h.pending.shift();
+  assert.match(poll.command, /poll 125$/);
+  poll.resolve({errno:0, stdout:'finished\nJOB_DONE=0'});
+  await new Promise(setImmediate);
+  for (const item of h.pending.splice(0)) item.resolve(item.command.endsWith(' recent') ? {errno:0, stdout:''} : status('active'));
+  assert.equal(await completed, 0);
   assert.equal(h.state.busy, false);
+  assert.equal(h.state.jobStalled, false);
   assert.equal(h.state.job, null);
   assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
-  assert.match(source, /abandonPendingJob\(action, '等待超时/);
 });
