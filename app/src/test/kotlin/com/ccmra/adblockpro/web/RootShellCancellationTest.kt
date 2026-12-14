@@ -99,8 +99,9 @@ class RootShellCancellationTest {
             listOf("sleep", "30")
         }
 
-        val JAVA_BIN: String = ProcessHandle.current().info().command().orElse(
-            System.getProperty("java.home") + "/bin/java",
-        )
+        val JAVA_BIN: String = java.io.File(
+            System.getProperty("java.home"),
+            if (isWindows) "bin/java.exe" else "bin/java",
+        ).path
     }
 }
