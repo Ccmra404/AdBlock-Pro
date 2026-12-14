@@ -5,7 +5,18 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
-internal data class ShellOutput(val code: Int, val stdout: ByteArray, val stderr: String)
+/**
+ * Result of one `su -c` call. [timedOut] and [suUnavailable] default to false so
+ * callers that only need the exit code and streams stay unchanged; the startup
+ * preflight reads them to tell a slow prompt from a refused one.
+ */
+internal data class ShellOutput(
+    val code: Int,
+    val stdout: ByteArray,
+    val stderr: String,
+    val timedOut: Boolean = false,
+    val suUnavailable: Boolean = false,
+)
 
 /**
  * One `su -c` call with separate stdout/stderr capture and a hard timeout, so a
@@ -20,9 +31,9 @@ internal object RootShell {
         val process = try {
             ProcessBuilder("su", "-c", command).start()
         } catch (_: IOException) {
-            return ShellOutput(-1, ByteArray(0), "未获得 Root 授权，或 su 不可用")
+            return ShellOutput(-1, ByteArray(0), "未获得 Root 授权，或 su 不可用", suUnavailable = true)
         } catch (_: SecurityException) {
-            return ShellOutput(-1, ByteArray(0), "未获得 Root 授权，或 su 不可用")
+            return ShellOutput(-1, ByteArray(0), "未获得 Root 授权，或 su 不可用", suUnavailable = true)
         }
         val stdout = Drain(process.inputStream, MAX_BYTES).apply { start() }
         val stderr = Drain(process.errorStream, TRIM_LIMIT).apply { start() }
@@ -34,7 +45,7 @@ internal object RootShell {
         }
         if (!finished) {
             process.destroyForcibly()
-            return ShellOutput(-1, ByteArray(0), "Root 命令超时（${timeoutMs} ms）")
+            return ShellOutput(-1, ByteArray(0), "Root 命令超时（${timeoutMs} ms）", timedOut = true)
         }
         stdout.join(200)
         stderr.join(200)

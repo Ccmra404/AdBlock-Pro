@@ -27,6 +27,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -39,10 +40,14 @@ import com.ccmra.adblockpro.web.KsuBridge
 import com.ccmra.adblockpro.web.ModuleWebAssets
 import com.ccmra.adblockpro.web.PackageNames
 import com.ccmra.adblockpro.web.RootShell
+import com.ccmra.adblockpro.web.StartupFailure
+import com.ccmra.adblockpro.web.StartupPreflight
+import com.ccmra.adblockpro.web.StartupResult
 import com.ccmra.adblockpro.web.WebAssetPath
 import com.ccmra.adblockpro.widget.AdBlockWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -62,6 +67,12 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
     private lateinit var emptyState: View
+    private lateinit var emptyTitle: TextView
+    private lateinit var emptyMessage: TextView
+    private lateinit var emptyRetry: Button
+    private lateinit var emptyProgress: ProgressBar
+    private var loadJob: Job? = null
+    private val preflight = StartupPreflight()
     private var bridge: KsuBridge? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPrivateDnsPayload: String? = null
@@ -237,33 +248,68 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Shows the WebUI only once the module webroot is readable through `su`. */
+    /**
+     * Runs the startup preflight off the UI thread and shows either the WebUI or
+     * the failure card for the exact state. A retry cancels the previous load,
+     * so a slow first grant can never race a fresh one.
+     */
     private fun load() {
-        emptyState.visibility = View.GONE
-        webView.visibility = View.GONE
-        scope.launch {
-            val htmlBytes = withContext(Dispatchers.IO) {
-                ModuleWebAssets.read(WebAssetPath.INDEX)
+        loadJob?.cancel()
+        showWaiting()
+        loadJob = scope.launch {
+            val result = withContext(Dispatchers.IO) { preflight.run() }
+            when (result) {
+                is StartupResult.Ready -> showWebUi(result.html)
+                is StartupResult.Failure -> showFailure(result.reason)
             }
-            if (htmlBytes == null) {
-                showUnavailable()
-                return@launch
-            }
-            emptyState.visibility = View.GONE
-            webView.visibility = View.VISIBLE
-            webView.loadDataWithBaseURL(
-                "${WebAssetPath.ORIGIN}/",
-                String(htmlBytes, Charsets.UTF_8),
-                "text/html",
-                "UTF-8",
-                null,
-            )
         }
     }
 
-    private fun showUnavailable() {
+    /**
+     * The first `su` call raises the Magisk / KernelSU prompt, so the card stays
+     * visible with a spinner instead of a blank screen while the user decides.
+     */
+    private fun showWaiting() {
         webView.visibility = View.GONE
         emptyState.visibility = View.VISIBLE
+        emptyTitle.text = getString(R.string.startup_waiting_title)
+        emptyMessage.text = getString(R.string.startup_waiting_message)
+        emptyProgress.visibility = View.VISIBLE
+        emptyRetry.visibility = View.INVISIBLE
+        emptyRetry.isEnabled = false
+    }
+
+    private fun showFailure(failure: StartupFailure) {
+        val (message, action) = when (failure) {
+            StartupFailure.ROOT_TIMEOUT ->
+                R.string.startup_root_timeout_message to R.string.startup_root_timeout_action
+            StartupFailure.ROOT_DENIED ->
+                R.string.startup_root_denied_message to R.string.startup_root_denied_action
+            StartupFailure.MODULE_UNAVAILABLE ->
+                R.string.startup_module_unavailable_message to R.string.startup_module_unavailable_action
+            StartupFailure.ASSET_LOAD_FAILED ->
+                R.string.startup_asset_load_failed_message to R.string.startup_asset_load_failed_action
+        }
+        webView.visibility = View.GONE
+        emptyState.visibility = View.VISIBLE
+        emptyTitle.text = getString(R.string.empty_title)
+        emptyMessage.text = getString(message)
+        emptyProgress.visibility = View.GONE
+        emptyRetry.text = getString(action)
+        emptyRetry.visibility = View.VISIBLE
+        emptyRetry.isEnabled = true
+    }
+
+    private fun showWebUi(html: ByteArray) {
+        emptyState.visibility = View.GONE
+        webView.visibility = View.VISIBLE
+        webView.loadDataWithBaseURL(
+            "${WebAssetPath.ORIGIN}/",
+            String(html, Charsets.UTF_8),
+            "text/html",
+            "UTF-8",
+            null,
+        )
     }
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
@@ -315,7 +361,7 @@ class MainActivity : ComponentActivity() {
                 request: WebResourceRequest,
                 error: WebResourceError,
             ) {
-                if (request.isForMainFrame) showUnavailable()
+                if (request.isForMainFrame) showFailure(StartupFailure.ASSET_LOAD_FAILED)
             }
         }
     }
@@ -361,16 +407,17 @@ class MainActivity : ComponentActivity() {
                 }
             })
 
-            addView(TextView(context).apply {
-                text = getString(R.string.empty_title)
+            emptyTitle = TextView(context).apply {
+                text = getString(R.string.startup_waiting_title)
                 textSize = 19f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(titleColor)
                 gravity = Gravity.CENTER
-            })
+            }
+            addView(emptyTitle)
 
-            addView(TextView(context).apply {
-                text = getString(R.string.empty_message)
+            emptyMessage = TextView(context).apply {
+                text = getString(R.string.startup_waiting_message)
                 textSize = 14f
                 setTextColor(bodyColor)
                 setLineSpacing(0f, 1.45f)
@@ -382,9 +429,25 @@ class MainActivity : ComponentActivity() {
                     topMargin = dp(10)
                     bottomMargin = dp(24)
                 }
-            })
+            }
+            addView(emptyMessage)
 
-            addView(Button(context).apply {
+            // Only the waiting state shows the spinner; the button takes its
+            // place for the four failure states.
+            emptyProgress = ProgressBar(
+                context,
+                null,
+                android.R.attr.progressBarStyleSmall,
+            ).apply {
+                indeterminateTintList = ColorStateList.valueOf(bodyColor)
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                    bottomMargin = dp(20)
+                }
+            }
+            addView(emptyProgress)
+
+            emptyRetry = Button(context).apply {
                 text = getString(R.string.empty_retry)
                 textSize = 15f
                 isAllCaps = false
@@ -401,7 +464,8 @@ class MainActivity : ComponentActivity() {
                     dp(48),
                 )
                 setOnClickListener { load() }
-            })
+            }
+            addView(emptyRetry)
         }
 
         return LinearLayout(this).apply {
