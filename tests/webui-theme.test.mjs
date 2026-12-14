@@ -415,3 +415,34 @@ test('select.field keyboard opens menu with focus on selected option and navigat
   assert.equal(selectOverlay.innerHTML, '', 'Escape closes select menu');
   assert.equal(selectFocused, true, 'Escape restores focus to native select');
 });
+
+test('blue and green accents override every tinted surface in both themes', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const cases = [
+    ['blue', /--bg:#F4F7FB/, /--surface-high:#E7EDF6/, /--outline-variant:#C7D0DC/],
+    ['green', /--bg:#F4F7F4/, /--surface-high:#E6EFE8/, /--outline-variant:#C7D3C9/],
+  ];
+  for (const [accent, bg, surfaceHigh, outline] of cases) {
+    const light = style.match(new RegExp(`:root\\[data-accent="${accent}"\\]\\{([^}]*)\\}`))?.[1] || '';
+    assert.match(light, bg, accent + ' light bg');
+    assert.match(light, surfaceHigh, accent + ' light surface-high');
+    assert.match(light, outline, accent + ' light outline');
+    const dark = style.match(new RegExp(`:root\\[data-theme="dark"\\]\\[data-accent="${accent}"\\]\\{([^}]*)\\}`))?.[1] || '';
+    assert.match(dark, /--bg:#11161E|--bg:#111712/, accent + ' dark bg');
+    assert.match(dark, /--surface:#1A2029|--surface:#19201B/, accent + ' dark surface');
+    assert.match(dark, /--surface-high:#232B37|--surface-high:#222C25/, accent + ' dark surface-high');
+  }
+  assert.match(style, /:root\[data-ui-style="miuix"\]\[data-accent="green"\]\{[^}]*--primary:#2F8F57/);
+});
+
+test('legacy WebView focus reset avoids :is() and color-mix has static fallbacks', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../webroot/app.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(style, /:is\(button,a,summary,select,\[tabindex\]\):focus/);
+  assert.match(style, /button:focus,a:focus,summary:focus,select:focus,\[tabindex\]:focus\{outline:none\}/);
+  assert.match(style, /button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible,\[tabindex\]:focus-visible\{outline:2px solid var\(--primary\)/);
+  assert.match(style, /:root\[data-theme="dark"\]\{[^}]*--card-border:rgba\(255,255,255,\.08\);\s*--card-border:color-mix/);
+  assert.match(style, /input\.field:focus,textarea\.field:focus\{border-color:var\(--primary\);border-color:color-mix/);
+  assert.match(app, /\.dropdown-val\{[^}]*background:var\(--primary-container\);background:color-mix/);
+  assert.match(app, /\.dropdown-option\.selected\{background:var\(--primary-container\);background:color-mix/);
+});
