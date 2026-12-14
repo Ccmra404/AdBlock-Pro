@@ -117,6 +117,14 @@ module_value() {
   ' "$MODULE_PROP" 2>/dev/null
 }
 
+# One numeric field of stats.json. Prints nothing when the key is absent so the
+# caller can fall back to the legacy AdGuard Home field names.
+stats_field() {
+  [ -r "$AGH/stats.json" ] || return 1
+  "$BB" grep -Eo "\"$1\"[[:space:]]*:[[:space:]]*[0-9]+" "$AGH/stats.json" 2>/dev/null |
+    "$BB" head -n 1 | "$BB" sed 's/.*://; s/[[:space:]]//g'
+}
+
 version_code=$(module_value versionCode 2>/dev/null) || version_code=''
 case "$version_code" in ''|*[!0-9]*) version_code=-1 ;; esac
 module_version=$(module_value version 2>/dev/null) || module_version=unknown
@@ -491,14 +499,24 @@ logs_found=0
 
   printf '\n### 时区、策略与统计\n'
   printf 'system_timezone=%s\n' "$(prop persist.sys.timezone)"
-  stats_week=unknown; stats_queries=0
+  stats_week=unknown; stats_queries=0; stats_blocked=0; stats_allowed=0
   if [ -r "$AGH/stats.json" ]; then
     stats_week=$("$BB" grep -o '"week"[[:space:]]*:[[:space:]]*"[^"]*"' "$AGH/stats.json" 2>/dev/null | "$BB" head -n 1 | "$BB" sed 's/.*"\([^"]*\)"$/\1/')
-    stats_queries=$("$BB" grep -o '"num_dns_queries"[[:space:]]*:[[:space:]]*[0-9]*' "$AGH/stats.json" 2>/dev/null | "$BB" head -n 1 | "$BB" sed 's/.*://; s/[[:space:]]//g')
+    # abp-dns persists total/blocked/allowed. num_dns_queries and
+    # num_blocked_filtering only exist in a stats.json left by an older
+    # release or written by the AdGuard Home API shape, so they are fallbacks.
+    stats_queries=$(stats_field total)
+    [ -n "$stats_queries" ] || stats_queries=$(stats_field num_dns_queries)
+    stats_blocked=$(stats_field blocked)
+    [ -n "$stats_blocked" ] || stats_blocked=$(stats_field num_blocked_filtering)
+    stats_allowed=$(stats_field allowed)
   fi
   case "$stats_week" in ''|*[!A-Za-z0-9-]*) stats_week=unknown ;; esac
   case "$stats_queries" in ''|*[!0-9]*) stats_queries=0 ;; esac
-  printf 'stats_week=%s\nstats_queries=%s\n' "$stats_week" "$stats_queries"
+  case "$stats_blocked" in ''|*[!0-9]*) stats_blocked=0 ;; esac
+  case "$stats_allowed" in ''|*[!0-9]*) stats_allowed=0 ;; esac
+  printf 'stats_week=%s\nstats_queries=%s\nstats_blocked=%s\nstats_allowed=%s\n' \
+    "$stats_week" "$stats_queries" "$stats_blocked" "$stats_allowed"
   # Protocol type counts only; the config content (and any custom URL) is never emitted.
   up_doh=0; up_dot=0; up_quic=0
   if [ -r "$AGH/abp-dns.json" ]; then

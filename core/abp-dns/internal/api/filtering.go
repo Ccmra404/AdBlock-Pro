@@ -20,6 +20,10 @@ type filterJSON struct {
 	Enabled     bool   `json:"enabled"`
 	RulesCount  int    `json:"rules_count"`
 	LastUpdated string `json:"last_updated,omitempty"`
+	// Status is the outcome of the last load attempt. Omitted for disabled
+	// lists and for older persisted state, so clients can keep using
+	// rules_count alone.
+	Status string `json:"status,omitempty"`
 }
 
 type filteringStatusJSON struct {
@@ -28,6 +32,11 @@ type filteringStatusJSON struct {
 	Filters          []filterJSON `json:"filters"`
 	WhitelistFilters []filterJSON `json:"whitelist_filters"`
 	UserRules        []string     `json:"user_rules"`
+	// ActiveRulesCount is the number of rules in the running engine. It is
+	// the authoritative count: the per-filter rules_count is metadata that
+	// does not include user rules and stays at 0 for lists that are disabled
+	// or whose cache is missing.
+	ActiveRulesCount int `json:"active_rules_count"`
 }
 
 func filtersToJSON(lists []config.FilterList) []filterJSON {
@@ -39,6 +48,7 @@ func filtersToJSON(lists []config.FilterList) []filterJSON {
 			URL:        list.URL,
 			Enabled:    list.Enabled,
 			RulesCount: list.RulesCount,
+			Status:     list.Status,
 		}
 		if !list.LastUpdated.IsZero() {
 			entry.LastUpdated = list.LastUpdated.UTC().Format(time.RFC3339)
@@ -56,6 +66,7 @@ func (s *Server) handleFilteringStatus(w http.ResponseWriter, r *http.Request) {
 		Filters:          filtersToJSON(cfg.Filters),
 		WhitelistFilters: filtersToJSON(cfg.WhitelistFilters),
 		UserRules:        append([]string{}, cfg.UserRules...),
+		ActiveRulesCount: s.opts.Store.RuleCount(),
 	})
 }
 

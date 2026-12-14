@@ -1069,3 +1069,108 @@ func TestNativeNetworkResetEndpoint(t *testing.T) {
 		t.Fatalf("network reset callback called %d times, want 1", calls)
 	}
 }
+
+// TestFilteringStatusReportsActiveRuleCount pins the contract the shell and the
+// WebUI rely on: active_rules_count is the engine size, never a sum of stale
+// per-filter metadata.
+func TestFilteringStatusReportsActiveRuleCount(t *testing.T) {
+	env := newTestEnv(t, nil)
+	cacheDir := env.store.Snapshot().CacheDir
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	good, err := env.store.AddFilter("Good", "https://lists.test/good.txt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := env.store.AddFilter("Pending", "https://lists.test/pending.txt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheFile := filepath.Join(cacheDir, fmt.Sprintf("filter-%d.txt", good.ID))
+	writeCache := func() {
+		t.Helper()
+		if err := os.WriteFile(cacheFile, []byte("||good-a.example^\n||good-b.example^\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readStatus := func() (filteringStatusJSON, map[int64]filterJSON) {
+		t.Helper()
+		var status filteringStatusJSON
+		env.mustJSON(http.MethodGet, "/control/filtering/status", nil, &status)
+		byID := make(map[int64]filterJSON, len(status.Filters))
+		for _, entry := range status.Filters {
+			byID[entry.ID] = entry
+		}
+		return status, byID
+	}
+
+	// No cache file exists yet: nothing is loaded and no stale count survives.
+	status, byID := readStatus()
+	if status.ActiveRulesCount != 0 || env.store.RuleCount() != 0 {
+		t.Fatalf("active_rules_count = %d, want 0", status.ActiveRulesCount)
+	}
+	for _, id := range []int64{good.ID, pending.ID} {
+		if byID[id].Status != config.FilterStatusCacheMissing || byID[id].RulesCount != 0 {
+			t.Fatalf("filter %d = %+v, want cache_missing/0", id, byID[id])
+		}
+	}
+
+	// Once the cache arrives the active count matches the engine exactly.
+	writeCache()
+	if _, err := env.store.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	status, byID = readStatus()
+	if status.ActiveRulesCount != 2 || env.store.RuleCount() != 2 {
+		t.Fatalf("active_rules_count = %d, want 2", status.ActiveRulesCount)
+	}
+	if byID[good.ID].Status != config.FilterStatusOK || byID[good.ID].RulesCount != 2 {
+		t.Fatalf("loaded filter = %+v, want ok/2", byID[good.ID])
+	}
+	if byID[pending.ID].Status != config.FilterStatusCacheMissing {
+		t.Fatalf("pending filter = %+v, want cache_missing", byID[pending.ID])
+	}
+
+	// Personal rules are part of the engine, so they are part of the count.
+	if err := env.store.SetUserRules([]string{"||personal.example^"}); err != nil {
+		t.Fatal(err)
+	}
+	status, _ = readStatus()
+	if status.ActiveRulesCount != 3 {
+		t.Fatalf("active_rules_count = %d, want 3 with one personal rule", status.ActiveRulesCount)
+	}
+
+	// Losing the cache zeroes that list instead of keeping 2.
+	if err := os.Remove(cacheFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	status, byID = readStatus()
+	if status.ActiveRulesCount != 1 {
+		t.Fatalf("active_rules_count = %d, want 1 after the cache loss", status.ActiveRulesCount)
+	}
+	if byID[good.ID].Status != config.FilterStatusCacheMissing || byID[good.ID].RulesCount != 0 {
+		t.Fatalf("filter after cache loss = %+v", byID[good.ID])
+	}
+
+	// Disabling the whole engine zeroes the count and hides per-list status.
+	writeCache()
+	if _, err := env.store.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetFilteringEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	status, byID = readStatus()
+	if status.Enabled || status.ActiveRulesCount != 0 {
+		t.Fatalf("disabled status = %+v", status)
+	}
+	for id, entry := range byID {
+		if entry.Status != "" {
+			t.Fatalf("filter %d keeps status %q while filtering is off", id, entry.Status)
+		}
+	}
+}
