@@ -292,131 +292,145 @@ function reset_list_sources(src_map,   k) {
   for (k in src_map) delete src_map[k]
   src_map["personal"] = "personal"
 }
-function load_list_sources(cfg_path, src_map,   text, line, n, i, ch, depth, in_arr, section, expect_val, last_key, obj_id, obj_url, s, esc, closed_str, num, lit, saw_root, closed_root, parse_err, classified) {
+function j_ws() {
+  while (j_pos <= j_len && substr(j_text, j_pos, 1) ~ /[ \t\r\n]/) j_pos++
+}
+function j_str(   out, ch, hex) {
+  if (j_pos > j_len || substr(j_text, j_pos, 1) != "\"") { j_err = 1; return "" }
+  j_pos++
+  out = ""
+  while (j_pos <= j_len) {
+    ch = substr(j_text, j_pos, 1)
+    if (ch == "\"") { j_pos++; return out }
+    if (ch == "\\") {
+      j_pos++
+      if (j_pos > j_len) { j_err = 1; return "" }
+      ch = substr(j_text, j_pos, 1)
+      if (ch == "\"" || ch == "\\" || ch == "/") { out = out ch; j_pos++ }
+      else if (ch == "b") { out = out "\b"; j_pos++ }
+      else if (ch == "f") { out = out "\f"; j_pos++ }
+      else if (ch == "n") { out = out "\n"; j_pos++ }
+      else if (ch == "r") { out = out "\r"; j_pos++ }
+      else if (ch == "t") { out = out "\t"; j_pos++ }
+      else if (ch == "u") {
+        hex = substr(j_text, j_pos + 1, 4)
+        if (length(hex) != 4 || hex !~ /^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$/) { j_err = 1; return "" }
+        out = out "\\u" hex
+        j_pos += 5
+      } else {
+        j_err = 1; return ""
+      }
+      continue
+    }
+    if (ch ~ /[\001-\037]/) { j_err = 1; return "" }
+    out = out ch
+    j_pos++
+  }
+  j_err = 1
+  return ""
+}
+function j_num(   start, num) {
+  start = j_pos
+  while (j_pos <= j_len && substr(j_text, j_pos, 1) ~ /[0-9.eE+-]/) j_pos++
+  num = substr(j_text, start, j_pos - start)
+  if (num !~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/) { j_err = 1; return "" }
+  return num
+}
+function j_val(depth, arr_sec, elem_sec, src_map,   ch) {
+  j_ws()
+  if (j_err || j_pos > j_len) { j_err = 1; j_kind = ""; return "" }
+  ch = substr(j_text, j_pos, 1)
+  if (ch == "{") { j_obj(depth + 1, elem_sec, src_map); j_kind = "o"; return "" }
+  if (ch == "[") { j_arr(depth, arr_sec, src_map); j_kind = "a"; return "" }
+  if (ch == "\"") { j_kind = "s"; return j_str() }
+  if (ch == "-" || (ch >= "0" && ch <= "9")) { j_kind = "n"; return j_num() }
+  if (substr(j_text, j_pos, 4) == "true") { j_pos += 4; j_kind = "b"; return "true" }
+  if (substr(j_text, j_pos, 5) == "false") { j_pos += 5; j_kind = "b"; return "false" }
+  if (substr(j_text, j_pos, 4) == "null") { j_pos += 4; j_kind = "null"; return "null" }
+  j_err = 1; j_kind = ""
+  return ""
+}
+function j_arr(depth, sec, src_map,   first, ch) {
+  if (substr(j_text, j_pos, 1) != "[") { j_err = 1; return }
+  j_pos++
+  j_ws()
+  if (j_pos <= j_len && substr(j_text, j_pos, 1) == "]") { j_pos++; return }
+  first = 1
+  while (!j_err) {
+    if (!first) {
+      j_ws()
+      if (j_pos > j_len) { j_err = 1; return }
+      ch = substr(j_text, j_pos, 1)
+      if (ch == "]") { j_pos++; return }
+      if (ch != ",") { j_err = 1; return }
+      j_pos++
+    }
+    first = 0
+    j_val(depth, "", sec, src_map)
+    if (j_err) return
+  }
+}
+function j_obj(depth, sec, src_map,   first, ch, key, val, obj_id, obj_url, child_arr_sec, classified) {
+  if (substr(j_text, j_pos, 1) != "{") { j_err = 1; return }
+  j_pos++
+  j_ws()
+  if (j_pos <= j_len && substr(j_text, j_pos, 1) == "}") { j_pos++; return }
+  obj_id = ""; obj_url = ""
+  first = 1
+  while (!j_err) {
+    if (!first) {
+      j_ws()
+      if (j_pos > j_len) { j_err = 1; return }
+      ch = substr(j_text, j_pos, 1)
+      if (ch == "}") { j_pos++; break }
+      if (ch != ",") { j_err = 1; return }
+      j_pos++
+    }
+    first = 0
+    j_ws()
+    key = j_str()
+    if (j_err) return
+    j_ws()
+    if (j_pos > j_len || substr(j_text, j_pos, 1) != ":") { j_err = 1; return }
+    j_pos++
+    child_arr_sec = ""
+    if (depth == 1 && (key == "filters" || key == "whitelist_filters")) child_arr_sec = key
+    val = j_val(depth, child_arr_sec, "", src_map)
+    if (j_err) return
+    if (depth == 2 && (sec == "filters" || sec == "whitelist_filters")) {
+      if (key == "id" && j_kind == "n" && val ~ /^[0-9]+$/) obj_id = val
+      else if (key == "url" && j_kind == "s") obj_url = val
+    }
+  }
+  if (!j_err && depth == 2 && (sec == "filters" || sec == "whitelist_filters") && obj_id != "") {
+    if (sec == "whitelist_filters") {
+      classified = "whitelist"
+    } else if (obj_url == "adblock-pro-user-rules.txt" || obj_url ~ /\/adblock-pro-user-rules\.txt$/) {
+      classified = "personal"
+    } else if (obj_url ~ /\/userfilters\/adblock-pro-source-[0-9a-fA-F]+\.txt$/ || obj_url ~ /\/userfilters\/adblock-pro-shared-app-rules\.txt$/) {
+      classified = "public"
+    } else {
+      classified = "unknown"
+    }
+    # Duplicate list IDs are treated as untrusted (fail-closed) rather than
+    # letting a later entry override an earlier personal/whitelist source.
+    if (obj_id in src_map) src_map[obj_id] = "unknown"
+    else src_map[obj_id] = classified
+  }
+}
+function load_list_sources(cfg_path, src_map,   line) {
   reset_list_sources(src_map)
   if (cfg_path == "") return
-  text = ""
-  while ((getline line < cfg_path) > 0) text = text line "\n"
+  j_text = ""
+  while ((getline line < cfg_path) > 0) j_text = j_text line "\n"
   close(cfg_path)
-  if (text == "") return
-  n = length(text)
-  depth = 0; in_arr = 0; section = ""; expect_val = 0; last_key = ""
-  obj_id = ""; obj_url = ""
-  saw_root = 0; closed_root = 0; parse_err = 0
-  i = 1
-  while (i <= n) {
-    ch = substr(text, i, 1)
-    if (ch ~ /[ \t\r\n]/) { i++; continue }
-    if (closed_root) { parse_err = 1; break }
-    if (!saw_root) {
-      if (ch != "{") { parse_err = 1; break }
-      saw_root = 1
-    }
-    if (ch == "\"") {
-      i++; s = ""; esc = 0; closed_str = 0
-      while (i <= n) {
-        ch = substr(text, i, 1)
-        if (esc) { s = s ch; esc = 0; i++; continue }
-        if (ch == "\\") { esc = 1; i++; continue }
-        if (ch == "\"") { closed_str = 1; i++; break }
-        s = s ch; i++
-      }
-      if (!closed_str) { parse_err = 1; break }
-      if (depth == 1 && !expect_val) {
-        last_key = s
-      } else if (depth == 2 && in_arr && (section == "filters" || section == "whitelist_filters")) {
-        if (!expect_val) {
-          last_key = s
-        } else {
-          if (last_key == "url") obj_url = s
-          expect_val = 0; last_key = ""
-        }
-      } else if (expect_val) {
-        expect_val = 0; last_key = ""
-      }
-      continue
-    }
-    if (ch == ":") {
-      expect_val = 1; i++; continue
-    }
-    if (ch == ",") {
-      expect_val = 0; last_key = ""; i++; continue
-    }
-    if (ch == "[") {
-      if (depth == 1 && expect_val && (last_key == "filters" || last_key == "whitelist_filters")) {
-        section = last_key; in_arr = 1; expect_val = 0; last_key = ""
-      } else if (in_arr) {
-        in_arr++
-      } else {
-        in_arr++
-        expect_val = 0; last_key = ""
-      }
-      i++; continue
-    }
-    if (ch == "]") {
-      if (in_arr <= 0) { parse_err = 1; break }
-      in_arr--
-      if (in_arr == 0) section = ""
-      expect_val = 0; last_key = ""; i++; continue
-    }
-    if (ch == "{") {
-      depth++
-      if (depth == 2 && in_arr == 1 && (section == "filters" || section == "whitelist_filters")) {
-        obj_id = ""; obj_url = ""
-      }
-      expect_val = 0; last_key = ""; i++; continue
-    }
-    if (ch == "}") {
-      if (depth <= 0) { parse_err = 1; break }
-      if (depth == 2 && in_arr == 1 && (section == "filters" || section == "whitelist_filters") && obj_id != "") {
-        if (section == "whitelist_filters") {
-          classified = "whitelist"
-        } else if (obj_url == "adblock-pro-user-rules.txt" || obj_url ~ /\/adblock-pro-user-rules\.txt$/) {
-          classified = "personal"
-        } else if (obj_url ~ /\/userfilters\/adblock-pro-source-[0-9a-fA-F]+\.txt$/ || obj_url ~ /\/userfilters\/adblock-pro-shared-app-rules\.txt$/) {
-          classified = "public"
-        } else {
-          classified = "unknown"
-        }
-        # Duplicate list IDs are treated as untrusted (fail-closed) rather than
-        # letting a later entry override an earlier personal/whitelist source.
-        if (obj_id in src_map) {
-          src_map[obj_id] = "unknown"
-        } else {
-          src_map[obj_id] = classified
-        }
-        obj_id = ""; obj_url = ""
-      }
-      depth--
-      if (depth == 0) closed_root = 1
-      expect_val = 0; last_key = ""; i++; continue
-    }
-    if (ch ~ /[0-9-]/) {
-      num = ""
-      while (i <= n && substr(text, i, 1) ~ /[0-9.eE+-]/) {
-        num = num substr(text, i, 1); i++
-      }
-      if (num !~ /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/) { parse_err = 1; break }
-      if (depth == 2 && in_arr == 1 && expect_val && last_key == "id" && num ~ /^[0-9]+$/) {
-        obj_id = num
-      }
-      expect_val = 0; last_key = ""
-      continue
-    }
-    if (ch ~ /[A-Za-z]/) {
-      lit = ""
-      while (i <= n && substr(text, i, 1) ~ /[A-Za-z]/) {
-        lit = lit substr(text, i, 1); i++
-      }
-      if (lit != "true" && lit != "false" && lit != "null") { parse_err = 1; break }
-      expect_val = 0; last_key = ""
-      continue
-    }
-    parse_err = 1; break
-  }
-  if (parse_err || !saw_root || !closed_root || depth != 0 || in_arr != 0) {
-    reset_list_sources(src_map)
-  }
+  if (j_text == "") return
+  j_len = length(j_text); j_pos = 1; j_err = 0; j_kind = ""
+  j_ws()
+  if (j_pos > j_len || substr(j_text, j_pos, 1) != "{") { j_err = 1 }
+  else { j_obj(1, "", src_map) }
+  j_ws()
+  if (j_err || j_pos <= j_len) reset_list_sources(src_map)
 }
 function extract_blocked_list(line,   lpos, lrest, sp, lid) {
   lpos = index(line, " list=")

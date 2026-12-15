@@ -494,17 +494,40 @@ test('--summary fails closed on duplicate list IDs across personal and public en
   assert.ok(topSection.includes('count=1 list=1791638951 source=unknown rule="[redacted]"'));
 });
 
-test('--summary fails closed when abp-dns.json is truncated or contains trailing corruption', t => {
-  const validPrefix = '{"version":1,"filters":[{"id":1791638915,"name":"ok","url":"/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt","enabled":true}]';
-  for (const broken of [validPrefix, validPrefix + '} GARBAGE', validPrefix + ',"user_rules":["unterminated']) {
+test('--summary fails closed when abp-dns.json has JSON syntax errors and accepts valid JSON escapes', t => {
+  const pubUrl = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt';
+  const validPrefix = `{"version":1,"filters":[{"id":1791638915,"name":"ok","url":"${pubUrl}","enabled":true}]`;
+  const invalidCases = [
+    ['truncated EOF', validPrefix],
+    ['trailing garbage', validPrefix + '} GARBAGE'],
+    ['unterminated string', validPrefix + ',"user_rules":["unterminated'],
+    ['missing comma between object members', `{"version":1 "filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['missing comma between array elements', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}"} {"id":1791638916,"url":"${pubUrl}"}]}`],
+    ['missing colon in object member', `{"version":1,"filters":[{"id" 1791638915,"url":"${pubUrl}"}]}`],
+    ['trailing comma in object', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}",}]}`],
+    ['trailing comma in array', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}"},]}`],
+    ['illegal escape \\x', `{"version":1,"note":"bad\\x41","filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['illegal unicode escape \\u12GG', `{"version":1,"note":"bad\\u12GG","filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+  ];
+  for (const [label, broken] of invalidCases) {
     const f = trixture(t);
     writeFileSync(path.join(f.dir, 'abp-dns.json'), broken);
     writeFileSync(path.join(f.dir, 'bin.log'),
       '2026/12/15 14:17:01 blocked qname=x.example type=A rule="||CORRUPT-CFG-RULE.example^" list=1791638915 cname=\n');
     const r = f.run(['--summary']);
-    assert.equal(r.status, 0, r.stderr);
-    assert.ok(!r.stdout.includes('CORRUPT-CFG-RULE.example'), 'corrupt JSON must not trust earlier public entries');
+    assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+    assert.ok(!r.stdout.includes('CORRUPT-CFG-RULE.example'), `${label}: corrupt JSON must not trust earlier public entries`);
     const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
-    assert.ok(topSection.includes('count=1 list=1791638915 source=unknown rule="[redacted]"'));
+    assert.ok(topSection.includes('count=1 list=1791638915 source=unknown rule="[redacted]"'), `${label}: expected unknown/redacted`);
   }
+
+  // Valid JSON with standard escapes (\/, \", \u4e2d) still classifies public subscriptions properly.
+  const okFixture = trixture(t);
+  writeFileSync(path.join(okFixture.dir, 'abp-dns.json'),
+    `{"version":1,"filters":[{"id":1791638915,"name":"\\u79cb\\u98ce \\"ok\\"","url":"${pubUrl.replace(/\//g, '\\/')}","enabled":true}],"whitelist_filters":[]}`);
+  writeFileSync(path.join(okFixture.dir, 'bin.log'),
+    '2026/12/15 14:17:01 blocked qname=ad.example type=A rule="||VALID-PUB-RULE.example^" list=1791638915 cname=\n');
+  const okRes = okFixture.run(['--summary']);
+  assert.equal(okRes.status, 0, okRes.stderr);
+  assert.ok(okRes.stdout.includes('count=1 list=1791638915 source=public rule="||VALID-PUB-RULE.example^"'));
 });
