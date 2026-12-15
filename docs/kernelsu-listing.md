@@ -4,13 +4,13 @@ AdBlock Pro is a local DNS ad-blocking, per-app filtering, and domain-analysis m
 
 ## Key Features
 
-- **Lightweight AdBlockPro DNS Core**: A first-party Go DNS engine runs locally with independent filtering and system DNS takeover toggles. The WebUI controls it over a local Unix socket; advanced DNS settings live in `/data/adb/adblockpro/abp-dns.json`.
+- **Lightweight AdBlockPro DNS Core**: A first-party Go DNS engine runs locally with independent filtering and system DNS takeover toggles, native `$denyallow=` / `$dnstype=` / `$important` support (fail-closed on unsupported modifiers), and local Unix socket WebUI control. Advanced DNS settings live in `/data/adb/adblockpro/abp-dns.json`.
 - **Per-App DNS Takeover (TPROXY)**: On Android 12+, a kernel-level TPROXY mode attributes queries to the real client UID so individual apps can be included or excluded precisely. Disable it to fall back to UID-based exclusion.
 - **Trusted Wi-Fi Auto-Pause**: Pause DNS takeover automatically while connected to selected Wi-Fi networks and restore it on disconnect. Only Wi-Fi names are stored; no location permission is requested.
 - **AdBlock Pro Companion**: A standalone companion app (`AdBlock-Pro.apk`) provides a native launcher icon, Quick Settings tile and status widget with no internet permission. The module can install the bundled APK in one tap.
 - **In-App Redacted Feedback**: Submit feedback directly from the WebUI with a sanitized diagnostic summary, without a GitHub login. Passwords, keys, query histories and personal lists are removed before submission.
-- **VPN / TUN & Proxy Compatibility**: Automatically detects active `tun*` / `wg*` interfaces and NetProxy `TUN` or non-`Direct` `eBPF` modes to pause DNS takeover without stopping the core; verified `NetProxy eBPF + Direct` mode can coexist when no tunnel interface is active.
-- **Domain Observation & Rule Workflow**: Observe recent DNS queries for a target app (with optional SNI observation), inspect rule matches, and add domains to personal allow/block lists or prepare a user-confirmed GitHub Issue candidate for community shared rules.
+- **VPN / TUN & Proxy Compatibility**: Automatically detects active L3 TUN (including custom interface names via `tun_flags`, excluding L2 TAP), `wg*` / `utun*` / `tailscale*` interfaces, and NetProxy `TUN` or non-`Direct` `eBPF` modes to pause DNS takeover without stopping the core; verified `NetProxy eBPF + Direct` mode can coexist when no tunnel interface is active.
+- **Domain Observation & Multi-Type Check**: Observe recent DNS queries for a target app (with optional SNI observation), inspect rule matches across `A` / `AAAA` / `HTTPS` with subscription source names, and add domains to personal allow/block lists or prepare a user-confirmed GitHub Issue candidate for community shared rules.
 - **Optional AI-Assisted Classification**: Configure an OpenAI-compatible endpoint (such as DeepSeek, OpenAI, OpenRouter, or local Ollama) to classify user-selected observed domains before manual confirmation. No domains are sent without explicit user action, and personal/shared lists are never modified automatically.
 - **Modern WebUI & Backup**: Material / Miuix interface styles, minimal-white default theme with light/dark/system modes and multi-level font scaling, unified subscription catalog, block/cache policy, operation logs, and verified configuration backup/restore.
 
@@ -18,5 +18,5 @@ AdBlock Pro is a local DNS ad-blocking, per-app filtering, and domain-analysis m
 
 - **Architecture**: `arm64-v8a` Android devices with Root (`KernelSU`, `Magisk`, or `APatch`).
 - **Scope**: Intercepts plaintext system DNS (`UDP/TCP 53`) managed by the module; Private DNS (DoT) and in-app DoH/DoT or hardcoded IPs may bypass DNS-level filtering.
-- **Upgrades**: v0.15.1 automatically migrates supported legacy `AdGuardHome.yaml` fields (upstream DNS, subscriptions and personal rules) into `abp-dns.json`. The original file is kept; unsupported fields are skipped with warnings. Export a full backup before upgrading and avoid downgrading without one.
+- **Upgrades**: v0.15.1+ automatically migrates supported legacy `AdGuardHome.yaml` fields (upstream DNS, subscriptions and personal rules) into `abp-dns.json`, and v0.15.2 adds safe legacy watchdog takeover on upgrades. The original file is kept; unsupported fields are skipped with warnings. Export a full backup before upgrading and avoid downgrading without one.
 - **Support & Feedback**: Report issues or feature requests at [GitHub Issues](https://github.com/Ccmra404/AdBlock-Pro/issues) or through the in-app redacted feedback form.

@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)
-[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.1.md)
+[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.2.md)
 
 [![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-202124?style=flat-square&logo=android&logoColor=white)](#安装与校验)
 [![Root: Required](https://img.shields.io/badge/Root-Required-202124?style=flat-square)](#安装与校验)
@@ -26,7 +26,7 @@
 
 ## 主要功能
 
-- **本地 DNS 广告过滤**：轻量化自研 **AdBlockPro DNS** 核心，兼容主流 AdGuard DNS 规则格式；广告过滤与系统 DNS 接管可独立控制。
+- **本地 DNS 广告过滤**：轻量化自研 **AdBlockPro DNS** 核心，兼容主流 AdGuard DNS 规则格式（原生支持 `$denyallow=`、`$dnstype=`、`$important` 并对未实现修饰符严格 fail-closed 跳过）；广告过滤与系统 DNS 接管可独立控制。
 - **[分应用 DNS 接管（TPROXY）](docs/application-filtering.md)**：Android 12+ 可按应用精确接管或排除，减少误拦截对正常应用的影响。
 - **信任 Wi-Fi 自动暂停**：连接指定 Wi-Fi 时自动暂停 DNS 接管，断开后恢复；只保存 Wi-Fi 名称，不申请定位权限。
 - **独立伴侣 App**：`AdBlock Pro Companion` 提供桌面图标、快捷磁贴与状态小组件，不申请 INTERNET 权限，无法主动联网；安装包内可一键安装。
@@ -82,8 +82,8 @@
 <summary>功能边界与隐私说明</summary>
 
 - **分应用 DNS 接管（TPROXY）** — 在「设置 → DNS 与分流 → 选择应用」中按应用控制接管范围。关闭 TPROXY 时回退到基于 UID 的排除方式；启用后 Android 12+ 可按真实客户端 UID 精确归属，仍受共享 UID、应用内加密 DNS 与系统缓存影响。详见[应用过滤范围](docs/application-filtering.md)。
-- **VPN / TUN 智能避让** — 周期检测活动 `tun*` / `wg*` 接口与 NetProxy 状态，需要时暂停本模块 DNS 接管、保持核心运行，代理稳定停止后按用户偏好恢复。不承诺所有代理模式无冲突；手动指定代理、Fake-IP 分流或应用内加密 DNS 仍可能重叠，详见 [VPN 与代理兼容](docs/vpn-compatibility.md)。
-- **应用域名观察** — 选择目标应用进行 5–30 秒短时观察，支持搜索、筛选拦截结果并查看命中规则与来源，辅助定位广告域名与误拦截。观察窗口可能混入后台请求，不等同于逐应用精确抓包；可选 SNI 观察仅作补充，详见 [共享应用广告规则](docs/shared-app-rules.md#短时应用观察)。
+- **VPN / TUN 智能避让** — 周期检测活动 `tun*` / `wg*` / 自定义名称 L3 TUN（经 `tun_flags` 识别并排除 L2 TAP）接口与 NetProxy 状态，需要时暂停本模块 DNS 接管、保持核心运行，代理稳定停止后按用户偏好恢复。不承诺所有代理模式无冲突；手动指定代理、Fake-IP 分流或应用内加密 DNS 仍可能重叠，详见 [VPN 与代理兼容](docs/vpn-compatibility.md)。
+- **应用域名观察与检查** — 选择目标应用进行 5–30 秒短时观察，支持按 `A` / `AAAA` / `HTTPS` 等多记录类型检查命中规则与真实订阅来源并一键加入个人拦截名单，辅助定位广告域名与误拦截。观察窗口可能混入后台请求，不等同于逐应用精确抓包；可选 SNI 观察仅作补充，详见 [共享应用广告规则](docs/shared-app-rules.md#短时应用观察)。
 - **AI 辅助识别（可选）** — 按需配置 DeepSeek、硅基流动、OpenRouter、OpenAI 或本地 Ollama 等兼容接口，人工勾选 1–50 个域名并二次确认发送，辅助区分疑似广告/跟踪、正常服务与无法判断。可能产生 API 费用且判断有误差，不会自动修改名单或上传完整 DNS 日志，详见 [可选 AI 域名分析](docs/ai-domain-analysis.md)。
 
 - **个人名单**：应用失败可重试；过滤关闭时不会强制开启，DNS 缓存可能影响即时表现。
@@ -91,7 +91,7 @@
 
 </details>
 
-> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心，并自动迁移受支持的旧版 AdGuard Home 配置字段。近期真机验证在 KernelSU（Android 17 / ARM64）完成，Magisk / APatch 最新宿主尚未完成同轮独立实测。
+> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心，并自动迁移受支持的旧版 AdGuard Home 配置字段；v0.15.2 进一步补强规则修饰符严格解析、`$denyallow=` 支持、多类型域名检查与旧版看门狗平滑接管。近期真机验证已在 KernelSU（Android 17 / ARM64）与 Magisk（Android 10 / ARM64，伴侣 App、WebUI 与统计路径）完成，APatch 及更多机型/代理组合仍未完成全量实测。
 
 <details>
 <summary>规则来源、导入与备份说明</summary>
@@ -115,18 +115,18 @@
 <details>
 <summary>安装前如何校验 SHA-256</summary>
 
-将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.1 为例，请将文件名替换为实际下载的版本：
+将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.2 为例，请将文件名替换为实际下载的版本：
 
 ```bash
 # Linux
-sha256sum AdBlock-Pro-v0.15.1-arm64.zip
+sha256sum AdBlock-Pro-v0.15.2-arm64.zip
 # macOS
-shasum -a 256 AdBlock-Pro-v0.15.1-arm64.zip
+shasum -a 256 AdBlock-Pro-v0.15.2-arm64.zip
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.1-arm64.zip
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.2-arm64.zip
 ```
 
 将计算得到的 64 位十六进制字符串与官方 Release 的 `.sha256` 文件核对（不区分大小写）；不一致时不要安装。
@@ -156,7 +156,7 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.1-arm64.zip
 | 安装、WebUI 与常见问题 | [完整使用指南](docs/guide.md) · [常见问题](docs/guide.md#常见问题) · [配置备份与恢复](docs/guide.md#导出与恢复默认设置) |
 | 功能专项说明 | [VPN 与代理兼容](docs/vpn-compatibility.md) · [分应用 DNS 接管](docs/application-filtering.md) · [共享规则与观察](docs/shared-app-rules.md) · [AI 域名分析](docs/ai-domain-analysis.md) |
 | 进阶设置与故障排查 | [DNS 上游设置](docs/dns-upstreams.md) · [Debug 版诊断](docs/adb-debug.md) · [网络诊断说明](docs/network-diagnostics.md) |
-| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.1 更新说明](docs/release-v0.15.1.md) · [规则来源维护](docs/rule-source-maintenance.md) · [升级与回退](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
+| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.2 更新说明](docs/release-v0.15.2.md) · [规则来源维护](docs/rule-source-maintenance.md) · [升级与回退](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
 
 ## 参与共建与支持
 
