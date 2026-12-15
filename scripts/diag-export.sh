@@ -336,12 +336,12 @@ function j_num(   start, num) {
   if (num !~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/) { j_err = 1; return "" }
   return num
 }
-function j_val(depth, arr_sec, elem_sec, src_map,   ch) {
+function j_val(depth, nest, arr_sec, elem_sec, src_map,   ch) {
   j_ws()
   if (j_err || j_pos > j_len) { j_err = 1; j_kind = ""; return "" }
   ch = substr(j_text, j_pos, 1)
-  if (ch == "{") { j_obj(depth + 1, elem_sec, src_map); j_kind = "o"; return "" }
-  if (ch == "[") { j_arr(depth, arr_sec, src_map); j_kind = "a"; return "" }
+  if (ch == "{") { j_obj(depth + 1, nest + 1, elem_sec, src_map); j_kind = "o"; return "" }
+  if (ch == "[") { j_arr(depth, nest + 1, arr_sec, src_map); j_kind = "a"; return "" }
   if (ch == "\"") { j_kind = "s"; return j_str() }
   if (ch == "-" || (ch >= "0" && ch <= "9")) { j_kind = "n"; return j_num() }
   if (substr(j_text, j_pos, 4) == "true") { j_pos += 4; j_kind = "b"; return "true" }
@@ -350,8 +350,8 @@ function j_val(depth, arr_sec, elem_sec, src_map,   ch) {
   j_err = 1; j_kind = ""
   return ""
 }
-function j_arr(depth, sec, src_map,   first, ch) {
-  if (substr(j_text, j_pos, 1) != "[") { j_err = 1; return }
+function j_arr(depth, nest, sec, src_map,   first, ch) {
+  if (nest > 32 || substr(j_text, j_pos, 1) != "[") { j_err = 1; return }
   j_pos++
   j_ws()
   if (j_pos <= j_len && substr(j_text, j_pos, 1) == "]") { j_pos++; return }
@@ -366,16 +366,16 @@ function j_arr(depth, sec, src_map,   first, ch) {
       j_pos++
     }
     first = 0
-    j_val(depth, "", sec, src_map)
+    j_val(depth, nest, "", sec, src_map)
     if (j_err) return
   }
 }
-function j_obj(depth, sec, src_map,   first, ch, key, val, obj_id, obj_url, child_arr_sec, classified) {
-  if (substr(j_text, j_pos, 1) != "{") { j_err = 1; return }
+function j_obj(depth, nest, sec, src_map,   first, ch, key, val, obj_id, obj_url, seen_id, seen_url, seen_filters, seen_wl, child_arr_sec, classified) {
+  if (nest > 32 || substr(j_text, j_pos, 1) != "{") { j_err = 1; return }
   j_pos++
   j_ws()
   if (j_pos <= j_len && substr(j_text, j_pos, 1) == "}") { j_pos++; return }
-  obj_id = ""; obj_url = ""
+  obj_id = ""; obj_url = ""; seen_id = 0; seen_url = 0; seen_filters = 0; seen_wl = 0
   first = 1
   while (!j_err) {
     if (!first) {
@@ -394,12 +394,27 @@ function j_obj(depth, sec, src_map,   first, ch, key, val, obj_id, obj_url, chil
     if (j_pos > j_len || substr(j_text, j_pos, 1) != ":") { j_err = 1; return }
     j_pos++
     child_arr_sec = ""
-    if (depth == 1 && (key == "filters" || key == "whitelist_filters")) child_arr_sec = key
-    val = j_val(depth, child_arr_sec, "", src_map)
+    if (depth == 1) {
+      if (key == "filters") {
+        if (seen_filters) { j_err = 1; return }
+        seen_filters = 1; child_arr_sec = key
+      } else if (key == "whitelist_filters") {
+        if (seen_wl) { j_err = 1; return }
+        seen_wl = 1; child_arr_sec = key
+      }
+    }
+    val = j_val(depth, nest, child_arr_sec, "", src_map)
     if (j_err) return
     if (depth == 2 && (sec == "filters" || sec == "whitelist_filters")) {
-      if (key == "id" && j_kind == "n" && val ~ /^[0-9]+$/) obj_id = val
-      else if (key == "url" && j_kind == "s") obj_url = val
+      if (key == "id") {
+        if (seen_id) { j_err = 1; return }
+        seen_id = 1
+        if (j_kind == "n" && val ~ /^[0-9]+$/) obj_id = val
+      } else if (key == "url") {
+        if (seen_url) { j_err = 1; return }
+        seen_url = 1
+        if (j_kind == "s") obj_url = val
+      }
     }
   }
   if (!j_err && depth == 2 && (sec == "filters" || sec == "whitelist_filters") && obj_id != "") {
@@ -428,7 +443,7 @@ function load_list_sources(cfg_path, src_map,   line) {
   j_len = length(j_text); j_pos = 1; j_err = 0; j_kind = ""
   j_ws()
   if (j_pos > j_len || substr(j_text, j_pos, 1) != "{") { j_err = 1 }
-  else { j_obj(1, "", src_map) }
+  else { j_obj(1, 1, "", src_map) }
   j_ws()
   if (j_err || j_pos <= j_len) reset_list_sources(src_map)
 }

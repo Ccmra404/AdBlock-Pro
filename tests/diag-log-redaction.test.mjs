@@ -531,3 +531,26 @@ test('--summary fails closed when abp-dns.json has JSON syntax errors and accept
   assert.equal(okRes.status, 0, okRes.stderr);
   assert.ok(okRes.stdout.includes('count=1 list=1791638915 source=public rule="||VALID-PUB-RULE.example^"'));
 });
+
+test('--summary fails closed on duplicate id/url keys in one object and excessive JSON nesting depth', t => {
+  const pubUrl = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt';
+  const personalUrl = '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt';
+  const cases = [
+    ['duplicate url overwriting personal with public', `{"version":1,"filters":[{"id":1791638915,"url":"${personalUrl}","url":"${pubUrl}"}]}`],
+    ['duplicate id in same object', `{"version":1,"filters":[{"id":1791638913,"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['duplicate top-level filters key', `{"version":1,"filters":[{"id":1791638915,"url":"${personalUrl}"}],"filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['excessive array nesting (>32)', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}"}],"deep":${'['.repeat(40)}1${']'.repeat(40)}}`],
+    ['excessive object nesting (>32)', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}"}],"deep":${'{"a":'.repeat(40)}1${'}'.repeat(40)}}`],
+  ];
+  for (const [label, cfg] of cases) {
+    const f = trixture(t);
+    writeFileSync(path.join(f.dir, 'abp-dns.json'), cfg);
+    writeFileSync(path.join(f.dir, 'bin.log'),
+      '2026/12/15 14:17:01 blocked qname=x.example type=A rule="||DUP-KEY-SECRET.example^" list=1791638915 cname=\n');
+    const r = f.run(['--summary']);
+    assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+    assert.ok(!r.stdout.includes('DUP-KEY-SECRET.example'), `${label}: must never leak raw rule`);
+    const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+    assert.ok(topSection.includes('count=1 list=1791638915 source=unknown rule="[redacted]"'), `${label}: expected unknown/redacted`);
+  }
+});
