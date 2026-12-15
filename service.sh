@@ -852,7 +852,7 @@ fi
       if [ "$auto_update_ticks" -ge 12 ]; then
         auto_update_ticks=0
         # Downloads must not block crash cleanup on a slow network.
-        "$BB" sh "$MODDIR/bindhosts.sh" --auto-update >/dev/null 2>&1 9>&- &
+        9>&- "$BB" sh "$MODDIR/bindhosts.sh" --auto-update >/dev/null 2>&1 &
       fi
       continue
     fi
