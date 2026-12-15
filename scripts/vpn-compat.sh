@@ -124,25 +124,48 @@ describe_state() (
 
 describe_safely() { describe_state "$1" || true; }
 
+is_hex_uint() {
+  local hex
+  case "$1" in
+    0x*|0X*) hex=${1#??} ;;
+    *) return 1 ;;
+  esac
+  [ -n "$hex" ] || return 1
+  case "$hex" in *[!0-9a-fA-F]*) return 1 ;; esac
+  return 0
+}
+
 # Android VpnService normally exposes a tun* interface; kernel WireGuard
-# exposes wg*. No VPN-specific address, package name or proxy is assumed.
+# exposes wg*; root-mode TUN proxies (Mihomo/sing-box/Tailscale/etc.) may use
+# custom names such as Meta, sing-tun, utun0 or tailscale0, all of which expose
+# sysfs tun_flags via drivers/net/tun.c. Read tun_flags when present so L3 TUN
+# (IFF_TUN = 0x0001) is matched while L2 TAP (IFF_TAP = 0x0002) is ignored;
+# fall back to interface name prefixes only when tun_flags is absent.
 # Return codes: 0 active, 1 absent, 2 unknown (sysfs could not be read).
 detect_tunnel() {
-  local names name flags unknown
+  local names name flags tun_flags unknown is_tunnel
   [ -d "$SYS_CLASS_NET" ] || return 2
   names=$(ls -1 "$SYS_CLASS_NET" 2>/dev/null) || return 2
   unknown=0
   for name in $names; do
-    case "$name" in
-      tun*|wg*)
-        # The kernel exposes tunl0 even when no VPN is running. Only treat a
-        # tunnel as active when its sysfs flags include IFF_UP; if the state
-        # cannot be read, fail open instead of assuming the VPN is absent.
-        flags=$(cat "$SYS_CLASS_NET/$name/flags" 2>/dev/null) || { unknown=1; continue; }
-        case "$flags" in 0x[0-9a-fA-F]*|0X[0-9a-fA-F]*) ;; *) unknown=1; continue ;; esac
-        [ $((flags & 1)) -ne 0 ] && return 0
-        ;;
-    esac
+    is_tunnel=0
+    if [ -e "$SYS_CLASS_NET/$name/tun_flags" ]; then
+      tun_flags=$(cat "$SYS_CLASS_NET/$name/tun_flags" 2>/dev/null) || { unknown=1; continue; }
+      is_hex_uint "$tun_flags" || { unknown=1; continue; }
+      # IFF_TUN (0x0001) marks L3 TUN; IFF_TAP (0x0002) marks L2 TAP.
+      [ $((tun_flags & 1)) -ne 0 ] && [ $((tun_flags & 2)) -eq 0 ] && is_tunnel=1
+    else
+      case "$name" in
+        tunl*) ;;
+        tun*|utun*|wg*|tailscale*) is_tunnel=1 ;;
+      esac
+    fi
+    [ "$is_tunnel" = 1 ] || continue
+    # Only treat a tunnel as active when its sysfs flags include IFF_UP; if the
+    # state cannot be read, fail open instead of assuming the VPN is absent.
+    flags=$(cat "$SYS_CLASS_NET/$name/flags" 2>/dev/null) || { unknown=1; continue; }
+    is_hex_uint "$flags" || { unknown=1; continue; }
+    [ $((flags & 1)) -ne 0 ] && return 0
   done
   [ "$unknown" -eq 1 ] && return 2
   return 1
