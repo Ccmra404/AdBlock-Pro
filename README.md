@@ -26,17 +26,15 @@
 
 ## 主要功能
 
-- **本地 DNS 广告过滤**：轻量化自研 **AdBlockPro DNS** 核心，兼容主流 AdGuard DNS 规则格式（原生支持 `$denyallow=`、`$dnstype=`、`$important` 并对未实现修饰符严格 fail-closed 跳过）；广告过滤与系统 DNS 接管可独立控制。
+- **本地 DNS 广告过滤**：轻量化 **AdBlockPro DNS** 核心，兼容主流 AdGuard DNS 规则格式（原生支持 `$denyallow=`、`$dnstype=`、`$important` 并对未实现修饰符严格 fail-closed 跳过）；广告过滤与系统 DNS 接管可独立控制。
 - **[分应用 DNS 接管（TPROXY）](docs/application-filtering.md)**：Android 12+ 可按应用精确接管或排除，减少误拦截对正常应用的影响。
-- **信任 Wi-Fi 自动暂停**：连接指定 Wi-Fi 时自动暂停 DNS 接管，断开后恢复；只保存 Wi-Fi 名称，不申请定位权限。
-- **独立伴侣 App**：`AdBlock Pro Companion` 提供桌面图标、快捷磁贴与状态小组件，不申请 INTERNET 权限，无法主动联网；安装包内可一键安装。
-- **应用内脱敏问题反馈**：在 WebUI 内直接提交问题，自动附带脱敏诊断摘要，无需登录 GitHub。
 - **[VPN / TUN 智能避让](docs/vpn-compatibility.md)**：按需暂停与恢复 DNS 接管，减少代理冲突。
-- **[应用域名观察](docs/shared-app-rules.md#短时应用观察)**：观察候选域名，搜索、筛选并追踪命中规则与来源（可选 SNI 观察）。
+- **[应用域名观察与多类型检查](docs/shared-app-rules.md#短时应用观察)**：观察候选域名，按 `A` / `AAAA` / `HTTPS` 等记录类型追踪命中规则与真实订阅来源（可选 SNI 观察）。
 - **[AI 辅助识别](docs/ai-domain-analysis.md)**（可选）：辅助判断域名用途，由用户确认是否拦截。
 - **[社区共享规则](docs/shared-app-rules.md)**：浏览与同步经维护者审核的规则，也可主动提交候选。
+- **独立伴侣 App 与脱敏反馈**：`AdBlock Pro Companion` 提供桌面图标、快捷磁贴与状态小组件（不申请 INTERNET 权限，安装包内可一键安装）；WebUI 内置免登录脱敏问题反馈。
 
-此外支持统一规则订阅（内置推荐目录在线刷新与自定义 HTTPS 链接）、每日更新、个人黑白名单导入导出、上游 DNS 设置、拦截与缓存策略、配置备份与恢复、运行日志，以及 Material / Miuix 双界面风格、极简白等多主题与多档字号切换。
+此外支持统一规则订阅（内置推荐目录在线刷新与自定义 HTTPS 链接）、每日更新、个人黑白名单导入导出、信任 Wi-Fi 自动暂停、上游 DNS 设置、拦截与缓存策略、配置备份与恢复、运行日志，以及 Material / Miuix 双界面风格、极简白等多主题与多档字号切换。
 
 ## 界面预览
 
