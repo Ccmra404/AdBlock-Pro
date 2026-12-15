@@ -6,14 +6,14 @@
 //   - plain domains ("example.com", matches the domain and its subdomains)
 //   - AdBlock domain anchors ("||example.com^", "||ads*.example.com^")
 //   - exceptions ("@@||example.com^")
-//   - "$important" and "$dnstype=A|AAAA|~HTTPS" modifiers
+//   - "$important", "$dnstype=A|AAAA|~HTTPS" and "$denyallow=a.com|b.com" modifiers
 //   - simple "*" wildcards
 //
 // Comments ("!", "#"), cosmetic rules ("##"), regex rules ("/.../") and
 // URL/path rules are ignored safely. Rules carrying any other modifier
-// (for example "$domain=", "$third-party", "$client=", "$denyallow=") or
-// an invalid "$dnstype=" value are ignored in full, so an unsupported
-// modifier can never widen a scoped rule into a global one.
+// (for example "$domain=", "$third-party", "$client=") or an invalid
+// "$dnstype=" or "$denyallow=" value are ignored in full, so an unsupported
+// or malformed modifier can never widen a scoped rule into a global one.
 //
 // Precedence (highest first):
 //
@@ -106,6 +106,7 @@ type rule struct {
 	prio      priority
 	include   map[uint16]struct{}
 	exclude   map[uint16]struct{}
+	denyAllow []string
 }
 
 type bucket struct {
@@ -134,13 +135,13 @@ func (b *bucket) add(r *rule) {
 
 func (b *bucket) match(name string, qtype uint16, out []*rule) []*rule {
 	for _, r := range b.exact[name] {
-		if r.matchesType(qtype) {
+		if r.matchesType(qtype) && !r.isDeniedAllow(name) {
 			out = append(out, r)
 		}
 	}
 	for d := name; ; {
 		for _, r := range b.suffix[d] {
-			if r.matchesType(qtype) {
+			if r.matchesType(qtype) && !r.isDeniedAllow(name) {
 				out = append(out, r)
 			}
 		}
@@ -151,7 +152,7 @@ func (b *bucket) match(name string, qtype uint16, out []*rule) []*rule {
 		d = d[i+1:]
 	}
 	for _, r := range b.wildcards {
-		if r.matchesType(qtype) && globMatchParts(r.wildParts, name) {
+		if r.matchesType(qtype) && globMatchParts(r.wildParts, name) && !r.isDeniedAllow(name) {
 			out = append(out, r)
 		}
 	}
@@ -316,6 +317,15 @@ func (r *rule) matchesType(qtype uint16) bool {
 	}
 	_, ok := r.include[qtype]
 	return ok
+}
+
+func (r *rule) isDeniedAllow(name string) bool {
+	for _, d := range r.denyAllow {
+		if name == d || (len(name) > len(d) && name[len(name)-len(d)-1] == '.' && strings.HasSuffix(name, d)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *rule) computePriority() priority {
@@ -498,9 +508,10 @@ func parsePattern(token string) (string, matchKind) {
 func buildRule(listID string, personal bool, raw, pattern string, kind matchKind, allow bool, mods string, hasModifiers bool) *rule {
 	important := false
 	var include, exclude map[uint16]struct{}
+	var denyAllow []string
 	if hasModifiers {
 		var ok bool
-		include, exclude, ok = parseModifiers(mods, &important)
+		include, exclude, denyAllow, ok = parseModifiers(mods, &important)
 		if !ok {
 			return nil
 		}
@@ -508,36 +519,39 @@ func buildRule(listID string, personal bool, raw, pattern string, kind matchKind
 	r := newRule(listID, personal, raw, pattern, kind, allow, important)
 	r.include = include
 	r.exclude = exclude
+	r.denyAllow = denyAllow
 	return r
 }
 
 // parseModifiers parses the part after "$". It reports ok = false for an
 // empty modifier list, for modifiers abp-dns does not implement, and for any
-// invalid $dnstype= value. The AdGuard DNS spec also defines modifiers such
-// as $client and $denyallow which abp-dns does not implement yet; per that
+// invalid $dnstype= or $denyallow= value. The AdGuard DNS spec also defines
+// modifiers such as $client which abp-dns does not implement yet; per that
 // syntax an unsupported modifier skips the entire rule rather than widening
 // its scope, so a page-scoped exception like
 // "@@.doubleclick.net^$domain=mcstatic.com" must never become a global allow.
-func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint16]struct{}, bool) {
+func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint16]struct{}, []string, bool) {
 	if mods == "" {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	var include, exclude map[uint16]struct{}
+	var denyAllow []string
 	for _, mod := range strings.Split(mods, ",") {
 		mod = strings.TrimSpace(mod)
 		if mod == "" {
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
+		lower := strings.ToLower(mod)
 		switch {
-		case strings.EqualFold(mod, "important"):
+		case lower == "important":
 			*important = true
-		case strings.HasPrefix(strings.ToLower(mod), "dnstype="):
+		case strings.HasPrefix(lower, "dnstype="):
 			spec := mod[len("dnstype="):]
 			count := 0
 			for _, part := range strings.Split(spec, "|") {
 				part = strings.TrimSpace(part)
 				if part == "" {
-					return nil, nil, false
+					return nil, nil, nil, false
 				}
 				neg := strings.HasPrefix(part, "~")
 				if neg {
@@ -547,7 +561,7 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 				if !ok {
 					// An unknown DNS type would otherwise leave the type
 					// filter empty and match every query type.
-					return nil, nil, false
+					return nil, nil, nil, false
 				}
 				if neg {
 					if exclude == nil {
@@ -563,16 +577,69 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 				count++
 			}
 			if count == 0 {
-				return nil, nil, false
+				return nil, nil, nil, false
+			}
+		case strings.HasPrefix(lower, "denyallow="):
+			// Reject duplicate $denyallow= modifiers fail-closed so parsing
+			// never diverges from AdGuard DNS strict modifier handling.
+			if len(denyAllow) > 0 {
+				return nil, nil, nil, false
+			}
+			spec := mod[len("denyallow="):]
+			if spec == "" {
+				return nil, nil, nil, false
+			}
+			for _, part := range strings.Split(spec, "|") {
+				d, ok := parseDenyAllowDomain(part)
+				if !ok {
+					return nil, nil, nil, false
+				}
+				denyAllow = append(denyAllow, d)
 			}
 		default:
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 	}
 	if len(include) > 0 && len(exclude) > 0 {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
-	return include, exclude, true
+	return include, exclude, denyAllow, true
+}
+
+// parseDenyAllowDomain validates and normalizes a single $denyallow= entry.
+// Policy: only standard LDH hostname labels ([a-z0-9-]) with a non-numeric
+// final label are accepted; wildcards, negation, paths, leading/trailing dots,
+// empty labels, underscores (e.g. _acme-challenge), numeric-only final labels
+// (e.g. internal.123) and IP literals are rejected fail-closed.
+func parseDenyAllowDomain(raw string) (string, bool) {
+	d := strings.TrimSpace(strings.ToLower(raw))
+	if d == "" || len(d) > 253 || net.ParseIP(d) != nil {
+		return "", false
+	}
+	labels := strings.Split(d, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return "", false
+			}
+		}
+	}
+	last := labels[len(labels)-1]
+	allDigits := true
+	for i := 0; i < len(last); i++ {
+		if last[i] < '0' || last[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		return "", false
+	}
+	return d, true
 }
 
 func normalizeDomain(s string) string {
