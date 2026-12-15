@@ -283,6 +283,48 @@ summary_log_tail() {
   fi
 }
 
+# Deduplicated top blocked rules from recent bin.log entries so a single noisy
+# ad domain spamming 30 lines in one second cannot hide other blocked rules.
+# Emits only rule text and list ID (never qname/cname) and still passes redact_file.
+summary_bin_blocked_top() {
+  bin_file=$1
+  [ -r "$bin_file" ] || return 0
+  top_rows=$("$BB" tail -n 500 "$bin_file" 2>/dev/null | "$BB" awk '
+    / blocked / || /^blocked / {
+      rpos = index($0, " rule=\"")
+      if (rpos == 0) next
+      rest = substr($0, rpos + 7)
+      rend = index(rest, "\"")
+      if (rend <= 1) next
+      rule = substr(rest, 1, rend - 1)
+      after = substr(rest, rend + 1)
+      list_id = "unknown"
+      lpos = index(after, " list=")
+      if (lpos > 0) {
+        lrest = substr(after, lpos + 6)
+        sp = index(lrest, " ")
+        list_id = (sp > 0) ? substr(lrest, 1, sp - 1) : lrest
+        if (list_id == "") list_id = "unknown"
+      }
+      gsub(/[\t\r\n]/, " ", rule)
+      gsub(/[\t\r\n]/, "", list_id)
+      counts[list_id "\t" rule]++
+    }
+    END {
+      for (k in counts) {
+        tab = index(k, "\t")
+        printf "%09d\t%s\t%s\n", counts[k], substr(k, 1, tab - 1), substr(k, tab + 1)
+      }
+    }
+  ' 2>/dev/null | "$BB" sort -r 2>/dev/null | "$BB" head -n 15 | "$BB" awk -F '\t' '
+    NF >= 3 {
+      printf "%s\n", substr("count=" ($1 + 0) " list=" $2 " rule=\"" $3 "\"", 1, 240)
+    }
+  ' 2>/dev/null)
+  [ -n "$top_rows" ] || return 0
+  printf '\n===== bin.log blocked rules (top 15 of last 500 lines) =====\n%s\n' "$top_rows"
+}
+
 # 1. System and module facts.
 {
   printf 'module=AdBlock Pro\n'
@@ -568,6 +610,7 @@ logs_found=0
   printf '## 日志尾部（脱敏，单行 ≤240 字符）\n'
   summary_log_tail service.log "$AGH/service.log" "$SUMMARY_SERVICE_LINES"
   summary_log_tail bin.log "$AGH/bin.log" "$SUMMARY_BIN_LINES"
+  summary_bin_blocked_top "$AGH/bin.log"
   [ ! -r "$AGH/debug.log" ] || summary_log_tail debug.log "$AGH/debug.log" "$SUMMARY_DEBUG_LINES"
 
   printf '\n## 最近一次 WebUI 任务（脱敏）\n'
@@ -575,7 +618,14 @@ logs_found=0
   latest_job=$("$BB" ls -t "$jobs_dir"/*.log 2>/dev/null | "$BB" head -n 1)
   job_exit=unknown
   if [ -n "$latest_job" ] && [ -r "$latest_job" ]; then
-    job_exit=$("$BB" awk -F= '/^JOB_DONE=/ { print $2 }' "$latest_job" 2>/dev/null | "$BB" tail -n 1 | "$BB" tr -d '[:space:]')
+    # webui-job.sh stores the exit code in <id>.done; keep the JOB_DONE= scan
+    # as fallback for logs that recorded the marker inline.
+    job_done="${latest_job%.log}.done"
+    if [ -r "$job_done" ]; then
+      job_exit=$(cat "$job_done" 2>/dev/null | "$BB" tr -d '[:space:]')
+    else
+      job_exit=$("$BB" awk -F= '/^JOB_DONE=/ { print $2 }' "$latest_job" 2>/dev/null | "$BB" tail -n 1 | "$BB" tr -d '[:space:]')
+    fi
     case "$job_exit" in ''|*[!0-9]*) job_exit=unknown ;; esac
     printf 'job_exit_code=%s\n' "$job_exit"
     printf '===== %s (last %s lines) =====\n' "${latest_job##*/}" "$SUMMARY_JOB_LINES"

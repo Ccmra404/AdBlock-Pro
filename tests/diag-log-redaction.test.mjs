@@ -326,3 +326,30 @@ test('--summary honours a tight byte budget without breaking the fact sections',
   assert.match(r.stdout, /truncated=yes/, 'only log lines are shrunk');
   assert.ok(r.stdout.includes('# AdBlock Pro 脱敏诊断摘要'));
 });
+
+test('--summary reads job_exit_code from sibling .done file and deduplicates noisy bin.log blocked rules', t => {
+  const f = trixture(t);
+  const jobs = path.join(f.dir, 'state', 'webui-jobs');
+  writeFileSync(path.join(jobs, '2002.log'), '正在执行更新…\n更新失败\n');
+  writeFileSync(path.join(jobs, '2002.done'), '7\n');
+  utimesSync(path.join(jobs, '2002.log'), new Date(1800000000000), new Date(1800000000000));
+
+  const binLines = [
+    '2026/12/15 14:17:01 blocked qname=api.installer.xiaomi.com type=A rule="||api.installer.xiaomi.com^" list=1791638915 cname=',
+    '2026/12/15 14:17:02 blocked qname=api.installer.xiaomi.com type=A rule="||api.installer.xiaomi.com^" list=1791638915 cname=',
+  ];
+  for (let i = 0; i < 40; i++) {
+    binLines.push('2026/12/15 14:17:18 blocked qname=sdk.e.qq.com type=A rule="||sdk.e.qq.com^" list=1791638914 cname=');
+  }
+  writeFileSync(path.join(f.dir, 'bin.log'), binLines.join('\n') + '\n');
+
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  const text = r.stdout;
+  assert.ok(text.includes('job_exit_code=7'), 'reads real exit code from <id>.done');
+  assert.ok(text.includes('===== bin.log blocked rules (top 15 of last 500 lines) ====='));
+  assert.ok(text.includes('count=40 list=1791638914 rule="||sdk.e.qq.com^"'));
+  assert.ok(text.includes('count=2 list=1791638915 rule="||api.installer.xiaomi.com^"'), 'earlier rule survives tail spam via top summary');
+  assert.ok(text.indexOf('count=40 ') < text.indexOf('count=2 '), 'top blocked rules are sorted by descending count');
+  assert.ok(!/qname=[^\[\s]/.test(text), 'qname values remain redacted');
+});
