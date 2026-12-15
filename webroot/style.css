@@ -484,6 +484,8 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
   .mobile-item.selected svg{background:var(--primary-container);color:var(--on-primary-container)}
   .mobile-item:active svg{transform:scale(.9)}
   .toast{bottom:calc(var(--nav-height) + var(--safe-bottom) + var(--space-2));right:.9375rem;left:.9375rem;max-width:none}
+  body.keyboard-open .mobile-nav{display:none}
+  body.keyboard-open .container{padding-bottom:var(--space-4)}
   .twocol{grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:500px){

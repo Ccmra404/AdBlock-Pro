@@ -833,3 +833,133 @@ test('maintenance tools no longer offer a manual stats reset', () => {
   assert.equal(vm.runInContext('typeof resetStats', h.context), 'undefined', 'the dead handler is gone');
 });
 
+function keyboardHarness() {
+  const handlers = {};
+  const viewportHandlers = {};
+  const classes = new Set();
+  const timers = new Map();
+  let timerSeq = 0;
+  const body = {
+    classList: {
+      add(name) { classes.add(name); },
+      remove(name) { classes.delete(name); },
+      contains(name) { return classes.has(name); },
+      toggle(name, force) {
+        const enabled = force === undefined ? !classes.has(name) : Boolean(force);
+        if (enabled) classes.add(name); else classes.delete(name);
+        return enabled;
+      },
+    },
+  };
+  const document = {
+    documentElement: {},
+    body,
+    hidden: false,
+    activeElement: body,
+    addEventListener(type, handler) { (handlers[type] ||= []).push(handler); },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+  };
+  const visualViewport = {
+    height: 800,
+    addEventListener(type, handler) { (viewportHandlers[type] ||= []).push(handler); },
+  };
+  const window = { innerHeight: 800, visualViewport };
+  const storage = new Map();
+  const context = vm.createContext({
+    document,
+    window,
+    localStorage: {
+      getItem(key) { return storage.get(key) ?? null; },
+      setItem(key, value) { storage.set(key, String(value)); },
+      removeItem(key) { storage.delete(key); },
+    },
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    setTimeout(callback, delay) { const id = ++timerSeq; timers.set(id, { callback, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    setInterval() {},
+  });
+  vm.runInContext(source, context);
+  const fire = (type, event) => (handlers[type] || []).forEach(handler => handler(event));
+  const resizeViewport = height => {
+    visualViewport.height = height;
+    (viewportHandlers.resize || []).forEach(handler => handler());
+  };
+  const flushTimers = () => {
+    for (const [id, timer] of [...timers]) {
+      timers.delete(id);
+      timer.callback();
+    }
+  };
+  return { context, document, body, classes, timers, fire, resizeViewport, flushTimers };
+}
+
+test('text inputs mark keyboard-open and non-text controls do not', () => {
+  const h = keyboardHarness();
+  const text = { tagName: 'INPUT', type: 'text' };
+  const textarea = { tagName: 'TEXTAREA' };
+  const checkbox = { tagName: 'INPUT', type: 'checkbox' };
+  const button = { tagName: 'INPUT', type: 'button' };
+  const editable = { tagName: 'DIV', getAttribute: name => name === 'contenteditable' ? 'true' : null, isContentEditable: true };
+  const notEditable = { tagName: 'DIV', getAttribute: name => name === 'contenteditable' ? 'false' : null, isContentEditable: false };
+
+  h.fire('focusin', { target: checkbox });
+  assert.equal(h.classes.has('keyboard-open'), false, 'checkbox does not open keyboard');
+  h.fire('focusin', { target: button });
+  assert.equal(h.classes.has('keyboard-open'), false, 'button does not open keyboard');
+  h.fire('focusin', { target: notEditable });
+  assert.equal(h.classes.has('keyboard-open'), false, 'contenteditable=false is ignored');
+
+  h.fire('focusin', { target: text });
+  assert.equal(h.classes.has('keyboard-open'), true, 'text input sets keyboard-open');
+  h.document.activeElement = h.body;
+  h.fire('focusout', {});
+  h.flushTimers();
+  assert.equal(h.classes.has('keyboard-open'), false, 'blur removes keyboard-open after debounce');
+
+  h.fire('focusin', { target: textarea });
+  assert.equal(h.classes.has('keyboard-open'), true, 'textarea sets keyboard-open');
+  h.document.activeElement = h.body;
+  h.fire('focusout', {});
+  h.flushTimers();
+  assert.equal(h.classes.has('keyboard-open'), false);
+
+  h.fire('focusin', { target: editable });
+  assert.equal(h.classes.has('keyboard-open'), true, 'contenteditable sets keyboard-open');
+});
+
+test('switching directly between text inputs keeps keyboard-open through the debounce', () => {
+  const h = keyboardHarness();
+  const first = { tagName: 'INPUT', type: 'search' };
+  const second = { tagName: 'INPUT', type: 'email' };
+  h.fire('focusin', { target: first });
+  assert.equal(h.classes.has('keyboard-open'), true);
+  h.document.activeElement = second;
+  h.fire('focusout', {});
+  assert.equal(h.timers.size, 1, 'focusout schedules a debounce timer');
+  h.fire('focusin', { target: second });
+  assert.equal(h.timers.size, 0, 'focusin cancels the pending blur timer');
+  assert.equal(h.classes.has('keyboard-open'), true, 'switching inputs does not flicker');
+  h.document.activeElement = h.body;
+  h.fire('focusout', {});
+  const [timer] = [...h.timers.values()];
+  assert.equal(timer.delay, 120);
+  h.flushTimers();
+  assert.equal(h.classes.has('keyboard-open'), false);
+});
+
+test('visualViewport collapse clears keyboard-open only after an observed shrink', () => {
+  const h = keyboardHarness();
+  const input = { tagName: 'INPUT', type: 'text' };
+  h.document.activeElement = input;
+  h.fire('focusin', { target: input });
+  assert.equal(h.classes.has('keyboard-open'), true);
+  h.resizeViewport(800);
+  assert.equal(h.classes.has('keyboard-open'), true, 'full-height resize right after focus does not remove it');
+  h.resizeViewport(480);
+  assert.equal(h.classes.has('keyboard-open'), true, 'keyboard shown keeps keyboard-open');
+  h.resizeViewport(800);
+  assert.equal(h.classes.has('keyboard-open'), false, 'viewport returning to full height clears keyboard-open');
+});
+
