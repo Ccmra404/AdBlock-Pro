@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, utimesSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, utimesSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath, nativePath } from './shell-fixture.mjs';
@@ -325,4 +325,455 @@ test('--summary honours a tight byte budget without breaking the fact sections',
   assert.ok(r.stdout.includes('## v2 结构化状态'), 'structured state is never truncated');
   assert.match(r.stdout, /truncated=yes/, 'only log lines are shrunk');
   assert.ok(r.stdout.includes('# AdBlock Pro 脱敏诊断摘要'));
+});
+
+test('--summary reads job_exit_code from sibling .done file with fallback on invalid .done', t => {
+  const f = trixture(t);
+  const jobs = path.join(f.dir, 'state', 'webui-jobs');
+  writeFileSync(path.join(jobs, '2002.log'), '正在执行更新…\n更新失败\n');
+  writeFileSync(path.join(jobs, '2002.done'), '7\n');
+  utimesSync(path.join(jobs, '2002.log'), new Date(1800000000000), new Date(1800000000000));
+
+  let r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('job_exit_code=7'), 'reads real exit code from valid <id>.done');
+
+  // Corrupt/non-numeric .done falls back to inline JOB_DONE= in .log.
+  writeFileSync(path.join(jobs, '2003.log'), '正在执行…\nJOB_DONE=3\n');
+  writeFileSync(path.join(jobs, '2003.done'), 'corrupt\n');
+  utimesSync(path.join(jobs, '2003.log'), new Date(1900000000000), new Date(1900000000000));
+
+  r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('job_exit_code=3'), 'falls back to JOB_DONE= when .done is invalid');
+
+  // Empty .done with no JOB_DONE= reports unknown.
+  writeFileSync(path.join(jobs, '2004.log'), '正在执行…\n');
+  writeFileSync(path.join(jobs, '2004.done'), '\n');
+  utimesSync(path.join(jobs, '2004.log'), new Date(2000000000000), new Date(2000000000000));
+
+  r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('job_exit_code=unknown'), 'reports unknown when both .done and .log are invalid');
+});
+
+test('--summary top blocked rules keeps public rules while redacting personal, whitelist and unknown sources', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+    version: 1,
+    filters: [
+      { id: 1791638913, name: '个人黑白名单', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt', enabled: true },
+      { id: 1791638914, name: '共享规则', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt', enabled: true },
+      { id: 1791638915, name: '秋风规则', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt', enabled: true },
+      { id: 1791638999, name: '自定义源', url: 'https://private.example.org/my-list.txt', enabled: true },
+    ],
+    whitelist_filters: [
+      { id: 1791638920, name: '白名单订阅', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt', enabled: true },
+    ],
+  }, null, 2));
+
+  const binLines = [
+    '2026/12/15 14:17:01 blocked qname=api.installer.xiaomi.com type=A rule="||api.installer.xiaomi.com^" list=1791638915 cname=cdn.example',
+    '2026/12/15 14:17:02 blocked qname=api.installer.xiaomi.com type=A rule="||api.installer.xiaomi.com^" list=1791638915 cname=',
+    '2026/12/15 14:17:08 blocked qname=long.example type=A rule="||' + 'a'.repeat(300) + '.example^" list=1791638914 cname=',
+  ];
+  for (let i = 0; i < 40; i++) {
+    binLines.push('2026/12/15 14:17:18 blocked qname=sdk.e.qq.com type=A rule="||sdk.e.qq.com^" list=1791638914 cname=');
+  }
+  // Add >15 distinct public rules to verify top-15 cap.
+  for (let i = 1; i <= 18; i++) {
+    binLines.push(`2026/12/15 14:17:10 blocked qname=ad${i}.example type=A rule="||ad${i}.example^$dnstype=A" list=1791638915 cname=`);
+  }
+  // Place personal, whitelist, custom and missing-list entries inside the last
+  // 30 lines too, proving neither bin.log tail nor Top 15 ever leaks them.
+  binLines.push(
+    '2026/12/15 14:17:19 blocked qname=secret-block.example type=A rule="||PERSONAL-BLOCK-SECRET.example^" list=1791638913 cname=',
+    '2026/12/15 14:17:19 blocked qname=secret-block.example type=A rule="||PERSONAL-BLOCK-SECRET.example^" list=1791638913 cname=',
+    '2026/12/15 14:17:20 blocked qname=inline-secret.example type=A rule="||INLINE-PERSONAL-SECRET.example^" list=personal cname=',
+    '2026/12/15 14:17:21 blocked qname=wl-secret.example type=A rule="@@||PERSONAL-WHITELIST-SECRET.example^" list=1791638920 cname=',
+    '2026/12/15 14:17:22 blocked qname=unverified.example type=A rule="||PRIVATE-CUSTOM-RULE.example^" list=1791638999 cname=',
+    '2026/12/15 14:17:23 blocked qname=missing-list.example type=A rule="||MISSING-LIST-RULE.example^"',
+  );
+  writeFileSync(path.join(f.dir, 'bin.log'), binLines.join('\n') + '\n');
+
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  const text = r.stdout;
+  assert.ok(text.includes('===== bin.log blocked rules (top 15 of last 500 lines) ====='));
+  assert.ok(text.includes('count=40 list=1791638914 source=public rule="||sdk.e.qq.com^"'));
+  assert.ok(text.includes('count=2 list=1791638915 source=public rule="||api.installer.xiaomi.com^"'));
+  assert.ok(text.includes('count=2 list=1791638913 source=personal rule="[redacted]"'));
+  assert.ok(text.indexOf('count=40 ') < text.indexOf('count=2 '), 'sorted descending by count');
+
+  // Personal blacklist, inline personal rules, whitelist, custom and missing-list
+  // rules MUST NEVER leak anywhere in --summary.
+  for (const secret of [
+    'PERSONAL-BLOCK-SECRET.example',
+    'INLINE-PERSONAL-SECRET.example',
+    'PERSONAL-WHITELIST-SECRET.example',
+    'PRIVATE-CUSTOM-RULE.example',
+    'MISSING-LIST-RULE.example',
+    'private.example.org',
+  ]) {
+    assert.ok(!text.includes(secret), 'summary must not leak ' + secret);
+  }
+  const topSection = text.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+  const topLines = topSection.trim().split('\n').filter(l => l.startsWith('count='));
+  assert.ok(topLines.length <= 15, 'top summary capped at 15 rows, got ' + topLines.length);
+  for (const line of text.split('\n')) {
+    assert.ok(line.length <= 240, 'line exceeds 240 chars');
+  }
+  assert.ok(!/qname=[^\[\s]/.test(text), 'qname values remain redacted');
+});
+
+test('--summary top blocked rules fails closed when abp-dns.json is missing', t => {
+  const f = trixture(t);
+  rmSync(path.join(f.dir, 'abp-dns.json'), { force: true });
+  writeFileSync(path.join(f.dir, 'bin.log'), [
+    '2026/12/15 14:17:01 blocked qname=secret.example type=A rule="||UNVERIFIED-RULE.example^" list=1791638915 cname=',
+    '2026/12/15 14:17:02 blocked qname=secret.example type=A rule="||UNVERIFIED-RULE.example^" list=1791638915 cname=',
+  ].join('\n') + '\n');
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('UNVERIFIED-RULE.example'), 'neither tail nor top leaks unverified rules when abp-dns.json is absent');
+  const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+  assert.ok(topSection.includes('count=2 list=1791638915 source=unknown rule="[redacted]"'));
+});
+
+test('--summary handles empty bin.log and bounds top blocked summary to the last 500 lines', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+    version: 1,
+    filters: [
+      { id: 1791638915, name: '秋风规则', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt', enabled: true },
+    ],
+  }));
+
+  writeFileSync(path.join(f.dir, 'bin.log'), '');
+  let r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('bin.log blocked rules'), 'empty bin.log omits top blocked section');
+
+  const lines = [
+    '2026/12/15 14:00:00 blocked qname=old.example type=A rule="||OUTSIDE-500-WINDOW.example^" list=1791638915 cname=',
+  ];
+  for (let i = 0; i < 505; i++) {
+    lines.push('2026/12/15 14:17:18 blocked qname=recent.example type=A rule="||INSIDE-500-WINDOW.example^" list=1791638915 cname=');
+  }
+  writeFileSync(path.join(f.dir, 'bin.log'), lines.join('\n') + '\n');
+  r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('OUTSIDE-500-WINDOW.example'), 'lines older than last 500 are excluded');
+  assert.ok(r.stdout.includes('count=500 list=1791638915 source=public rule="||INSIDE-500-WINDOW.example^"'));
+});
+
+test('--summary fails closed on duplicate list IDs across personal and public entries', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+    version: 1,
+    filters: [
+      { id: 1791638950, name: '个人规则', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt', enabled: true },
+      { id: 1791638950, name: '同 ID 公共源', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt', enabled: true },
+      { id: 1791638951, name: '公共源', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt', enabled: true },
+    ],
+    whitelist_filters: [
+      { id: 1791638951, name: '撞 ID 白名单', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt', enabled: true },
+    ],
+  }, null, 2));
+  writeFileSync(path.join(f.dir, 'bin.log'), [
+    '2026/12/15 14:17:01 blocked qname=a.example type=A rule="||DUP-PERSONAL-SECRET.example^" list=1791638950 cname=',
+    '2026/12/15 14:17:02 blocked qname=b.example type=A rule="||DUP-WHITELIST-SECRET.example^" list=1791638951 cname=',
+  ].join('\n') + '\n');
+
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('DUP-PERSONAL-SECRET.example'), 'duplicate ID must never emit raw rule');
+  assert.ok(!r.stdout.includes('DUP-WHITELIST-SECRET.example'), 'filters/whitelist duplicate ID must never emit raw rule');
+  const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+  assert.ok(topSection.includes('count=1 list=1791638950 source=unknown rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638951 source=unknown rule="[redacted]"'));
+});
+
+test('--summary fails closed when abp-dns.json has JSON syntax errors and accepts valid JSON escapes', t => {
+  const pubUrl = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt';
+  const validPrefix = `{"version":1,"filters":[{"id":1791638915,"name":"ok","url":"${pubUrl}","enabled":true}]`;
+  const invalidCases = [
+    ['truncated EOF', validPrefix],
+    ['trailing garbage', validPrefix + '} GARBAGE'],
+    ['unterminated string', validPrefix + ',"user_rules":["unterminated'],
+    ['missing comma between object members', `{"version":1 "filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['missing comma between array elements', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}"} {"id":1791638916,"url":"${pubUrl}"}]}`],
+    ['missing colon in object member', `{"version":1,"filters":[{"id" 1791638915,"url":"${pubUrl}"}]}`],
+    ['trailing comma in object', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}",}]}`],
+    ['trailing comma in array', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}"},]}`],
+    ['illegal escape \\x', `{"version":1,"note":"bad\\x41","filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['illegal unicode escape \\u12GG', `{"version":1,"note":"bad\\u12GG","filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+  ];
+  for (const [label, broken] of invalidCases) {
+    const f = trixture(t);
+    writeFileSync(path.join(f.dir, 'abp-dns.json'), broken);
+    writeFileSync(path.join(f.dir, 'bin.log'),
+      '2026/12/15 14:17:01 blocked qname=x.example type=A rule="||CORRUPT-CFG-RULE.example^" list=1791638915 cname=\n');
+    const r = f.run(['--summary']);
+    assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+    assert.ok(!r.stdout.includes('CORRUPT-CFG-RULE.example'), `${label}: corrupt JSON must not trust earlier public entries`);
+    const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+    assert.ok(topSection.includes('count=1 list=1791638915 source=unknown rule="[redacted]"'), `${label}: expected unknown/redacted`);
+  }
+
+  // Valid JSON with standard escapes (\/, \", \u4e2d) still classifies public subscriptions properly.
+  const okFixture = trixture(t);
+  writeFileSync(path.join(okFixture.dir, 'abp-dns.json'),
+    `{"version":1,"filters":[{"id":1791638915,"name":"\\u79cb\\u98ce \\"ok\\"","url":"${pubUrl.replace(/\//g, '\\/')}","enabled":true}],"whitelist_filters":[]}`);
+  writeFileSync(path.join(okFixture.dir, 'bin.log'),
+    '2026/12/15 14:17:01 blocked qname=ad.example type=A rule="||VALID-PUB-RULE.example^" list=1791638915 cname=\n');
+  const okRes = okFixture.run(['--summary']);
+  assert.equal(okRes.status, 0, okRes.stderr);
+  assert.ok(okRes.stdout.includes('count=1 list=1791638915 source=public rule="||VALID-PUB-RULE.example^"'));
+});
+
+test('--summary redacts rules containing escaped quotes and backslashes', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+    version: 1,
+    filters: [
+      { id: 1791638915, name: '公共源', url: 'https://anti-ad.net/easylist.txt', enabled: true },
+    ],
+  }));
+  writeFileSync(path.join(f.dir, 'bin.log'), [
+    '2026/12/15 14:17:01 blocked qname=x.example type=A rule="0.0.0.0 a.com x\\"SECRET-ESC-QUOTE" list=personal cname=',
+    '2026/12/15 14:17:02 blocked qname=x.example type=A rule="||a.example\\\\SECRET-ESC-BS.example^" list=personal cname=',
+  ].join('\n') + '\n');
+
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('SECRET-ESC-QUOTE'), 'escaped quote must not truncate rule redaction');
+  assert.ok(!r.stdout.includes('SECRET-ESC-BS'), 'escaped backslash must not break rule parsing');
+  const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+  assert.ok(topSection.includes('count=2 list=personal source=personal rule="[redacted]"'));
+});
+
+test('--summary ignores forged list= tokens inside the rule body', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+    version: 1,
+    filters: [
+      { id: 1791638915, name: '公共源', url: 'https://anti-ad.net/easylist.txt', enabled: true },
+    ],
+  }));
+  writeFileSync(path.join(f.dir, 'bin.log'),
+    '2026/12/15 14:17:01 blocked qname=x.example type=A rule="||FORGED-LIST-SECRET.example^ list=1791638915" list=personal cname=\n');
+
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('FORGED-LIST-SECRET.example'), 'forged list= inside rule must not leak');
+  const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+  assert.ok(topSection.includes('count=1 list=personal source=personal rule="[redacted]"'));
+});
+
+test('--summary classifies real direct public HTTPS URLs and local rendered hashes while redacting custom local hashes and whitelist public URLs', t => {
+  const f = trixture(t);
+  // Real SHA-256 hashes matching bindhosts.sh source_file():
+  //   AWAvenue: https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt -> 96faf3...
+  //   10007:    https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward -> 8df126...
+  //   Custom:   https://private.example.org/secret-list.txt -> 7f34b9... (not in built-in allowlist!)
+  const customLocalHash = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-7f34b9c8e2a10000111122223333444455556666777788889999aaaabbbbcccc.txt';
+  writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+    version: 1,
+    filters: [
+      { id: 1791638914, name: '共享规则', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt', enabled: true },
+      { id: 1791638915, name: '秋风本地渲染', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt', enabled: true },
+      { id: 1791638916, name: '10007 本地渲染', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-8df12655d8c4128d52ed939cbded69e38369ae1cc202a42bfc81c7eef601d363.txt', enabled: true },
+      { id: 1791638917, name: 'anti-AD 直连 HTTPS', url: 'https://anti-ad.net/easylist.txt', enabled: true },
+      { id: 1791638918, name: 'HaGeZi 直连 HTTPS', url: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt', enabled: true },
+      { id: 1791638921, name: '自定义源本地渲染', url: customLocalHash, enabled: true },
+      { id: 1791638922, name: '自定义源直连 HTTPS', url: 'https://private.example.org/secret-list.txt', enabled: true },
+      { id: 1791638923, name: '未审核本地假哈希', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-deadbeef.txt', enabled: true },
+      { id: 1791638913, name: '个人黑白名单', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt', enabled: true },
+    ],
+    whitelist_filters: [
+      { id: 1791638930, name: '公共 URL 放行订阅', url: 'https://anti-ad.net/easylist.txt', enabled: true },
+    ],
+  }, null, 2));
+
+  writeFileSync(path.join(f.dir, 'bin.log'), [
+    '2026/12/15 14:17:01 blocked qname=a.example type=A rule="||LOCAL-AWA-PUB.example^" list=1791638915 cname=',
+    '2026/12/15 14:17:02 blocked qname=b.example type=A rule="||LOCAL-10007-PUB.example^" list=1791638916 cname=',
+    '2026/12/15 14:17:03 blocked qname=c.example type=A rule="||DIRECT-ANTIAD-PUB.example^" list=1791638917 cname=',
+    '2026/12/15 14:17:04 blocked qname=d.example type=A rule="||DIRECT-HAGEZI-PUB.example^" list=1791638918 cname=',
+    '2026/12/15 14:17:05 blocked qname=e.example type=A rule="||CUSTOM-LOCAL-HASH-SECRET.example^" list=1791638921 cname=',
+    '2026/12/15 14:17:06 blocked qname=f.example type=A rule="||CUSTOM-DIRECT-URL-SECRET.example^" list=1791638922 cname=',
+    '2026/12/15 14:17:07 blocked qname=g.example type=A rule="||FAKE-HASH-SECRET.example^" list=1791638923 cname=',
+    '2026/12/15 14:17:08 blocked qname=h.example type=A rule="||PERSONAL-FILE-SECRET.example^" list=1791638913 cname=',
+    '2026/12/15 14:17:09 blocked qname=i.example type=A rule="||WHITELIST-PUBURL-SECRET.example^" list=1791638930 cname=',
+  ].join('\n') + '\n');
+
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+
+  // Verified public subscriptions in both direct HTTPS and local SHA-256 formats pass through.
+  assert.ok(topSection.includes('count=1 list=1791638915 source=public rule="||LOCAL-AWA-PUB.example^"'));
+  assert.ok(topSection.includes('count=1 list=1791638916 source=public rule="||LOCAL-10007-PUB.example^"'));
+  assert.ok(topSection.includes('count=1 list=1791638917 source=public rule="||DIRECT-ANTIAD-PUB.example^"'));
+  assert.ok(topSection.includes('count=1 list=1791638918 source=public rule="||DIRECT-HAGEZI-PUB.example^"'));
+
+  // Custom URLs (both direct and locally hashed), personal rules, and whitelist_filters must all be redacted.
+  assert.ok(topSection.includes('count=1 list=1791638921 source=unknown rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638922 source=unknown rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638923 source=unknown rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638913 source=personal rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638930 source=whitelist rule="[redacted]"'));
+  for (const secret of [
+    'CUSTOM-LOCAL-HASH-SECRET.example',
+    'CUSTOM-DIRECT-URL-SECRET.example',
+    'FAKE-HASH-SECRET.example',
+    'PERSONAL-FILE-SECRET.example',
+    'WHITELIST-PUBURL-SECRET.example',
+  ]) {
+    assert.ok(!r.stdout.includes(secret), 'summary must never leak ' + secret);
+  }
+});
+
+test('--summary does not classify remote or non-standard URLs as public subscriptions', t => {
+  const spoofUrls = [
+    'https://private.example.org/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt',
+    'https://anti-ad.net/easylist.txt?token=secret123',
+    'https://evil.example/https://anti-ad.net/easylist.txt',
+    '/tmp/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt',
+    '/data/adb/adblockpro/bin/userfilters/../userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt',
+  ];
+  for (const spoof of spoofUrls) {
+    const f = trixture(t);
+    writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+      version: 1,
+      filters: [{ id: 1791638931, name: '冒充源', url: spoof, enabled: true }],
+    }));
+    writeFileSync(path.join(f.dir, 'bin.log'),
+      '2026/12/15 14:17:01 blocked qname=x.example type=A rule="||SPOOF-PUBLIC-SECRET.example^" list=1791638931 cname=\n');
+    const r = f.run(['--summary']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes('SPOOF-PUBLIC-SECRET.example'), 'must redact for ' + spoof);
+    assert.ok(!r.stdout.includes('private.example.org'), 'must not leak ' + spoof);
+    const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+    assert.ok(topSection.includes('count=1 list=1791638931 source=unknown rule="[redacted]"'), 'expected unknown for ' + spoof);
+  }
+});
+
+test('--summary fails closed on JSON key case/unicode variants and wrong field types', t => {
+  const pubUrl = 'https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt';
+  const cases = [
+    ['unicode-escaped filters key', `{"version":1,"\\u0066ilters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['capitalized Filters key', `{"version":1,"Filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['capitalized URL key', `{"version":1,"filters":[{"id":1791638915,"URL":"${pubUrl}"}]}`],
+    ['capitalized ID key', `{"version":1,"filters":[{"ID":1791638915,"url":"${pubUrl}"}]}`],
+    ['unicode escape in non-target key', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}","\\u0065nabled":true}]}`],
+    ['filters as object', `{"version":1,"filters":{},"x":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['whitelist_filters as object', `{"version":1,"whitelist_filters":{},"filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['id as string', `{"version":1,"filters":[{"id":"1791638915","url":"${pubUrl}"}]}`],
+    ['url as number', `{"version":1,"filters":[{"id":1791638915,"url":123}]}`],
+  ];
+  for (const [label, cfg] of cases) {
+    const f = trixture(t);
+    writeFileSync(path.join(f.dir, 'abp-dns.json'), cfg);
+    writeFileSync(path.join(f.dir, 'bin.log'),
+      '2026/12/15 14:17:01 blocked qname=x.example type=A rule="||JSON-STRICT-SECRET.example^" list=1791638915 cname=\n');
+    const r = f.run(['--summary']);
+    assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+    assert.ok(!r.stdout.includes('JSON-STRICT-SECRET.example'), `${label}: must never leak raw rule`);
+    const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+    assert.ok(topSection.includes('count=1 list=1791638915 source=unknown rule="[redacted]"'), `${label}: expected unknown/redacted`);
+  }
+});
+
+test('--summary rejects multi-line or out-of-range .done values instead of merging digits', t => {
+  const f = trixture(t);
+  const jobs = path.join(f.dir, 'state', 'webui-jobs');
+
+  writeFileSync(path.join(jobs, '2010.log'), '正在执行…\nJOB_DONE=5\n');
+  writeFileSync(path.join(jobs, '2010.done'), '1\n2\n');
+  utimesSync(path.join(jobs, '2010.log'), new Date(2100000000000), new Date(2100000000000));
+  let r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('job_exit_code=5'), 'multi-line .done must fall back to JOB_DONE=');
+  assert.ok(!r.stdout.includes('job_exit_code=12'), 'multi-line .done must never be concatenated');
+
+  writeFileSync(path.join(jobs, '2011.log'), '正在执行…\n');
+  writeFileSync(path.join(jobs, '2011.done'), '999999\n');
+  utimesSync(path.join(jobs, '2011.log'), new Date(2200000000000), new Date(2200000000000));
+  r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('job_exit_code=unknown'), 'oversized .done must report unknown');
+
+  writeFileSync(path.join(jobs, '2012.log'), '正在执行…\nJOB_DONE=4\n');
+  writeFileSync(path.join(jobs, '2012.done'), '999\n');
+  utimesSync(path.join(jobs, '2012.log'), new Date(2300000000000), new Date(2300000000000));
+  r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('job_exit_code=4'), 'out-of-range .done must fall back to JOB_DONE=');
+
+  writeFileSync(path.join(jobs, '2013.log'), '正在执行…\nJOB_DONE=1 2\n');
+  utimesSync(path.join(jobs, '2013.log'), new Date(2400000000000), new Date(2400000000000));
+  r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('job_exit_code=unknown'), 'malformed JOB_DONE= fallback must report unknown');
+
+  writeFileSync(path.join(jobs, '2014.log'), '正在执行…\nJOB_DONE=2 3\n');
+  writeFileSync(path.join(jobs, '2014.done'), '1 2\n');
+  utimesSync(path.join(jobs, '2014.log'), new Date(2500000000000), new Date(2500000000000));
+  r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('job_exit_code=unknown'), 'invalid .done and malformed JOB_DONE= must report unknown');
+});
+
+test('--summary fails closed on duplicate id/url keys in one object and excessive JSON nesting depth', t => {
+  const pubUrl = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt';
+  const personalUrl = '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt';
+  const cases = [
+    ['duplicate url overwriting personal with public', `{"version":1,"filters":[{"id":1791638915,"url":"${personalUrl}","url":"${pubUrl}"}]}`],
+    ['duplicate id in same object', `{"version":1,"filters":[{"id":1791638913,"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['duplicate top-level filters key', `{"version":1,"filters":[{"id":1791638915,"url":"${personalUrl}"}],"filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
+    ['excessive array nesting (>32)', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}"}],"deep":${'['.repeat(40)}1${']'.repeat(40)}}`],
+    ['excessive object nesting (>32)', `{"version":1,"filters":[{"id":1791638915,"url":"${pubUrl}"}],"deep":${'{"a":'.repeat(40)}1${'}'.repeat(40)}}`],
+  ];
+  for (const [label, cfg] of cases) {
+    const f = trixture(t);
+    writeFileSync(path.join(f.dir, 'abp-dns.json'), cfg);
+    writeFileSync(path.join(f.dir, 'bin.log'),
+      '2026/12/15 14:17:01 blocked qname=x.example type=A rule="||DUP-KEY-SECRET.example^" list=1791638915 cname=\n');
+    const r = f.run(['--summary']);
+    assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+    assert.ok(!r.stdout.includes('DUP-KEY-SECRET.example'), `${label}: must never leak raw rule`);
+    const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+    assert.ok(topSection.includes('count=1 list=1791638915 source=unknown rule="[redacted]"'), `${label}: expected unknown/redacted`);
+  }
+});
+
+test('--summary and exported bundle emit clean stderr and scrub trusted_wifi_ssids via build_scrub_list', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'settings.conf'),
+    'trusted_wifi_ssids="SecretHomeWiFi5G,CorpPrivateWLAN"\n');
+  writeFileSync(path.join(f.dir, 'service.log'),
+    '2026-12-15 14:17:01 [信息] connected to SecretHomeWiFi5G and switched from CorpPrivateWLAN\n');
+  writeFileSync(path.join(f.dir, 'bin.log'),
+    '2026/12/15 14:17:01 info network SecretHomeWiFi5G ready\n');
+
+  const summaryRes = f.run(['--summary']);
+  assert.equal(summaryRes.status, 0, summaryRes.stderr);
+  assert.equal(summaryRes.stderr.trim(), '', 'diag-export.sh --summary must emit empty stderr (no missing function errors)');
+  assert.ok(!summaryRes.stdout.includes('SecretHomeWiFi5G'), '--summary must scrub trusted_wifi_ssids entry 1');
+  assert.ok(!summaryRes.stdout.includes('CorpPrivateWLAN'), '--summary must scrub trusted_wifi_ssids entry 2');
+  assert.ok(summaryRes.stdout.includes('[redacted]'), '--summary replaces scrubbed SSIDs with [redacted]');
+
+  const bundleRes = f.run([], { ABP_DIAG_ARCHIVER: 'tar' });
+  assert.equal(bundleRes.status, 0, bundleRes.stderr);
+  assert.equal(bundleRes.stderr.trim(), '', 'diag-export.sh export must emit empty stderr');
+  const archive = f.archiveOf(bundleRes.stdout);
+  assert.ok(existsSync(archive.native), 'archive exists: ' + archive.path);
+  const dump = member(archive.path);
+  assert.equal(dump.status, 0, dump.stderr);
+  assert.ok(!dump.stdout.includes('SecretHomeWiFi5G'), 'exported bundle must scrub trusted_wifi_ssids entry 1');
+  assert.ok(!dump.stdout.includes('CorpPrivateWLAN'), 'exported bundle must scrub trusted_wifi_ssids entry 2');
+  assert.ok(dump.stdout.includes('connected to [redacted] and switched from [redacted]'),
+    'exported bundle replaces scrubbed SSIDs via build_scrub_list');
 });

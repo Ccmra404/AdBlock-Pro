@@ -6,8 +6,10 @@
 #
 # HARD INVARIANT: the bundle never contains admin.auth contents, AI API keys,
 # query-log entries, personal allow/block lists or Wi-Fi SSIDs.
-#   - admin.auth, AdGuardHome.yaml, abp-dns.json, query logs and the personal
-#     list files are never opened or copied.
+#   - admin.auth, AdGuardHome.yaml, query logs and the personal list files are
+#     never opened or copied. abp-dns.json is only read read-only in place for
+#     aggregate metadata statistics and filter-list source classification; its
+#     contents are never copied into the bundle or printed.
 #   - settings.conf is rebuilt from an allowlist of documented non-secret keys.
 #   - every collected text file passes a redaction pass (credentials, tokens,
 #     basic-auth hashes, SSID values, known SSIDs).
@@ -80,9 +82,11 @@ esac
 
 stage=''
 scrub=''
+pub_allowlist=''
 cleanup() {
   [ -z "$stage" ] || rm -rf "$stage"
   [ -z "$scrub" ] || rm -f "$scrub"
+  [ -z "$pub_allowlist" ] || rm -f "$pub_allowlist"
 }
 trap 'cleanup' EXIT
 trap 'cleanup; exit 130' INT TERM HUP
@@ -98,6 +102,12 @@ if [ -z "$scrub" ]; then
   : > "$scrub" || exit 1
 fi
 : > "$scrub" || exit 1
+pub_allowlist=$("$BB" mktemp "$TMP_BASE/.abp-diag-pub.XXXXXX" 2>/dev/null) || pub_allowlist=''
+if [ -z "$pub_allowlist" ]; then
+  pub_allowlist=$TMP_BASE/.abp-diag-pub.$$
+  : > "$pub_allowlist" || exit 1
+fi
+: > "$pub_allowlist" || exit 1
 
 prop() {
   local value=''
@@ -269,6 +279,91 @@ redact_file() {
 
 build_scrub_list
 
+# Build an exact allowlist of reviewed built-in public blocklist subscriptions
+# in both formats stored in abp-dns.json:
+#   1) Direct reviewed HTTPS URLs (legacy / direct abp-dns subscriptions)
+#   2) Module-rendered local paths: /data/adb/adblockpro/bin/userfilters/adblock-pro-source-<sha256(url)>.txt
+#      and .../adblock-pro-shared-app-rules.txt
+# User custom URLs (whether stored as direct HTTPS URLs or rendered locally to
+# adblock-pro-source-<sha256(custom_url)>.txt) are NEVER added here and always
+# classify as "unknown" (redacted).
+build_public_allowlist() {
+  local mod_dir reg_file u key
+  : > "$pub_allowlist" 2>/dev/null || return 0
+  printf '%s\n' '/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt' >> "$pub_allowlist"
+  if [ "$AGH" != '/data/adb/adblockpro' ]; then
+    printf '%s/bin/userfilters/adblock-pro-shared-app-rules.txt\n' "$AGH" >> "$pub_allowlist"
+  fi
+  mod_dir=${MODULE_PROP%/*}
+  reg_file="$mod_dir/rules/source-registry.tsv"
+  {
+    cat <<'EOF'
+https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
+https://lingeringsound.github.io/10007_auto/reward
+https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward
+https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward
+https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
+https://lingeringsound.github.io/10007_auto/adb.txt
+https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/adb.txt
+https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/adb.txt
+https://raw.githubusercontent.com/lingeringsound/10007_auto/master/adb.txt
+https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt
+https://script.cx.ms/awavenue/AWAvenue-Ads-Rule-Adguard.txt
+https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/AWAvenue-Ads-Rule.txt
+https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/AWAvenue-Ads-Rule.txt
+https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Adguard-Only.Ads.txt
+https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/Filters/AWAvenue-Ads-Rule-Adguard-Only.Ads.txt
+https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt
+https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt
+https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt
+https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt
+https://anti-ad.net/easylist.txt
+https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt
+https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-easylist.txt
+https://adguardteam.github.io/HostlistsRegistry/assets/filter_29.txt
+https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
+https://raw.githubusercontent.com/AdguardTeam/AdGuardSDNSFilter/gh-pages/Filters/filter.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt
+https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt
+https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/pro.mini.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.xiaomi.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.oppo-realme.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.vivo.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.samsung.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.huawei.txt
+https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt
+https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt
+https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt
+EOF
+    if [ -r "$reg_file" ]; then
+      "$BB" awk -F '\t' '
+        { sub(/\r$/, "") }
+        /^#/ || /^$/ { next }
+        NF == 2 && ($1 == "10007" || $1 == "awa-full" || $1 == "goodbyeads" || $1 == "shared") &&
+        $2 ~ /^https:\/\/[^[:space:]?@]+$/ { print $2 }
+      ' "$reg_file" 2>/dev/null
+    fi
+  } | "$BB" awk '!seen[$0]++' 2>/dev/null | while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    printf '%s\n' "$u" >> "$pub_allowlist"
+    key=$(printf '%s' "$u" | "$BB" sha256sum 2>/dev/null | "$BB" awk '{print $1}')
+    case "$key" in
+      ''|*[!0-9a-fA-F]*) ;;
+      *)
+        if [ ${#key} -eq 64 ]; then
+          printf '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-%s.txt\n' "$key" >> "$pub_allowlist"
+          if [ "$AGH" != '/data/adb/adblockpro' ]; then
+            printf '%s/bin/userfilters/adblock-pro-source-%s.txt\n' "$AGH" "$key" >> "$pub_allowlist"
+          fi
+        fi
+        ;;
+    esac
+  done
+}
+
+build_public_allowlist
+
 # One bounded, labelled log tail. Used only for staged (never direct) output.
 summary_log_tail() {
   summary_label=$1 summary_file=$2 summary_lines=$3
@@ -281,6 +376,314 @@ summary_log_tail() {
   else
     printf '(log unavailable)\n'
   fi
+}
+
+# Shared POSIX/BusyBox awk helper that classifies abp-dns filter list IDs from
+# abp-dns.json without emitting config contents. Fail-closed: only known public
+# subscription paths inside "filters" are marked "public"; personal rules,
+# whitelist_filters, custom URLs and unreadable/missing configs are never "public".
+LIST_SOURCE_AWK='
+function reset_list_sources(src_map,   k) {
+  for (k in src_map) delete src_map[k]
+  src_map["personal"] = "personal"
+}
+function j_ws() {
+  while (j_pos <= j_len && substr(j_text, j_pos, 1) ~ /[ \t\r\n]/) j_pos++
+}
+function j_str(is_key,   out, ch, hex) {
+  if (j_pos > j_len || substr(j_text, j_pos, 1) != "\"") { j_err = 1; return "" }
+  j_pos++
+  out = ""
+  while (j_pos <= j_len) {
+    ch = substr(j_text, j_pos, 1)
+    if (ch == "\"") { j_pos++; return out }
+    if (ch == "\\") {
+      j_pos++
+      if (j_pos > j_len) { j_err = 1; return "" }
+      ch = substr(j_text, j_pos, 1)
+      if (ch == "\"" || ch == "\\" || ch == "/") { out = out ch; j_pos++ }
+      else if (ch == "b") { out = out "\b"; j_pos++ }
+      else if (ch == "f") { out = out "\f"; j_pos++ }
+      else if (ch == "n") { out = out "\n"; j_pos++ }
+      else if (ch == "r") { out = out "\r"; j_pos++ }
+      else if (ch == "t") { out = out "\t"; j_pos++ }
+      else if (ch == "u") {
+        hex = substr(j_text, j_pos + 1, 4)
+        if (length(hex) != 4 || hex !~ /^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$/) { j_err = 1; return "" }
+        if (is_key) j_key_u = 1
+        out = out "\\u" hex
+        j_pos += 5
+      } else {
+        j_err = 1; return ""
+      }
+      continue
+    }
+    if (ch ~ /[\001-\037]/) { j_err = 1; return "" }
+    out = out ch
+    j_pos++
+  }
+  j_err = 1
+  return ""
+}
+function j_num(   start, num) {
+  start = j_pos
+  while (j_pos <= j_len && substr(j_text, j_pos, 1) ~ /[0-9.eE+-]/) j_pos++
+  num = substr(j_text, start, j_pos - start)
+  if (num !~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/) { j_err = 1; return "" }
+  return num
+}
+function j_val(depth, nest, arr_sec, elem_sec, src_map,   ch) {
+  j_ws()
+  if (j_err || j_pos > j_len) { j_err = 1; j_kind = ""; return "" }
+  ch = substr(j_text, j_pos, 1)
+  if (ch == "{") { j_obj(depth + 1, nest + 1, elem_sec, src_map); j_kind = "o"; return "" }
+  if (ch == "[") { j_arr(depth, nest + 1, arr_sec, src_map); j_kind = "a"; return "" }
+  if (ch == "\"") { j_kind = "s"; return j_str(0) }
+  if (ch == "-" || (ch >= "0" && ch <= "9")) { j_kind = "n"; return j_num() }
+  if (substr(j_text, j_pos, 4) == "true") { j_pos += 4; j_kind = "b"; return "true" }
+  if (substr(j_text, j_pos, 5) == "false") { j_pos += 5; j_kind = "b"; return "false" }
+  if (substr(j_text, j_pos, 4) == "null") { j_pos += 4; j_kind = "null"; return "null" }
+  j_err = 1; j_kind = ""
+  return ""
+}
+function j_arr(depth, nest, sec, src_map,   first, ch) {
+  if (nest > 32 || substr(j_text, j_pos, 1) != "[") { j_err = 1; return }
+  j_pos++
+  j_ws()
+  if (j_pos <= j_len && substr(j_text, j_pos, 1) == "]") { j_pos++; return }
+  first = 1
+  while (!j_err) {
+    if (!first) {
+      j_ws()
+      if (j_pos > j_len) { j_err = 1; return }
+      ch = substr(j_text, j_pos, 1)
+      if (ch == "]") { j_pos++; return }
+      if (ch != ",") { j_err = 1; return }
+      j_pos++
+    }
+    first = 0
+    j_val(depth, nest, "", sec, src_map)
+    if (j_err) return
+  }
+}
+function j_obj(depth, nest, sec, src_map,   first, ch, key, val, obj_id, obj_url, seen_id, seen_url, seen_filters, seen_wl, child_arr_sec, classified, lk) {
+  if (nest > 32 || substr(j_text, j_pos, 1) != "{") { j_err = 1; return }
+  j_pos++
+  j_ws()
+  if (j_pos <= j_len && substr(j_text, j_pos, 1) == "}") { j_pos++; return }
+  obj_id = ""; obj_url = ""; seen_id = 0; seen_url = 0; seen_filters = 0; seen_wl = 0
+  first = 1
+  while (!j_err) {
+    if (!first) {
+      j_ws()
+      if (j_pos > j_len) { j_err = 1; return }
+      ch = substr(j_text, j_pos, 1)
+      if (ch == "}") { j_pos++; break }
+      if (ch != ",") { j_err = 1; return }
+      j_pos++
+    }
+    first = 0
+    j_ws()
+    j_key_u = 0
+    key = j_str(1)
+    if (j_err) return
+    # Go encoding/json accepts any case mapping and \u escapes for field names,
+    # so a key using either could bypass the literal comparisons below.
+    if (j_key_u) { j_err = 1; return }
+    j_ws()
+    if (j_pos > j_len || substr(j_text, j_pos, 1) != ":") { j_err = 1; return }
+    j_pos++
+    child_arr_sec = ""
+    if (depth == 1) {
+      lk = tolower(key)
+      if (lk == "filters" || lk == "whitelist_filters") {
+        if (key != lk) { j_err = 1; return }
+        if (lk == "filters") {
+          if (seen_filters) { j_err = 1; return }
+          seen_filters = 1; child_arr_sec = "filters"
+        } else {
+          if (seen_wl) { j_err = 1; return }
+          seen_wl = 1; child_arr_sec = "whitelist_filters"
+        }
+      }
+    }
+    if (depth == 2 && (sec == "filters" || sec == "whitelist_filters")) {
+      lk = tolower(key)
+      if ((lk == "id" || lk == "url") && key != lk) { j_err = 1; return }
+    }
+    val = j_val(depth, nest, child_arr_sec, "", src_map)
+    if (j_err) return
+    # filters / whitelist_filters must be an array or JSON null (Go nil slice).
+    if (depth == 1 && child_arr_sec != "" && j_kind != "a" && j_kind != "null") { j_err = 1; return }
+    if (depth == 2 && (sec == "filters" || sec == "whitelist_filters")) {
+      if (key == "id") {
+        if (seen_id) { j_err = 1; return }
+        seen_id = 1
+        if (j_kind != "n" || val !~ /^[0-9]+$/) { j_err = 1; return }
+        obj_id = val
+      } else if (key == "url") {
+        if (seen_url) { j_err = 1; return }
+        seen_url = 1
+        if (j_kind != "s") { j_err = 1; return }
+        obj_url = val
+      }
+    }
+  }
+  if (!j_err && depth == 2 && (sec == "filters" || sec == "whitelist_filters") && obj_id != "") {
+    if (sec == "whitelist_filters") {
+      classified = "whitelist"
+    } else if (obj_url == "adblock-pro-user-rules.txt" || obj_url ~ /\/adblock-pro-user-rules\.txt$/) {
+      classified = "personal"
+    } else if (obj_url != "" && (obj_url in pub_urls)) {
+      classified = "public"
+    } else {
+      classified = "unknown"
+    }
+    # Duplicate list IDs are treated as untrusted (fail-closed) rather than
+    # letting a later entry override an earlier personal/whitelist source.
+    if (obj_id in src_map) src_map[obj_id] = "unknown"
+    else src_map[obj_id] = classified
+  }
+}
+function load_list_sources(cfg_path, pub_path, src_map,   line, total, over, k) {
+  reset_list_sources(src_map)
+  for (k in pub_urls) delete pub_urls[k]
+  if (pub_path != "") {
+    while ((getline line < pub_path) > 0) {
+      sub(/\r$/, "", line)
+      if (line != "") pub_urls[line] = 1
+    }
+    close(pub_path)
+  }
+  if (cfg_path == "") return
+  j_text = ""; total = 0; over = 0
+  while ((getline line < cfg_path) > 0) {
+    total += length(line) + 1
+    if (total > 524288) { over = 1; break }
+    j_text = j_text line "\n"
+  }
+  close(cfg_path)
+  if (over) { j_text = ""; reset_list_sources(src_map); return }
+  if (j_text == "") return
+  j_len = length(j_text); j_pos = 1; j_err = 0; j_kind = ""
+  j_ws()
+  if (j_pos > j_len || substr(j_text, j_pos, 1) != "{") { j_err = 1 }
+  else { j_obj(1, 1, "", src_map) }
+  j_ws()
+  if (j_err || j_pos <= j_len) reset_list_sources(src_map)
+}
+# Scan from the first character after rule=" for the real, unescaped closing
+# quote. A backslash escapes the next character (so both \" and \\ work).
+# Returns the 1-based quote position, or 0 when no closing quote exists.
+function find_rule_close(line, val_start,   i, n, ch) {
+  n = length(line)
+  for (i = val_start; i <= n; i++) {
+    ch = substr(line, i, 1)
+    if (ch == "\\") { i++; continue }
+    if (ch == "\"") return i
+  }
+  return 0
+}
+function extract_blocked_list(line,   rpos, close_pos, seg, lpos, lrest, sp, lid) {
+  rpos = index(line, " rule=\"")
+  if (rpos > 0) {
+    close_pos = find_rule_close(line, rpos + 7)
+    if (close_pos == 0) return "unknown"
+    seg = substr(line, close_pos + 1)
+    lpos = index(seg, " list=")
+    if (lpos == 0) return "unknown"
+    lrest = substr(seg, lpos + 6)
+  } else {
+    lpos = index(line, " list=")
+    if (lpos == 0) return "unknown"
+    lrest = substr(line, lpos + 6)
+  }
+  sp = index(lrest, " ")
+  lid = (sp > 0) ? substr(lrest, 1, sp - 1) : lrest
+  gsub(/[\t\r\n]/, "", lid)
+  return (lid == "") ? "unknown" : lid
+}
+function redact_rule_field(line,   rpos, val_start, close_pos, tail, p1, p2, cut) {
+  rpos = index(line, " rule=\"")
+  if (rpos == 0) return line
+  val_start = rpos + 7
+  close_pos = find_rule_close(line, val_start)
+  if (close_pos == 0) {
+    # Unclosed quote: conservatively cut the rest of the rule text up to the
+    # next " list="/" cname=" marker, or the end of the line.
+    tail = substr(line, val_start)
+    p1 = index(tail, " list=")
+    p2 = index(tail, " cname=")
+    cut = 0
+    if (p1 > 0) cut = p1
+    if (p2 > 0 && (cut == 0 || p2 < cut)) cut = p2
+    if (cut > 0) return substr(line, 1, rpos + 6) "[redacted]\"" substr(tail, cut)
+    return substr(line, 1, rpos + 6) "[redacted]\""
+  }
+  return substr(line, 1, rpos + 6) "[redacted]\"" substr(line, close_pos + 1)
+}
+'
+
+# bin.log tail for --summary: same 30-line / 240-char cap as summary_log_tail,
+# plus fail-closed redaction of rule="..." unless the list ID is verified public.
+summary_bin_log_tail() {
+  bin_file=$1 summary_lines=$2
+  printf '\n===== bin.log (last %s lines) =====\n' "$summary_lines"
+  if [ -r "$bin_file" ]; then
+    "$BB" tail -n "$summary_lines" "$bin_file" 2>/dev/null | "$BB" awk -v cfg="$AGH/abp-dns.json" -v pubfile="$pub_allowlist" "$LIST_SOURCE_AWK"'
+      BEGIN { load_list_sources(cfg, pubfile, src_map) }
+      {
+        line = $0
+        if (line ~ /(^| )blocked /) {
+          lid = extract_blocked_list(line)
+          src = (lid in src_map) ? src_map[lid] : "unknown"
+          if (src != "public") line = redact_rule_field(line)
+        }
+        print substr(line, 1, 240)
+      }
+    ' 2>/dev/null
+  else
+    printf '(log unavailable)\n'
+  fi
+}
+
+# Deduplicated top blocked rules from recent bin.log entries so a single noisy
+# ad domain spamming 30 lines in one second cannot hide other blocked rules.
+# Fail-closed privacy: only verified public subscriptions keep raw rule text;
+# personal, whitelist and unknown/unverified sources emit rule="[redacted]".
+summary_bin_blocked_top() {
+  bin_file=$1
+  [ -r "$bin_file" ] || return 0
+  top_rows=$("$BB" tail -n 500 "$bin_file" 2>/dev/null | "$BB" awk -v cfg="$AGH/abp-dns.json" -v pubfile="$pub_allowlist" "$LIST_SOURCE_AWK"'
+    BEGIN { load_list_sources(cfg, pubfile, src_map) }
+    / blocked / || /^blocked / {
+      rpos = index($0, " rule=\"")
+      if (rpos == 0) next
+      val_start = rpos + 7
+      close_pos = find_rule_close($0, val_start)
+      if (close_pos <= val_start) next
+      rule = substr($0, val_start, close_pos - val_start)
+      list_id = extract_blocked_list($0)
+      src = (list_id in src_map) ? src_map[list_id] : "unknown"
+      if (src != "public") {
+        rule = "[redacted]"
+      } else {
+        gsub(/[\t\r\n]/, " ", rule)
+      }
+      counts[list_id "\t" src "\t" rule]++
+    }
+    END {
+      for (k in counts) {
+        printf "%09d\t%s\n", counts[k], k
+      }
+    }
+  ' 2>/dev/null | "$BB" sort -r 2>/dev/null | "$BB" head -n 15 | "$BB" awk -F '\t' '
+    NF >= 4 {
+      printf "%s\n", substr("count=" ($1 + 0) " list=" $2 " source=" $3 " rule=\"" $4 "\"", 1, 240)
+    }
+  ' 2>/dev/null)
+  [ -n "$top_rows" ] || return 0
+  printf '\n===== bin.log blocked rules (top 15 of last 500 lines) =====\n%s\n' "$top_rows"
 }
 
 # 1. System and module facts.
@@ -567,7 +970,8 @@ logs_found=0
 {
   printf '## 日志尾部（脱敏，单行 ≤240 字符）\n'
   summary_log_tail service.log "$AGH/service.log" "$SUMMARY_SERVICE_LINES"
-  summary_log_tail bin.log "$AGH/bin.log" "$SUMMARY_BIN_LINES"
+  summary_bin_log_tail "$AGH/bin.log" "$SUMMARY_BIN_LINES"
+  summary_bin_blocked_top "$AGH/bin.log"
   [ ! -r "$AGH/debug.log" ] || summary_log_tail debug.log "$AGH/debug.log" "$SUMMARY_DEBUG_LINES"
 
   printf '\n## 最近一次 WebUI 任务（脱敏）\n'
@@ -575,8 +979,43 @@ logs_found=0
   latest_job=$("$BB" ls -t "$jobs_dir"/*.log 2>/dev/null | "$BB" head -n 1)
   job_exit=unknown
   if [ -n "$latest_job" ] && [ -r "$latest_job" ]; then
-    job_exit=$("$BB" awk -F= '/^JOB_DONE=/ { print $2 }' "$latest_job" 2>/dev/null | "$BB" tail -n 1 | "$BB" tr -d '[:space:]')
-    case "$job_exit" in ''|*[!0-9]*) job_exit=unknown ;; esac
+    # webui-job.sh stores the exit code in <id>.done; if .done is missing,
+    # empty, malformed (more than one line, internal whitespace, out of range)
+    # or non-numeric, fall back to scanning inline JOB_DONE= in .log under the
+    # same strict single-value validation.
+    job_exit=''
+    job_done="${latest_job%.log}.done"
+    if [ -r "$job_done" ]; then
+      job_exit=$("$BB" awk '
+        { sub(/\r$/, "") }
+        NR == 1 { first = $0; next }
+        { more = 1 }
+        END {
+          if (more) exit
+          sub(/^[ \t]+/, "", first)
+          sub(/[ \t]+$/, "", first)
+          if (first !~ /^[0-9][0-9]?[0-9]?$/) exit
+          if ((first + 0) > 255) exit
+          print first + 0
+        }
+      ' "$job_done" 2>/dev/null)
+      case "$job_exit" in ''|*[!0-9]*) job_exit='' ;; esac
+    fi
+    if [ -z "$job_exit" ]; then
+      job_exit=$("$BB" awk '
+        { sub(/\r$/, "") }
+        /^JOB_DONE=/ { last = substr($0, 10) }
+        END {
+          if (last == "") exit
+          sub(/^[ \t]+/, "", last)
+          sub(/[ \t]+$/, "", last)
+          if (last !~ /^[0-9][0-9]?[0-9]?$/) exit
+          if ((last + 0) > 255) exit
+          print last + 0
+        }
+      ' "$latest_job" 2>/dev/null)
+      case "$job_exit" in ''|*[!0-9]*) job_exit=unknown ;; esac
+    fi
     printf 'job_exit_code=%s\n' "$job_exit"
     printf '===== %s (last %s lines) =====\n' "${latest_job##*/}" "$SUMMARY_JOB_LINES"
     "$BB" tail -n "$SUMMARY_JOB_LINES" "$latest_job" 2>/dev/null |
