@@ -177,12 +177,15 @@ abp_watchdog_write_meta() {
     esac
     meta_dir=${ABP_WATCHDOG_META%/*}
     [ "$meta_dir" != "$ABP_WATCHDOG_META" ] || meta_dir=.
+    [ ! -d "$ABP_WATCHDOG_META" ] || exit 1
     tmpfile="${ABP_WATCHDOG_META}.tmp.$$"
     ( abp_mkdir_p "$meta_dir" ) >/dev/null 2>&1 9>&- 8>&- || exit 1
-    if printf 'engine=abp-dns\nboot_id=%s\nversion_code=%s\npid=%s\nstarttime=%s\n' \
+    if [ ! -d "$ABP_WATCHDOG_META" ] &&
+       printf 'engine=abp-dns\nboot_id=%s\nversion_code=%s\npid=%s\nstarttime=%s\n' \
         "$bid" "$vc" "$wpid" "$wstart" > "$tmpfile" 2>/dev/null &&
        chmod 600 "$tmpfile" 2>/dev/null &&
-       mv -f "$tmpfile" "$ABP_WATCHDOG_META" 2>/dev/null; then
+       mv -f "$tmpfile" "$ABP_WATCHDOG_META" 2>/dev/null &&
+       [ -f "$ABP_WATCHDOG_META" ] && [ ! -d "$ABP_WATCHDOG_META" ]; then
       exit 0
     fi
     rm -f "$tmpfile" 2>/dev/null || true
@@ -229,7 +232,10 @@ abp_watchdog_read_meta() {
         value["version_code"], value["pid"], value["starttime"]
     }' "$ABP_WATCHDOG_META"; } 2>/dev/null 9>&- 8>&- ) || return 1
   [ -n "$out" ] || return 1
+  local saved_ifs=$IFS
+  IFS=' '
   set -- $out
+  IFS=$saved_ifs
   [ "$#" -eq 5 ] || return 1
   META_ENGINE=$1
   META_BOOT_ID=$2
@@ -252,15 +258,103 @@ abp_watchdog_meta_same_version() {
   return 0
 }
 
+abp_watchdog_lock_id() {
+  local raw
+  [ -e "$STATE_DIR/watchdog.lock" ] || return 1
+  raw=$( { "$BB" stat -L -c '%d %i' "$STATE_DIR/watchdog.lock"; } 2>/dev/null 9>&- 8>&- ) || return 1
+  (
+    printf '%s\n' "$raw" | "$BB" awk '
+      NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
+        d = $1 + 0
+        low8 = d % 256
+        maj = int(d / 256) % 4096
+        high = int(d / 1048576)
+        min = low8 + high * 256
+        printf "%d %d %s\n", maj, min, $2
+        ok = 1
+        exit 0
+      }
+      END { if (!ok) exit 1 }'
+  ) 9>&- 8>&- 2>/dev/null
+}
+
+abp_watchdog_fdinfo_holds_flock() {
+  local pid=$1 fdnum=$2 want_maj=$3 want_min=$4 want_ino=$5 info
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  case "$fdnum" in ''|*[!0-9]*) return 1 ;; esac
+  case "$want_maj" in ''|*[!0-9]*) return 1 ;; esac
+  case "$want_min" in ''|*[!0-9]*) return 1 ;; esac
+  case "$want_ino" in ''|*[!0-9]*) return 1 ;; esac
+  info="$ABP_PROC_ROOT/$pid/fdinfo/$fdnum"
+  [ -r "$info" ] || return 1
+  (
+    "$BB" awk -v want_maj="$want_maj" -v want_min="$want_min" -v want_ino="$want_ino" '
+      function hex2dec(s,    i, c, v, pos) {
+        s = tolower(s)
+        if (s !~ /^[0-9a-f]+$/) return -1
+        v = 0
+        for (i = 1; i <= length(s); i++) {
+          c = substr(s, i, 1)
+          pos = index("0123456789abcdef", c)
+          if (pos == 0) return -1
+          v = v * 16 + (pos - 1)
+        }
+        return v
+      }
+      BEGIN { bad = 0; matched = 0; seen_ino = 0 }
+      $1 == "ino:" {
+        if (NF != 2 || $2 != want_ino) { bad = 1; exit 1 }
+        seen_ino = 1
+        next
+      }
+      $1 == "lock:" {
+        if (NF != 9) { bad = 1; exit 1 }
+        if ($2 !~ /^[0-9]+:$/ || $6 !~ /^[0-9]+$/ || $8 !~ /^[0-9]+$/ || $9 !~ /^([0-9]+|EOF)$/) {
+          bad = 1; exit 1
+        }
+        if ($7 !~ /^[0-9a-fA-F]+:[0-9a-fA-F]+:[0-9]+$/) { bad = 1; exit 1 }
+        if (split($7, p, ":") != 3) { bad = 1; exit 1 }
+        maj = hex2dec(p[1])
+        min = hex2dec(p[2])
+        if (maj < 0 || min < 0) { bad = 1; exit 1 }
+        if (maj != (want_maj + 0) || min != (want_min + 0) || p[3] != want_ino) {
+          bad = 1; exit 1
+        }
+        if ($3 == "FLOCK" && $4 == "ADVISORY" && $5 == "WRITE" && $8 == "0" && $9 == "EOF") {
+          matched++
+        } else {
+          bad = 1; exit 1
+        }
+      }
+      END {
+        if (bad || matched < 1) exit 1
+        exit 0
+      }' "$info"
+  ) 9>&- 8>&- 2>/dev/null
+}
+
 abp_watchdog_pid_holds_lock() {
-  local pid=$1 fddir fd
+  local pid=$1 fddir fd fdnum lock_id rest want_maj want_min want_ino
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   fddir="$ABP_PROC_ROOT/$pid/fd"
   [ -d "$fddir" ] && [ -r "$fddir" ] && [ -x "$fddir" ] || return 1
+  [ -d "$ABP_PROC_ROOT/$pid/fdinfo" ] && [ -r "$ABP_PROC_ROOT/$pid/fdinfo" ] && [ -x "$ABP_PROC_ROOT/$pid/fdinfo" ] || return 1
   [ -e "$STATE_DIR/watchdog.lock" ] || return 1
+  lock_id=$( { abp_watchdog_lock_id; } 2>/dev/null 9>&- 8>&- ) || return 1
+  case "$lock_id" in *' '*' '*) ;; *) return 1 ;; esac
+  want_maj=${lock_id%% *}
+  rest=${lock_id#* }
+  want_min=${rest%% *}
+  want_ino=${rest#* }
+  case "$want_maj:$want_min:$want_ino" in
+    *[!0-9:]*|:*|*:*:|*::*) return 1 ;;
+  esac
   for fd in "$fddir"/*; do
     [ -e "$fd" ] || continue
-    if [ "$fd" -ef "$STATE_DIR/watchdog.lock" ] 2>/dev/null; then
+    fdnum=${fd##*/}
+    case "$fdnum" in ''|*[!0-9]*) continue ;; esac
+    if [ "$fd" -ef "$STATE_DIR/watchdog.lock" ] 2>/dev/null &&
+       abp_watchdog_fdinfo_holds_flock "$pid" "$fdnum" "$want_maj" "$want_min" "$want_ino"; then
       return 0
     fi
   done
@@ -513,34 +607,24 @@ abp_watchdog_try_takeover() {
   local tpid tstart spid sstart round got
   local anc_cur anc_depth anc_fields anc_next agh_pid term_rounds kill_rounds protected_hits
 
-  if abp_watchdog_meta_same_version; then
-    return 1
-  fi
-
-  exec 8>"$STATE_DIR/watchdog-takeover.lock" 2>/dev/null || return 1
-  # Android mksh marks exec-opened FDs > 2 close-on-exec unless explicitly
-  # inherited via N>&N; keep the sibling lock FD closed for each flock call.
-  if ! "$BB" flock -n 8 8>&8 9>&- 2>/dev/null; then
-    exec 8>&- 2>/dev/null || true
-    return 1
-  fi
-
-  # Second check under the takeover lock: another updater may have finished.
+  # Caller holds watchdog-takeover.lock (FD 8) and keeps it held until Phase 1
+  # metadata publication completes or takeover aborts.
   if "$BB" flock -n 9 9>&9 8>&- 2>/dev/null; then
     return 0
   fi
   if abp_watchdog_meta_same_version; then
-    exec 8>&- 2>/dev/null || true
     return 1
   fi
 
-  # Every identity check depends on readable process information.
+  # Every identity check depends on readable process information, including fdinfo.
   if [ ! -r "$ABP_PROC_ROOT/$$/stat" ] ||
      [ ! -r "$ABP_PROC_ROOT/$$/cmdline" ] ||
      [ ! -d "$ABP_PROC_ROOT/$$/fd" ] ||
      [ ! -r "$ABP_PROC_ROOT/$$/fd" ] ||
-     [ ! -x "$ABP_PROC_ROOT/$$/fd" ]; then
-    exec 8>&- 2>/dev/null || true
+     [ ! -x "$ABP_PROC_ROOT/$$/fd" ] ||
+     [ ! -d "$ABP_PROC_ROOT/$$/fdinfo" ] ||
+     [ ! -r "$ABP_PROC_ROOT/$$/fdinfo" ] ||
+     [ ! -x "$ABP_PROC_ROOT/$$/fdinfo" ]; then
     return 1
   fi
 
@@ -621,7 +705,6 @@ $pid:$vst"
   fi
 
   if [ -z "$target_list" ]; then
-    exec 8>&- 2>/dev/null || true
     return 1
   fi
 
@@ -717,47 +800,73 @@ $pid:$vst"
   if [ "$got" = 1 ]; then
     return 0
   fi
-  exec 8>&- 2>/dev/null || true
   return 1
 }
 
 abp_watchdog_record_monitor() {
-  local pid=$1 fields fields2 st
+  local pid=$1 fields1 fields2 st1 st2
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  fields=$( { abp_watchdog_proc_stat "$pid"; } 2>/dev/null 9>&- 8>&- ) || return 1
-  [ -n "$fields" ] || return 1
-  st=${fields#* }
-  case "$st" in ''|*[!0-9]*) return 1 ;; esac
-  if ! abp_watchdog_pid_holds_lock "$pid" && ! abp_watchdog_pid_alive "$pid"; then
-    return 1
-  fi
+  # First full check: alive + valid starttime + verified FLOCK WRITE holder.
+  abp_watchdog_pid_alive "$pid" || return 1
+  fields1=$( { abp_watchdog_proc_stat "$pid"; } 2>/dev/null 9>&- 8>&- ) || return 1
+  [ -n "$fields1" ] || return 1
+  st1=${fields1#* }
+  case "$st1" in ''|*[!0-9]*) return 1 ;; esac
+  abp_watchdog_pid_holds_lock "$pid" || return 1
+  # Second full check: still alive + identical starttime + still holds FLOCK WRITE.
+  abp_watchdog_pid_alive "$pid" || return 1
   fields2=$( { abp_watchdog_proc_stat "$pid"; } 2>/dev/null 9>&- 8>&- ) || return 1
   [ -n "$fields2" ] || return 1
-  [ "${fields2#* }" = "$st" ] || return 1
-  if ! abp_watchdog_pid_holds_lock "$pid" && ! abp_watchdog_pid_alive "$pid"; then
-    return 1
-  fi
-  abp_watchdog_write_meta "$pid" "$st"
+  st2=${fields2#* }
+  [ "$st2" = "$st1" ] || return 1
+  abp_watchdog_pid_holds_lock "$pid" || return 1
+  abp_watchdog_write_meta "$pid" "$st1"
 }
 
 abp_mkdir_p "$STATE_DIR" >/dev/null 2>&1 || true
 watchdog_acquired=0
-exec 9>"$STATE_DIR/watchdog.lock" 2>/dev/null || true
-if "$BB" flock -n 9 9>&9 2>/dev/null; then
-  watchdog_acquired=1
-elif abp_watchdog_try_takeover; then
-  watchdog_acquired=1
+watchdog_fast_skip=0
+if [ -e "$STATE_DIR/watchdog.lock" ] && [ ! -d "$STATE_DIR/watchdog.lock" ] &&
+   ! "$BB" flock -n "$STATE_DIR/watchdog.lock" true 2>/dev/null &&
+   abp_watchdog_meta_same_version; then
+  watchdog_fast_skip=1
+fi
+if [ "$watchdog_fast_skip" != 1 ] && [ -d "$STATE_DIR" ] && [ -w "$STATE_DIR" ] &&
+   [ ! -d "$STATE_DIR/watchdog-takeover.lock" ] && [ ! -d "$STATE_DIR/watchdog.lock" ]; then
+  # Serialize both fresh acquisition and legacy takeover under takeover.lock
+  # until Phase 1 metadata is published, so concurrent new launches never see a
+  # held watchdog.lock without current-version identity metadata.
+  exec 8>"$STATE_DIR/watchdog-takeover.lock" 2>/dev/null || true
+  if "$BB" flock -n 8 8>&8 2>/dev/null; then
+    exec 9>"$STATE_DIR/watchdog.lock" 2>/dev/null || true
+    if "$BB" flock -n 9 9>&9 8>&- 2>/dev/null; then
+      watchdog_acquired=1
+    elif abp_watchdog_try_takeover; then
+      watchdog_acquired=1
+    fi
+    if [ "$watchdog_acquired" = 1 ]; then
+      # Phase 1 metadata publication is a mandatory gate before any background
+      # child (inotifyd or monitor) is forked. If it fails, release FD 9 and
+      # verify the lock is actually free before releasing takeover.lock.
+      watchdog_self_start=$( { abp_watchdog_proc_starttime "$$"; } 2>/dev/null 9>&- 8>&- ) || watchdog_self_start=''
+      if [ -z "$watchdog_self_start" ] ||
+         ! abp_watchdog_write_meta "$$" "$watchdog_self_start"; then
+        watchdog_acquired=0
+        exec 9>&- 2>/dev/null || true
+        if ! "$BB" flock -n "$STATE_DIR/watchdog.lock" true 8>&- 2>/dev/null; then
+          history_log "$(printf '%s [警告] Phase 1 元数据写入失败后 watchdog.lock 仍被占用，已中止看门狗启动。' "$(date '+%Y-%m-%d %H:%M:%S' 9>&- 8>&-)" 9>&- 8>&-)"
+        fi
+      fi
+    else
+      exec 9>&- 2>/dev/null || true
+    fi
+    exec 8>&- 2>/dev/null || true
+  else
+    exec 8>&- 2>/dev/null || true
+  fi
 fi
 
 if [ "$watchdog_acquired" = 1 ]; then
-  watchdog_self_start=$( { abp_watchdog_proc_starttime "$$"; } 2>/dev/null 9>&- 8>&- ) || watchdog_self_start=''
-  case "$watchdog_self_start" in
-    ''|*[!0-9]*) ;;
-    *) abp_watchdog_write_meta "$$" "$watchdog_self_start" || true ;;
-  esac
-  # Keep takeover.lock held across Phase 1 metadata publication so a concurrent
-  # updater cannot observe a stale/missing meta right after takeover succeeds.
-  exec 8>&- 2>/dev/null || true
   if ! ( abp_watchdog_inotify_running ) 9>&- 8>&- 2>/dev/null; then
     "$BB" inotifyd /data/adb/adblockpro/scripts/inotify.sh "$MODDIR:d,n" 9>&- 8>&- &
   fi

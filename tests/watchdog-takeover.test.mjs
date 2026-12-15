@@ -1319,3 +1319,273 @@ exit 0
     'vpn-compat and bindhosts subcommands must not have watchdog.lock FD');
   assert.equal(fdHoldsFile(Number(fields.pid), f.lock), true);
 });
+
+// ---------------------------------------------------------------------------
+// 18. Strict /proc/<pid>/fdinfo/<fd> FLOCK WRITE verification (fail-closed)
+// ---------------------------------------------------------------------------
+test('fdinfo verifier: requires FLOCK ADVISORY WRITE with exact dev:ino and fails closed', () => {
+  const fake = mkdtempSync(path.join(tmpdir(), 'abp-takeover-fdinfo-'));
+  try {
+    const mod = path.join(fake, 'mod');
+    const state = path.join(fake, 'state');
+    const proc = path.join(fake, 'proc');
+    const fdDir = path.join(proc, '888', 'fd');
+    const fdinfoDir = path.join(proc, '888', 'fdinfo');
+    mkdirSync(mod, { recursive: true });
+    mkdirSync(state, { recursive: true });
+    mkdirSync(fdDir, { recursive: true });
+    mkdirSync(fdinfoDir, { recursive: true });
+
+    const lockFile = path.join(state, 'watchdog.lock');
+    writeFileSync(lockFile, '');
+    symlinkSync(lockFile, path.join(fdDir, '9'));
+
+    const st = statSync(lockFile);
+    const d = Number(st.dev);
+    const maj = Math.floor(d / 256) % 4096;
+    const min = (d % 256) + Math.floor(d / 1048576) * 256;
+    const majHex = maj.toString(16).padStart(2, '0');
+    const minHex = min.toString(16).padStart(2, '0');
+    const ino = String(st.ino);
+    const devIno = `${majHex}:${minHex}:${ino}`;
+
+    const bb = path.join(fake, 'bb');
+    writeFileSync(bb, '#!/bin/sh\nexec "$@"\n');
+    chmodSync(bb, 0o755);
+
+    const script = path.join(fake, 'check.sh');
+    writeFileSync(script, `#!/usr/bin/env bash
+BB=${q(bb)}
+MODDIR=${q(mod)}
+STATE_DIR=${q(state)}
+ABP_PROC_ROOT=${q(proc)}
+${extractHelpers()}
+abp_watchdog_pid_holds_lock 888
+`);
+    const runCheck = fdinfoContent => {
+      const infoPath = path.join(fdinfoDir, '9');
+      if (fdinfoContent === null) {
+        rmSync(infoPath, { force: true });
+      } else {
+        writeFileSync(infoPath, fdinfoContent);
+        chmodSync(infoPath, 0o644);
+      }
+      return spawnSync('bash', [script], { encoding: 'utf8', timeout: 10000 }).status === 0;
+    };
+
+    // Valid FLOCK ADVISORY WRITE with dead/different creator PID (inherited subshell / sleep)
+    assert.equal(runCheck(`pos:\t0\nflags:\t0400001\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  WRITE 3404 ${devIno} 0 EOF\n`), true);
+    assert.equal(runCheck(`pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  WRITE 0 ${maj.toString(16)}:${min.toString(16)}:${ino} 0 EOF\n`), true);
+
+    // Non-locking opener (no lock: line), wrong lock classes/modes, wrong dev/ino, contradictory or unreadable
+    const rejected = [
+      ['no lock line (opener only)', `pos:\t0\nflags:\t0400001\nino:\t${ino}\n`],
+      ['FLOCK READ', `pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  READ 3404 ${devIno} 0 EOF\n`],
+      ['OFDLCK WRITE', `pos:\t0\nino:\t${ino}\nlock:\t1: OFDLCK  ADVISORY  WRITE 3404 ${devIno} 0 EOF\n`],
+      ['POSIX WRITE', `pos:\t0\nino:\t${ino}\nlock:\t1: POSIX  ADVISORY  WRITE 3404 ${devIno} 0 EOF\n`],
+      ['wrong dev major', `pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  WRITE 3404 ${(maj + 1).toString(16).padStart(2, '0')}:${minHex}:${ino} 0 EOF\n`],
+      ['wrong dev minor', `pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  WRITE 3404 ${majHex}:${(min + 1).toString(16).padStart(2, '0')}:${ino} 0 EOF\n`],
+      ['wrong lock inode', `pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  WRITE 3404 ${majHex}:${minHex}:${Number(ino) + 1} 0 EOF\n`],
+      ['wrong ino header', `pos:\t0\nino:\t${Number(ino) + 1}\nlock:\t1: FLOCK  ADVISORY  WRITE 3404 ${devIno} 0 EOF\n`],
+      ['non-EOF range', `pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  WRITE 3404 ${devIno} 0 100\n`],
+      ['contradictory lock records', `pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  WRITE 3404 ${devIno} 0 EOF\nlock:\t2: FLOCK  ADVISORY  READ 3404 ${devIno} 0 EOF\n`],
+      ['malformed lock line', `pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK WRITE\n`],
+      ['missing fdinfo file', null],
+    ];
+    for (const [label, content] of rejected) {
+      assert.equal(runCheck(content), false, `expected rejected: ${label}`);
+    }
+
+    // Unreadable fdinfo file fails closed (never falls back to -ef alone)
+    const infoPath = path.join(fdinfoDir, '9');
+    writeFileSync(infoPath, `pos:\t0\nino:\t${ino}\nlock:\t1: FLOCK  ADVISORY  WRITE 3404 ${devIno} 0 EOF\n`);
+    chmodSync(infoPath, 0o000);
+    const unreadable = spawnSync('bash', [script], { encoding: 'utf8', timeout: 10000 });
+    chmodSync(infoPath, 0o644);
+    if (process.getuid && process.getuid() !== 0) {
+      assert.notEqual(unreadable.status, 0, 'unreadable fdinfo fails closed');
+    }
+  } finally {
+    rmSync(fake, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 19. Non-locking rival service.sh C opening FD 9 must NEVER be killed by B
+// ---------------------------------------------------------------------------
+test('takeover: new service B only takes over real flock holder A and never kills non-locking rival C', async t => {
+  const f = makeFixture(t);
+  const old = await f.startOldWatchdog({ termMode: 'normal' });
+  const lockIno = statSync(f.lock).ino;
+
+  // Rival C shares the exact module service.sh cmdline and opens FD 9 to
+  // watchdog.lock WITHOUT acquiring flock (identical inode, no lock: in fdinfo).
+  const rivalScript = path.join(f.mod, 'service.sh');
+  writeFileSync(rivalScript, `#!/usr/bin/env bash
+STATE=${q(f.state)}
+exec 9>"$STATE/watchdog.lock"
+echo $$ > "$STATE/rival.pid"
+while :; do sleep 5; done
+`);
+  chmodSync(rivalScript, 0o755);
+  const rival = f.launchScript(rivalScript, ['--watchdog'], {}, { log: 'rival.log' });
+  await waitFor(() => existsSync(path.join(f.state, 'rival.pid')), { message: 'rival C started' });
+  const rivalPid = Number(readFileSync(path.join(f.state, 'rival.pid'), 'utf8').trim());
+  await waitFor(() => fdHoldsFile(rivalPid, f.lock), { message: 'rival C holds open non-locking FD 9' });
+  const rivalStart = procStat(rivalPid).starttime;
+
+  // Now deploy new service.sh and launch B + C2 concurrently against legacy A.
+  f.writeService();
+  const b = f.launchService(['--watchdog'], {
+    ABP_WATCHDOG_TERM_WAIT_ROUNDS: '10', ABP_WATCHDOG_KILL_WAIT_ROUNDS: '10',
+  }, { log: 'b.log' });
+  const c2 = f.launchService(['--watchdog'], {
+    ABP_WATCHDOG_TERM_WAIT_ROUNDS: '10', ABP_WATCHDOG_KILL_WAIT_ROUNDS: '10',
+  }, { log: 'c2.log' });
+  const [bExit, c2Exit] = await Promise.all([b.done, c2.done]);
+  assert.equal(bExit.code, 0);
+  assert.equal(c2Exit.code, 0);
+
+  const fields = await waitNewWatchdog(f);
+  await waitFor(() => !pidAlive(old.pid), { message: 'legacy holder A replaced' });
+  assert.equal(statSync(f.lock).ino, lockIno, 'original lock inode preserved');
+  assert.equal(pidAlive(rivalPid), true, 'non-locking rival C must never be killed');
+  assert.equal(procStat(rivalPid).starttime, rivalStart, 'rival C is untouched');
+  assert.equal(lockIsFree(f.takeoverLock), true);
+  assert.ok(rival.pid);
+  assert.notEqual(fields.pid, String(old.pid));
+  assert.notEqual(fields.pid, String(rivalPid));
+});
+
+// ---------------------------------------------------------------------------
+// 20. Fresh-start concurrency: A + B/C competing with open FD 9 (Constraint C)
+// ---------------------------------------------------------------------------
+test('fresh start: A holds lock while concurrent B and C open FD 9; no peer is killed and one watchdog survives', async t => {
+  const f = makeFixture(t);
+  f.writeService();
+
+  // Launch 3 new services simultaneously on a cold state directory (no lock, no meta).
+  const a = f.launchService(['--watchdog'], {}, { log: 'cold-a.log' });
+  const b = f.launchService(['--watchdog'], {}, { log: 'cold-b.log' });
+  const c = f.launchService(['--watchdog'], {}, { log: 'cold-c.log' });
+  const [aExit, bExit, cExit] = await Promise.all([a.done, b.done, c.done]);
+  assert.equal(aExit.code, 0);
+  assert.equal(bExit.code, 0);
+  assert.equal(cExit.code, 0);
+
+  const fields = await waitNewWatchdog(f);
+  const monitorPid = Number(fields.pid);
+  const monitorStart = fields.starttime;
+  assert.equal(lockIsFree(f.takeoverLock), true);
+
+  // Now run B2 and C2 concurrently while both explicitly open FD 9 without holding flock
+  // and compete against the live fresh-start watchdog A.
+  const b2 = f.launchService(['--watchdog'], {}, { log: 'b2.log' });
+  const c2 = f.launchService(['--watchdog'], {}, { log: 'c2.log' });
+  const [b2Exit, c2Exit] = await Promise.all([b2.done, c2.done]);
+  assert.equal(b2Exit.code, 0);
+  assert.equal(c2Exit.code, 0);
+
+  assert.equal(pidAlive(monitorPid), true, 'original fresh-start monitor survives');
+  assert.equal(procStat(monitorPid).starttime, monitorStart);
+  assert.equal(fdHoldsFile(monitorPid, f.lock), true);
+  assert.equal(lockIsFree(f.takeoverLock), true);
+});
+
+// ---------------------------------------------------------------------------
+// 21. Phase 1 mandatory gate failures (fresh start & takeover start)
+// ---------------------------------------------------------------------------
+test('phase 1 gate: unwritable meta dir on fresh start releases locks, starts no watchdog, but keeps boot DNS start', async t => {
+  const f = makeFixture(t, { autostart: 'on' });
+  f.writeService();
+  const metaDir = path.dirname(f.meta);
+  chmodSync(metaDir, 0o500);
+  const launched = f.launchService([], {}, { log: 'p1-fresh-fail.log' });
+  const exit = await launched.done;
+  chmodSync(metaDir, 0o755);
+
+  assert.equal(exit.code, 0);
+  assert.equal(lockIsFree(f.lock), true, 'watchdog.lock must be released when Phase 1 fails');
+  assert.equal(lockIsFree(f.takeoverLock), true, 'takeover.lock must be released');
+  assert.equal(existsSync(f.meta), false, 'no meta written');
+  assert.equal(readdirSync(metaDir).some(name => name.includes('.tmp.')), false);
+  const calls = readFileSync(f.calls, 'utf8');
+  assert.doesNotMatch(calls, /^inotifyd /m, 'must not spawn inotifyd when Phase 1 fails');
+  assert.match(calls, /^tool start$/m, 'boot DNS startup must still proceed');
+});
+
+test('phase 1 gate: atomic replace failure (meta path is directory) on fresh start aborts cleanly', async t => {
+  const f = makeFixture(t);
+  mkdirSync(f.meta);
+  f.writeService();
+  const launched = f.launchService(['--watchdog'], {}, { log: 'p1-atomic-fail.log' });
+  const exit = await launched.done;
+
+  assert.equal(exit.code, 0);
+  assert.equal(lockIsFree(f.lock), true, 'watchdog.lock released');
+  assert.equal(lockIsFree(f.takeoverLock), true, 'takeover.lock released');
+  assert.equal(statSync(f.meta).isDirectory(), true, 'existing meta path untouched');
+  assert.equal(readdirSync(path.dirname(f.meta)).some(name => name.includes('.tmp.')), false);
+});
+
+test('phase 1 gate: unreadable starttime on fresh start releases locks and starts no watchdog', async t => {
+  const f = makeFixture(t);
+  f.writeService();
+  const launched = f.launchService(['--watchdog'], {
+    ABP_PROC_ROOT: path.join(f.dir, 'no-proc'),
+  }, { log: 'p1-stat-fail.log' });
+  const exit = await launched.done;
+
+  assert.equal(exit.code, 0);
+  assert.equal(lockIsFree(f.lock), true, 'watchdog.lock released when starttime cannot be read');
+  assert.equal(lockIsFree(f.takeoverLock), true, 'takeover.lock released');
+  assert.equal(existsSync(f.meta), false);
+});
+
+test('phase 1 gate: unwritable meta dir during takeover releases locks and never leaves unprotected watchdog', async t => {
+  const f = makeFixture(t);
+  const old = await f.startOldWatchdog();
+  f.writeMeta(f.metaContent({
+    version: '65', pid: old.pid, starttime: procStat(old.pid).starttime,
+  }));
+  const metaBefore = readFileSync(f.meta, 'utf8');
+  const metaDir = path.dirname(f.meta);
+
+  f.writeService();
+  chmodSync(metaDir, 0o500);
+  const launched = f.launchService(['--watchdog'], {
+    ABP_WATCHDOG_TERM_WAIT_ROUNDS: '10', ABP_WATCHDOG_KILL_WAIT_ROUNDS: '10',
+  }, { log: 'p1-takeover-fail.log' });
+  const exit = await launched.done;
+  chmodSync(metaDir, 0o755);
+
+  assert.equal(exit.code, 0);
+  assert.equal(lockIsFree(f.lock), true, 'watchdog.lock released after Phase 1 failure on takeover');
+  assert.equal(lockIsFree(f.takeoverLock), true, 'takeover.lock released');
+  assert.equal(readFileSync(f.meta, 'utf8'), metaBefore, 'existing meta is not corrupted');
+  assert.equal(readdirSync(metaDir).some(name => name.includes('.tmp.')), false);
+  const calls = readFileSync(f.calls, 'utf8');
+  assert.doesNotMatch(calls, /^inotifyd /m, 'inotifyd is not started when Phase 1 fails');
+});
+
+// ---------------------------------------------------------------------------
+// 22. Phase 2 strict double-conjunction verification (alive AND real flock)
+// ---------------------------------------------------------------------------
+test('phase 2 monitor verification: alive monitor that does not hold flock cannot overwrite Phase 1 meta', async t => {
+  const f = makeFixture(t);
+  // Make the monitor immediately close FD 9 while staying alive: Phase 2 must
+  // reject it because abp_watchdog_record_monitor requires alive AND real flock.
+  const dropLock = source => source.replace(
+    '  exec 8>&- 2>/dev/null || true\n  AGH=/data/adb/adblockpro',
+    '  exec 8>&- 9>&- 2>/dev/null || true\n  AGH=/data/adb/adblockpro',
+  );
+  f.writeService(dropLock);
+  const launched = f.launchService(['--watchdog'], {}, { log: 'p2-no-flock.log' });
+  const exit = await launched.done;
+  assert.equal(exit.code, 0);
+
+  const meta = readMetaFile(f.meta);
+  assert.ok(meta && meta.fields);
+  assert.equal(meta.fields.pid, String(launched.pid),
+    'Phase 2 must refuse to overwrite Phase 1 PID when monitor does not hold flock');
+});
