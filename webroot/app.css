@@ -536,3 +536,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
   color: var(--sub);
   white-space: nowrap;
 }
+
+#job-banner{display:grid;gap:var(--space-2);margin-bottom:var(--space-3)}
+#job-banner .field-help{margin:4px 0 0}
+#job-banner .btn-row{margin-top:2px}

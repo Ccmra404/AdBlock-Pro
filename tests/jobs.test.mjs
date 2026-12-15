@@ -181,3 +181,87 @@ test('recent handles >64KiB logs and UTF-8 Chinese summaries cleanly', t => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trimEnd(), '1791000000200\tsuccess\t--update\t\t完成更新：已加载规则 12968 条');
 });
+test('poll distinguishes missing logs and dead workers from a running job', t => {
+  const fixture = rootFixture(t);
+  fixture.addBusybox('Magisk');
+  const dir = mkdtempSync(path.join(tmpdir(), 'adblockpro-jobs-stale-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(fixture.dir, 'webui-job.sh');
+  writeFileSync(script, source.replace('DIR=/data/adb/bindhosts_personal/webui-jobs', 'DIR=' + JSON.stringify(shellPath(dir))));
+
+  const missing = spawnSync('bash', [shellPath(script), 'poll', '1791000000400'], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.match(missing.stdout, /JOB_INVALID=missing-log/);
+
+  const stale = '1791000000401';
+  const procDir = path.join(dir, 'proc');
+  mkdirSync(path.join(procDir, String(process.pid)), { recursive: true });
+  writeFileSync(path.join(procDir, String(process.pid), 'cmdline'), `sh\0${shellPath(script)}\0worker\0${stale}\0`);
+  writeFileSync(path.join(dir, stale + '.log'), 'partial output\n');
+  writeFileSync(path.join(dir, stale + '.pid'), process.pid + '\n');
+  const live = spawnSync('bash', [shellPath(script), 'poll', stale], {
+    encoding: 'utf8',
+    env: { ...fixture.env('Magisk'), ABP_PROC_DIR: shellPath(procDir) },
+  });
+  assert.equal(live.status, 0, live.stderr);
+  assert.doesNotMatch(live.stdout, /JOB_INVALID=/);
+
+  writeFileSync(path.join(dir, stale + '.pid'), '99999999\n');
+  const dead = spawnSync('bash', [shellPath(script), 'poll', stale], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(dead.status, 0, dead.stderr);
+  assert.match(dead.stdout, /partial output/);
+  assert.match(dead.stdout, /JOB_INVALID=worker-exited/);
+  assert.doesNotMatch(dead.stdout, /JOB_DONE=/);
+
+  writeFileSync(path.join(dir, stale + '.done'), '0\n');
+  const finished = spawnSync('bash', [shellPath(script), 'poll', stale], { encoding: 'utf8', env: fixture.env('Magisk') });
+  assert.equal(finished.status, 0, finished.stderr);
+  assert.match(finished.stdout, /JOB_DONE=0/);
+  assert.doesNotMatch(finished.stdout, /JOB_INVALID=/);
+});
+
+test('poll verifies the worker argv before trusting a recycled PID', t => {
+  const fixture = rootFixture(t);
+  fixture.addBusybox('Magisk');
+  const dir = mkdtempSync(path.join(tmpdir(), 'adblockpro-jobs-cmdline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(fixture.dir, 'webui-job.sh');
+  writeFileSync(script, source.replace('DIR=/data/adb/bindhosts_personal/webui-jobs', 'DIR=' + JSON.stringify(shellPath(dir))));
+
+  // The helper keeps its own PID alive across exec, so the check works on
+  // hosts where process.pid is not a shell-visible PID (Git Bash/MSYS).
+  const procDir = mkdtempSync(path.join(tmpdir(), 'adblockpro-proc-'));
+  t.after(() => rmSync(procDir, { recursive: true, force: true }));
+  const helper = path.join(fixture.dir, 'poll-as-live-worker.sh');
+  writeFileSync(helper, `#!/bin/sh
+id=$1; jobs=$2; proc=$3; kind=$4; worker=$5
+mkdir -p "$proc/$$"
+printf '%s\\n' "$$" > "$jobs/$id.pid"
+if [ "$kind" = recycled ]; then
+  printf 'nginx\\0-g\\0daemon off;\\0' > "$proc/$$/cmdline"
+else
+  printf 'busybox\\0sh\\0/data/adb/modules/adblock-pro/webui-job.sh\\0worker\\0%s\\0--update\\0\\0' "$id" > "$proc/$$/cmdline"
+fi
+exec bash "$worker" poll "$id"
+`);
+  const env = { ...fixture.env('Magisk'), ABP_PROC_DIR: shellPath(procDir) };
+  const id = '1791000000402';
+  writeFileSync(path.join(dir, id + '.log'), 'partial output\n');
+
+  const recycled = spawnSync('bash', [shellPath(helper), id, shellPath(dir), shellPath(procDir), 'recycled', shellPath(script)], { encoding: 'utf8', env });
+  assert.equal(recycled.status, 0, recycled.stderr);
+  assert.match(recycled.stdout, /partial output/);
+  assert.match(recycled.stdout, /JOB_INVALID=worker-exited/);
+
+  const running = spawnSync('bash', [shellPath(helper), id, shellPath(dir), shellPath(procDir), 'worker', shellPath(script)], { encoding: 'utf8', env });
+  assert.equal(running.status, 0, running.stderr);
+  assert.match(running.stdout, /partial output/);
+  assert.doesNotMatch(running.stdout, /JOB_INVALID=/);
+
+  // Unreadable procfs (hidepid) must degrade to trusting kill -0.
+  const restricted = spawnSync('bash', [shellPath(helper), id, shellPath(dir), shellPath(procDir), 'worker', shellPath(script)], {
+    encoding: 'utf8', env: { ...env, ABP_PROC_DIR: shellPath(path.join(procDir, 'restricted')) },
+  });
+  assert.equal(restricted.status, 0, restricted.stderr);
+  assert.doesNotMatch(restricted.stdout, /JOB_INVALID=/);
+});

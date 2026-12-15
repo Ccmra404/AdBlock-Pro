@@ -69,7 +69,7 @@ function harness() {
   });
   vm.runInContext(source, context);
   const methods = vm.runInContext(
-    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation, domainCheckMarkup })', context);
+    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, abandonPendingJob, retryPendingJob, forceAbandonPendingJob, jobBannerMarkup, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation, domainCheckMarkup })', context);
   return { ...methods, pending, controls, timers, handlers, serviceRows, heroDescription, hero, heroSymbol, heroTitle, heroBadge, heroStat, heroStatValue, heroChips, context };
 }
 const status = (state, mode = 'balanced') =>
@@ -903,6 +903,140 @@ test('maintenance tools no longer offer a manual stats reset', () => {
   assert.equal(vm.runInContext('typeof resetStats', h.context), 'undefined', 'the dead handler is gone');
 });
 
+test('stale pending job marker clears the resumed lock and storage', async () => {
+  const h = harness();
+  h.context.setTimeout = callback => setImmediate(callback);
+  vm.runInContext(`
+    state.job = {id:'123', action:'--update'};
+    localStorage.setItem('abp-pending-job', '123:--update');
+    syncStatusView = () => {};
+    refreshStatus = async () => {};
+    loadLogs = async () => {};
+  `, h.context);
+  const completed = h.monitorJob('123', '--update');
+  await new Promise(setImmediate);
+  h.pending.shift().resolve({errno:0, stdout:'partial output\nJOB_INVALID=worker-exited'});
+  assert.equal(await completed, -1);
+  assert.equal(h.state.busy, false);
+  assert.equal(h.state.job, null);
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
+});
+
+test('poll disconnection keeps the pending lock and resumes after an explicit re-check', async () => {
+  const h = harness();
+  h.context.setTimeout = callback => setImmediate(callback);
+  vm.runInContext(`
+    state.job = {id:'126', action:'--update'};
+    localStorage.setItem('abp-pending-job', '126:--update');
+    setBusy(true);
+    syncStatusView = () => {};
+    refreshStatus = async () => {};
+    loadLogs = async () => {};
+  `, h.context);
+  const completed = h.monitorJob('126', '--update');
+  for (let i = 0; i < 5; i++) {
+    for (let tick = 0; tick < 5 && !h.pending.length; tick++) await new Promise(setImmediate);
+    assert.ok(h.pending.length, 'poll request ' + (i + 1) + ' was issued');
+    h.pending.shift().resolve({errno:1, stdout:''});
+  }
+  for (let tick = 0; tick < 10 && !h.state.jobStalled; tick++) await new Promise(setImmediate);
+  assert.equal(h.state.jobStalled, true, 'disconnect pauses polling instead of abandoning');
+  assert.equal(h.state.job?.id, '126');
+  assert.equal(h.state.busy, true, 'the UI stays locked while the job may still run');
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), '126:--update');
+  assert.match(vm.runInContext('document.querySelector("#toast").textContent', h.context), /与后台通信暂时中断，原任务可能仍在运行/);
+  assert.match(h.jobBannerMarkup(), /与后台通信暂时中断，原任务可能仍在运行/);
+  assert.match(h.jobBannerMarkup(), /重新检查状态/);
+  assert.match(h.jobBannerMarkup(), /放弃等待并解锁/);
+  await new Promise(setImmediate);
+  assert.equal(h.pending.length, 0, 'no automatic poll is sent while disconnected');
+  assert.equal(h.retryPendingJob(), true);
+  for (let tick = 0; tick < 10 && !h.pending.length; tick++) await new Promise(setImmediate);
+  assert.ok(h.pending.length, 're-checking resumes polling the same job');
+  const poll = h.pending.shift();
+  assert.match(poll.command, /poll 126$/);
+  poll.resolve({errno:0, stdout:'finished\nJOB_DONE=0'});
+  await new Promise(setImmediate);
+  for (const item of h.pending.splice(0)) item.resolve(item.command.endsWith(' recent') ? {errno:0, stdout:''} : status('active'));
+  assert.equal(await completed, 0);
+  assert.equal(h.state.busy, false);
+  assert.equal(h.state.jobStalled, false);
+  assert.equal(h.state.job, null);
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
+});
+
+test('explicit force unlock clears the pending marker and points at the logs', async () => {
+  const h = harness();
+  h.context.setTimeout = callback => setImmediate(callback);
+  vm.runInContext(`
+    state.job = {id:'127', action:'--apply-personal'};
+    localStorage.setItem('abp-pending-job', '127:--apply-personal');
+    setBusy(true);
+    syncStatusView = () => {};
+    refreshStatus = async () => {};
+    loadLogs = async () => {};
+  `, h.context);
+  const completed = h.monitorJob('127', '--apply-personal');
+  for (let i = 0; i < 5; i++) {
+    for (let tick = 0; tick < 5 && !h.pending.length; tick++) await new Promise(setImmediate);
+    assert.ok(h.pending.length, 'poll request ' + (i + 1) + ' was issued');
+    h.pending.shift().resolve({errno:1, stdout:''});
+  }
+  for (let tick = 0; tick < 10 && !h.state.jobStalled; tick++) await new Promise(setImmediate);
+  assert.equal(h.state.jobStalled, true);
+  assert.equal(h.forceAbandonPendingJob(), true);
+  assert.equal(await completed, -1);
+  assert.equal(h.state.busy, false);
+  assert.equal(h.state.job, null);
+  assert.equal(h.state.jobStalled, false);
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
+  assert.match(vm.runInContext('document.querySelector("#toast").textContent', h.context), /已解除锁定，请前往日志确认原任务是否仍在运行或已完成/);
+});
+
+test('monitor 10-minute timeout preserves pending lock until explicit re-check completes', async () => {
+  const h = harness();
+  h.context.setTimeout = callback => setImmediate(callback);
+  let now = 1_000_000;
+  h.context.__now = () => now;
+  vm.runInContext(`
+    Date.now = () => __now();
+    state.job = {id:'125', action:'--apply-personal'};
+    localStorage.setItem('abp-pending-job', '125:--apply-personal');
+    setBusy(true);
+    syncStatusView = () => {};
+    refreshStatus = async () => {};
+    loadLogs = async () => {};
+  `, h.context);
+  const completed = h.monitorJob('125', '--apply-personal');
+  for (let tick = 0; tick < 5 && !h.pending.length; tick++) await new Promise(setImmediate);
+  assert.ok(h.pending.length, 'initial poll was issued');
+  now += 10 * 60 * 1000 + 1;
+  h.pending.shift().resolve({errno:0, stdout:'still running\n'});
+  for (let tick = 0; tick < 10 && !h.state.jobStalled; tick++) await new Promise(setImmediate);
+  assert.equal(h.state.jobStalled, true);
+  assert.equal(h.state.jobStallReason, 'timeout');
+  assert.equal(h.state.busy, true, 'UI stays locked after 10-minute timeout');
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), '125:--apply-personal');
+  assert.match(h.jobBannerMarkup(), /等待已超过 10 分钟/);
+  assert.match(h.jobBannerMarkup(), /重新检查状态/);
+  assert.match(h.jobBannerMarkup(), /放弃等待并解锁/);
+  await new Promise(setImmediate);
+  assert.equal(h.pending.length, 0, 'no automatic poll is sent while stalled on timeout');
+  assert.equal(h.retryPendingJob(), true);
+  for (let tick = 0; tick < 10 && !h.pending.length; tick++) await new Promise(setImmediate);
+  assert.ok(h.pending.length, 're-checking resets timer and resumes polling');
+  const poll = h.pending.shift();
+  assert.match(poll.command, /poll 125$/);
+  poll.resolve({errno:0, stdout:'finished\nJOB_DONE=0'});
+  await new Promise(setImmediate);
+  for (const item of h.pending.splice(0)) item.resolve(item.command.endsWith(' recent') ? {errno:0, stdout:''} : status('active'));
+  assert.equal(await completed, 0);
+  assert.equal(h.state.busy, false);
+  assert.equal(h.state.jobStalled, false);
+  assert.equal(h.state.job, null);
+  assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
+});
+
 function keyboardHarness() {
   const handlers = {};
   const viewportHandlers = {};
@@ -1032,4 +1166,3 @@ test('visualViewport collapse clears keyboard-open only after an observed shrink
   h.resizeViewport(800);
   assert.equal(h.classes.has('keyboard-open'), false, 'viewport returning to full height clears keyboard-open');
 });
-
