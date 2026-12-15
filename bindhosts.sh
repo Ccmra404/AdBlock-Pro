@@ -726,6 +726,24 @@ read_redirect_state() {
   esac
 }
 
+# Strictly read-only: never creates $STATE/watchdog.lock or any other file.
+# A legacy AdGuardHome service.sh may hold watchdog.lock after a module update,
+# so require both a held lock and the current abp-dns boot marker.
+watchdog_running() {
+  local lock="$STATE/watchdog.lock" meta="$AGH/run/watchdog.meta" boot_id meta_boot_id
+  [ -e "$lock" ] || { printf '0'; return; }
+  if "$BB" flock -n "$lock" true 2>/dev/null; then
+    printf '0'
+    return
+  fi
+  [ -r "$meta" ] || { printf '0'; return; }
+  boot_id=$(cat "${ABP_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null | "$BB" tr -d '[:space:]')
+  case "$boot_id" in ''|*[!A-Za-z0-9-]*) printf '0'; return ;; esac
+  "$BB" grep -Fxq 'engine=abp-dns' "$meta" 2>/dev/null || { printf '0'; return; }
+  meta_boot_id=$("$BB" awk -F= '$1 == "boot_id" { sub(/\r$/, "", $2); print $2; exit }' "$meta" 2>/dev/null)
+  if [ "$meta_boot_id" = "$boot_id" ]; then printf '1'; else printf '0'; fi
+}
+
 classify_dns_health() {
   local proxy_active=0
   case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf) proxy_active=1 ;; esac
@@ -860,6 +878,7 @@ status() {
   printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nautostart=%s\nnotice_enabled=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$autostart" "$notice_setting"
   printf 'device_brand=%s\n' "$(device_brand)"
   printf 'dns_core_running=%s\ndns_health=%s\ndns_cache_entries=%s\n' "$running" "$health" "$dns_cache_entries"
+  printf 'watchdog_running=%s\n' "$(watchdog_running)"
   [ "$running" = 1 ] || pid=''
   if [ -n "$pid_mem" ]; then
     wait "$pid_mem" 2>/dev/null || true

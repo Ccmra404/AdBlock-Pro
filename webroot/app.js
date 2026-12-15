@@ -468,7 +468,7 @@ function syncDeviceTag() {
 }
 function layout(content) {
   applyTheme();
-  const sideState = state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideState = watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const app = $('#app .app');
   if (app) {
     $('#page-content').innerHTML = content;
@@ -488,6 +488,9 @@ function layout(content) {
   }
   $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
+function watchdogRebootRequired(s = state.status) {
+  return s?.dns_health === 'vpn_resume_wait' && s?.watchdog_running === '0';
+}
 function summaryText() {
   const s = state.status;
   if (state.error) return ['设备状态暂不可用', '请检查管理器的 Root WebUI 连接。', 'error'];
@@ -502,7 +505,10 @@ function summaryText() {
     return ['DNS 接管已旁路', `${proxy} 已连接，停止并稳定约 15 秒后按设置恢复。`, 'bypass'];
   }
   if (s.dns_health === 'vpn_state_unknown') return ['代理状态未知', '已临时旁路 DNS 接管。', 'bypass'];
-  if (s.dns_health === 'vpn_resume_wait') return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。', 'bypass'];
+  if (s.dns_health === 'vpn_resume_wait') {
+    if (s.watchdog_running === '0') return ['需重启手机以恢复接管', '模块更新后守护进程未运行，自动恢复倒计时不会生效，请重启手机完成更新。', 'bypass'];
+    return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。', 'bypass'];
+  }
   if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容异常', '请查看运行日志与环境诊断。', 'error'];
   if (s.dns_takeover === 'off') return ['已关闭系统接管', 'DNS 核心仍在运行。', 'off'];
   if (s.dns_health === 'takeover_unknown') return ['接管设置无法读取', '请查看环境诊断。', 'error'];
@@ -526,7 +532,7 @@ function takeoverText(s) {
   if (s?.dns_redirect === '1') return '重定向已应用';
   if (s?.dns_health === 'vpn_paused') return s.vpn_compat_state?.startsWith('netproxy_') ? 'NetProxy 下暂停' : 'VPN 下暂停';
   if (s?.dns_health === 'vpn_state_unknown') return '状态未知，已旁路';
-  if (s?.dns_health === 'vpn_resume_wait') return '等待恢复';
+  if (s?.dns_health === 'vpn_resume_wait') return watchdogRebootRequired(s) ? '需重启' : '等待恢复';
   if (s?.dns_health === 'vpn_compat_error') return '自动旁路状态异常';
   return s?.dns_redirect === '0' && s?.dns_takeover === 'off' ? '主动关闭' : `重定向${redirectText(s)}`;
 }
@@ -540,7 +546,8 @@ function avgLatencyMs(stats) {
   if (!Number.isFinite(raw) || raw <= 0) return '';
   return raw < 0.001 ? '< 1 ms' : `${Math.round(raw * 1000)} ms`;
 }
-function heroBadgeLabel(tone) {
+function heroBadgeLabel(tone, s = state.status) {
+  if (watchdogRebootRequired(s)) return '需重启';
   return ({ active: '防护运行中', bypass: '旁路暂停中', off: '防护未开启', error: '状态异常', pending: '读取状态' })[tone] || '状态检查';
 }
 function heroCrest(kind) {
@@ -2555,7 +2562,7 @@ function setText(selector, value, root = document) {
 }
 function updateChromeStatus() {
   if (!$('#app .app')) return;
-  const sideState = state.error ? '状态读取失败' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideState = state.error ? '状态读取失败' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const sideLabel = $('.side-footer strong');
   if (sideLabel) {
     const dot = $('.dot', sideLabel);

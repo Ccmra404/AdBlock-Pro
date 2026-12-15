@@ -236,6 +236,53 @@ test('hero tone and icon map every status category on first render', () => {
   }
 });
 
+test('vpn resume_wait with a stopped watchdog prompts a reboot instead of a recovery countdown', () => {
+  const h = harness();
+  h.state.page = 'home';
+  h.state.status = {
+    state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_resume_wait',
+    dns_takeover: 'on', dns_redirect: '0', watchdog_running: '0',
+  };
+  const summary = h.summaryText();
+  assert.equal(summary[0], '需重启手机以恢复接管');
+  assert.match(summary[1], /模块更新后守护进程未运行/);
+  assert.equal(summary[2], 'bypass');
+  const markup = h.homePage();
+  assert.match(markup, /需重启手机以恢复接管/);
+  assert.match(markup, /模块更新后守护进程未运行/);
+  assert.match(markup, /data-hero-badge>需重启<\/span>/);
+  assert.doesNotMatch(markup, /15 秒后恢复/);
+  assert.doesNotMatch(summary.join(' '), /15 秒后恢复/);
+  h.syncStatusView();
+  assert.equal(h.heroBadge.textContent, '需重启');
+  assert.equal(h.heroTitle.textContent, '需重启手机以恢复接管');
+  assert.match(h.heroDescription.textContent, /模块更新后守护进程未运行/);
+});
+
+test('vpn resume_wait keeps the original recovery copy when the watchdog runs or is unknown', () => {
+  for (const status of [
+    { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_resume_wait',
+      dns_takeover: 'on', dns_redirect: '0', watchdog_running: '1' },
+    { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_resume_wait',
+      dns_takeover: 'on', dns_redirect: '0' },
+  ]) {
+    const h = harness();
+    h.state.page = 'home';
+    h.state.status = status;
+    const summary = h.summaryText();
+    assert.equal(summary[0], '正在等待恢复接管');
+    assert.match(summary[1], /15 秒后恢复/);
+    assert.equal(summary[2], 'bypass');
+    const markup = h.homePage();
+    assert.match(markup, /data-hero-badge>旁路暂停中<\/span>/);
+    assert.doesNotMatch(markup, /需重启/);
+    h.syncStatusView();
+    assert.equal(h.heroBadge.textContent, '旁路暂停中');
+    assert.equal(h.heroTitle.textContent, '正在等待恢复接管');
+    assert.match(h.heroDescription.textContent, /15 秒后恢复/);
+  }
+});
+
 test('live hero follows manual off, real VPN bypass, and recovery without losing the description', () => {
   const h = harness();
   h.state.page = 'home';

@@ -419,6 +419,22 @@ logs_found=0
   modules_update_dir=${ABP_MODULES_UPDATE_DIR:-/data/adb/modules_update/bindhosts_personal}
   if [ -d "$modules_update_dir" ]; then pending=yes; else pending=no; fi
   printf 'modules_update_pending=%s\n' "$pending"
+  # Read-only watchdog identity check (mirrors bindhosts.sh --status): a held
+  # lock alone may be a legacy AdGuardHome service.sh, so require the current
+  # abp-dns boot marker. Never creates watchdog.lock.
+  watchdog_running=0
+  if [ -e "$STATE/watchdog.lock" ] &&
+     ! "$BB" flock -n "$STATE/watchdog.lock" true 2>/dev/null &&
+     [ -r "$AGH/run/watchdog.meta" ]; then
+    watchdog_boot_id=$(cat "${ABP_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null | "$BB" tr -d '[:space:]')
+    case "$watchdog_boot_id" in ''|*[!A-Za-z0-9-]*) watchdog_boot_id='' ;; esac
+    if [ -n "$watchdog_boot_id" ] &&
+       "$BB" grep -Fxq 'engine=abp-dns' "$AGH/run/watchdog.meta" 2>/dev/null; then
+      meta_boot_id=$("$BB" awk -F= '$1 == "boot_id" { sub(/\r$/, "", $2); print $2; exit }' "$AGH/run/watchdog.meta" 2>/dev/null)
+      [ "$meta_boot_id" = "$watchdog_boot_id" ] && watchdog_running=1
+    fi
+  fi
+  printf 'watchdog_running=%s\n' "$watchdog_running"
   companion=unknown
   if command -v pm >/dev/null 2>&1 && [ -n "$(pm path com.ccmra.adblockpro 2>/dev/null)" ]; then companion=yes; fi
   companion_version=$(dumpsys package com.ccmra.adblockpro 2>/dev/null |
