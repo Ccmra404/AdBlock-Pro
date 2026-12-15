@@ -638,8 +638,67 @@ clear_app_cache() {
   echo "[+] 已清理 $pkg 的缓存并强制停止应用；登录状态、文件和数据库未改动。"
 }
 
+# Number of rules the running core actually loaded. The authoritative field is
+# the top-level "active_rules_count" (0 is a valid answer, not "missing"); older
+# cores only report per-list metadata, so the fallback sums the enabled entries
+# of "filters" and never touches "whitelist_filters" or disabled lists.
+# BusyBox awk only: no jq, no GNU awk extensions.
 rules_count() {
-  printf '%s' "$1" | "$BB" grep -Eo '"rules_count"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" awk -F: '{ n += $2 } END { print n + 0 }'
+  printf '%s' "$1" | "$BB" awk '
+    { json = json $0 "\n" }
+    END {
+      seen = 0; active = 0; total = 0
+      filters_depth = 0; element = 0; enabled = 0; count = 0
+      depth = 0; quoted = 0; escaped = 0; start = 1
+      for (i = 1; i <= length(json); i++) {
+        c = substr(json, i, 1)
+        if (quoted) {
+          if (escaped) { escaped = 0; continue }
+          if (c == "\\") { escaped = 1; continue }
+          if (c != "\"") continue
+          quoted = 0
+          # Only a string followed by ":" is a key; string values are ignored.
+          key = substr(json, start, i - start)
+          window = substr(json, i + 1, 64)
+          if (window !~ /^[[:space:]]*:/) continue
+          if (depth == 1 && key == "active_rules_count") {
+            value = window
+            sub(/^[[:space:]]*:[[:space:]]*/, "", value)
+            sub(/[^0-9].*$/, "", value)
+            if (value != "") { active = value + 0; seen = 1 }
+          } else if (depth == 1 && key == "filters") {
+            if (window ~ /^[[:space:]]*:[[:space:]]*\[/) filters_depth = 2
+          } else if (filters_depth && depth == 3) {
+            if (key == "enabled") {
+              enabled = (window ~ /^[[:space:]]*:[[:space:]]*true/)
+            } else if (key == "rules_count") {
+              value = window
+              sub(/^[[:space:]]*:[[:space:]]*/, "", value)
+              sub(/[^0-9].*$/, "", value)
+              count = value + 0
+            }
+          }
+          continue
+        }
+        if (c == "\"") { quoted = 1; start = i + 1; continue }
+        if (c == "{" || c == "[") {
+          depth++
+          if (c == "{" && filters_depth && depth == 3) { element = 1; enabled = 0; count = 0 }
+          continue
+        }
+        if (c == "}" || c == "]") {
+          if (c == "}" && element && depth == 3) {
+            if (enabled) total += count
+            element = 0
+          }
+          depth--
+          if (depth < 2) filters_depth = 0
+        }
+      }
+      # %.0f keeps very large counts as plain digits on every awk; "print"
+      # could switch to exponent notation for a non-integral internal value.
+      printf "%.0f\n", (seen ? active : total)
+    }'
 }
 
 history_text() {
@@ -665,6 +724,24 @@ read_redirect_state() {
     absent:1) redirected=0 ;;
     *) redirected=unknown ;;
   esac
+}
+
+# Strictly read-only: never creates $STATE/watchdog.lock or any other file.
+# A legacy AdGuardHome service.sh may hold watchdog.lock after a module update,
+# so require both a held lock and the current abp-dns boot marker.
+watchdog_running() {
+  local lock="$STATE/watchdog.lock" meta="$AGH/run/watchdog.meta" boot_id meta_boot_id
+  [ -e "$lock" ] || { printf '0'; return; }
+  if "$BB" flock -n "$lock" true 2>/dev/null; then
+    printf '0'
+    return
+  fi
+  [ -r "$meta" ] || { printf '0'; return; }
+  boot_id=$(cat "${ABP_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null | "$BB" tr -d '[:space:]')
+  case "$boot_id" in ''|*[!A-Za-z0-9-]*) printf '0'; return ;; esac
+  "$BB" grep -Fxq 'engine=abp-dns' "$meta" 2>/dev/null || { printf '0'; return; }
+  meta_boot_id=$("$BB" awk -F= '$1 == "boot_id" { sub(/\r$/, "", $2); print $2; exit }' "$meta" 2>/dev/null)
+  if [ "$meta_boot_id" = "$boot_id" ]; then printf '1'; else printf '0'; fi
 }
 
 classify_dns_health() {
@@ -801,6 +878,7 @@ status() {
   printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nautostart=%s\nnotice_enabled=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$autostart" "$notice_setting"
   printf 'device_brand=%s\n' "$(device_brand)"
   printf 'dns_core_running=%s\ndns_health=%s\ndns_cache_entries=%s\n' "$running" "$health" "$dns_cache_entries"
+  printf 'watchdog_running=%s\n' "$(watchdog_running)"
   [ "$running" = 1 ] || pid=''
   if [ -n "$pid_mem" ]; then
     wait "$pid_mem" 2>/dev/null || true

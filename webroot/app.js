@@ -473,7 +473,7 @@ function syncDeviceTag() {
 }
 function layout(content) {
   applyTheme();
-  const sideState = state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideState = watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const app = $('#app .app');
   if (app) {
     $('#page-content').innerHTML = content;
@@ -493,6 +493,9 @@ function layout(content) {
   }
   $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="job-banner" class="job-banner" role="region" aria-label="后台任务状态" hidden></div><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
+function watchdogRebootRequired(s = state.status) {
+  return s?.dns_health === 'vpn_resume_wait' && s?.watchdog_running === '0';
+}
 function summaryText() {
   const s = state.status;
   if (state.error) return ['设备状态暂不可用', '请检查管理器的 Root WebUI 连接。', 'error'];
@@ -507,7 +510,10 @@ function summaryText() {
     return ['DNS 接管已旁路', `${proxy} 已连接，停止并稳定约 15 秒后按设置恢复。`, 'bypass'];
   }
   if (s.dns_health === 'vpn_state_unknown') return ['代理状态未知', '已临时旁路 DNS 接管。', 'bypass'];
-  if (s.dns_health === 'vpn_resume_wait') return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。', 'bypass'];
+  if (s.dns_health === 'vpn_resume_wait') {
+    if (s.watchdog_running === '0') return ['需重启手机以恢复接管', '模块更新后守护进程未运行，自动恢复倒计时不会生效，请重启手机完成更新。', 'bypass'];
+    return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。', 'bypass'];
+  }
   if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容异常', '请查看运行日志与环境诊断。', 'error'];
   if (s.dns_takeover === 'off') return ['已关闭系统接管', 'DNS 核心仍在运行。', 'off'];
   if (s.dns_health === 'takeover_unknown') return ['接管设置无法读取', '请查看环境诊断。', 'error'];
@@ -531,7 +537,7 @@ function takeoverText(s) {
   if (s?.dns_redirect === '1') return '重定向已应用';
   if (s?.dns_health === 'vpn_paused') return s.vpn_compat_state?.startsWith('netproxy_') ? 'NetProxy 下暂停' : 'VPN 下暂停';
   if (s?.dns_health === 'vpn_state_unknown') return '状态未知，已旁路';
-  if (s?.dns_health === 'vpn_resume_wait') return '等待恢复';
+  if (s?.dns_health === 'vpn_resume_wait') return watchdogRebootRequired(s) ? '需重启' : '等待恢复';
   if (s?.dns_health === 'vpn_compat_error') return '自动旁路状态异常';
   return s?.dns_redirect === '0' && s?.dns_takeover === 'off' ? '主动关闭' : `重定向${redirectText(s)}`;
 }
@@ -545,7 +551,8 @@ function avgLatencyMs(stats) {
   if (!Number.isFinite(raw) || raw <= 0) return '';
   return raw < 0.001 ? '< 1 ms' : `${Math.round(raw * 1000)} ms`;
 }
-function heroBadgeLabel(tone) {
+function heroBadgeLabel(tone, s = state.status) {
+  if (watchdogRebootRequired(s)) return '需重启';
   return ({ active: '防护运行中', bypass: '旁路暂停中', off: '防护未开启', error: '状态异常', pending: '读取状态' })[tone] || '状态检查';
 }
 function heroCrest(kind) {
@@ -946,6 +953,7 @@ function buildUnifiedSubscriptions() {
       const enabled = filter.enabled === true;
       const pendingRemove = Boolean(sourceUrl && pendingRemoveSet.has(sourceUrl));
       const rulesCount = filter.rules_count != null && Number.isFinite(Number(filter.rules_count)) ? Number(filter.rules_count) : null;
+      const loadStatus = typeof filter.status === 'string' ? filter.status : '';
       const lastUpdated = typeof filter.last_updated === 'string' && filter.last_updated.trim() ? filter.last_updated.trim() : '';
       knownUrls.add(url);
       if (sourceUrl) {
@@ -964,6 +972,7 @@ function buildUnifiedSubscriptions() {
         list: filter.list,
         name: filter.name || sourceMeta?.label || url,
         rulesCount,
+        loadStatus,
         lastUpdated,
         origin: isLocalMirror ? 'module' : 'external',
         pendingReplaceTo: sourceUrl ? (pendingReplaceByOld.get(sourceUrl) || '') : '',
@@ -1031,6 +1040,15 @@ function subscriptionCompanionNote(item) {
   if (item.pendingReplaceTo) return `待更新替换为 ${hostOf(item.pendingReplaceTo)}`;
   return '';
 }
+// A list that could not be loaded is not an empty upstream list: report the
+// reason instead of "0 条规则", which reads as if the subscription itself had
+// no rules. The status comes from the core; unknown values stay silent.
+function subscriptionLoadNote(item) {
+  if (!item.enabled) return '';
+  if (item.loadStatus === 'cache_missing') return '缓存缺失，待更新';
+  if (item.loadStatus === 'parse_error') return '规则解析失败，请更新';
+  return '';
+}
 function externalSubscriptionsSignature() {
   return sigHash(JSON.stringify([
     Boolean(state.status),
@@ -1063,7 +1081,9 @@ function externalSubscriptionsMarkup() {
     const statusBadge = pending ? `<span class="tag ${statusClass}">${statusLabel}</span>` : '';
     const typeLabel = item.list === 'allow' ? '放行订阅' : '拦截订阅';
     const metaParts = [typeLabel];
-    if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} 条规则`);
+    const loadNote = subscriptionLoadNote(item);
+    if (loadNote) metaParts.push(loadNote);
+    else if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} 条规则`);
     const updatedText = formatSubscriptionTime(item.lastUpdated);
     if (updatedText) metaParts.push(`更新于 ${updatedText}`);
     else if (item.status === 'pending_remove') metaParts.push(item.registered ? 'AdBlockPro DNS 尚未移除，待完成删除' : 'AdBlockPro DNS 已移除，待完成模块目录清理');
@@ -1075,7 +1095,7 @@ function externalSubscriptionsMarkup() {
     const detailOpen = state.subscriptionDetailKey === item.key;
     const editBtn = item.sourceUrl && item.status !== 'pending_remove' ? `<button class="btn" type="button" data-action="subscription-edit-open" data-sub-key="${esc(item.key)}">修改链接</button>` : '';
     const manageMenu = manageOpen ? `<div class="source-menu sub-manage-menu"><button class="btn" type="button" data-action="sub-detail-toggle" data-sub-key="${esc(item.key)}">${detailOpen ? '收起详情' : '详情'}</button><button class="btn" type="button" data-action="subscription-rename-open" data-sub-key="${esc(item.key)}">改名</button>${editBtn}<button class="btn" type="button" data-action="sub-copy-url" data-url="${esc(item.rawAddress)}">复制原始地址</button><button class="btn btn-danger" type="button" data-action="subscription-remove" data-sub-key="${esc(item.key)}">删除</button></div>` : '';
-    const detailBox = detailOpen ? `<div class="sub-detail-box"><div class="sub-full-url-wrap"><small>原始地址</small><code class="sub-full-url">${esc(item.rawAddress)}</code></div>${item.pendingReplaceTo ? `<div class="sub-full-url-wrap"><small>待更新替换为</small><code class="sub-full-url">${esc(item.pendingReplaceTo)}</code></div>` : ''}<p class="field-help">来源：${item.origin === 'module' ? '模块订阅管理' : 'AdBlockPro DNS 外部订阅'} · 类型：${typeLabel}${item.rulesCount !== null ? ` · 已加载 ${fmt(item.rulesCount)} 条` : ''}${updatedText ? ` · 最近更新 ${updatedText}` : ''}${note ? ` · ${note}` : ''}</p></div>` : '';
+    const detailBox = detailOpen ? `<div class="sub-detail-box"><div class="sub-full-url-wrap"><small>原始地址</small><code class="sub-full-url">${esc(item.rawAddress)}</code></div>${item.pendingReplaceTo ? `<div class="sub-full-url-wrap"><small>待更新替换为</small><code class="sub-full-url">${esc(item.pendingReplaceTo)}</code></div>` : ''}<p class="field-help">来源：${item.origin === 'module' ? '模块订阅管理' : 'AdBlockPro DNS 外部订阅'} · 类型：${typeLabel}${loadNote ? ` · ${loadNote}` : item.rulesCount !== null ? ` · 已加载 ${fmt(item.rulesCount)} 条` : ''}${updatedText ? ` · 最近更新 ${updatedText}` : ''}${note ? ` · ${note}` : ''}</p></div>` : '';
     const primaryControl = item.status === 'pending_remove'
       ? `<button class="btn sub-cancel-btn" type="button" data-action="pending-remove-retry" data-sub-key="${esc(item.key)}">重试清理</button>`
       : item.registered
@@ -1154,6 +1174,24 @@ function parseDomainCheck(raw) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.reason !== 'string' || !data.reason.trim()) throw new Error('检查结果缺少判定状态，暂时无法确认是否拦截。');
   return data;
 }
+function domainCheckSourceLabel(filterListId) {
+  if (!Number.isSafeInteger(filterListId) || filterListId <= 0) return `过滤器 ID：${filterListId}`;
+  const status = state.status?.dns_filter_json;
+  const filters = [
+    ...(Array.isArray(status?.filters) ? status.filters : []),
+    ...(Array.isArray(status?.whitelist_filters) ? status.whitelist_filters : []),
+  ];
+  const match = filters.find(filter => {
+    if (!filter || typeof filter !== 'object') return false;
+    const id = Number(filter.id);
+    return Number.isSafeInteger(id) && id === filterListId;
+  });
+  if (!match) return `过滤器 ID：${filterListId}`;
+  const url = typeof match.url === 'string' ? match.url : '';
+  if (url === 'adblock-pro-user-rules.txt' || url.endsWith('/adblock-pro-user-rules.txt')) return `过滤器 ID：${filterListId}`;
+  const name = typeof match.name === 'string' ? match.name.trim() : '';
+  return name ? `来源：${esc(name)}` : `过滤器 ID：${filterListId}`;
+}
 function domainCheckMarkup() {
   const check = state.domainCheck;
   if (!check) return '<p class="field-help">输入域名，查看本地过滤规则的判定和命中内容。</p>';
@@ -1179,11 +1217,12 @@ function domainCheckMarkup() {
   const [title, tone, help] = Object.prototype.hasOwnProperty.call(reasons, data.reason) ? reasons[data.reason] : ['未识别的检查状态', 'status-warn', '本地服务返回了未识别的状态，暂时无法确认是否拦截。'];
   const rules = Array.isArray(data.rules) ? data.rules.filter(rule => rule && typeof rule.text === 'string' && rule.text) : [];
   if (!rules.length && typeof data.rule === 'string' && data.rule) rules.push({ text: data.rule, filter_list_id: data.filter_id });
-  const matches = rules.length ? `<div class="domain-check-rules"><b>命中规则</b>${rules.map(rule => `<div><code>${esc(rule.text)}</code>${Number.isSafeInteger(rule.filter_list_id) ? `<small>过滤器 ID：${rule.filter_list_id}</small>` : ''}</div>`).join('')}</div>` : '';
+  const matches = rules.length ? `<div class="domain-check-rules"><b>命中规则</b>${rules.map(rule => `<div><code>${esc(rule.text)}</code>${Number.isSafeInteger(rule.filter_list_id) ? `<small>${domainCheckSourceLabel(rule.filter_list_id)}</small>` : ''}</div>`).join('')}</div>` : '';
   const rewritten = [typeof data.cname === 'string' ? data.cname : '', ...(Array.isArray(data.ip_addrs) ? data.ip_addrs.filter(ip => typeof ip === 'string') : [])].filter(Boolean);
   const target = rewritten.length ? `<p class="field-help">重写目标：${esc(rewritten.join('、'))}</p>` : '';
   const allow = data.reason === 'FilteredBlackList' && !check.stale ? `<div class="btn-row domain-check-actions"><button class="btn" data-action="observe-allow" data-domain="${esc(check.domain)}" ${state.busy ? 'disabled' : ''}>尝试加入个人放行名单</button></div><p class="field-help">仅在确认误拦截时放行；应用完成后请重新检查，重要订阅规则仍可能优先。</p>` : '';
-  return `${domain}<h3 class="domain-check-title ${tone}">${check.stale ? '上次结果：' : ''}${title}</h3><p class="field-help">${help}</p>${check.stale ? '<p class="field-help status-warn">规则状态可能已变化，请在后台任务结束后重新检查。</p>' : ''}${matches}${target}${allow}<details class="diagnostic-details"><summary>查看原始结果</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>`;
+  const block = data.reason === 'NotFilteredNotFound' && !check.stale ? `<div class="btn-row domain-check-actions"><button class="btn" data-action="observe-add" data-domain="${esc(check.domain)}" ${state.busy ? 'disabled' : ''}>加入个人拦截名单</button></div><p class="field-help">加入后会拦截该域名及其子域名；保存后自动应用个人名单，无需更新订阅。</p>` : '';
+  return `${domain}<h3 class="domain-check-title ${tone}">${check.stale ? '上次结果：' : ''}${title}</h3><p class="field-help">${help}</p>${check.stale ? '<p class="field-help status-warn">规则状态可能已变化，请在后台任务结束后重新检查。</p>' : ''}${matches}${target}${allow}${block}<details class="diagnostic-details"><summary>查看原始结果</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>`;
 }
 function syncDomainCheck(updateResult = true) {
   if (updateResult) {
@@ -1195,6 +1234,8 @@ function syncDomainCheck(updateResult = true) {
   if (button) { button.disabled = state.busy || Boolean(state.domainCheck?.pending); button.textContent = state.domainCheck?.pending ? '检查中…' : '检查'; }
   const allow = $('#domain-result [data-action="observe-allow"]');
   if (allow) allow.disabled = state.busy;
+  const block = $('#domain-result [data-action="observe-add"]');
+  if (block) block.disabled = state.busy;
 }
 function invalidateDomainCheck() {
   domainCheckRequestId += 1;
@@ -2547,7 +2588,7 @@ function setText(selector, value, root = document) {
 }
 function updateChromeStatus() {
   if (!$('#app .app')) return;
-  const sideState = state.error ? '状态读取失败' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideState = state.error ? '状态读取失败' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const sideLabel = $('.side-footer strong');
   if (sideLabel) {
     const dot = $('.dot', sideLabel);
@@ -4663,6 +4704,53 @@ document.addEventListener('close', event => {
   modal.callback = null;
   modal.replaceChildren();
 }, true);
+
+// Feedback #11: hide the bottom navigation while a text field is being edited
+// so the fixed bar is not lifted above the soft keyboard. Dual-signal, Android 10
+// WebView compatible: focus events primary, visualViewport as dismiss fallback.
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'hidden', 'image']);
+function isTextInputElement(el) {
+  if (!el || typeof el !== 'object') return false;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toLowerCase() : '';
+  if (tag === 'textarea') return true;
+  const editable = el.getAttribute?.('contenteditable');
+  if (el.isContentEditable === true || (editable !== null && editable !== undefined && editable !== 'false')) return true;
+  if (tag !== 'input') return false;
+  const type = (el.getAttribute?.('type') || el.type || 'text').toLowerCase();
+  return !NON_TEXT_INPUT_TYPES.has(type);
+}
+let keyboardBlurTimer = 0;
+let keyboardSawViewportShrink = false;
+function setKeyboardOpen(open) {
+  const body = document.body;
+  if (!body?.classList) return;
+  body.classList.toggle('keyboard-open', Boolean(open));
+  if (!open) keyboardSawViewportShrink = false;
+}
+document.addEventListener('focusin', event => {
+  if (!isTextInputElement(event.target)) return;
+  if (keyboardBlurTimer) { clearTimeout(keyboardBlurTimer); keyboardBlurTimer = 0; }
+  keyboardSawViewportShrink = false;
+  setKeyboardOpen(true);
+});
+document.addEventListener('focusout', () => {
+  if (keyboardBlurTimer) clearTimeout(keyboardBlurTimer);
+  keyboardBlurTimer = setTimeout(() => {
+    keyboardBlurTimer = 0;
+    if (!isTextInputElement(document.activeElement)) setKeyboardOpen(false);
+  }, 120);
+});
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', () => {
+    const body = document.body;
+    if (!body?.classList?.contains?.('keyboard-open')) return;
+    const viewportHeight = window.visualViewport.height;
+    const fullHeight = window.innerHeight || 0;
+    if (!viewportHeight || !fullHeight) return;
+    if (viewportHeight < fullHeight - 80) { keyboardSawViewportShrink = true; return; }
+    if (keyboardSawViewportShrink && viewportHeight >= fullHeight - 2) setKeyboardOpen(false);
+  });
+}
 
 watchSystemTheme();
 async function init() {

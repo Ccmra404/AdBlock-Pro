@@ -31,11 +31,12 @@ function harness() {
     return { tag, querySelector(selector) { return selector === '.tag' ? tag : null; } };
   });
   const storage = new Map();
+  const handlers = {};
   const document = {
     documentElement: {},
     body: {},
     hidden: false,
-    addEventListener() {},
+    addEventListener(name, handler) { handlers[name] = handler; },
     querySelector(selector) {
       if (selector === '#toast') return toastNode;
       if (selector === '.hero-sub') return heroDescription;
@@ -68,8 +69,8 @@ function harness() {
   });
   vm.runInContext(source, context);
   const methods = vm.runInContext(
-    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, abandonPendingJob, retryPendingJob, forceAbandonPendingJob, jobBannerMarkup, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation })', context);
-  return { ...methods, pending, controls, timers, serviceRows, heroDescription, hero, heroSymbol, heroTitle, heroBadge, heroStat, heroStatValue, heroChips, context };
+    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, abandonPendingJob, retryPendingJob, forceAbandonPendingJob, jobBannerMarkup, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation, domainCheckMarkup })', context);
+  return { ...methods, pending, controls, timers, handlers, serviceRows, heroDescription, hero, heroSymbol, heroTitle, heroBadge, heroStat, heroStatValue, heroChips, context };
 }
 const status = (state, mode = 'balanced') =>
   ({ errno: 0, stdout: 'state=' + state + ' blocked=25 mode=' + mode + '\nfiltering_enabled=true' });
@@ -233,6 +234,53 @@ test('hero tone and icon map every status category on first render', () => {
     assert.equal(summary[2], tone, name);
     assert.match(markup, new RegExp(`class="panel hero" data-tone="${tone}"`), name);
     assert.match(markup, new RegExp(`class="hero-symbol" data-kind="${kind}"`), name);
+  }
+});
+
+test('vpn resume_wait with a stopped watchdog prompts a reboot instead of a recovery countdown', () => {
+  const h = harness();
+  h.state.page = 'home';
+  h.state.status = {
+    state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_resume_wait',
+    dns_takeover: 'on', dns_redirect: '0', watchdog_running: '0',
+  };
+  const summary = h.summaryText();
+  assert.equal(summary[0], '需重启手机以恢复接管');
+  assert.match(summary[1], /模块更新后守护进程未运行/);
+  assert.equal(summary[2], 'bypass');
+  const markup = h.homePage();
+  assert.match(markup, /需重启手机以恢复接管/);
+  assert.match(markup, /模块更新后守护进程未运行/);
+  assert.match(markup, /data-hero-badge>需重启<\/span>/);
+  assert.doesNotMatch(markup, /15 秒后恢复/);
+  assert.doesNotMatch(summary.join(' '), /15 秒后恢复/);
+  h.syncStatusView();
+  assert.equal(h.heroBadge.textContent, '需重启');
+  assert.equal(h.heroTitle.textContent, '需重启手机以恢复接管');
+  assert.match(h.heroDescription.textContent, /模块更新后守护进程未运行/);
+});
+
+test('vpn resume_wait keeps the original recovery copy when the watchdog runs or is unknown', () => {
+  for (const status of [
+    { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_resume_wait',
+      dns_takeover: 'on', dns_redirect: '0', watchdog_running: '1' },
+    { state: 'bypassed', dns_core_running: '1', dns_listener: '1', dns_health: 'vpn_resume_wait',
+      dns_takeover: 'on', dns_redirect: '0' },
+  ]) {
+    const h = harness();
+    h.state.page = 'home';
+    h.state.status = status;
+    const summary = h.summaryText();
+    assert.equal(summary[0], '正在等待恢复接管');
+    assert.match(summary[1], /15 秒后恢复/);
+    assert.equal(summary[2], 'bypass');
+    const markup = h.homePage();
+    assert.match(markup, /data-hero-badge>旁路暂停中<\/span>/);
+    assert.doesNotMatch(markup, /需重启/);
+    h.syncStatusView();
+    assert.equal(h.heroBadge.textContent, '旁路暂停中');
+    assert.equal(h.heroTitle.textContent, '正在等待恢复接管');
+    assert.match(h.heroDescription.textContent, /15 秒后恢复/);
   }
 });
 
@@ -774,6 +822,75 @@ test('backup groups mix action rows and disclosure rows under the same separator
   assert.match(group, /class="m3-row group-disclosure"/);
 });
 
+test('domain check resolves filter_list_id to matched subscription names', () => {
+  const h = harness();
+  h.state.status = {
+    dns_filter_json: {
+      filters: [
+        { id: 42, name: 'AdList <Core>', url: 'https://lists.example/ads.txt', enabled: true },
+        { id: 1791638913, name: 'AdBlock Pro Personal Rules', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt', enabled: true },
+      ],
+      whitelist_filters: [
+        { id: 77, name: 'Manual Allow', url: 'https://lists.example/allow.txt', enabled: true },
+      ],
+    },
+  };
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'FilteredBlackList', rules: [{ filter_list_id: 42, text: '||ads.example^' }] } };
+  const blocked = h.domainCheckMarkup();
+  assert.match(blocked, /来源：AdList &lt;Core&gt;/);
+  assert.doesNotMatch(blocked, /<Core>|过滤器 ID：42/);
+
+  h.state.domainCheck = { domain: 'allow.example', data: { reason: 'NotFilteredWhiteList', rules: [{ filter_list_id: 77, text: '@@||allow.example^' }] } };
+  assert.match(h.domainCheckMarkup(), /来源：Manual Allow/);
+
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'FilteredBlackList', rules: [{ filter_list_id: 1791638913, text: '||ads.example^' }] } };
+  assert.match(h.domainCheckMarkup(), /过滤器 ID：1791638913/);
+  assert.doesNotMatch(h.domainCheckMarkup(), /来源：AdBlock Pro Personal Rules/);
+});
+
+test('domain check safely falls back to filter ID when no subscription name matches', () => {
+  const h = harness();
+  h.state.status = { dns_filter_json: { filters: [{ id: 5, name: '   ', url: 'https://lists.example/empty.txt', enabled: true }], whitelist_filters: [] } };
+  for (const [id, expected] of [[123, '过滤器 ID：123'], [0, '过滤器 ID：0'], [5, '过滤器 ID：5']]) {
+    h.state.domainCheck = { domain: 'ads.example', data: { reason: 'FilteredBlackList', rules: [{ filter_list_id: id, text: '||ads.example^' }] } };
+    const html = h.domainCheckMarkup();
+    assert.match(html, new RegExp(expected));
+    assert.doesNotMatch(html, /来源：/);
+  }
+});
+
+test('unfiltered domain check offers quick personal block with busy, stale and filtered guards', async () => {
+  const h = harness();
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'NotFilteredNotFound' } };
+  const html = h.domainCheckMarkup();
+  assert.match(html, /加入个人拦截名单/);
+  assert.match(html, /data-action="observe-add"[^>]*data-domain="ads\.example"/);
+  assert.doesNotMatch(html, /data-action="observe-add"[^>]*disabled/);
+
+  h.state.busy = true;
+  assert.match(h.domainCheckMarkup(), /data-action="observe-add"[^>]*disabled/);
+  h.state.busy = false;
+
+  h.state.domainCheck = { domain: 'ads.example', stale: true, data: { reason: 'NotFilteredNotFound' } };
+  assert.doesNotMatch(h.domainCheckMarkup(), /data-action="observe-add"|加入个人拦截名单/);
+
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'FilteredBlackList' } };
+  assert.doesNotMatch(h.domainCheckMarkup(), /data-action="observe-add"|加入个人拦截名单/);
+
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'NotFilteredNotFound' } };
+  vm.runInContext(`
+    __blockCalls = []; __confirm = null;
+    confirm = (title, message, label, onYes) => { __confirm = { title, message, label }; onYes(); };
+    savePersonalDomain = async (action, domain, kind) => { __blockCalls.push([action, domain, kind]); };
+  `, h.context);
+  const button = { dataset: { action: 'observe-add', domain: 'ads.example' } };
+  await h.handlers.click({ target: { closest: selector => (selector === '[data-action], [data-filter]' ? button : null) } });
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext('__blockCalls.length', h.context), 1);
+  assert.deepEqual(Array.from(vm.runInContext('__blockCalls[0]', h.context)), ['add-blacklist', 'ads.example', 'blacklist']);
+  assert.match(vm.runInContext('__confirm.message', h.context), /ads\.example/);
+});
+
 test('maintenance tools no longer offer a manual stats reset', () => {
   // 5a8cd39 removed the entry on request: the weekly counters roll over on the
   // ISO week, so a manual reset only invited accidental data loss. The shell
@@ -918,4 +1035,134 @@ test('monitor 10-minute timeout preserves pending lock until explicit re-check c
   assert.equal(h.state.jobStalled, false);
   assert.equal(h.state.job, null);
   assert.equal(vm.runInContext('localStorage.getItem("abp-pending-job")', h.context), null);
+});
+
+function keyboardHarness() {
+  const handlers = {};
+  const viewportHandlers = {};
+  const classes = new Set();
+  const timers = new Map();
+  let timerSeq = 0;
+  const body = {
+    classList: {
+      add(name) { classes.add(name); },
+      remove(name) { classes.delete(name); },
+      contains(name) { return classes.has(name); },
+      toggle(name, force) {
+        const enabled = force === undefined ? !classes.has(name) : Boolean(force);
+        if (enabled) classes.add(name); else classes.delete(name);
+        return enabled;
+      },
+    },
+  };
+  const document = {
+    documentElement: {},
+    body,
+    hidden: false,
+    activeElement: body,
+    addEventListener(type, handler) { (handlers[type] ||= []).push(handler); },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+  };
+  const visualViewport = {
+    height: 800,
+    addEventListener(type, handler) { (viewportHandlers[type] ||= []).push(handler); },
+  };
+  const window = { innerHeight: 800, visualViewport };
+  const storage = new Map();
+  const context = vm.createContext({
+    document,
+    window,
+    localStorage: {
+      getItem(key) { return storage.get(key) ?? null; },
+      setItem(key, value) { storage.set(key, String(value)); },
+      removeItem(key) { storage.delete(key); },
+    },
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    setTimeout(callback, delay) { const id = ++timerSeq; timers.set(id, { callback, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    setInterval() {},
+  });
+  vm.runInContext(source, context);
+  const fire = (type, event) => (handlers[type] || []).forEach(handler => handler(event));
+  const resizeViewport = height => {
+    visualViewport.height = height;
+    (viewportHandlers.resize || []).forEach(handler => handler());
+  };
+  const flushTimers = () => {
+    for (const [id, timer] of [...timers]) {
+      timers.delete(id);
+      timer.callback();
+    }
+  };
+  return { context, document, body, classes, timers, fire, resizeViewport, flushTimers };
+}
+
+test('text inputs mark keyboard-open and non-text controls do not', () => {
+  const h = keyboardHarness();
+  const text = { tagName: 'INPUT', type: 'text' };
+  const textarea = { tagName: 'TEXTAREA' };
+  const checkbox = { tagName: 'INPUT', type: 'checkbox' };
+  const button = { tagName: 'INPUT', type: 'button' };
+  const editable = { tagName: 'DIV', getAttribute: name => name === 'contenteditable' ? 'true' : null, isContentEditable: true };
+  const notEditable = { tagName: 'DIV', getAttribute: name => name === 'contenteditable' ? 'false' : null, isContentEditable: false };
+
+  h.fire('focusin', { target: checkbox });
+  assert.equal(h.classes.has('keyboard-open'), false, 'checkbox does not open keyboard');
+  h.fire('focusin', { target: button });
+  assert.equal(h.classes.has('keyboard-open'), false, 'button does not open keyboard');
+  h.fire('focusin', { target: notEditable });
+  assert.equal(h.classes.has('keyboard-open'), false, 'contenteditable=false is ignored');
+
+  h.fire('focusin', { target: text });
+  assert.equal(h.classes.has('keyboard-open'), true, 'text input sets keyboard-open');
+  h.document.activeElement = h.body;
+  h.fire('focusout', {});
+  h.flushTimers();
+  assert.equal(h.classes.has('keyboard-open'), false, 'blur removes keyboard-open after debounce');
+
+  h.fire('focusin', { target: textarea });
+  assert.equal(h.classes.has('keyboard-open'), true, 'textarea sets keyboard-open');
+  h.document.activeElement = h.body;
+  h.fire('focusout', {});
+  h.flushTimers();
+  assert.equal(h.classes.has('keyboard-open'), false);
+
+  h.fire('focusin', { target: editable });
+  assert.equal(h.classes.has('keyboard-open'), true, 'contenteditable sets keyboard-open');
+});
+
+test('switching directly between text inputs keeps keyboard-open through the debounce', () => {
+  const h = keyboardHarness();
+  const first = { tagName: 'INPUT', type: 'search' };
+  const second = { tagName: 'INPUT', type: 'email' };
+  h.fire('focusin', { target: first });
+  assert.equal(h.classes.has('keyboard-open'), true);
+  h.document.activeElement = second;
+  h.fire('focusout', {});
+  assert.equal(h.timers.size, 1, 'focusout schedules a debounce timer');
+  h.fire('focusin', { target: second });
+  assert.equal(h.timers.size, 0, 'focusin cancels the pending blur timer');
+  assert.equal(h.classes.has('keyboard-open'), true, 'switching inputs does not flicker');
+  h.document.activeElement = h.body;
+  h.fire('focusout', {});
+  const [timer] = [...h.timers.values()];
+  assert.equal(timer.delay, 120);
+  h.flushTimers();
+  assert.equal(h.classes.has('keyboard-open'), false);
+});
+
+test('visualViewport collapse clears keyboard-open only after an observed shrink', () => {
+  const h = keyboardHarness();
+  const input = { tagName: 'INPUT', type: 'text' };
+  h.document.activeElement = input;
+  h.fire('focusin', { target: input });
+  assert.equal(h.classes.has('keyboard-open'), true);
+  h.resizeViewport(800);
+  assert.equal(h.classes.has('keyboard-open'), true, 'full-height resize right after focus does not remove it');
+  h.resizeViewport(480);
+  assert.equal(h.classes.has('keyboard-open'), true, 'keyboard shown keeps keyboard-open');
+  h.resizeViewport(800);
+  assert.equal(h.classes.has('keyboard-open'), false, 'viewport returning to full height clears keyboard-open');
 });

@@ -860,3 +860,84 @@ func TestStoreRefreshRemoteConcurrencyBound(t *testing.T) {
 		t.Fatalf("peak concurrency = %d, want <= 2", peak)
 	}
 }
+
+// staleCountsFixture persists four lists that all carry a stale rules_count so
+// the reload has to overwrite or discard it instead of reporting it.
+func staleCountsFixture(t *testing.T) (string, Config) {
+	t.Helper()
+	path, cfg := testConfig(t)
+	cfg.UserRules = []string{}
+	cfg.WhitelistFilters = []FilterList{}
+	cfg.Filters = []FilterList{
+		{ID: 2001, Name: "fresh", URL: "https://lists.test/fresh.txt", Enabled: true, RulesCount: 999},
+		{ID: 2002, Name: "pending", URL: "https://lists.test/pending.txt", Enabled: true, RulesCount: 999},
+		{ID: 2003, Name: "broken", URL: "https://lists.test/broken.txt", Enabled: true, RulesCount: 999},
+		{ID: 2004, Name: "off", URL: "https://lists.test/off.txt", Enabled: false, RulesCount: 999},
+	}
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-2001.txt"), "||fresh-a.example^\n||fresh-b.example^\n")
+	// The second list has no cache file at all: the download never happened.
+	// The third one is a directory, so opening succeeds and parsing fails.
+	if err := os.MkdirAll(filepath.Join(cfg.CacheDir, "filter-2003.txt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	return path, cfg
+}
+
+func TestLoadListReportsStatus(t *testing.T) {
+	path, _ := staleCountsFixture(t)
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.RuleCount(); got != 2 {
+		t.Fatalf("RuleCount = %d, want 2 (only the readable list)", got)
+	}
+	snap := store.Snapshot()
+	filters := snap.Filters
+	if len(filters) != 4 {
+		t.Fatalf("filters = %d", len(filters))
+	}
+	if filters[0].Status != FilterStatusOK || filters[0].RulesCount != 2 {
+		t.Errorf("fresh = %+v, want ok/2", filters[0])
+	}
+	if filters[1].Status != FilterStatusCacheMissing || filters[1].RulesCount != 0 {
+		t.Errorf("pending = %+v, want cache_missing/0", filters[1])
+	}
+	if filters[2].Status != FilterStatusParseError || filters[2].RulesCount != 0 {
+		t.Errorf("broken = %+v, want parse_error/0", filters[2])
+	}
+	if filters[3].Status != "" {
+		t.Errorf("disabled status = %q, want empty", filters[3].Status)
+	}
+	// Status is runtime state: it must never reach abp-dns.json.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"status"`) {
+		t.Fatalf("status leaked into the persisted configuration: %s", raw)
+	}
+}
+
+func TestLoadListClearsStatusWhenFilteringDisabled(t *testing.T) {
+	path, _ := staleCountsFixture(t)
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetFilteringEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.RuleCount(); got != 0 {
+		t.Fatalf("RuleCount = %d, want 0 while filtering is disabled", got)
+	}
+	snap := store.Snapshot()
+	for _, list := range append(append([]FilterList{}, snap.Filters...), snap.WhitelistFilters...) {
+		if list.Status != "" {
+			t.Errorf("filter %d keeps status %q while filtering is off", list.ID, list.Status)
+		}
+	}
+}

@@ -101,6 +101,18 @@ watchdog_acquired=0
 exec 9>"$STATE_DIR/watchdog.lock" 2>/dev/null || true
 if "$BB" flock -n 9 2>/dev/null; then
   watchdog_acquired=1
+  # Identity marker for the abp-dns watchdog: read-only status checks compare
+  # it with the current boot_id so a stale legacy AdGuardHome lock is detected.
+  watchdog_boot_id=$(cat "${ABP_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null | "$BB" tr -d '[:space:]')
+  if [ -n "$watchdog_boot_id" ] &&
+     abp_mkdir_p /data/adb/adblockpro/run >/dev/null 2>&1 &&
+     printf 'engine=abp-dns\nboot_id=%s\n' "$watchdog_boot_id" > /data/adb/adblockpro/run/watchdog.meta.tmp.$$ 2>/dev/null &&
+     chmod 600 /data/adb/adblockpro/run/watchdog.meta.tmp.$$ 2>/dev/null &&
+     mv -f /data/adb/adblockpro/run/watchdog.meta.tmp.$$ /data/adb/adblockpro/run/watchdog.meta 2>/dev/null; then
+    :
+  else
+    rm -f /data/adb/adblockpro/run/watchdog.meta.tmp.$$ 2>/dev/null || true
+  fi
   "$BB" inotifyd /data/adb/adblockpro/scripts/inotify.sh "$MODDIR:d,n" 9>&- &
 elif [ "$watchdog_only" = 1 ]; then
   exit 0

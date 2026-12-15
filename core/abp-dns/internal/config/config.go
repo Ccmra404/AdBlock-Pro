@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/netip"
 	"net/url"
@@ -90,7 +91,21 @@ type FilterList struct {
 	Enabled     bool      `json:"enabled"`
 	RulesCount  int       `json:"rules_count"`
 	LastUpdated time.Time `json:"last_updated"`
+	// Status is the outcome of the last load attempt ("ok", "cache_missing"
+	// or "parse_error"). It is runtime state only: the JSON tag keeps it out
+	// of abp-dns.json so the on-disk schema stays unchanged, and it is empty
+	// for disabled lists and while filtering is off.
+	Status string `json:"-"`
 }
+
+// Load status values reported per subscription list. RulesCount of a list
+// that is not FilterStatusOK is zero, so a stale count from an earlier load
+// is never reported as if the subscription were active.
+const (
+	FilterStatusOK           = "ok"
+	FilterStatusCacheMissing = "cache_missing"
+	FilterStatusParseError   = "parse_error"
+)
 
 // QueryLog holds the query log settings exposed through the control API.
 type QueryLog struct {
@@ -969,6 +984,14 @@ func buildEngine(c *Config) (*rules.Engine, int, error) {
 		return nil, 0, errors.New("config: nil configuration")
 	}
 	if !c.FilteringEnabled {
+		// No engine is active, so a per-list load status would claim rules
+		// that are not filtering anything.
+		for i := range c.Filters {
+			c.Filters[i].Status = ""
+		}
+		for i := range c.WhitelistFilters {
+			c.WhitelistFilters[i].Status = ""
+		}
 		return nil, 0, nil
 	}
 	engine := rules.New()
@@ -989,13 +1012,20 @@ func buildEngine(c *Config) (*rules.Engine, int, error) {
 	return engine, engine.Len(), nil
 }
 
+// loadList loads one subscription file into engine and records what actually
+// happened. A list that cannot be read or parsed reports zero rules and a
+// status instead of the count of a previous, no longer active load.
 func loadList(c *Config, engine *rules.Engine, list *FilterList, whitelist bool) {
 	if !list.Enabled {
+		list.Status = ""
 		return
 	}
 	source := c.FilterSource(*list)
 	f, err := os.Open(source)
 	if err != nil {
+		list.RulesCount = 0
+		list.Status = FilterStatusCacheMissing
+		log.Printf("WARN: filter %d: cannot open %s: %v", list.ID, source, err)
 		return
 	}
 	defer f.Close()
@@ -1008,9 +1038,13 @@ func loadList(c *Config, engine *rules.Engine, list *FilterList, whitelist bool)
 		stats, err = engine.LoadList(listID, false, f)
 	}
 	if err != nil {
+		list.RulesCount = 0
+		list.Status = FilterStatusParseError
+		log.Printf("WARN: filter %d: cannot parse %s: %v", list.ID, source, err)
 		return
 	}
 	list.RulesCount = stats.Added
+	list.Status = FilterStatusOK
 }
 
 // loadAllowList loads a whitelist subscription. Whitelist lists contain the
