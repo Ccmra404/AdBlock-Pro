@@ -32,9 +32,8 @@ An open-source DNS ad blocker, per-app filtering and domain analysis module for 
 - **[Domain observation & multi-type checks](docs/shared-app-rules.md)** — observe candidate domains, inspect matching rules across `A` / `AAAA` / `HTTPS` and trace subscription sources, with optional SNI observation.
 - **[Optional AI-assisted classification](docs/ai-domain-analysis.md)** — assess domain purposes and confirm rules manually.
 - **[Community shared rules](docs/shared-app-rules.md)** — browse and sync maintainer-reviewed rules, or submit a candidate.
-- **Companion app & redacted feedback** — standalone `AdBlock Pro Companion` (launcher icon, Quick Settings tile and status widget, no internet permission, one-tap install) plus in-app sanitized feedback without a GitHub login.
 
-Also includes unified rule subscriptions (online-refreshable curated catalog and custom HTTPS sources), daily updates, personal allow/block list import and export, trusted Wi-Fi auto-pause, upstream DNS settings, block and cache policies, configuration backup and restore, operation logs, and a WebUI with Material / Miuix styles, default minimal-white and color accents, and multi-tier font scaling.
+Also includes unified rule subscriptions (online-refreshable curated catalog and custom HTTPS sources), daily updates, personal allow/block list import and export, a standalone companion app (no internet permission, one-tap install), in-app redacted feedback without GitHub login, trusted Wi-Fi auto-pause, upstream DNS settings, block and cache policies, configuration backup and restore, operation logs, and a Material / Miuix WebUI.
 
 ## WebUI preview
 
