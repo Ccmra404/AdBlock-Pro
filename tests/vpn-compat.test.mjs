@@ -32,10 +32,11 @@ function fixture(t, { vpn = false, paused = vpn, compat = 'on', takeover = 'on',
   writeFileSync(path.join(agh, 'bin/agh.pid'), '777\n');
   if (core) writeFileSync(path.join(proc, '777/cmdline'), Buffer.from(shellPath(agh) + '/bin/abp-dns\0'));
   const netInterfaces = interfaces ?? (vpn ? [['tun0', '0x1001']] : []);
-  for (const [name, flags] of netInterfaces) {
+  for (const [name, flags, tunFlags] of netInterfaces) {
     const interfaceDir = path.join(sys, name);
     mkdirSync(interfaceDir, { recursive: true });
     if (flags !== null) writeFileSync(path.join(interfaceDir, 'flags'), flags + '\n');
+    if (tunFlags !== undefined && tunFlags !== null) writeFileSync(path.join(interfaceDir, 'tun_flags'), tunFlags + '\n');
   }
   if (!netReadable) rmSync(sys, { recursive: true, force: true });
   writeFileSync(path.join(proc, 'net/udp'), 'sl local_address rem_address st\n 0: 0100007F:15D7 00000000:0000 07 00000000:00000000 00:00000000 00000000 1000 0 1 00000000\n');
@@ -223,6 +224,32 @@ test('a down kernel tunl0 placeholder is not mistaken for an active VPN', t => {
   const r = f.run('detect');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'absent');
+});
+
+test('custom-named active TUN interface with sysfs tun_flags triggers VPN bypass', t => {
+  const f = fixture(t, { interfaces: [['wlan0', '0x1003'], ['Meta', '0x1091', '0x1001']], paused: false });
+  assert.equal(f.run('detect').stdout.trim(), 'active');
+  const r = f.run('start-guard');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'paused-vpn');
+  assert.equal(f.state('vpn-compat-state'), 'vpn');
+  assert.equal(f.firewall(), '0');
+});
+
+test('down custom-named TUN interface and module down empty tun0 do not trigger VPN bypass', t => {
+  const f = fixture(t, { interfaces: [['tun0', '0x1090', '0x1001'], ['sing-tun', '0x1090', '0x1001'], ['wlan0', '0x1003']] });
+  const r = f.run('detect');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'absent');
+});
+
+test('utun and tailscale active interfaces trigger VPN bypass even without tun_flags', t => {
+  for (const name of ['utun0', 'tailscale0']) {
+    const f = fixture(t, { interfaces: [[name, '0x1091']] });
+    const r = f.run('detect');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), 'active', `${name} should be detected as active`);
+  }
 });
 
 test('an unreadable matching tunnel state remains unknown', t => {
