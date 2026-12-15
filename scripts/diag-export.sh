@@ -82,9 +82,11 @@ esac
 
 stage=''
 scrub=''
+pub_allowlist=''
 cleanup() {
   [ -z "$stage" ] || rm -rf "$stage"
   [ -z "$scrub" ] || rm -f "$scrub"
+  [ -z "$pub_allowlist" ] || rm -f "$pub_allowlist"
 }
 trap 'cleanup' EXIT
 trap 'cleanup; exit 130' INT TERM HUP
@@ -100,6 +102,12 @@ if [ -z "$scrub" ]; then
   : > "$scrub" || exit 1
 fi
 : > "$scrub" || exit 1
+pub_allowlist=$("$BB" mktemp "$TMP_BASE/.abp-diag-pub.XXXXXX" 2>/dev/null) || pub_allowlist=''
+if [ -z "$pub_allowlist" ]; then
+  pub_allowlist=$TMP_BASE/.abp-diag-pub.$$
+  : > "$pub_allowlist" || exit 1
+fi
+: > "$pub_allowlist" || exit 1
 
 prop() {
   local value=''
@@ -136,7 +144,92 @@ case "$root_family" in KernelSU|Magisk|APatch) ;; *) root_family=unknown ;; esac
 
 # Known Wi-Fi SSIDs are only read to remove them from the bundle; the settings
 # file itself is never exported verbatim.
-build_scrub_list() {
+build_scrub_list
+
+# Build an exact allowlist of reviewed built-in public blocklist subscriptions
+# in both formats stored in abp-dns.json:
+#   1) Direct reviewed HTTPS URLs (legacy / direct abp-dns subscriptions)
+#   2) Module-rendered local paths: /data/adb/adblockpro/bin/userfilters/adblock-pro-source-<sha256(url)>.txt
+#      and .../adblock-pro-shared-app-rules.txt
+# User custom URLs (whether stored as direct HTTPS URLs or rendered locally to
+# adblock-pro-source-<sha256(custom_url)>.txt) are NEVER added here and always
+# classify as "unknown" (redacted).
+build_public_allowlist() {
+  local mod_dir reg_file u key
+  : > "$pub_allowlist" 2>/dev/null || return 0
+  printf '%s\n' '/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt' >> "$pub_allowlist"
+  if [ "$AGH" != '/data/adb/adblockpro' ]; then
+    printf '%s/bin/userfilters/adblock-pro-shared-app-rules.txt\n' "$AGH" >> "$pub_allowlist"
+  fi
+  mod_dir=${MODULE_PROP%/*}
+  reg_file="$mod_dir/rules/source-registry.tsv"
+  {
+    cat <<'EOF'
+https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
+https://lingeringsound.github.io/10007_auto/reward
+https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward
+https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward
+https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
+https://lingeringsound.github.io/10007_auto/adb.txt
+https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/adb.txt
+https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/adb.txt
+https://raw.githubusercontent.com/lingeringsound/10007_auto/master/adb.txt
+https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt
+https://script.cx.ms/awavenue/AWAvenue-Ads-Rule-Adguard.txt
+https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/AWAvenue-Ads-Rule.txt
+https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/AWAvenue-Ads-Rule.txt
+https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Adguard-Only.Ads.txt
+https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/Filters/AWAvenue-Ads-Rule-Adguard-Only.Ads.txt
+https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt
+https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt
+https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt
+https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt
+https://anti-ad.net/easylist.txt
+https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt
+https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-easylist.txt
+https://adguardteam.github.io/HostlistsRegistry/assets/filter_29.txt
+https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
+https://raw.githubusercontent.com/AdguardTeam/AdGuardSDNSFilter/gh-pages/Filters/filter.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt
+https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt
+https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/pro.mini.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.xiaomi.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.oppo-realme.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.vivo.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.samsung.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.huawei.txt
+https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt
+https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt
+https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt
+EOF
+    if [ -r "$reg_file" ]; then
+      "$BB" awk -F '\t' '
+        { sub(/\r$/, "") }
+        /^#/ || /^$/ { next }
+        NF == 2 && ($1 == "10007" || $1 == "awa-full" || $1 == "goodbyeads" || $1 == "shared") &&
+        $2 ~ /^https:\/\/[^[:space:]?@]+$/ { print $2 }
+      ' "$reg_file" 2>/dev/null
+    fi
+  } | "$BB" awk '!seen[$0]++' 2>/dev/null | while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    printf '%s\n' "$u" >> "$pub_allowlist"
+    key=$(printf '%s' "$u" | "$BB" sha256sum 2>/dev/null | "$BB" awk '{print $1}')
+    case "$key" in
+      ''|*[!0-9a-fA-F]*) ;;
+      *)
+        if [ ${#key} -eq 64 ]; then
+          printf '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-%s.txt\n' "$key" >> "$pub_allowlist"
+          if [ "$AGH" != '/data/adb/adblockpro' ]; then
+            printf '%s/bin/userfilters/adblock-pro-source-%s.txt\n' "$AGH" "$key" >> "$pub_allowlist"
+          fi
+        fi
+        ;;
+    esac
+  done
+}
+
+build_public_allowlist() {
   [ -r "$SETTINGS" ] || return 0
   "$BB" awk '
     { sub(/\r$/, "") }
@@ -270,6 +363,91 @@ redact_file() {
 }
 
 build_scrub_list
+
+# Build an exact allowlist of reviewed built-in public blocklist subscriptions
+# in both formats stored in abp-dns.json:
+#   1) Direct reviewed HTTPS URLs (legacy / direct abp-dns subscriptions)
+#   2) Module-rendered local paths: /data/adb/adblockpro/bin/userfilters/adblock-pro-source-<sha256(url)>.txt
+#      and .../adblock-pro-shared-app-rules.txt
+# User custom URLs (whether stored as direct HTTPS URLs or rendered locally to
+# adblock-pro-source-<sha256(custom_url)>.txt) are NEVER added here and always
+# classify as "unknown" (redacted).
+build_public_allowlist() {
+  local mod_dir reg_file u key
+  : > "$pub_allowlist" 2>/dev/null || return 0
+  printf '%s\n' '/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt' >> "$pub_allowlist"
+  if [ "$AGH" != '/data/adb/adblockpro' ]; then
+    printf '%s/bin/userfilters/adblock-pro-shared-app-rules.txt\n' "$AGH" >> "$pub_allowlist"
+  fi
+  mod_dir=${MODULE_PROP%/*}
+  reg_file="$mod_dir/rules/source-registry.tsv"
+  {
+    cat <<'EOF'
+https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
+https://lingeringsound.github.io/10007_auto/reward
+https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward
+https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward
+https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
+https://lingeringsound.github.io/10007_auto/adb.txt
+https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/adb.txt
+https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/adb.txt
+https://raw.githubusercontent.com/lingeringsound/10007_auto/master/adb.txt
+https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt
+https://script.cx.ms/awavenue/AWAvenue-Ads-Rule-Adguard.txt
+https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/AWAvenue-Ads-Rule.txt
+https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/AWAvenue-Ads-Rule.txt
+https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Adguard-Only.Ads.txt
+https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/Filters/AWAvenue-Ads-Rule-Adguard-Only.Ads.txt
+https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt
+https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt
+https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt
+https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt
+https://anti-ad.net/easylist.txt
+https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt
+https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-easylist.txt
+https://adguardteam.github.io/HostlistsRegistry/assets/filter_29.txt
+https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
+https://raw.githubusercontent.com/AdguardTeam/AdGuardSDNSFilter/gh-pages/Filters/filter.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt
+https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt
+https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/pro.mini.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.xiaomi.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.oppo-realme.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.vivo.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.samsung.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.huawei.txt
+https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt
+https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt
+https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/shared-app-domains.txt
+EOF
+    if [ -r "$reg_file" ]; then
+      "$BB" awk -F '\t' '
+        { sub(/\r$/, "") }
+        /^#/ || /^$/ { next }
+        NF == 2 && ($1 == "10007" || $1 == "awa-full" || $1 == "goodbyeads" || $1 == "shared") &&
+        $2 ~ /^https:\/\/[^[:space:]?@]+$/ { print $2 }
+      ' "$reg_file" 2>/dev/null
+    fi
+  } | "$BB" awk '!seen[$0]++' 2>/dev/null | while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    printf '%s\n' "$u" >> "$pub_allowlist"
+    key=$(printf '%s' "$u" | "$BB" sha256sum 2>/dev/null | "$BB" awk '{print $1}')
+    case "$key" in
+      ''|*[!0-9a-fA-F]*) ;;
+      *)
+        if [ ${#key} -eq 64 ]; then
+          printf '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-%s.txt\n' "$key" >> "$pub_allowlist"
+          if [ "$AGH" != '/data/adb/adblockpro' ]; then
+            printf '%s/bin/userfilters/adblock-pro-source-%s.txt\n' "$AGH" "$key" >> "$pub_allowlist"
+          fi
+        fi
+        ;;
+    esac
+  done
+}
+
+build_public_allowlist
 
 # One bounded, labelled log tail. Used only for staged (never direct) output.
 summary_log_tail() {
@@ -441,8 +619,7 @@ function j_obj(depth, nest, sec, src_map,   first, ch, key, val, obj_id, obj_url
       classified = "whitelist"
     } else if (obj_url == "adblock-pro-user-rules.txt" || obj_url ~ /\/adblock-pro-user-rules\.txt$/) {
       classified = "personal"
-    } else if (index(obj_url, "://") == 0 && index(obj_url, "..") == 0 &&
-               obj_url ~ /^\/data\/adb\/adblockpro\/bin\/userfilters\/adblock-pro-(source-[0-9a-fA-F]+|shared-app-rules)\.txt$/) {
+    } else if (obj_url != "" && (obj_url in pub_urls)) {
       classified = "public"
     } else {
       classified = "unknown"
@@ -453,8 +630,16 @@ function j_obj(depth, nest, sec, src_map,   first, ch, key, val, obj_id, obj_url
     else src_map[obj_id] = classified
   }
 }
-function load_list_sources(cfg_path, src_map,   line, total, over) {
+function load_list_sources(cfg_path, pub_path, src_map,   line, total, over, k) {
   reset_list_sources(src_map)
+  for (k in pub_urls) delete pub_urls[k]
+  if (pub_path != "") {
+    while ((getline line < pub_path) > 0) {
+      sub(/\r$/, "", line)
+      if (line != "") pub_urls[line] = 1
+    }
+    close(pub_path)
+  }
   if (cfg_path == "") return
   j_text = ""; total = 0; over = 0
   while ((getline line < cfg_path) > 0) {
@@ -530,8 +715,8 @@ summary_bin_log_tail() {
   bin_file=$1 summary_lines=$2
   printf '\n===== bin.log (last %s lines) =====\n' "$summary_lines"
   if [ -r "$bin_file" ]; then
-    "$BB" tail -n "$summary_lines" "$bin_file" 2>/dev/null | "$BB" awk -v cfg="$AGH/abp-dns.json" "$LIST_SOURCE_AWK"'
-      BEGIN { load_list_sources(cfg, src_map) }
+    "$BB" tail -n "$summary_lines" "$bin_file" 2>/dev/null | "$BB" awk -v cfg="$AGH/abp-dns.json" -v pubfile="$pub_allowlist" "$LIST_SOURCE_AWK"'
+      BEGIN { load_list_sources(cfg, pubfile, src_map) }
       {
         line = $0
         if (line ~ /(^| )blocked /) {
@@ -554,8 +739,8 @@ summary_bin_log_tail() {
 summary_bin_blocked_top() {
   bin_file=$1
   [ -r "$bin_file" ] || return 0
-  top_rows=$("$BB" tail -n 500 "$bin_file" 2>/dev/null | "$BB" awk -v cfg="$AGH/abp-dns.json" "$LIST_SOURCE_AWK"'
-    BEGIN { load_list_sources(cfg, src_map) }
+  top_rows=$("$BB" tail -n 500 "$bin_file" 2>/dev/null | "$BB" awk -v cfg="$AGH/abp-dns.json" -v pubfile="$pub_allowlist" "$LIST_SOURCE_AWK"'
+    BEGIN { load_list_sources(cfg, pubfile, src_map) }
     / blocked / || /^blocked / {
       rpos = index($0, " rule=\"")
       if (rpos == 0) next

@@ -537,7 +537,7 @@ test('--summary redacts rules containing escaped quotes and backslashes', t => {
   writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
     version: 1,
     filters: [
-      { id: 1791638915, name: '公共源', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-deadbeef.txt', enabled: true },
+      { id: 1791638915, name: '公共源', url: 'https://anti-ad.net/easylist.txt', enabled: true },
     ],
   }));
   writeFileSync(path.join(f.dir, 'bin.log'), [
@@ -558,7 +558,7 @@ test('--summary ignores forged list= tokens inside the rule body', t => {
   writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
     version: 1,
     filters: [
-      { id: 1791638915, name: '公共源', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-deadbeef.txt', enabled: true },
+      { id: 1791638915, name: '公共源', url: 'https://anti-ad.net/easylist.txt', enabled: true },
     ],
   }));
   writeFileSync(path.join(f.dir, 'bin.log'),
@@ -571,11 +571,77 @@ test('--summary ignores forged list= tokens inside the rule body', t => {
   assert.ok(topSection.includes('count=1 list=personal source=personal rule="[redacted]"'));
 });
 
+test('--summary classifies real direct public HTTPS URLs and local rendered hashes while redacting custom local hashes and whitelist public URLs', t => {
+  const f = trixture(t);
+  // Real SHA-256 hashes matching bindhosts.sh source_file():
+  //   AWAvenue: https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt -> 96faf3...
+  //   10007:    https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward -> 8df126...
+  //   Custom:   https://private.example.org/secret-list.txt -> 7f34b9... (not in built-in allowlist!)
+  const customLocalHash = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-7f34b9c8e2a10000111122223333444455556666777788889999aaaabbbbcccc.txt';
+  writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+    version: 1,
+    filters: [
+      { id: 1791638914, name: '共享规则', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt', enabled: true },
+      { id: 1791638915, name: '秋风本地渲染', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt', enabled: true },
+      { id: 1791638916, name: '10007 本地渲染', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-8df12655d8c4128d52ed939cbded69e38369ae1cc202a42bfc81c7eef601d363.txt', enabled: true },
+      { id: 1791638917, name: 'anti-AD 直连 HTTPS', url: 'https://anti-ad.net/easylist.txt', enabled: true },
+      { id: 1791638918, name: 'HaGeZi 直连 HTTPS', url: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt', enabled: true },
+      { id: 1791638921, name: '自定义源本地渲染', url: customLocalHash, enabled: true },
+      { id: 1791638922, name: '自定义源直连 HTTPS', url: 'https://private.example.org/secret-list.txt', enabled: true },
+      { id: 1791638923, name: '未审核本地假哈希', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-deadbeef.txt', enabled: true },
+      { id: 1791638913, name: '个人黑白名单', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt', enabled: true },
+    ],
+    whitelist_filters: [
+      { id: 1791638930, name: '公共 URL 放行订阅', url: 'https://anti-ad.net/easylist.txt', enabled: true },
+    ],
+  }, null, 2));
+
+  writeFileSync(path.join(f.dir, 'bin.log'), [
+    '2026/12/15 14:17:01 blocked qname=a.example type=A rule="||LOCAL-AWA-PUB.example^" list=1791638915 cname=',
+    '2026/12/15 14:17:02 blocked qname=b.example type=A rule="||LOCAL-10007-PUB.example^" list=1791638916 cname=',
+    '2026/12/15 14:17:03 blocked qname=c.example type=A rule="||DIRECT-ANTIAD-PUB.example^" list=1791638917 cname=',
+    '2026/12/15 14:17:04 blocked qname=d.example type=A rule="||DIRECT-HAGEZI-PUB.example^" list=1791638918 cname=',
+    '2026/12/15 14:17:05 blocked qname=e.example type=A rule="||CUSTOM-LOCAL-HASH-SECRET.example^" list=1791638921 cname=',
+    '2026/12/15 14:17:06 blocked qname=f.example type=A rule="||CUSTOM-DIRECT-URL-SECRET.example^" list=1791638922 cname=',
+    '2026/12/15 14:17:07 blocked qname=g.example type=A rule="||FAKE-HASH-SECRET.example^" list=1791638923 cname=',
+    '2026/12/15 14:17:08 blocked qname=h.example type=A rule="||PERSONAL-FILE-SECRET.example^" list=1791638913 cname=',
+    '2026/12/15 14:17:09 blocked qname=i.example type=A rule="||WHITELIST-PUBURL-SECRET.example^" list=1791638930 cname=',
+  ].join('\n') + '\n');
+
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+
+  // Verified public subscriptions in both direct HTTPS and local SHA-256 formats pass through.
+  assert.ok(topSection.includes('count=1 list=1791638915 source=public rule="||LOCAL-AWA-PUB.example^"'));
+  assert.ok(topSection.includes('count=1 list=1791638916 source=public rule="||LOCAL-10007-PUB.example^"'));
+  assert.ok(topSection.includes('count=1 list=1791638917 source=public rule="||DIRECT-ANTIAD-PUB.example^"'));
+  assert.ok(topSection.includes('count=1 list=1791638918 source=public rule="||DIRECT-HAGEZI-PUB.example^"'));
+
+  // Custom URLs (both direct and locally hashed), personal rules, and whitelist_filters must all be redacted.
+  assert.ok(topSection.includes('count=1 list=1791638921 source=unknown rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638922 source=unknown rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638923 source=unknown rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638913 source=personal rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638930 source=whitelist rule="[redacted]"'));
+  for (const secret of [
+    'CUSTOM-LOCAL-HASH-SECRET.example',
+    'CUSTOM-DIRECT-URL-SECRET.example',
+    'FAKE-HASH-SECRET.example',
+    'PERSONAL-FILE-SECRET.example',
+    'WHITELIST-PUBURL-SECRET.example',
+  ]) {
+    assert.ok(!r.stdout.includes(secret), 'summary must never leak ' + secret);
+  }
+});
+
 test('--summary does not classify remote or non-standard URLs as public subscriptions', t => {
   const spoofUrls = [
-    'https://private.example.org/userfilters/adblock-pro-source-deadbeef.txt',
-    '/tmp/userfilters/adblock-pro-source-deadbeef.txt',
-    '/data/adb/adblockpro/bin/userfilters/../userfilters/adblock-pro-source-deadbeef.txt',
+    'https://private.example.org/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt',
+    'https://anti-ad.net/easylist.txt?token=secret123',
+    'https://evil.example/https://anti-ad.net/easylist.txt',
+    '/tmp/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt',
+    '/data/adb/adblockpro/bin/userfilters/../userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt',
   ];
   for (const spoof of spoofUrls) {
     const f = trixture(t);
@@ -595,7 +661,7 @@ test('--summary does not classify remote or non-standard URLs as public subscrip
 });
 
 test('--summary fails closed on JSON key case/unicode variants and wrong field types', t => {
-  const pubUrl = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-deadbeef.txt';
+  const pubUrl = 'https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt';
   const cases = [
     ['unicode-escaped filters key', `{"version":1,"\\u0066ilters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
     ['capitalized Filters key', `{"version":1,"Filters":[{"id":1791638915,"url":"${pubUrl}"}]}`],
