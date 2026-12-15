@@ -582,14 +582,15 @@ abp_watchdog_inotify_running() {
     [ -r "$cmd" ] || continue
     if ( "$BB" tr '\n' '\001' < "$cmd" 2>/dev/null |
          "$BB" tr '\000' '\n' 2>/dev/null |
-         "$BB" awk -v s="/data/adb/adblockpro/scripts/inotify.sh" -v m="$MODDIR:d,n" '
+         "$BB" awk -v s="/data/adb/adblockpro/scripts/inotify.sh" -v m="$MODDIR:d,n" -v md="$MODDIR" '
            { a[++n] = $0 }
            END {
              is_i = 0; fs = 0; fm = 0
              for (i = 1; i <= n; i++) {
                if (a[i] == "inotifyd" || a[i] ~ /(^|\/)inotifyd$/) is_i = 1
                if (a[i] == s) fs = 1
-               if (a[i] == m) fm = 1
+               # BusyBox inotifyd replaces ":" with NUL in-place in argv.
+               if (a[i] == m || (a[i] == md && i < n && a[i + 1] == "d,n")) fm = 1
              }
              exit !(is_i && fs && fm)
            }' ) 9>&- 8>&- 2>/dev/null; then

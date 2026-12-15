@@ -1242,6 +1242,30 @@ test('inotify dedup: an existing matching inotifyd prevents launching another', 
   assert.equal(pidAlive(existing.pid), true);
 });
 
+test('inotify dedup: BusyBox inotifyd split argv (MODDIR + NUL + d,n) prevents launching another', async t => {
+  const f = makeFixture(t);
+  const fakeInotify = path.join(f.dir, 'inotifyd-bb.sh');
+  writeFileSync(fakeInotify, '#!/usr/bin/env bash\nwhile :; do sleep 1; done\n');
+  chmodSync(fakeInotify, 0o755);
+  const scriptArg = path.join(f.agh, 'scripts', 'inotify.sh');
+  const logFd = openSync(path.join(f.dir, 'inotify-bb.log'), 'a');
+  const existing = spawn('bash', [fakeInotify, 'inotifyd', scriptArg, path.join(f.mod), 'd,n'], {
+    cwd: f.dir, env: f.env, detached: true, stdio: ['ignore', logFd, logFd],
+  });
+  closeSync(logFd);
+  existing.on('error', () => {});
+  t.after(() => { try { process.kill(-existing.pid, 'SIGKILL'); } catch {} });
+  await waitFor(() => pidAlive(existing.pid) && procCmdline(existing.pid).includes('d,n'));
+
+  f.writeService();
+  const result = f.launchService();
+  await result.done;
+  await waitNewWatchdog(f);
+  const calls = readFileSync(f.calls, 'utf8');
+  assert.doesNotMatch(calls, /^inotifyd /m, 'BusyBox split-argv inotifyd suppresses duplicate launch');
+  assert.equal(pidAlive(existing.pid), true);
+});
+
 // ---------------------------------------------------------------------------
 // 17. FD 9 leak audit: only the monitor itself holds watchdog.lock
 // ---------------------------------------------------------------------------
