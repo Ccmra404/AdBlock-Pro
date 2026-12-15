@@ -26,17 +26,15 @@ An open-source DNS ad blocker, per-app filtering and domain analysis module for 
 
 ## Features
 
-- **Local DNS ad blocking** — lightweight, self-developed **AdBlockPro DNS** core, compatible with mainstream AdGuard DNS rule formats (native `$denyallow=`, `$dnstype=`, `$important` with strict fail-closed handling for unsupported modifiers); filtering and system DNS takeover are controlled separately.
+- **Local DNS ad blocking** — lightweight **AdBlockPro DNS** core, compatible with mainstream AdGuard DNS rule formats (native `$denyallow=`, `$dnstype=`, `$important` with strict fail-closed handling for unsupported modifiers); filtering and system DNS takeover are controlled separately.
 - **[Per-app DNS takeover (TPROXY)](docs/application-filtering.md)** — on Android 12+, include or exclude apps with precise client-UID attribution to reduce compatibility side effects.
-- **Trusted Wi-Fi auto-pause** — automatically pause DNS takeover while connected to selected Wi-Fi networks and restore it on disconnect; only Wi-Fi names are stored, with no location permission.
-- **AdBlock Pro Companion** — a standalone companion app with launcher icon, Quick Settings tile and status widget, with no internet permission; installable in one tap from the module.
-- **In-app redacted feedback** — submit issues directly from the WebUI with a sanitized diagnostic summary, without a GitHub login.
 - **[VPN / TUN automatic bypass](docs/vpn-compatibility.md)** — pause and restore DNS takeover as needed to reduce proxy conflicts.
-- **[Domain observation](docs/shared-app-rules.md)** — observe candidate domains, filter results and inspect matching rules and sources, with optional SNI observation.
+- **[Domain observation & multi-type checks](docs/shared-app-rules.md)** — observe candidate domains, inspect matching rules across `A` / `AAAA` / `HTTPS` and trace subscription sources, with optional SNI observation.
 - **[Optional AI-assisted classification](docs/ai-domain-analysis.md)** — assess domain purposes and confirm rules manually.
 - **[Community shared rules](docs/shared-app-rules.md)** — browse and sync maintainer-reviewed rules, or submit a candidate.
+- **Companion app & redacted feedback** — standalone `AdBlock Pro Companion` (launcher icon, Quick Settings tile and status widget, no internet permission, one-tap install) plus in-app sanitized feedback without a GitHub login.
 
-Also includes unified rule subscriptions (online-refreshable curated catalog and custom HTTPS sources), daily updates, personal allow/block list import and export, upstream DNS settings, block and cache policies, configuration backup and restore, operation logs, and a WebUI with Material / Miuix styles, default minimal-white and color accents, and multi-tier font scaling.
+Also includes unified rule subscriptions (online-refreshable curated catalog and custom HTTPS sources), daily updates, personal allow/block list import and export, trusted Wi-Fi auto-pause, upstream DNS settings, block and cache policies, configuration backup and restore, operation logs, and a WebUI with Material / Miuix styles, default minimal-white and color accents, and multi-tier font scaling.
 
 ## WebUI preview
 

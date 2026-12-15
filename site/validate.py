@@ -63,6 +63,6 @@ for ref in sp.refs:
 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 assert {x.text for x in ET.parse(root/"sitemap.xml").findall("s:url/s:loc", ns)} == {base, base+"en/"}
 assert (root/"assets/social-preview.png").stat().st_size > 1000
-expected = {"index.html","en/index.html","support/index.html","404.html","sitemap.xml",".nojekyll","CNAME","googleaed750363f94e8f2.html","assets/style.css","assets/main.js","assets/logo.svg","assets/social-preview.svg","assets/social-preview.png","assets/support/alipay.jpg","assets/support/wechat.png"} | {"assets/screenshots/"+x for x in ["overview.png","rules-dark.png","settings-miuix-light.png","app-filter-tproxy.png","dns-policy.png","feedback.png","trusted-wifi.png","companion-entry.png"]}
+expected = {"index.html","en/index.html","support/index.html","404.html","sitemap.xml",".nojekyll","CNAME","googleaed750363f94e8f2.html","assets/style.css","assets/main.js","assets/logo.svg","assets/social-preview.svg","assets/social-preview.png","assets/support/alipay.jpg","assets/support/wechat.png"} | {"assets/screenshots/"+x for x in ["overview.png","rules-dark.png","settings-miuix-light.png","app-filter-tproxy.png","dns-policy.png","feedback.png","companion-entry.png"]}
 assert {str(x.relative_to(root)) for x in root.rglob("*") if x.is_file()} == expected
 print("Pages asset allowlist, local links, bilingual SEO and sitemap OK")
