@@ -1169,6 +1169,24 @@ function parseDomainCheck(raw) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.reason !== 'string' || !data.reason.trim()) throw new Error('检查结果缺少判定状态，暂时无法确认是否拦截。');
   return data;
 }
+function domainCheckSourceLabel(filterListId) {
+  if (!Number.isSafeInteger(filterListId) || filterListId <= 0) return `过滤器 ID：${filterListId}`;
+  const status = state.status?.dns_filter_json;
+  const filters = [
+    ...(Array.isArray(status?.filters) ? status.filters : []),
+    ...(Array.isArray(status?.whitelist_filters) ? status.whitelist_filters : []),
+  ];
+  const match = filters.find(filter => {
+    if (!filter || typeof filter !== 'object') return false;
+    const id = Number(filter.id);
+    return Number.isSafeInteger(id) && id === filterListId;
+  });
+  if (!match) return `过滤器 ID：${filterListId}`;
+  const url = typeof match.url === 'string' ? match.url : '';
+  if (url === 'adblock-pro-user-rules.txt' || url.endsWith('/adblock-pro-user-rules.txt')) return `过滤器 ID：${filterListId}`;
+  const name = typeof match.name === 'string' ? match.name.trim() : '';
+  return name ? `来源：${esc(name)}` : `过滤器 ID：${filterListId}`;
+}
 function domainCheckMarkup() {
   const check = state.domainCheck;
   if (!check) return '<p class="field-help">输入域名，查看本地过滤规则的判定和命中内容。</p>';
@@ -1194,11 +1212,12 @@ function domainCheckMarkup() {
   const [title, tone, help] = Object.prototype.hasOwnProperty.call(reasons, data.reason) ? reasons[data.reason] : ['未识别的检查状态', 'status-warn', '本地服务返回了未识别的状态，暂时无法确认是否拦截。'];
   const rules = Array.isArray(data.rules) ? data.rules.filter(rule => rule && typeof rule.text === 'string' && rule.text) : [];
   if (!rules.length && typeof data.rule === 'string' && data.rule) rules.push({ text: data.rule, filter_list_id: data.filter_id });
-  const matches = rules.length ? `<div class="domain-check-rules"><b>命中规则</b>${rules.map(rule => `<div><code>${esc(rule.text)}</code>${Number.isSafeInteger(rule.filter_list_id) ? `<small>过滤器 ID：${rule.filter_list_id}</small>` : ''}</div>`).join('')}</div>` : '';
+  const matches = rules.length ? `<div class="domain-check-rules"><b>命中规则</b>${rules.map(rule => `<div><code>${esc(rule.text)}</code>${Number.isSafeInteger(rule.filter_list_id) ? `<small>${domainCheckSourceLabel(rule.filter_list_id)}</small>` : ''}</div>`).join('')}</div>` : '';
   const rewritten = [typeof data.cname === 'string' ? data.cname : '', ...(Array.isArray(data.ip_addrs) ? data.ip_addrs.filter(ip => typeof ip === 'string') : [])].filter(Boolean);
   const target = rewritten.length ? `<p class="field-help">重写目标：${esc(rewritten.join('、'))}</p>` : '';
   const allow = data.reason === 'FilteredBlackList' && !check.stale ? `<div class="btn-row domain-check-actions"><button class="btn" data-action="observe-allow" data-domain="${esc(check.domain)}" ${state.busy ? 'disabled' : ''}>尝试加入个人放行名单</button></div><p class="field-help">仅在确认误拦截时放行；应用完成后请重新检查，重要订阅规则仍可能优先。</p>` : '';
-  return `${domain}<h3 class="domain-check-title ${tone}">${check.stale ? '上次结果：' : ''}${title}</h3><p class="field-help">${help}</p>${check.stale ? '<p class="field-help status-warn">规则状态可能已变化，请在后台任务结束后重新检查。</p>' : ''}${matches}${target}${allow}<details class="diagnostic-details"><summary>查看原始结果</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>`;
+  const block = data.reason === 'NotFilteredNotFound' && !check.stale ? `<div class="btn-row domain-check-actions"><button class="btn" data-action="observe-add" data-domain="${esc(check.domain)}" ${state.busy ? 'disabled' : ''}>加入个人拦截名单</button></div><p class="field-help">加入后会拦截该域名及其子域名；保存后自动应用个人名单，无需更新订阅。</p>` : '';
+  return `${domain}<h3 class="domain-check-title ${tone}">${check.stale ? '上次结果：' : ''}${title}</h3><p class="field-help">${help}</p>${check.stale ? '<p class="field-help status-warn">规则状态可能已变化，请在后台任务结束后重新检查。</p>' : ''}${matches}${target}${allow}${block}<details class="diagnostic-details"><summary>查看原始结果</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>`;
 }
 function syncDomainCheck(updateResult = true) {
   if (updateResult) {
@@ -1210,6 +1229,8 @@ function syncDomainCheck(updateResult = true) {
   if (button) { button.disabled = state.busy || Boolean(state.domainCheck?.pending); button.textContent = state.domainCheck?.pending ? '检查中…' : '检查'; }
   const allow = $('#domain-result [data-action="observe-allow"]');
   if (allow) allow.disabled = state.busy;
+  const block = $('#domain-result [data-action="observe-add"]');
+  if (block) block.disabled = state.busy;
 }
 function invalidateDomainCheck() {
   domainCheckRequestId += 1;

@@ -31,11 +31,12 @@ function harness() {
     return { tag, querySelector(selector) { return selector === '.tag' ? tag : null; } };
   });
   const storage = new Map();
+  const handlers = {};
   const document = {
     documentElement: {},
     body: {},
     hidden: false,
-    addEventListener() {},
+    addEventListener(name, handler) { handlers[name] = handler; },
     querySelector(selector) {
       if (selector === '#toast') return toastNode;
       if (selector === '.hero-sub') return heroDescription;
@@ -68,8 +69,8 @@ function harness() {
   });
   vm.runInContext(source, context);
   const methods = vm.runInContext(
-    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation })', context);
-  return { ...methods, pending, controls, timers, serviceRows, heroDescription, hero, heroSymbol, heroTitle, heroBadge, heroStat, heroStatValue, heroChips, context };
+    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation, domainCheckMarkup })', context);
+  return { ...methods, pending, controls, timers, handlers, serviceRows, heroDescription, hero, heroSymbol, heroTitle, heroBadge, heroStat, heroStatValue, heroChips, context };
 }
 const status = (state, mode = 'balanced') =>
   ({ errno: 0, stdout: 'state=' + state + ' blocked=25 mode=' + mode + '\nfiltering_enabled=true' });
@@ -819,6 +820,75 @@ test('backup groups mix action rows and disclosure rows under the same separator
   const group = html.slice(groupStart, groupEnd);
   assert.match(group, /data-action="backup-export"/);
   assert.match(group, /class="m3-row group-disclosure"/);
+});
+
+test('domain check resolves filter_list_id to matched subscription names', () => {
+  const h = harness();
+  h.state.status = {
+    dns_filter_json: {
+      filters: [
+        { id: 42, name: 'AdList <Core>', url: 'https://lists.example/ads.txt', enabled: true },
+        { id: 1791638913, name: 'AdBlock Pro Personal Rules', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt', enabled: true },
+      ],
+      whitelist_filters: [
+        { id: 77, name: 'Manual Allow', url: 'https://lists.example/allow.txt', enabled: true },
+      ],
+    },
+  };
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'FilteredBlackList', rules: [{ filter_list_id: 42, text: '||ads.example^' }] } };
+  const blocked = h.domainCheckMarkup();
+  assert.match(blocked, /来源：AdList &lt;Core&gt;/);
+  assert.doesNotMatch(blocked, /<Core>|过滤器 ID：42/);
+
+  h.state.domainCheck = { domain: 'allow.example', data: { reason: 'NotFilteredWhiteList', rules: [{ filter_list_id: 77, text: '@@||allow.example^' }] } };
+  assert.match(h.domainCheckMarkup(), /来源：Manual Allow/);
+
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'FilteredBlackList', rules: [{ filter_list_id: 1791638913, text: '||ads.example^' }] } };
+  assert.match(h.domainCheckMarkup(), /过滤器 ID：1791638913/);
+  assert.doesNotMatch(h.domainCheckMarkup(), /来源：AdBlock Pro Personal Rules/);
+});
+
+test('domain check safely falls back to filter ID when no subscription name matches', () => {
+  const h = harness();
+  h.state.status = { dns_filter_json: { filters: [{ id: 5, name: '   ', url: 'https://lists.example/empty.txt', enabled: true }], whitelist_filters: [] } };
+  for (const [id, expected] of [[123, '过滤器 ID：123'], [0, '过滤器 ID：0'], [5, '过滤器 ID：5']]) {
+    h.state.domainCheck = { domain: 'ads.example', data: { reason: 'FilteredBlackList', rules: [{ filter_list_id: id, text: '||ads.example^' }] } };
+    const html = h.domainCheckMarkup();
+    assert.match(html, new RegExp(expected));
+    assert.doesNotMatch(html, /来源：/);
+  }
+});
+
+test('unfiltered domain check offers quick personal block with busy, stale and filtered guards', async () => {
+  const h = harness();
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'NotFilteredNotFound' } };
+  const html = h.domainCheckMarkup();
+  assert.match(html, /加入个人拦截名单/);
+  assert.match(html, /data-action="observe-add"[^>]*data-domain="ads\.example"/);
+  assert.doesNotMatch(html, /data-action="observe-add"[^>]*disabled/);
+
+  h.state.busy = true;
+  assert.match(h.domainCheckMarkup(), /data-action="observe-add"[^>]*disabled/);
+  h.state.busy = false;
+
+  h.state.domainCheck = { domain: 'ads.example', stale: true, data: { reason: 'NotFilteredNotFound' } };
+  assert.doesNotMatch(h.domainCheckMarkup(), /data-action="observe-add"|加入个人拦截名单/);
+
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'FilteredBlackList' } };
+  assert.doesNotMatch(h.domainCheckMarkup(), /data-action="observe-add"|加入个人拦截名单/);
+
+  h.state.domainCheck = { domain: 'ads.example', data: { reason: 'NotFilteredNotFound' } };
+  vm.runInContext(`
+    __blockCalls = []; __confirm = null;
+    confirm = (title, message, label, onYes) => { __confirm = { title, message, label }; onYes(); };
+    savePersonalDomain = async (action, domain, kind) => { __blockCalls.push([action, domain, kind]); };
+  `, h.context);
+  const button = { dataset: { action: 'observe-add', domain: 'ads.example' } };
+  await h.handlers.click({ target: { closest: selector => (selector === '[data-action], [data-filter]' ? button : null) } });
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext('__blockCalls.length', h.context), 1);
+  assert.deepEqual(Array.from(vm.runInContext('__blockCalls[0]', h.context)), ['add-blacklist', 'ads.example', 'blacklist']);
+  assert.match(vm.runInContext('__confirm.message', h.context), /ads\.example/);
 });
 
 test('maintenance tools no longer offer a manual stats reset', () => {
