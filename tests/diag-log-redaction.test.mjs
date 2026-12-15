@@ -748,3 +748,32 @@ test('--summary fails closed on duplicate id/url keys in one object and excessiv
     assert.ok(topSection.includes('count=1 list=1791638915 source=unknown rule="[redacted]"'), `${label}: expected unknown/redacted`);
   }
 });
+
+test('--summary and exported bundle emit clean stderr and scrub trusted_wifi_ssids via build_scrub_list', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'settings.conf'),
+    'trusted_wifi_ssids="SecretHomeWiFi5G,CorpPrivateWLAN"\n');
+  writeFileSync(path.join(f.dir, 'service.log'),
+    '2026-12-15 14:17:01 [信息] connected to SecretHomeWiFi5G and switched from CorpPrivateWLAN\n');
+  writeFileSync(path.join(f.dir, 'bin.log'),
+    '2026/12/15 14:17:01 info network SecretHomeWiFi5G ready\n');
+
+  const summaryRes = f.run(['--summary']);
+  assert.equal(summaryRes.status, 0, summaryRes.stderr);
+  assert.equal(summaryRes.stderr.trim(), '', 'diag-export.sh --summary must emit empty stderr (no missing function errors)');
+  assert.ok(!summaryRes.stdout.includes('SecretHomeWiFi5G'), '--summary must scrub trusted_wifi_ssids entry 1');
+  assert.ok(!summaryRes.stdout.includes('CorpPrivateWLAN'), '--summary must scrub trusted_wifi_ssids entry 2');
+  assert.ok(summaryRes.stdout.includes('[redacted]'), '--summary replaces scrubbed SSIDs with [redacted]');
+
+  const bundleRes = f.run([], { ABP_DIAG_ARCHIVER: 'tar' });
+  assert.equal(bundleRes.status, 0, bundleRes.stderr);
+  assert.equal(bundleRes.stderr.trim(), '', 'diag-export.sh export must emit empty stderr');
+  const archive = f.archiveOf(bundleRes.stdout);
+  assert.ok(existsSync(archive.native), 'archive exists: ' + archive.path);
+  const dump = member(archive.path);
+  assert.equal(dump.status, 0, dump.stderr);
+  assert.ok(!dump.stdout.includes('SecretHomeWiFi5G'), 'exported bundle must scrub trusted_wifi_ssids entry 1');
+  assert.ok(!dump.stdout.includes('CorpPrivateWLAN'), 'exported bundle must scrub trusted_wifi_ssids entry 2');
+  assert.ok(dump.stdout.includes('connected to [redacted] and switched from [redacted]'),
+    'exported bundle replaces scrubbed SSIDs via build_scrub_list');
+});
