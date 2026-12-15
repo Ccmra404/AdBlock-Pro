@@ -236,8 +236,8 @@ test('custom-named active TUN interface with sysfs tun_flags triggers VPN bypass
   assert.equal(f.firewall(), '0');
 });
 
-test('active TAP interface (IFF_TAP 0x0002) is not mistaken for a VPN tunnel', t => {
-  const f = fixture(t, { interfaces: [['wlan0', '0x1003'], ['tap0', '0x1003', '0x1002'], ['brtap0', '0x1003', '0x0002'], ['tun9', '0x1003', '0x1002']] });
+test('active TAP or non-IFF_TUN tun_flags is not mistaken for a VPN tunnel', t => {
+  const f = fixture(t, { interfaces: [['wlan0', '0x1003'], ['tap0', '0x1003', '0x1002'], ['brtap0', '0x1003', '0x0002'], ['tun9', '0x1003', '0x1002'], ['other0', '0x1003', '0x1000'], ['zero0', '0x1003', '0x0000']] });
   const r = f.run('detect');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'absent');
@@ -259,11 +259,17 @@ test('active wg0, utun0 and tailscale0 interfaces trigger VPN bypass via name fa
   }
 });
 
-test('invalid tun_flags or unreadable flags on a custom TUN interface fail open as unknown', t => {
-  const badTunFlags = fixture(t, { interfaces: [['Meta', '0x1091', 'not-hex']] });
-  assert.equal(badTunFlags.run('detect').stdout.trim(), 'unknown');
-  const missingFlags = fixture(t, { interfaces: [['Meta', null, '0x1001']] });
-  assert.equal(missingFlags.run('detect').stdout.trim(), 'unknown');
+test('malformed hex tun_flags or flags on a tunnel interface fail open as unknown without arithmetic error', t => {
+  for (const bad of ['not-hex', '0x1001xyz', '0x1g', '0x', '']) {
+    const r = fixture(t, { interfaces: [['Meta', '0x1091', bad]] }).run('detect');
+    assert.equal(r.status, 0, `tun_flags=${JSON.stringify(bad)} stderr=${r.stderr}`);
+    assert.equal(r.stdout.trim(), 'unknown', `tun_flags=${JSON.stringify(bad)} should be unknown`);
+  }
+  for (const badFlags of ['0x1091xyz', '0x1g', '', null]) {
+    const r = fixture(t, { interfaces: [['Meta', badFlags, '0x1001']] }).run('detect');
+    assert.equal(r.status, 0, `flags=${JSON.stringify(badFlags)} stderr=${r.stderr}`);
+    assert.equal(r.stdout.trim(), 'unknown', `flags=${JSON.stringify(badFlags)} should be unknown`);
+  }
 });
 
 test('an unreadable matching tunnel state remains unknown', t => {

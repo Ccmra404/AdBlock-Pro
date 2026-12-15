@@ -124,6 +124,17 @@ describe_state() (
 
 describe_safely() { describe_state "$1" || true; }
 
+is_hex_uint() {
+  local hex
+  case "$1" in
+    0x*|0X*) hex=${1#??} ;;
+    *) return 1 ;;
+  esac
+  [ -n "$hex" ] || return 1
+  case "$hex" in *[!0-9a-fA-F]*) return 1 ;; esac
+  return 0
+}
+
 # Android VpnService normally exposes a tun* interface; kernel WireGuard
 # exposes wg*; root-mode TUN proxies (Mihomo/sing-box/Tailscale/etc.) may use
 # custom names such as Meta, sing-tun, utun0 or tailscale0, all of which expose
@@ -140,7 +151,7 @@ detect_tunnel() {
     is_tunnel=0
     if [ -e "$SYS_CLASS_NET/$name/tun_flags" ]; then
       tun_flags=$(cat "$SYS_CLASS_NET/$name/tun_flags" 2>/dev/null) || { unknown=1; continue; }
-      case "$tun_flags" in 0x[0-9a-fA-F]*|0X[0-9a-fA-F]*) ;; *) unknown=1; continue ;; esac
+      is_hex_uint "$tun_flags" || { unknown=1; continue; }
       # IFF_TUN (0x0001) marks L3 TUN; IFF_TAP (0x0002) marks L2 TAP.
       [ $((tun_flags & 1)) -ne 0 ] && [ $((tun_flags & 2)) -eq 0 ] && is_tunnel=1
     else
@@ -153,7 +164,7 @@ detect_tunnel() {
     # Only treat a tunnel as active when its sysfs flags include IFF_UP; if the
     # state cannot be read, fail open instead of assuming the VPN is absent.
     flags=$(cat "$SYS_CLASS_NET/$name/flags" 2>/dev/null) || { unknown=1; continue; }
-    case "$flags" in 0x[0-9a-fA-F]*|0X[0-9a-fA-F]*) ;; *) unknown=1; continue ;; esac
+    is_hex_uint "$flags" || { unknown=1; continue; }
     [ $((flags & 1)) -ne 0 ] && return 0
   done
   [ "$unknown" -eq 1 ] && return 2
