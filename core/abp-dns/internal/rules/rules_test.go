@@ -260,7 +260,6 @@ func TestRejectUnsupportedModifiers(t *testing.T) {
 		"||example.com^$popup",
 		// AdGuard DNS modifiers abp-dns does not implement yet.
 		"||example.com^$client=1.2.3.4",
-		"||example.com^$denyallow=sub.example.com",
 		// Unknown modifier plus supported ones.
 		"||example.com^$important,domain=foo.com",
 		"||example.com^$unknown",
@@ -398,4 +397,110 @@ func TestLoadStatsCountRejectedModifiersAsSkipped(t *testing.T) {
 	assertNoMatch(t, e, "invalid.example")
 	assertNoMatch(t, e, "mixed-dnstype.example")
 	assertNoMatch(t, e, "split-dnstype.example")
+}
+
+func TestDenyAllowModifier(t *testing.T) {
+	t.Run("block single and multi-domain with subdomains and boundary isolation", func(t *testing.T) {
+		e := New()
+		stats := loadLines(t, e, "sub", false,
+			"||example.com^$denyallow=good.example.com|OK.Example.Com",
+			"||single.example^$DENYALLOW=safe.single.example",
+		)
+		if stats.Added != 2 || stats.Skipped != 0 {
+			t.Fatalf("stats = %+v, want 2 added, 0 skipped", stats)
+		}
+		assertVerdict(t, e, "example.com", dns.TypeA, VerdictBlock, "sub")
+		assertVerdict(t, e, "ads.example.com", dns.TypeA, VerdictBlock, "sub")
+		// Boundary isolation: label prefix must not be treated as a subdomain.
+		assertVerdict(t, e, "notgood.example.com", dns.TypeA, VerdictBlock, "sub")
+		// Excluded domains and their subdomains skip the rule (VerdictNone, not VerdictAllow).
+		assertVerdict(t, e, "good.example.com", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e, "a.b.good.example.com", dns.TypeAAAA, VerdictNone, "")
+		assertVerdict(t, e, "ok.example.com", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e, "sub.ok.example.com", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e, "safe.single.example", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e, "x.safe.single.example", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e, "other.single.example", dns.TypeA, VerdictBlock, "sub")
+	})
+
+	t.Run("excluded rule falls through instead of forcing allow", func(t *testing.T) {
+		e := New()
+		loadLines(t, e, "personal", true,
+			"||example.com^$denyallow=ok.example.com",
+		)
+		loadLines(t, e, "sub", false,
+			"||ok.example.com^",
+		)
+		// Personal rule skips ok.example.com, so lower-priority subscription block still applies.
+		assertVerdict(t, e, "ok.example.com", dns.TypeA, VerdictBlock, "sub")
+		assertVerdict(t, e, "ads.example.com", dns.TypeA, VerdictBlock, "personal")
+	})
+
+	t.Run("exception rule with denyallow preserves block on excluded subdomain", func(t *testing.T) {
+		e := New()
+		loadLines(t, e, "sub", false,
+			"||example.com^",
+			"@@||example.com^$denyallow=ads.example.com",
+		)
+		assertVerdict(t, e, "example.com", dns.TypeA, VerdictAllow, "sub")
+		assertVerdict(t, e, "www.example.com", dns.TypeA, VerdictAllow, "sub")
+		assertVerdict(t, e, "notads.example.com", dns.TypeA, VerdictAllow, "sub")
+		assertVerdict(t, e, "ads.example.com", dns.TypeA, VerdictBlock, "sub")
+		assertVerdict(t, e, "cdn.ads.example.com", dns.TypeAAAA, VerdictBlock, "sub")
+	})
+
+	t.Run("combines with important, dnstype, wildcards and exact hosts", func(t *testing.T) {
+		e := New()
+		loadLines(t, e, "sub", false,
+			"@@||combo.example^",
+			"||combo.example^$denyallow=ok.combo.example,dnstype=A,important",
+			"||ads*.wild.example^$denyallow=ads1.wild.example",
+			"0.0.0.0 exact.example$denyallow=exact.example",
+		)
+		// $important beats @@ for A queries except ok.combo.example.
+		assertVerdict(t, e, "combo.example", dns.TypeA, VerdictBlock, "sub")
+		assertVerdict(t, e, "combo.example", dns.TypeAAAA, VerdictAllow, "sub")
+		assertVerdict(t, e, "ok.combo.example", dns.TypeA, VerdictAllow, "sub")
+		assertVerdict(t, e, "sub.ok.combo.example", dns.TypeA, VerdictAllow, "sub")
+		// Wildcard bucket honors $denyallow.
+		assertVerdict(t, e, "ads2.wild.example", dns.TypeA, VerdictBlock, "sub")
+		assertVerdict(t, e, "ads1.wild.example", dns.TypeA, VerdictNone, "")
+		// Exact bucket honors $denyallow.
+		assertVerdict(t, e, "exact.example", dns.TypeA, VerdictNone, "")
+	})
+
+	t.Run("invalid denyallow skips whole rule fail-closed", func(t *testing.T) {
+		invalid := []string{
+			"||example.com^$denyallow",
+			"||example.com^$denyallow=",
+			"||example.com^$denyallow=ok.example.com|",
+			"||example.com^$denyallow=|ok.example.com",
+			"||example.com^$denyallow=a.example.com||b.example.com",
+			"||example.com^$denyallow=~ok.example.com",
+			"||example.com^$denyallow=*.ok.example.com",
+			"||example.com^$denyallow=1.2.3.4",
+			"||example.com^$denyallow=::1",
+			"||example.com^$denyallow=1.2.3",
+			"||example.com^$denyallow=ok.example.com/path",
+			"||example.com^$denyallow=.ok.example.com",
+			"||example.com^$denyallow=ok.example.com.",
+			"||example.com^$denyallow=ok..example.com",
+			"||example.com^$denyallow=-ok.example.com",
+			"||example.com^$denyallow=ok-.example.com",
+			"||example.com^$denyallow=ok.example.com,domain=foo.com",
+			"@@||example.com^$denyallow=*.ok.example.com",
+			"@@||example.com^$denyallow=",
+		}
+		e := New()
+		stats := loadLines(t, e, "sub", false, invalid...)
+		if stats.Added != 0 || stats.Skipped != len(invalid) {
+			t.Fatalf("stats = %+v, want 0 added and %d skipped", stats, len(invalid))
+		}
+		if e.Len() != 0 {
+			t.Fatalf("Len = %d, want 0", e.Len())
+		}
+		assertNoMatch(t, e, "example.com")
+		assertNoMatch(t, e, "ads.example.com")
+		assertNoMatch(t, e, "ok.example.com")
+	})
 }
