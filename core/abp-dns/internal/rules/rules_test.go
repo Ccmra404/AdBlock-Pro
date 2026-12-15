@@ -469,6 +469,30 @@ func TestDenyAllowModifier(t *testing.T) {
 		assertVerdict(t, e, "exact.example", dns.TypeA, VerdictNone, "")
 	})
 
+	t.Run("single-label TLDs and multi-label domains", func(t *testing.T) {
+		e := New()
+		stats := loadLines(t, e, "sub", false,
+			"*$denyallow=com|net",
+		)
+		if stats.Added != 1 || stats.Skipped != 0 {
+			t.Fatalf("stats = %+v, want 1 added, 0 skipped", stats)
+		}
+		assertVerdict(t, e, "com", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e, "example.com", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e, "sub.example.net", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e, "example.org", dns.TypeA, VerdictBlock, "sub")
+		assertVerdict(t, e, "example.mycom", dns.TypeA, VerdictBlock, "sub")
+
+		e2 := New()
+		loadLines(t, e2, "sub", false,
+			"*$denyallow=co.uk|com",
+		)
+		assertVerdict(t, e2, "site.co.uk", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e2, "example.com", dns.TypeA, VerdictNone, "")
+		assertVerdict(t, e2, "site.uk", dns.TypeA, VerdictBlock, "sub")
+		assertVerdict(t, e2, "site.org.uk", dns.TypeA, VerdictBlock, "sub")
+	})
+
 	t.Run("invalid denyallow skips whole rule fail-closed", func(t *testing.T) {
 		invalid := []string{
 			"||example.com^$denyallow",
@@ -481,12 +505,16 @@ func TestDenyAllowModifier(t *testing.T) {
 			"||example.com^$denyallow=1.2.3.4",
 			"||example.com^$denyallow=::1",
 			"||example.com^$denyallow=1.2.3",
+			"||example.com^$denyallow=internal.123",
+			"||example.com^$denyallow=_acme-challenge.example.com",
+			"||example.com^$denyallow=foo_bar.example.com",
 			"||example.com^$denyallow=ok.example.com/path",
 			"||example.com^$denyallow=.ok.example.com",
 			"||example.com^$denyallow=ok.example.com.",
 			"||example.com^$denyallow=ok..example.com",
 			"||example.com^$denyallow=-ok.example.com",
 			"||example.com^$denyallow=ok-.example.com",
+			"||example.com^$denyallow=ok.example.com,denyallow=other.example.com",
 			"||example.com^$denyallow=ok.example.com,domain=foo.com",
 			"@@||example.com^$denyallow=*.ok.example.com",
 			"@@||example.com^$denyallow=",

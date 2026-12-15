@@ -580,6 +580,11 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 				return nil, nil, nil, false
 			}
 		case strings.HasPrefix(lower, "denyallow="):
+			// Reject duplicate $denyallow= modifiers fail-closed so parsing
+			// never diverges from AdGuard DNS strict modifier handling.
+			if len(denyAllow) > 0 {
+				return nil, nil, nil, false
+			}
 			spec := mod[len("denyallow="):]
 			if spec == "" {
 				return nil, nil, nil, false
@@ -602,8 +607,10 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 }
 
 // parseDenyAllowDomain validates and normalizes a single $denyallow= entry.
-// Only plain DNS domain names are accepted; wildcards, negation, paths,
-// leading/trailing dots, empty labels and IP literals are rejected fail-closed.
+// Policy: only standard LDH hostname labels ([a-z0-9-]) with a non-numeric
+// final label are accepted; wildcards, negation, paths, leading/trailing dots,
+// empty labels, underscores (e.g. _acme-challenge), numeric-only final labels
+// (e.g. internal.123) and IP literals are rejected fail-closed.
 func parseDenyAllowDomain(raw string) (string, bool) {
 	d := strings.TrimSpace(strings.ToLower(raw))
 	if d == "" || len(d) > 253 || net.ParseIP(d) != nil {
