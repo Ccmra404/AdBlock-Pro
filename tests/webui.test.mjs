@@ -1166,3 +1166,96 @@ test('visualViewport collapse clears keyboard-open only after an observed shrink
   h.resizeViewport(800);
   assert.equal(h.classes.has('keyboard-open'), false, 'viewport returning to full height clears keyboard-open');
 });
+
+test('domain check keeps concise markup when A/AAAA/HTTPS agree and breaks down partial or per-type rule differences', () => {
+  const h = harness();
+  h.state.status = {
+    dns_filter_json: {
+      filters: [
+        { id: 10, name: 'List A', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-a.txt', enabled: true },
+        { id: 20, name: 'List B', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-b.txt', enabled: true },
+      ],
+      whitelist_filters: [],
+    },
+  };
+
+  // Uniform across all 3 types: stays concise without per-type breakdown.
+  h.state.domainCheck = {
+    domain: 'all.example',
+    data: {
+      reason: 'FilteredBlackList',
+      rules: [{ text: '||all.example^', filter_list_id: 10 }],
+      type_results: [
+        { qtype: 'A', reason: 'FilteredBlackList', rule: '||all.example^', filter_list_id: 10 },
+        { qtype: 'AAAA', reason: 'FilteredBlackList', rule: '||all.example^', filter_list_id: 10 },
+        { qtype: 'HTTPS', reason: 'FilteredBlackList', rule: '||all.example^', filter_list_id: 10 },
+      ],
+    },
+  };
+  const uniform = h.domainCheckMarkup();
+  assert.match(uniform, /已命中拦截规则/);
+  assert.doesNotMatch(uniform, /按查询类型判定|按 DNS 查询类型部分命中/);
+  assert.match(uniform, /仅检查本地静态规则，不包含实际解析时的 CNAME 链匹配/);
+
+  // HTTPS-only block: shows partial match rather than blanket block.
+  h.state.domainCheck = {
+    domain: 'https-only.example',
+    data: {
+      reason: 'NotFilteredNotFound',
+      type_results: [
+        { qtype: 'A', reason: 'NotFilteredNotFound' },
+        { qtype: 'AAAA', reason: 'NotFilteredNotFound' },
+        { qtype: 'HTTPS', reason: 'FilteredBlackList', rule: '||https-only.example^$dnstype=HTTPS', filter_list_id: 10 },
+      ],
+    },
+  };
+  const partial = h.domainCheckMarkup();
+  assert.match(partial, /按 DNS 查询类型部分命中/);
+  assert.match(partial, /A · 未命中/);
+  assert.match(partial, /AAAA · 未命中/);
+  assert.match(partial, /HTTPS · 已拦截/);
+  assert.match(partial, /来源：List A/);
+  assert.match(partial, /尝试加入个人放行名单/);
+  assert.doesNotMatch(partial, /加入个人拦截名单/);
+
+  // Same verdict across all 3 types, but different matched rules/lists: still expands per-type breakdown.
+  h.state.domainCheck = {
+    domain: 'diff.example',
+    data: {
+      reason: 'FilteredBlackList',
+      rules: [{ text: '||diff.example^$dnstype=A', filter_list_id: 10 }],
+      type_results: [
+        { qtype: 'A', reason: 'FilteredBlackList', rule: '||diff.example^$dnstype=A', filter_list_id: 10 },
+        { qtype: 'AAAA', reason: 'FilteredBlackList', rule: '||diff.example^$dnstype=AAAA', filter_list_id: 20 },
+        { qtype: 'HTTPS', reason: 'FilteredBlackList', rule: '||diff.example^$dnstype=HTTPS', filter_list_id: 20 },
+      ],
+    },
+  };
+  const diff = h.domainCheckMarkup();
+  assert.match(diff, /已命中拦截规则/);
+  assert.match(diff, /按查询类型判定/);
+  assert.match(diff, /来源：List A/);
+  assert.match(diff, /来源：List B/);
+
+  // Auxiliary other_type_rule (e.g. TXT): top-level stays NotFilteredNotFound, auxiliary note shown.
+  h.state.domainCheck = {
+    domain: 'txt.example',
+    data: {
+      reason: 'NotFilteredNotFound',
+      type_results: [
+        { qtype: 'A', reason: 'NotFilteredNotFound' },
+        { qtype: 'AAAA', reason: 'NotFilteredNotFound' },
+        { qtype: 'HTTPS', reason: 'NotFilteredNotFound' },
+      ],
+      other_type_rule: { text: '||txt.example^$dnstype=TXT', filter_list_id: 10, verdict: 'block', auxiliary: true },
+    },
+  };
+  const aux = h.domainCheckMarkup();
+  assert.match(aux, /未命中过滤规则/);
+  assert.doesNotMatch(aux, /已命中拦截规则|按 DNS 查询类型部分命中/);
+  assert.match(aux, /其他查询类型参考（辅助信息）/);
+  assert.match(aux, /其他 DNS 查询类型存在匹配规则，具体拦截情况请按实际查询类型判断/);
+  assert.match(aux, /\|txt\.example\^\$dnstype=TXT/);
+  assert.match(aux, /来源：List A/);
+  assert.match(aux, /加入个人拦截名单/);
+});

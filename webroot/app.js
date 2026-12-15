@@ -1192,6 +1192,12 @@ function domainCheckSourceLabel(filterListId) {
   const name = typeof match.name === 'string' ? match.name.trim() : '';
   return name ? `来源：${esc(name)}` : `过滤器 ID：${filterListId}`;
 }
+function domainCheckTypeStatusLabel(reason) {
+  if (reason === 'FilteredBlackList') return '已拦截';
+  if (reason === 'NotFilteredWhiteList') return '已放行';
+  if (reason === 'NotFilteredNotFound') return '未命中';
+  return '其他状态';
+}
 function domainCheckMarkup() {
   const check = state.domainCheck;
   if (!check) return '<p class="field-help">输入域名，查看本地过滤规则的判定和命中内容。</p>';
@@ -1214,15 +1220,36 @@ function domainCheckMarkup() {
     RewriteEtcHosts: ['Hosts 记录重写', '', '本地 Hosts 记录修改了解析结果。'],
     RewriteRule: ['DNS 规则重写', '', 'DNS 重写规则修改了解析结果。']
   };
-  const [title, tone, help] = Object.prototype.hasOwnProperty.call(reasons, data.reason) ? reasons[data.reason] : ['未识别的检查状态', 'status-warn', '本地服务返回了未识别的状态，暂时无法确认是否拦截。'];
+  const typeResults = Array.isArray(data.type_results)
+    ? data.type_results.filter(item => item && typeof item.qtype === 'string' && item.qtype && typeof item.reason === 'string' && item.reason)
+    : [];
+  const hasTypeResults = typeResults.length > 0;
+  const allSameReason = !hasTypeResults || new Set(typeResults.map(item => item.reason)).size === 1;
+  const allSameSignature = !hasTypeResults || new Set(typeResults.map(item => `${item.reason}|${item.rule || ''}|${Number.isSafeInteger(item.filter_list_id) ? item.filter_list_id : 0}`)).size === 1;
+  const otherTypeRule = data.other_type_rule && typeof data.other_type_rule.text === 'string' && data.other_type_rule.text ? data.other_type_rule : null;
+
+  let [title, tone, help] = Object.prototype.hasOwnProperty.call(reasons, data.reason) ? reasons[data.reason] : ['未识别的检查状态', 'status-warn', '本地服务返回了未识别的状态，暂时无法确认是否拦截。'];
+  if (hasTypeResults && !allSameReason) {
+    title = '按 DNS 查询类型部分命中';
+    tone = 'status-warn';
+    help = 'A / AAAA / HTTPS 查询类型的匹配结果不一致，请按下方各类型独立判定确认实际效果。';
+  }
   const rules = Array.isArray(data.rules) ? data.rules.filter(rule => rule && typeof rule.text === 'string' && rule.text) : [];
   if (!rules.length && typeof data.rule === 'string' && data.rule) rules.push({ text: data.rule, filter_list_id: data.filter_id });
-  const matches = rules.length ? `<div class="domain-check-rules"><b>命中规则</b>${rules.map(rule => `<div><code>${esc(rule.text)}</code>${Number.isSafeInteger(rule.filter_list_id) ? `<small>${domainCheckSourceLabel(rule.filter_list_id)}</small>` : ''}</div>`).join('')}</div>` : '';
+  const matches = hasTypeResults && !allSameSignature
+    ? `<div class="domain-check-rules"><b>按查询类型判定</b>${typeResults.map(item => `<div><code>${esc(item.qtype)} · ${domainCheckTypeStatusLabel(item.reason)}</code>${item.rule ? `<code>${esc(item.rule)}</code>` : ''}${Number.isSafeInteger(item.filter_list_id) && item.filter_list_id > 0 ? `<small>${domainCheckSourceLabel(item.filter_list_id)}</small>` : ''}</div>`).join('')}</div>`
+    : (rules.length ? `<div class="domain-check-rules"><b>命中规则</b>${rules.map(rule => `<div><code>${esc(rule.text)}</code>${Number.isSafeInteger(rule.filter_list_id) ? `<small>${domainCheckSourceLabel(rule.filter_list_id)}</small>` : ''}</div>`).join('')}</div>` : '');
+  const otherHint = otherTypeRule
+    ? `<div class="domain-check-rules"><b>其他查询类型参考（辅助信息）</b><p class="field-help">其他 DNS 查询类型存在匹配规则，具体拦截情况请按实际查询类型判断。</p><div><code>${esc(otherTypeRule.text)}</code>${Number.isSafeInteger(otherTypeRule.filter_list_id) && otherTypeRule.filter_list_id > 0 ? `<small>${domainCheckSourceLabel(otherTypeRule.filter_list_id)}</small>` : ''}</div></div>`
+    : '';
   const rewritten = [typeof data.cname === 'string' ? data.cname : '', ...(Array.isArray(data.ip_addrs) ? data.ip_addrs.filter(ip => typeof ip === 'string') : [])].filter(Boolean);
   const target = rewritten.length ? `<p class="field-help">重写目标：${esc(rewritten.join('、'))}</p>` : '';
-  const allow = data.reason === 'FilteredBlackList' && !check.stale ? `<div class="btn-row domain-check-actions"><button class="btn" data-action="observe-allow" data-domain="${esc(check.domain)}" ${state.busy ? 'disabled' : ''}>尝试加入个人放行名单</button></div><p class="field-help">仅在确认误拦截时放行；应用完成后请重新检查，重要订阅规则仍可能优先。</p>` : '';
-  const block = data.reason === 'NotFilteredNotFound' && !check.stale ? `<div class="btn-row domain-check-actions"><button class="btn" data-action="observe-add" data-domain="${esc(check.domain)}" ${state.busy ? 'disabled' : ''}>加入个人拦截名单</button></div><p class="field-help">加入后会拦截该域名及其子域名；保存后自动应用个人名单，无需更新订阅。</p>` : '';
-  return `${domain}<h3 class="domain-check-title ${tone}">${check.stale ? '上次结果：' : ''}${title}</h3><p class="field-help">${help}</p>${check.stale ? '<p class="field-help status-warn">规则状态可能已变化，请在后台任务结束后重新检查。</p>' : ''}${matches}${target}${allow}${block}<details class="diagnostic-details"><summary>查看原始结果</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>`;
+  const anyBlocked = hasTypeResults ? typeResults.some(item => item.reason === 'FilteredBlackList') : data.reason === 'FilteredBlackList';
+  const allNotFound = hasTypeResults ? typeResults.every(item => item.reason === 'NotFilteredNotFound') : data.reason === 'NotFilteredNotFound';
+  const allow = anyBlocked && !check.stale ? `<div class="btn-row domain-check-actions"><button class="btn" data-action="observe-allow" data-domain="${esc(check.domain)}" ${state.busy ? 'disabled' : ''}>尝试加入个人放行名单</button></div><p class="field-help">仅在确认误拦截时放行；应用完成后请重新检查，重要订阅规则仍可能优先。</p>` : '';
+  const block = allNotFound && !check.stale ? `<div class="btn-row domain-check-actions"><button class="btn" data-action="observe-add" data-domain="${esc(check.domain)}" ${state.busy ? 'disabled' : ''}>加入个人拦截名单</button></div><p class="field-help">加入后会拦截该域名及其子域名；保存后自动应用个人名单，无需更新订阅。</p>` : '';
+  const staticNote = '<p class="field-help">仅检查本地静态规则，不包含实际解析时的 CNAME 链匹配。</p>';
+  return `${domain}<h3 class="domain-check-title ${tone}">${check.stale ? '上次结果：' : ''}${title}</h3><p class="field-help">${help}</p>${check.stale ? '<p class="field-help status-warn">规则状态可能已变化，请在后台任务结束后重新检查。</p>' : ''}${matches}${otherHint}${target}${allow}${block}${staticNote}<details class="diagnostic-details"><summary>查看原始结果</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>`;
 }
 function syncDomainCheck(updateResult = true) {
   if (updateResult) {
