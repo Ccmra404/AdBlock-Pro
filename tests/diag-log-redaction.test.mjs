@@ -466,3 +466,45 @@ test('--summary handles empty bin.log and bounds top blocked summary to the last
   assert.ok(!r.stdout.includes('OUTSIDE-500-WINDOW.example'), 'lines older than last 500 are excluded');
   assert.ok(r.stdout.includes('count=500 list=1791638915 source=public rule="||INSIDE-500-WINDOW.example^"'));
 });
+
+test('--summary fails closed on duplicate list IDs across personal and public entries', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'abp-dns.json'), JSON.stringify({
+    version: 1,
+    filters: [
+      { id: 1791638950, name: '个人规则', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt', enabled: true },
+      { id: 1791638950, name: '同 ID 公共源', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt', enabled: true },
+      { id: 1791638951, name: '公共源', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt', enabled: true },
+    ],
+    whitelist_filters: [
+      { id: 1791638951, name: '撞 ID 白名单', url: '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt', enabled: true },
+    ],
+  }, null, 2));
+  writeFileSync(path.join(f.dir, 'bin.log'), [
+    '2026/12/15 14:17:01 blocked qname=a.example type=A rule="||DUP-PERSONAL-SECRET.example^" list=1791638950 cname=',
+    '2026/12/15 14:17:02 blocked qname=b.example type=A rule="||DUP-WHITELIST-SECRET.example^" list=1791638951 cname=',
+  ].join('\n') + '\n');
+
+  const r = f.run(['--summary']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('DUP-PERSONAL-SECRET.example'), 'duplicate ID must never emit raw rule');
+  assert.ok(!r.stdout.includes('DUP-WHITELIST-SECRET.example'), 'filters/whitelist duplicate ID must never emit raw rule');
+  const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+  assert.ok(topSection.includes('count=1 list=1791638950 source=unknown rule="[redacted]"'));
+  assert.ok(topSection.includes('count=1 list=1791638951 source=unknown rule="[redacted]"'));
+});
+
+test('--summary fails closed when abp-dns.json is truncated or contains trailing corruption', t => {
+  const validPrefix = '{"version":1,"filters":[{"id":1791638915,"name":"ok","url":"/data/adb/adblockpro/bin/userfilters/adblock-pro-source-96faf3fbe1194e064ab49d57576acf091c96022b59a1920df697539eb20eb6e9.txt","enabled":true}]';
+  for (const broken of [validPrefix, validPrefix + '} GARBAGE', validPrefix + ',"user_rules":["unterminated']) {
+    const f = trixture(t);
+    writeFileSync(path.join(f.dir, 'abp-dns.json'), broken);
+    writeFileSync(path.join(f.dir, 'bin.log'),
+      '2026/12/15 14:17:01 blocked qname=x.example type=A rule="||CORRUPT-CFG-RULE.example^" list=1791638915 cname=\n');
+    const r = f.run(['--summary']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes('CORRUPT-CFG-RULE.example'), 'corrupt JSON must not trust earlier public entries');
+    const topSection = r.stdout.split('===== bin.log blocked rules (top 15 of last 500 lines) =====')[1].split('\n=====')[0];
+    assert.ok(topSection.includes('count=1 list=1791638915 source=unknown rule="[redacted]"'));
+  }
+});

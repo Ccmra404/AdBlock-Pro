@@ -288,8 +288,12 @@ summary_log_tail() {
 # subscription paths inside "filters" are marked "public"; personal rules,
 # whitelist_filters, custom URLs and unreadable/missing configs are never "public".
 LIST_SOURCE_AWK='
-function load_list_sources(cfg_path, src_map,   text, line, n, i, ch, depth, in_arr, section, expect_val, last_key, obj_id, obj_url, s, esc, num) {
+function reset_list_sources(src_map,   k) {
+  for (k in src_map) delete src_map[k]
   src_map["personal"] = "personal"
+}
+function load_list_sources(cfg_path, src_map,   text, line, n, i, ch, depth, in_arr, section, expect_val, last_key, obj_id, obj_url, s, esc, closed_str, num, lit, saw_root, closed_root, parse_err, classified) {
+  reset_list_sources(src_map)
   if (cfg_path == "") return
   text = ""
   while ((getline line < cfg_path) > 0) text = text line "\n"
@@ -298,19 +302,26 @@ function load_list_sources(cfg_path, src_map,   text, line, n, i, ch, depth, in_
   n = length(text)
   depth = 0; in_arr = 0; section = ""; expect_val = 0; last_key = ""
   obj_id = ""; obj_url = ""
+  saw_root = 0; closed_root = 0; parse_err = 0
   i = 1
   while (i <= n) {
     ch = substr(text, i, 1)
     if (ch ~ /[ \t\r\n]/) { i++; continue }
+    if (closed_root) { parse_err = 1; break }
+    if (!saw_root) {
+      if (ch != "{") { parse_err = 1; break }
+      saw_root = 1
+    }
     if (ch == "\"") {
-      i++; s = ""; esc = 0
+      i++; s = ""; esc = 0; closed_str = 0
       while (i <= n) {
         ch = substr(text, i, 1)
         if (esc) { s = s ch; esc = 0; i++; continue }
         if (ch == "\\") { esc = 1; i++; continue }
-        if (ch == "\"") { i++; break }
+        if (ch == "\"") { closed_str = 1; i++; break }
         s = s ch; i++
       }
+      if (!closed_str) { parse_err = 1; break }
       if (depth == 1 && !expect_val) {
         last_key = s
       } else if (depth == 2 && in_arr && (section == "filters" || section == "whitelist_filters")) {
@@ -337,15 +348,15 @@ function load_list_sources(cfg_path, src_map,   text, line, n, i, ch, depth, in_
       } else if (in_arr) {
         in_arr++
       } else {
+        in_arr++
         expect_val = 0; last_key = ""
       }
       i++; continue
     }
     if (ch == "]") {
-      if (in_arr > 0) {
-        in_arr--
-        if (in_arr == 0) section = ""
-      }
+      if (in_arr <= 0) { parse_err = 1; break }
+      in_arr--
+      if (in_arr == 0) section = ""
       expect_val = 0; last_key = ""; i++; continue
     }
     if (ch == "{") {
@@ -356,19 +367,28 @@ function load_list_sources(cfg_path, src_map,   text, line, n, i, ch, depth, in_
       expect_val = 0; last_key = ""; i++; continue
     }
     if (ch == "}") {
+      if (depth <= 0) { parse_err = 1; break }
       if (depth == 2 && in_arr == 1 && (section == "filters" || section == "whitelist_filters") && obj_id != "") {
         if (section == "whitelist_filters") {
-          src_map[obj_id] = "whitelist"
+          classified = "whitelist"
         } else if (obj_url == "adblock-pro-user-rules.txt" || obj_url ~ /\/adblock-pro-user-rules\.txt$/) {
-          src_map[obj_id] = "personal"
+          classified = "personal"
         } else if (obj_url ~ /\/userfilters\/adblock-pro-source-[0-9a-fA-F]+\.txt$/ || obj_url ~ /\/userfilters\/adblock-pro-shared-app-rules\.txt$/) {
-          src_map[obj_id] = "public"
+          classified = "public"
         } else {
+          classified = "unknown"
+        }
+        # Duplicate list IDs are treated as untrusted (fail-closed) rather than
+        # letting a later entry override an earlier personal/whitelist source.
+        if (obj_id in src_map) {
           src_map[obj_id] = "unknown"
+        } else {
+          src_map[obj_id] = classified
         }
         obj_id = ""; obj_url = ""
       }
-      if (depth > 0) depth--
+      depth--
+      if (depth == 0) closed_root = 1
       expect_val = 0; last_key = ""; i++; continue
     }
     if (ch ~ /[0-9-]/) {
@@ -376,15 +396,26 @@ function load_list_sources(cfg_path, src_map,   text, line, n, i, ch, depth, in_
       while (i <= n && substr(text, i, 1) ~ /[0-9.eE+-]/) {
         num = num substr(text, i, 1); i++
       }
+      if (num !~ /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/) { parse_err = 1; break }
       if (depth == 2 && in_arr == 1 && expect_val && last_key == "id" && num ~ /^[0-9]+$/) {
         obj_id = num
       }
       expect_val = 0; last_key = ""
       continue
     }
-    # true / false / null
-    while (i <= n && substr(text, i, 1) ~ /[A-Za-z]/) i++
-    expect_val = 0; last_key = ""
+    if (ch ~ /[A-Za-z]/) {
+      lit = ""
+      while (i <= n && substr(text, i, 1) ~ /[A-Za-z]/) {
+        lit = lit substr(text, i, 1); i++
+      }
+      if (lit != "true" && lit != "false" && lit != "null") { parse_err = 1; break }
+      expect_val = 0; last_key = ""
+      continue
+    }
+    parse_err = 1; break
+  }
+  if (parse_err || !saw_root || !closed_root || depth != 0 || in_arr != 0) {
+    reset_list_sources(src_map)
   }
 }
 function extract_blocked_list(line,   lpos, lrest, sp, lid) {
