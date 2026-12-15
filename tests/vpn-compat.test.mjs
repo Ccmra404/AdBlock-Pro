@@ -236,6 +236,13 @@ test('custom-named active TUN interface with sysfs tun_flags triggers VPN bypass
   assert.equal(f.firewall(), '0');
 });
 
+test('active TAP interface (IFF_TAP 0x0002) is not mistaken for a VPN tunnel', t => {
+  const f = fixture(t, { interfaces: [['wlan0', '0x1003'], ['tap0', '0x1003', '0x1002'], ['brtap0', '0x1003', '0x0002'], ['tun9', '0x1003', '0x1002']] });
+  const r = f.run('detect');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'absent');
+});
+
 test('down custom-named TUN interface and module down empty tun0 do not trigger VPN bypass', t => {
   const f = fixture(t, { interfaces: [['tun0', '0x1090', '0x1001'], ['sing-tun', '0x1090', '0x1001'], ['wlan0', '0x1003']] });
   const r = f.run('detect');
@@ -243,13 +250,20 @@ test('down custom-named TUN interface and module down empty tun0 do not trigger 
   assert.equal(r.stdout.trim(), 'absent');
 });
 
-test('utun and tailscale active interfaces trigger VPN bypass even without tun_flags', t => {
-  for (const name of ['utun0', 'tailscale0']) {
+test('active wg0, utun0 and tailscale0 interfaces trigger VPN bypass via name fallback', t => {
+  for (const name of ['wg0', 'utun0', 'tailscale0']) {
     const f = fixture(t, { interfaces: [[name, '0x1091']] });
     const r = f.run('detect');
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout.trim(), 'active', `${name} should be detected as active`);
   }
+});
+
+test('invalid tun_flags or unreadable flags on a custom TUN interface fail open as unknown', t => {
+  const badTunFlags = fixture(t, { interfaces: [['Meta', '0x1091', 'not-hex']] });
+  assert.equal(badTunFlags.run('detect').stdout.trim(), 'unknown');
+  const missingFlags = fixture(t, { interfaces: [['Meta', null, '0x1001']] });
+  assert.equal(missingFlags.run('detect').stdout.trim(), 'unknown');
 });
 
 test('an unreadable matching tunnel state remains unknown', t => {

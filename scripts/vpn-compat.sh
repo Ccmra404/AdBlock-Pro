@@ -127,17 +127,22 @@ describe_safely() { describe_state "$1" || true; }
 # Android VpnService normally exposes a tun* interface; kernel WireGuard
 # exposes wg*; root-mode TUN proxies (Mihomo/sing-box/Tailscale/etc.) may use
 # custom names such as Meta, sing-tun, utun0 or tailscale0, all of which expose
-# sysfs tun_flags via drivers/net/tun.c. No VPN package name is assumed.
+# sysfs tun_flags via drivers/net/tun.c. Read tun_flags when present so L3 TUN
+# (IFF_TUN = 0x0001) is matched while L2 TAP (IFF_TAP = 0x0002) is ignored;
+# fall back to interface name prefixes only when tun_flags is absent.
 # Return codes: 0 active, 1 absent, 2 unknown (sysfs could not be read).
 detect_tunnel() {
-  local names name flags unknown is_tunnel
+  local names name flags tun_flags unknown is_tunnel
   [ -d "$SYS_CLASS_NET" ] || return 2
   names=$(ls -1 "$SYS_CLASS_NET" 2>/dev/null) || return 2
   unknown=0
   for name in $names; do
     is_tunnel=0
     if [ -e "$SYS_CLASS_NET/$name/tun_flags" ]; then
-      is_tunnel=1
+      tun_flags=$(cat "$SYS_CLASS_NET/$name/tun_flags" 2>/dev/null) || { unknown=1; continue; }
+      case "$tun_flags" in 0x[0-9a-fA-F]*|0X[0-9a-fA-F]*) ;; *) unknown=1; continue ;; esac
+      # IFF_TUN (0x0001) marks L3 TUN; IFF_TAP (0x0002) marks L2 TAP.
+      [ $((tun_flags & 1)) -ne 0 ] && [ $((tun_flags & 2)) -eq 0 ] && is_tunnel=1
     else
       case "$name" in
         tunl*) ;;
