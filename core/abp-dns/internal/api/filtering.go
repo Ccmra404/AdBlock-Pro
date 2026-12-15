@@ -11,6 +11,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
 )
 
 type filterJSON struct {
@@ -305,16 +306,73 @@ type checkHostRuleJSON struct {
 	FilterListID int64  `json:"filter_list_id"`
 }
 
+type checkHostTypeResultJSON struct {
+	QType        string `json:"qtype"`
+	Reason       string `json:"reason"`
+	Rule         string `json:"rule,omitempty"`
+	FilterListID int64  `json:"filter_list_id,omitempty"`
+}
+
+type checkHostOtherTypeRuleJSON struct {
+	Text         string `json:"text"`
+	FilterListID int64  `json:"filter_list_id,omitempty"`
+	Verdict      string `json:"verdict"`
+	Auxiliary    bool   `json:"auxiliary"`
+}
+
 type checkHostResponse struct {
-	Reason   string              `json:"reason"`
-	Rule     string              `json:"rule,omitempty"`
-	FilterID int64               `json:"filter_id,omitempty"`
-	Rules    []checkHostRuleJSON `json:"rules,omitempty"`
+	QType         string                      `json:"qtype,omitempty"`
+	Reason        string                      `json:"reason"`
+	Rule          string                      `json:"rule,omitempty"`
+	FilterID      int64                       `json:"filter_id,omitempty"`
+	Rules         []checkHostRuleJSON         `json:"rules,omitempty"`
+	TypeResults   []checkHostTypeResultJSON   `json:"type_results,omitempty"`
+	OtherTypeRule *checkHostOtherTypeRuleJSON `json:"other_type_rule,omitempty"`
+}
+
+var defaultCheckQTypes = []struct {
+	name  string
+	qtype uint16
+}{
+	{name: "A", qtype: dns.TypeA},
+	{name: "AAAA", qtype: dns.TypeAAAA},
+	{name: "HTTPS", qtype: dns.TypeHTTPS},
+}
+
+func checkHostReason(match rules.Result) (reason string, filterID int64) {
+	switch match.Verdict {
+	case rules.VerdictBlock:
+		reason = "FilteredBlackList"
+	case rules.VerdictAllow:
+		reason = "NotFilteredWhiteList"
+	default:
+		return "NotFilteredNotFound", 0
+	}
+	if id, err := strconv.ParseInt(match.ListID, 10, 64); err == nil && id > 0 {
+		filterID = id
+	}
+	return reason, filterID
+}
+
+func buildCheckHostResponse(match rules.Result) checkHostResponse {
+	reason, id := checkHostReason(match)
+	resp := checkHostResponse{Reason: reason}
+	if reason == "NotFilteredNotFound" {
+		return resp
+	}
+	rule := checkHostRuleJSON{Text: match.Rule, FilterListID: id}
+	if id > 0 {
+		resp.FilterID = id
+		resp.Rule = match.Rule
+	}
+	resp.Rules = []checkHostRuleJSON{rule}
+	return resp
 }
 
 // handleFilteringCheckHost implements the read-only domain lookup the WebUI
-// uses. The response keeps the AdGuard Home reason vocabulary so the existing
-// interface needs no special case for the new engine.
+// uses. Without qtype it keeps top-level TypeA semantics for backwards
+// compatibility while returning independent per-type results for A, AAAA and
+// HTTPS (never OR-merged). With an explicit qtype it evaluates only that type.
 func (s *Server) handleFilteringCheckHost(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	name = strings.TrimSuffix(name, ".")
@@ -322,28 +380,76 @@ func (s *Server) handleFilteringCheckHost(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid domain name")
 		return
 	}
+	rawQType := strings.TrimSpace(r.URL.Query().Get("qtype"))
+	var explicitQType uint16
+	var explicitQTypeName string
+	if rawQType != "" {
+		explicitQTypeName = strings.ToUpper(rawQType)
+		qt, ok := dns.StringToType[explicitQTypeName]
+		if !ok || qt == 0 {
+			writeError(w, http.StatusBadRequest, "invalid DNS query type")
+			return
+		}
+		explicitQType = qt
+	}
+
 	engine := s.opts.Store.Engine()
+	if explicitQType != 0 {
+		if engine == nil {
+			writeJSON(w, http.StatusOK, checkHostResponse{QType: explicitQTypeName, Reason: "NotFilteredNotFound"})
+			return
+		}
+		resp := buildCheckHostResponse(engine.Match(name, explicitQType))
+		resp.QType = explicitQTypeName
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
 	if engine == nil {
-		writeJSON(w, http.StatusOK, checkHostResponse{Reason: "NotFilteredNotFound"})
+		results := make([]checkHostTypeResultJSON, 0, len(defaultCheckQTypes))
+		for _, qt := range defaultCheckQTypes {
+			results = append(results, checkHostTypeResultJSON{QType: qt.name, Reason: "NotFilteredNotFound"})
+		}
+		writeJSON(w, http.StatusOK, checkHostResponse{Reason: "NotFilteredNotFound", TypeResults: results})
 		return
 	}
-	match := engine.Match(name, dns.TypeA)
-	if match.Verdict.String() == "none" {
-		writeJSON(w, http.StatusOK, checkHostResponse{Reason: "NotFilteredNotFound"})
-		return
+
+	typeResults := make([]checkHostTypeResultJSON, 0, len(defaultCheckQTypes))
+	var matchA rules.Result
+	allNone := true
+	for _, qt := range defaultCheckQTypes {
+		m := engine.Match(name, qt.qtype)
+		if qt.qtype == dns.TypeA {
+			matchA = m
+		}
+		reason, id := checkHostReason(m)
+		if reason != "NotFilteredNotFound" {
+			allNone = false
+		}
+		typeResults = append(typeResults, checkHostTypeResultJSON{
+			QType:        qt.name,
+			Reason:       reason,
+			Rule:         m.Rule,
+			FilterListID: id,
+		})
 	}
-	response := checkHostResponse{Reason: "FilteredBlackList"}
-	if match.Verdict.String() == "allow" {
-		response.Reason = "NotFilteredWhiteList"
+	resp := buildCheckHostResponse(matchA)
+	resp.TypeResults = typeResults
+	// qtype=0 ignores $dnstype filters; use it strictly as an auxiliary hint
+	// when A/AAAA/HTTPS all missed so non-standard types (e.g. TXT) remain
+	// visible without misreporting TypeA as blocked.
+	if allNone {
+		if anyMatch := engine.Match(name, 0); anyMatch.Verdict != rules.VerdictNone {
+			_, id := checkHostReason(anyMatch)
+			resp.OtherTypeRule = &checkHostOtherTypeRuleJSON{
+				Text:         anyMatch.Rule,
+				FilterListID: id,
+				Verdict:      anyMatch.Verdict.String(),
+				Auxiliary:    true,
+			}
+		}
 	}
-	rule := checkHostRuleJSON{Text: match.Rule}
-	if id, err := strconv.ParseInt(match.ListID, 10, 64); err == nil && id > 0 {
-		rule.FilterListID = id
-		response.FilterID = id
-		response.Rule = match.Rule
-	}
-	response.Rules = []checkHostRuleJSON{rule}
-	writeJSON(w, http.StatusOK, response)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func validFilterURL(rawURL string) bool {

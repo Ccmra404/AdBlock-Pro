@@ -1174,3 +1174,129 @@ func TestFilteringStatusReportsActiveRuleCount(t *testing.T) {
 		}
 	}
 }
+
+func TestFilteringCheckHostMultiQType(t *testing.T) {
+	env := newTestEnv(t, nil)
+	listA := filepath.Join(t.TempDir(), "list-a.txt")
+	listB := filepath.Join(t.TempDir(), "list-b.txt")
+	if err := os.WriteFile(listA, []byte(strings.Join([]string{
+		"||all-types.example^",
+		"||https-only.example^$dnstype=HTTPS",
+		"||aaaa-only.example^$dnstype=AAAA",
+		"||not-a.example^$dnstype=~A",
+		"||mixed.example^",
+		"@@||mixed.example^$dnstype=HTTPS",
+		"||diff-rules.example^$dnstype=A",
+		"||txt-only.example^$dnstype=TXT",
+	}, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(listB, []byte(strings.Join([]string{
+		"||diff-rules.example^$dnstype=AAAA",
+		"||diff-rules.example^$dnstype=HTTPS",
+	}, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fa, err := env.store.AddFilter("List A", listA, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, err := env.store.AddFilter("List B", listB, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(query string) checkHostResponse {
+		t.Helper()
+		var resp checkHostResponse
+		env.mustJSON(http.MethodGet, "/control/filtering/check_host?"+query, nil, &resp)
+		return resp
+	}
+	byType := func(resp checkHostResponse) map[string]checkHostTypeResultJSON {
+		out := make(map[string]checkHostTypeResultJSON, len(resp.TypeResults))
+		for _, item := range resp.TypeResults {
+			out[item.QType] = item
+		}
+		return out
+	}
+
+	// 1. Uniform all-types block: A/AAAA/HTTPS all match the same rule.
+	all := check("name=all-types.example")
+	if all.Reason != "FilteredBlackList" || all.OtherTypeRule != nil || len(all.TypeResults) != 3 {
+		t.Fatalf("all-types = %+v", all)
+	}
+	for _, qt := range []string{"A", "AAAA", "HTTPS"} {
+		got := byType(all)[qt]
+		if got.Reason != "FilteredBlackList" || got.FilterListID != fa.ID {
+			t.Fatalf("all-types[%s] = %+v", qt, got)
+		}
+	}
+
+	// 2. HTTPS-only rule: top-level TypeA stays NotFilteredNotFound (no OR merge).
+	httpsOnly := check("name=https-only.example")
+	if httpsOnly.Reason != "NotFilteredNotFound" || httpsOnly.OtherTypeRule != nil {
+		t.Fatalf("https-only top-level = %+v, want NotFilteredNotFound", httpsOnly)
+	}
+	hm := byType(httpsOnly)
+	if hm["A"].Reason != "NotFilteredNotFound" || hm["AAAA"].Reason != "NotFilteredNotFound" ||
+		hm["HTTPS"].Reason != "FilteredBlackList" || hm["HTTPS"].FilterListID != fa.ID {
+		t.Fatalf("https-only type_results = %+v", httpsOnly.TypeResults)
+	}
+
+	// 3. AAAA-only rule.
+	aaaaOnly := check("name=aaaa-only.example")
+	if aaaaOnly.Reason != "NotFilteredNotFound" || byType(aaaaOnly)["AAAA"].Reason != "FilteredBlackList" ||
+		byType(aaaaOnly)["HTTPS"].Reason != "NotFilteredNotFound" {
+		t.Fatalf("aaaa-only = %+v", aaaaOnly)
+	}
+
+	// 4. Negated $dnstype=~A: A misses while AAAA and HTTPS are blocked.
+	notA := check("name=not-a.example")
+	if notA.Reason != "NotFilteredNotFound" {
+		t.Fatalf("not-a top-level = %+v, want NotFilteredNotFound", notA)
+	}
+	nm := byType(notA)
+	if nm["A"].Reason != "NotFilteredNotFound" || nm["AAAA"].Reason != "FilteredBlackList" || nm["HTTPS"].Reason != "FilteredBlackList" {
+		t.Fatalf("not-a type_results = %+v", notA.TypeResults)
+	}
+
+	// 5. Mixed block + HTTPS allow exception.
+	mixed := check("name=mixed.example")
+	if mixed.Reason != "FilteredBlackList" {
+		t.Fatalf("mixed top-level = %+v", mixed)
+	}
+	mm := byType(mixed)
+	if mm["A"].Reason != "FilteredBlackList" || mm["AAAA"].Reason != "FilteredBlackList" || mm["HTTPS"].Reason != "NotFilteredWhiteList" {
+		t.Fatalf("mixed type_results = %+v", mixed.TypeResults)
+	}
+
+	// 6. Same verdict across all 3 types, but different matched rules/lists.
+	diff := check("name=diff-rules.example")
+	dm := byType(diff)
+	if dm["A"].FilterListID != fa.ID || dm["AAAA"].FilterListID != fb.ID || dm["HTTPS"].FilterListID != fb.ID {
+		t.Fatalf("diff-rules type_results = %+v (fa=%d fb=%d)", diff.TypeResults, fa.ID, fb.ID)
+	}
+
+	// 7. TXT-only rule: A/AAAA/HTTPS all miss, top-level stays NotFilteredNotFound,
+	//    and other_type_rule is reported strictly as auxiliary info.
+	txt := check("name=txt-only.example")
+	if txt.Reason != "NotFilteredNotFound" {
+		t.Fatalf("txt-only top-level = %+v, want NotFilteredNotFound", txt)
+	}
+	if txt.OtherTypeRule == nil || !txt.OtherTypeRule.Auxiliary || txt.OtherTypeRule.Text != "||txt-only.example^$dnstype=TXT" || txt.OtherTypeRule.FilterListID != fa.ID {
+		t.Fatalf("txt-only other_type_rule = %+v", txt.OtherTypeRule)
+	}
+
+	// 8. Explicit qtype returns top-level semantics for that requested type; invalid qtype returns 400.
+	expHTTPS := check("name=https-only.example&qtype=https")
+	if expHTTPS.QType != "HTTPS" || expHTTPS.Reason != "FilteredBlackList" || expHTTPS.FilterID != fa.ID || len(expHTTPS.TypeResults) != 0 {
+		t.Fatalf("explicit HTTPS = %+v", expHTTPS)
+	}
+	expTXT := check("name=txt-only.example&qtype=TXT")
+	if expTXT.QType != "TXT" || expTXT.Reason != "FilteredBlackList" || expTXT.Rule != "||txt-only.example^$dnstype=TXT" {
+		t.Fatalf("explicit TXT = %+v", expTXT)
+	}
+	if status, _ := env.json(http.MethodGet, "/control/filtering/check_host?name=all-types.example&qtype=INVALID", nil); status != http.StatusBadRequest {
+		t.Fatalf("invalid qtype status = %d, want 400", status)
+	}
+}
