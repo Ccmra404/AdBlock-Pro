@@ -4597,6 +4597,53 @@ document.addEventListener('close', event => {
   modal.replaceChildren();
 }, true);
 
+// Feedback #11: hide the bottom navigation while a text field is being edited
+// so the fixed bar is not lifted above the soft keyboard. Dual-signal, Android 10
+// WebView compatible: focus events primary, visualViewport as dismiss fallback.
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'hidden', 'image']);
+function isTextInputElement(el) {
+  if (!el || typeof el !== 'object') return false;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toLowerCase() : '';
+  if (tag === 'textarea') return true;
+  const editable = el.getAttribute?.('contenteditable');
+  if (el.isContentEditable === true || (editable !== null && editable !== undefined && editable !== 'false')) return true;
+  if (tag !== 'input') return false;
+  const type = (el.getAttribute?.('type') || el.type || 'text').toLowerCase();
+  return !NON_TEXT_INPUT_TYPES.has(type);
+}
+let keyboardBlurTimer = 0;
+let keyboardSawViewportShrink = false;
+function setKeyboardOpen(open) {
+  const body = document.body;
+  if (!body?.classList) return;
+  body.classList.toggle('keyboard-open', Boolean(open));
+  if (!open) keyboardSawViewportShrink = false;
+}
+document.addEventListener('focusin', event => {
+  if (!isTextInputElement(event.target)) return;
+  if (keyboardBlurTimer) { clearTimeout(keyboardBlurTimer); keyboardBlurTimer = 0; }
+  keyboardSawViewportShrink = false;
+  setKeyboardOpen(true);
+});
+document.addEventListener('focusout', () => {
+  if (keyboardBlurTimer) clearTimeout(keyboardBlurTimer);
+  keyboardBlurTimer = setTimeout(() => {
+    keyboardBlurTimer = 0;
+    if (!isTextInputElement(document.activeElement)) setKeyboardOpen(false);
+  }, 120);
+});
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', () => {
+    const body = document.body;
+    if (!body?.classList?.contains?.('keyboard-open')) return;
+    const viewportHeight = window.visualViewport.height;
+    const fullHeight = window.innerHeight || 0;
+    if (!viewportHeight || !fullHeight) return;
+    if (viewportHeight < fullHeight - 80) { keyboardSawViewportShrink = true; return; }
+    if (keyboardSawViewportShrink && viewportHeight >= fullHeight - 2) setKeyboardOpen(false);
+  });
+}
+
 watchSystemTheme();
 async function init() {
   render();
