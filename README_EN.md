@@ -12,7 +12,7 @@ An open-source DNS ad blocker, per-app filtering and domain analysis module for 
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)
-[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.1.md)
+[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.2.md)
 
 [![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-202124?style=flat-square&logo=android&logoColor=white)](#installation)
 [![Root: Required](https://img.shields.io/badge/Root-Required-202124?style=flat-square)](#installation)
@@ -26,7 +26,7 @@ An open-source DNS ad blocker, per-app filtering and domain analysis module for 
 
 ## Features
 
-- **Local DNS ad blocking** — lightweight, self-developed **AdBlockPro DNS** core, compatible with mainstream AdGuard DNS rule formats; filtering and system DNS takeover are controlled separately.
+- **Local DNS ad blocking** — lightweight, self-developed **AdBlockPro DNS** core, compatible with mainstream AdGuard DNS rule formats (native `$denyallow=`, `$dnstype=`, `$important` with strict fail-closed handling for unsupported modifiers); filtering and system DNS takeover are controlled separately.
 - **[Per-app DNS takeover (TPROXY)](docs/application-filtering.md)** — on Android 12+, include or exclude apps with precise client-UID attribution to reduce compatibility side effects.
 - **Trusted Wi-Fi auto-pause** — automatically pause DNS takeover while connected to selected Wi-Fi networks and restore it on disconnect; only Wi-Fi names are stored, with no location permission.
 - **AdBlock Pro Companion** — a standalone companion app with launcher icon, Quick Settings tile and status widget, with no internet permission; installable in one tap from the module.
@@ -98,7 +98,7 @@ Observe DNS requests for 5–30 seconds → optionally analyze selected domains 
 
 ## Installation
 
-**Requirements:** rooted Android ARM64, KernelSU / Magisk / APatch, suitable BusyBox and IPv4 iptables. The v0.15.1 WebUI and AdBlockPro DNS core were recently tested on KernelSU (Android 17 / ARM64); equivalent current Magisk/APatch host testing remains outstanding.
+**Requirements:** rooted Android ARM64, KernelSU / Magisk / APatch, suitable BusyBox and IPv4 iptables. The v0.15.2 AdBlockPro DNS core, WebUI and companion app were recently tested on KernelSU (Android 17 / ARM64) and Magisk (Android 10 / ARM64, companion/WebUI/stats paths); APatch and broader device/proxy combinations remain unverified.
 
 1. Download the official ARM64 module ZIP and matching SHA-256 file from [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest). A maintainer-provided [OpenList mirror](https://pan.112589.xyz/本地文件/AdBlock-Pro) is also available; verify the checksum. Do not install GitHub's automatically generated source archive. Automated Debug ZIP publishing is currently paused.
 2. Install with your root manager and reboot.
@@ -112,14 +112,14 @@ Download the ZIP and its matching `.sha256` file to the same directory. Calculat
 
 ```bash
 # Linux
-sha256sum AdBlock-Pro-v0.15.1-arm64.zip
+sha256sum AdBlock-Pro-v0.15.2-arm64.zip
 # macOS
-shasum -a 256 AdBlock-Pro-v0.15.1-arm64.zip
+shasum -a 256 AdBlock-Pro-v0.15.2-arm64.zip
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.1-arm64.zip
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.2-arm64.zip
 ```
 
 Compare the 64 hexadecimal characters with the `.sha256` file from the official Release (case insensitive). Do not install if they differ.
@@ -143,7 +143,7 @@ Most detailed guides are currently in Chinese; the [English module description](
 | Installation, settings, FAQ and backup | [User guide](docs/guide.md) |
 | VPN, app filtering and domain analysis | [VPN compatibility](docs/vpn-compatibility.md) · [App filtering](docs/application-filtering.md) · [Observation and shared rules](docs/shared-app-rules.md) · [AI analysis](docs/ai-domain-analysis.md) |
 | Maintenance | [Upstream DNS](docs/dns-upstreams.md) · [Network diagnostics](docs/network-diagnostics.md) · [Debug diagnostics](docs/adb-debug.md) · [Rule sources](docs/rule-source-maintenance.md) |
-| Release notes and rollback | [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.1 notes](docs/release-v0.15.1.md) · [Upgrade and rollback](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
+| Release notes and rollback | [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.2 notes](docs/release-v0.15.2.md) · [Upgrade and rollback](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
 
 ## Contribute and support
 
