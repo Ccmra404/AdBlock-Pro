@@ -7,6 +7,12 @@ import sys
 import zipfile
 
 ASSETS_PREFIX = 'assets/'
+# AGP 8.x packages ART baseline profiles from AndroidX dependencies under
+# assets/dexopt/; they are build-system artifacts, not WebUI files.
+ALLOWED_NON_WEBROOT_ASSETS = frozenset({
+    'dexopt/baseline.prof',
+    'dexopt/baseline.profm',
+})
 
 
 class VerificationError(Exception):
@@ -42,7 +48,7 @@ def apk_asset_digests(apk_path):
                 if not name.startswith(ASSETS_PREFIX) or name.endswith('/'):
                     continue
                 relative = name[len(ASSETS_PREFIX):]
-                if not relative:
+                if not relative or relative in ALLOWED_NON_WEBROOT_ASSETS:
                     continue
                 if relative in digests:
                     raise VerificationError(f'duplicate APK asset entry: assets/{relative}')

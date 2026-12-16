@@ -59,6 +59,16 @@ test('passes when APK assets match the recursive webroot file set byte for byte'
   assert.match(result.stdout, /APK assets\/ matches webroot\//);
 });
 
+test('ignores AGP ART baseline profiles under assets/dexopt/ while still rejecting other extras', t => {
+  const { apk, webroot } = fixture(t, matchingAssets({
+    'assets/dexopt/baseline.prof': 'prof-bytes',
+    'assets/dexopt/baseline.profm': 'profm-bytes',
+  }));
+  const result = verify(apk, webroot);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /APK assets\/ matches webroot\//);
+});
+
 test('fails when a webroot file is missing from APK assets', t => {
   const assets = matchingAssets();
   delete assets['assets/assets/icon.svg'];
