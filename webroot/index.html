@@ -4,9 +4,46 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#f4f5f7">
   <meta name="description" content="AdBlock Pro Root WebUI">
   <title>AdBlock Pro</title>
+  <script>
+    (function () {
+      try {
+        var pick = function (value, allowed, fallback) {
+          return allowed.indexOf(value) >= 0 ? value : fallback;
+        };
+        var read = function (key) {
+          try { return window.localStorage ? window.localStorage.getItem(key) : null; } catch (e) { return null; }
+        };
+        var mode = pick(read('abp-theme'), ['light', 'dark', 'system'], 'system');
+        var dark = false;
+        if (mode === 'system') {
+          try { dark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) { dark = false; }
+        } else {
+          dark = mode === 'dark';
+        }
+        var theme = dark ? 'dark' : 'light';
+        var uiStyle = pick(read('abp-ui-style'), ['material', 'miuix'], 'material');
+        var accent = pick(read('abp-accent'), ['mono', 'purple', 'blue', 'green'], 'mono');
+        var legacyScale = { compact: '14', standard: '16', large: '16', xlarge: '16', '18': '16' };
+        var scaleRaw = read('abp-font-scale');
+        var fontScale = pick(legacyScale[scaleRaw] || scaleRaw, ['11', '12', '13', '14', '16'], '14');
+        var root = document.documentElement;
+        root.dataset.theme = theme;
+        root.dataset.uiStyle = uiStyle;
+        root.dataset.accent = accent;
+        root.dataset.fontScale = fontScale;
+        var themeColor = accent === 'mono'
+          ? (theme === 'dark' ? '#0e0e10' : '#f4f5f7')
+          : uiStyle === 'miuix'
+            ? (theme === 'dark' ? '#000000' : '#f7f7f7')
+            : (theme === 'dark' ? '#141318' : '#f4f5f7');
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', themeColor);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./app.css">
 </head>

@@ -829,19 +829,19 @@ function homePage() {
         </div>
         <div class="hero-content">
           <div class="hero-stat" data-hero-stat${showBlocked ? '' : ' hidden'}><strong style="font-variant-numeric:tabular-nums">${showBlocked ? fmt(blockedCount) : ''}</strong><span>本周已拦截广告</span></div>
-          <h2 id="overview-status" class="hero-title${showBlocked ? ' hero-title-sr' : ''}">${esc(title)}</h2>
+          <h2 id="overview-status" class="hero-title">${esc(title)}</h2>
           <p class="hero-sub"${subtitle ? '' : ' hidden'}>${esc(subtitle)}</p>
           <div class="hero-chips" data-hero-chips${chips ? '' : ' hidden'}>${chips}</div>
         </div>
       </section>
       ${privateDnsBanner(s)}
+      <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group service-card">${row('server', 'AdBlockPro DNS', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', takeoverModeText(s), tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}${row('refresh', '最近规则更新', '', `<span class="service-updated" data-recent-update>${esc(s ? when(s.last_update) : '读取中')}</span>`)}</div></section>
       <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('globe')}DNS 查询统计</span></div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot" data-query-foot>${esc(blockRateText(stats))}</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('server')}DNS 核心内存</span></div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot" data-memory-foot>${esc(memory.label)}</div></div></section>
       <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title group-title">快捷操作</h2><div class="action-list m3-group">
         ${actionRow('rules', '规则订阅', '管理来源与更新', 'data-nav="rules"')}
         ${actionRow('globe', '域名观察', '选择应用并记录请求', 'data-action="observe-shortcut"')}
         ${actionRow('activity', '环境诊断', '检查 DNS 与接管', 'data-action="diagnose"')}
       </div></section>
-      <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group service-card">${row('server', 'AdBlockPro DNS', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', takeoverModeText(s), tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}${row('refresh', '最近规则更新', '', `<span class="service-updated" data-recent-update>${esc(s ? when(s.last_update) : '读取中')}</span>`)}</div></section>
       ${companionHomeBannerMarkup()}
     </div>`;
 }
@@ -2641,10 +2641,7 @@ function syncStatusView() {
     const blockedCount = blockedTotal(stats);
     const showBlocked = tone === 'active' && blockedCount !== null;
     const titleEl = $('.hero-title');
-    if (titleEl) {
-      if (titleEl.textContent !== title) titleEl.textContent = title;
-      titleEl.classList?.toggle('hero-title-sr', showBlocked);
-    }
+    if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
     const description = $('.hero-sub');
     if (description) {
       if (description.textContent !== subtitle) description.textContent = subtitle;

@@ -6,6 +6,32 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8')
   .replace(/^import[^\n]*\n/, '')
   .replace(/\ninit\(\);[\s\S]*$/, '\n');
+const indexHtml = readFileSync(new URL('../webroot/index.html', import.meta.url), 'utf8');
+
+function runThemeBootstrap({ stored = {}, dark = false, storageThrows = false, matchMediaThrows = false } = {}) {
+  const inline = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  if (!inline) throw new Error('inline theme bootstrap missing');
+  const dataset = {};
+  const meta = { content: '', setAttribute(name, value) { if (name === 'content') this.content = value; } };
+  const storage = new Map(Object.entries(stored));
+  const context = vm.createContext({
+    window: {
+      localStorage: storageThrows
+        ? { getItem() { throw new Error('storage denied'); } }
+        : { getItem(key) { return storage.has(key) ? storage.get(key) : null; } },
+      matchMedia(query) {
+        if (matchMediaThrows) throw new Error('media denied');
+        return { matches: query === '(prefers-color-scheme: dark)' ? dark : false };
+      },
+    },
+    document: {
+      documentElement: { dataset },
+      querySelector(selector) { return selector === 'meta[name="theme-color"]' ? meta : null; },
+    },
+  });
+  vm.runInContext(inline, context);
+  return { dataset, meta };
+}
 
 function createMedia(initialDark) {
   return {
@@ -109,6 +135,61 @@ function triggerOptionClick(h, key, value) {
     },
   });
 }
+
+test('inline head bootstrap applies stored appearance before stylesheets without network access', () => {
+  const inline = indexHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(inline, 'inline theme bootstrap exists');
+  assert.ok(indexHtml.indexOf(inline[0]) < indexHtml.indexOf('<link rel="stylesheet" href="./style.css">'));
+  assert.doesNotMatch(inline[1], /\b(fetch|XMLHttpRequest|WebSocket|sendBeacon)\b/);
+  assert.match(indexHtml, /<meta name="theme-color" content="#f4f5f7">/);
+
+  const light = runThemeBootstrap();
+  assert.deepEqual({ ...light.dataset }, { theme: 'light', uiStyle: 'material', accent: 'mono', fontScale: '14' });
+  assert.equal(light.meta.content, '#f4f5f7');
+
+  const dark = runThemeBootstrap({ dark: true });
+  assert.equal(dark.dataset.theme, 'dark');
+  assert.equal(dark.meta.content, '#0e0e10');
+
+  const miuixDark = runThemeBootstrap({ stored: { 'abp-theme': 'dark', 'abp-ui-style': 'miuix', 'abp-accent': 'purple' } });
+  assert.equal(miuixDark.dataset.uiStyle, 'miuix');
+  assert.equal(miuixDark.dataset.accent, 'purple');
+  assert.equal(miuixDark.meta.content, '#000000');
+  assert.equal(runThemeBootstrap({ stored: { 'abp-theme': 'light', 'abp-ui-style': 'miuix', 'abp-accent': 'purple' } }).meta.content, '#f7f7f7');
+  assert.equal(runThemeBootstrap({ stored: { 'abp-theme': 'dark', 'abp-accent': 'blue' } }).meta.content, '#141318');
+  assert.equal(runThemeBootstrap({ stored: { 'abp-theme': 'dark', 'abp-ui-style': 'miuix', 'abp-accent': 'mono' } }).meta.content, '#0e0e10');
+
+  const invalid = runThemeBootstrap({ stored: { 'abp-theme': 'neon', 'abp-ui-style': 'x', 'abp-accent': 'sepia', 'abp-font-scale': 'huge' }, dark: true });
+  assert.deepEqual({ ...invalid.dataset }, { theme: 'dark', uiStyle: 'material', accent: 'mono', fontScale: '14' });
+  assert.equal(invalid.meta.content, '#0e0e10');
+  assert.equal(runThemeBootstrap({ stored: { 'abp-font-scale': 'standard' } }).dataset.fontScale, '16');
+  const legacy = runThemeBootstrap({ stored: { 'abp-font-scale': 'compact', 'abp-ui-style': 'miuix', 'abp-accent': 'purple' } });
+  assert.equal(legacy.dataset.fontScale, '14');
+  assert.equal(legacy.meta.content, '#f7f7f7');
+
+  const denied = runThemeBootstrap({ storageThrows: true, dark: true });
+  assert.deepEqual({ ...denied.dataset }, { theme: 'dark', uiStyle: 'material', accent: 'mono', fontScale: '14' });
+  assert.equal(denied.meta.content, '#0e0e10');
+  assert.equal(runThemeBootstrap({ matchMediaThrows: true }).dataset.theme, 'light');
+});
+
+test('shell uses restrained rounded rectangles and neutral hero styling without legacy hidden title', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8');
+  assert.match(style, /--radius:16px;/);
+  assert.match(style, /--radius-hero:20px;/);
+  assert.match(style, /--radius-group:16px;/);
+  assert.match(style, /\.nav-btn\{[^}]*border-radius:12px/);
+  assert.match(style, /\.mobile-item svg\{[^}]*border-radius:10px/);
+  assert.match(style, /\.theme-btn\{[^}]*border-radius:12px/);
+  assert.match(style, /\.hero\{[^}]*background:var\(--surface\)/);
+  assert.doesNotMatch(style, /\.hero\{[^}]*radial-gradient/);
+  assert.doesNotMatch(style, /radial-gradient/);
+  assert.doesNotMatch(style, /hero-title-sr/);
+  assert.doesNotMatch(app, /hero-title-sr/);
+  assert.match(style, /\.tag\{[^}]*border-radius:999px/);
+  assert.match(style, /\.segmented\{[^}]*border-radius:999px/);
+});
 
 test('defaults are system theme, Material style, mono white accent and 14px font scale', () => {
   const h = harness({ media: createMedia(true) });
