@@ -20,7 +20,7 @@ ads.example.com
 login.example.com
 ```
 
-也支持单列拦截域名及完整域名规则 `||ads.example.com^`、`@@||login.example.com^`。不接受任意 Adblock 脚本、URL 或正则。
+也支持单列拦截域名、Hosts（如 `0.0.0.0 ads.example.com`、`127.0.0.1 ads.example.com`，支持一行多域名）、完整域名规则 `||ads.example.com^`、`@@||login.example.com^`，以及带 `$important` 的域名规则。粘贴文本或导入本机文件的「导入规则」共用上述格式；注释、`localhost` 等无效主机和重复项会被跳过，不支持的修饰符、URL、正则和脚本规则会安全跳过，不安全内容会在导入前拒绝。
 
 JSON 格式：
 
