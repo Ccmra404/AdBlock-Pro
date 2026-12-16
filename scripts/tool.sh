@@ -403,8 +403,8 @@ report_start_failure() {
 }
 
 ensure_service_watchdog() {
-  local mod_dir
-  mod_dir=$(active_mod_path) || return 0
+  local mod_dir=$MOD_PATH
+  [ -d "$mod_dir" ] || mod_dir=/data/adb/modules_update/bindhosts_personal
   [ -r "$mod_dir/service.sh" ] || return 0
   "$BB" grep -Fq -- '--watchdog' "$mod_dir/service.sh" 2>/dev/null || return 0
   # A detached process has none of the parent's locks or request ownership.
