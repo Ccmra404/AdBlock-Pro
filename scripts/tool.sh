@@ -36,9 +36,23 @@ record_runtime_request() {
   ' abp-request "$1" "$RUNTIME_REQUEST" "${ABP_DNS_EXPECT_RUNTIME_REQUEST:-}" "${ABP_DNS_REQUEST_TOKEN:-}"
 }
 
+active_mod_path() {
+  if [ -d "$MOD_PATH" ]; then
+    printf '%s\n' "$MOD_PATH"
+    return 0
+  fi
+  if [ -d /data/adb/modules_update/bindhosts_personal ]; then
+    printf '%s\n' /data/adb/modules_update/bindhosts_personal
+    return 0
+  fi
+  return 1
+}
+
 start_requested() {
+  local mod_dir
+  mod_dir=$(active_mod_path) || return 1
   [ -n "${runtime_request:-}" ] && [ "$(cat "$RUNTIME_REQUEST" 2>/dev/null)" = "$runtime_request" ] &&
-    [ -d "$MOD_PATH" ] && [ ! -f "$MOD_PATH/disable" ] && [ ! -f "$MOD_PATH/remove" ]
+    [ -d "$mod_dir" ] && [ ! -f "$mod_dir/disable" ] && [ ! -f "$mod_dir/remove" ]
 }
 
 move_to_system_cgroup() {
@@ -389,12 +403,14 @@ report_start_failure() {
 }
 
 ensure_service_watchdog() {
-  [ -r "$MOD_PATH/service.sh" ] || return 0
-  "$BB" grep -Fq -- '--watchdog' "$MOD_PATH/service.sh" 2>/dev/null || return 0
+  local mod_dir=$MOD_PATH
+  [ -d "$mod_dir" ] || mod_dir=/data/adb/modules_update/bindhosts_personal
+  [ -r "$mod_dir/service.sh" ] || return 0
+  "$BB" grep -Fq -- '--watchdog' "$mod_dir/service.sh" 2>/dev/null || return 0
   # A detached process has none of the parent's locks or request ownership.
   ABP_DNS_TRANSITION_LOCKED=0 ABP_CONFIG_RESTORE_TOKEN= ABP_DNS_START_GATE_TOKEN= \
     ABP_DNS_REQUEST_TOKEN= ABP_DNS_EXPECT_RUNTIME_REQUEST= \
-    "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" sh "$MOD_PATH/service.sh" --watchdog >/dev/null 2>&1 &
+    "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" sh "$mod_dir/service.sh" --watchdog >/dev/null 2>&1 &
 }
 
 start_adguardhome() {
