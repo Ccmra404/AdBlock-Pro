@@ -67,6 +67,9 @@ test('bindhosts api refuses HTTP 127.0.0.1:3000 Basic Auth when abp-dns is dead 
   const f = rootFixture(t);
   const agh = path.join(f.dir, 'agh');
   mkdirSync(path.join(agh, 'bin'), { recursive: true });
+  const fakeCore = path.join(agh, 'bin', 'abp-dns');
+  writeFileSync(fakeCore, '#!/bin/sh\nexit 0\n');
+  chmodSync(fakeCore, 0o755);
   const auth = path.join(agh, 'admin.auth');
   writeFileSync(auth, 'admin:super-secret\n');
   writeFileSync(
@@ -99,6 +102,9 @@ test('bindhosts api still falls back to HTTP Basic Auth when UDS is absent but a
   const f = rootFixture(t);
   const agh = path.join(f.dir, 'agh');
   mkdirSync(path.join(agh, 'bin'), { recursive: true });
+  const fakeCore = path.join(agh, 'bin', 'abp-dns');
+  writeFileSync(fakeCore, '#!/bin/sh\nexit 0\n');
+  chmodSync(fakeCore, 0o755);
   const auth = path.join(agh, 'admin.auth');
   writeFileSync(auth, 'admin:fixture\n');
   writeFileSync(path.join(agh, 'bin', 'agh.pid'), '4242\n');

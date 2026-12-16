@@ -80,7 +80,11 @@ api() {
 # 3000 and respond with a misleading HTTP 401.
 api_http_fallback_allowed() {
   local pid=''
-  [ -n "${AGH:-}" ] && [ -d "$AGH/bin" ] || return 0
+  case "${API:-}" in
+    http://127.0.0.1:3000/*|http://127.0.0.1:3000) ;;
+    *) return 0 ;;
+  esac
+  [ -n "${AGH:-}" ] && [ -x "$AGH/bin/abp-dns" ] || return 0
   command -v is_our_process >/dev/null 2>&1 || return 0
   [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null)
   if is_our_process "$pid"; then
