@@ -37,22 +37,36 @@ func nlmsg(typ uint16, body []byte) []byte {
 }
 
 func TestSockDiagRequestLayout(t *testing.T) {
-	dst := netip.MustParseAddrPort("1.1.1.1:53")
-	req := buildSockDiagRequest(ipProtoUDP, dst)
+	src := netip.MustParseAddrPort("192.0.2.10:40000")
+	req := buildSockDiagRequest(ipProtoUDP, src)
 	if len(req) != sockDiagReqLen {
 		t.Fatalf("request length = %d, want %d", len(req), sockDiagReqLen)
 	}
 	if req[0] != afInet || req[1] != ipProtoUDP {
 		t.Fatalf("family/protocol = %d/%d, want %d/%d", req[0], req[1], afInet, ipProtoUDP)
 	}
-	if got := binary.BigEndian.Uint16(req[10:]); got != 53 {
-		t.Fatalf("dport = %d, want 53", got)
+	// Regression: idiag_states is a 1<<sk_state bitmask, not a state number.
+	// Connected sockets are TCP_ESTABLISHED (bit 1) and unconnected UDP
+	// sockets are TCP_CLOSE (bit 7); the old value 1 matched neither.
+	if got := binary.NativeEndian.Uint32(req[4:]); got != (1<<1)|(1<<7) {
+		t.Fatalf("udp idiag_states = %#x, want %#x", got, (1<<1)|(1<<7))
 	}
-	if got, _ := netip.AddrFromSlice(req[28:32]); got != dst.Addr() {
-		t.Fatalf("dst = %s, want %s", got, dst.Addr())
+	if got := binary.BigEndian.Uint16(req[8:]); got != 40000 {
+		t.Fatalf("sport = %d, want 40000", got)
+	}
+	if got, _ := netip.AddrFromSlice(req[12:16]); got != src.Addr() {
+		t.Fatalf("src = %s, want %s", got, src.Addr())
+	}
+	if got := binary.BigEndian.Uint16(req[10:]); got != 0 {
+		t.Fatalf("dport = %d, want 0 (no remote filter)", got)
+	}
+	for i := 16; i < 44; i++ {
+		if req[i] != 0 {
+			t.Fatalf("request byte %d = %d, want zero remote/if fields", i, req[i])
+		}
 	}
 
-	msg := sockDiagRequest(ipProtoTCP, dst)
+	msg := sockDiagRequest(ipProtoTCP, src)
 	if len(msg) != nlmsgHdrLen+sockDiagReqLen {
 		t.Fatalf("netlink message length = %d", len(msg))
 	}
@@ -61,6 +75,57 @@ func TestSockDiagRequestLayout(t *testing.T) {
 	}
 	if flags := binary.NativeEndian.Uint16(msg[6:]); flags != 0x301 {
 		t.Fatalf("netlink flags = %#x, want NLM_F_REQUEST|NLM_F_DUMP", flags)
+	}
+	if got := binary.NativeEndian.Uint32(msg[nlmsgHdrLen+4:]); got != 1<<1 {
+		t.Fatalf("tcp idiag_states = %#x, want %#x", got, uint32(1<<1))
+	}
+}
+
+func TestSockDiagRequestIPv6(t *testing.T) {
+	src := netip.MustParseAddrPort("[fd00::7]:40000")
+	req := buildSockDiagRequest(ipProtoUDP, src)
+	if req[0] != afInet6 {
+		t.Fatalf("family = %d, want %d", req[0], afInet6)
+	}
+	if got := binary.BigEndian.Uint16(req[8:]); got != 40000 {
+		t.Fatalf("sport = %d, want 40000", got)
+	}
+	if got, _ := netip.AddrFromSlice(req[12:28]); got != src.Addr() {
+		t.Fatalf("src = %s, want %s", got, src.Addr())
+	}
+}
+
+func TestMatchClientSocket(t *testing.T) {
+	src := netip.MustParseAddrPort("127.0.0.1:40000")
+	dst := netip.MustParseAddrPort("223.5.5.5:53")
+	connected := SockDiagResult{State: tcpStateEstablished, UID: 10123, Src: src, Dst: dst}
+	if !matchClientSocket(connected, ipProtoUDP, src, dst) {
+		t.Fatal("connected UDP socket did not match")
+	}
+	if !matchClientSocket(connected, ipProtoTCP, src, dst) {
+		t.Fatal("connected TCP socket did not match")
+	}
+
+	// A sendto()-only UDP socket has state TCP_CLOSE and no remote endpoint.
+	unconnected := SockDiagResult{State: tcpStateClose, UID: 10124, Src: src, Dst: netip.MustParseAddrPort("0.0.0.0:0")}
+	if !matchClientSocket(unconnected, ipProtoUDP, src, dst) {
+		t.Fatal("unconnected UDP socket did not match")
+	}
+	if matchClientSocket(unconnected, ipProtoTCP, src, dst) {
+		t.Fatal("unconnected UDP entry matched a TCP lookup")
+	}
+
+	// A different local endpoint or a socket connected elsewhere must not match.
+	if matchClientSocket(connected, ipProtoUDP, netip.MustParseAddrPort("127.0.0.1:40001"), dst) {
+		t.Fatal("socket with another local port matched")
+	}
+	if matchClientSocket(connected, ipProtoUDP, src, netip.MustParseAddrPort("223.5.5.6:53")) {
+		t.Fatal("socket connected to another server matched")
+	}
+	wrongState := unconnected
+	wrongState.State = tcpStateEstablished
+	if matchClientSocket(wrongState, ipProtoUDP, src, dst) {
+		t.Fatal("entry with zero remote endpoint but a connected state matched")
 	}
 }
 

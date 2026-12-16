@@ -28,7 +28,27 @@ const (
 
 	ipProtoTCP = 6
 	ipProtoUDP = 17
+
+	// sk_state values from include/net/tcp_states.h. Connected TCP and UDP
+	// sockets are TCP_ESTABLISHED; an unconnected UDP socket stays TCP_CLOSE
+	// (ss displays it as UNCONN).
+	tcpStateEstablished = 1
+	tcpStateClose       = 7
 )
+
+// sockDiagStates returns the inet_diag_req_v2.idiag_states bitmask for the
+// socket states that can own a DNS query. The kernel treats idiag_states as a
+// bitmask of 1<<sk_state (TCPF_*), not as a state number: TCP_ESTABLISHED is
+// bit 1 (value 2), and value 1 matches no valid state at all.
+func sockDiagStates(protocol uint8) uint32 {
+	states := uint32(1 << tcpStateEstablished)
+	if protocol == ipProtoUDP {
+		// sendto()-only UDP clients never call connect(); their socket stays
+		// in TCP_CLOSE and would be skipped by an established-only mask.
+		states |= 1 << tcpStateClose
+	}
+	return states
+}
 
 // SockDiagResult is one socket entry from an INET_DIAG dump.
 type SockDiagResult struct {
@@ -42,28 +62,48 @@ type SockDiagResult struct {
 }
 
 // buildSockDiagRequest fills an inet_diag_req_v2 that asks for sockets whose
-// remote address is dst. states=TCP_ESTABLISHED covers connected UDP sockets.
-func buildSockDiagRequest(protocol uint8, dst netip.AddrPort) []byte {
+// local address is src. The request filters on the sockid's local endpoint
+// (sport + src), which identifies the sending socket for connected TCP/UDP
+// sockets and for unconnected UDP sockets alike; an unconnected UDP socket has
+// no remote address to match against.
+func buildSockDiagRequest(protocol uint8, src netip.AddrPort) []byte {
 	family := uint8(afInet)
-	if dst.Addr().Is6() {
+	if src.Addr().Is6() {
 		family = afInet6
 	}
 	req := make([]byte, sockDiagReqLen)
 	req[0] = family
 	req[1] = protocol
-	binary.NativeEndian.PutUint32(req[4:], 1) // idiag_states
-	binary.BigEndian.PutUint16(req[10:], dst.Port())
-	if raw := dst.Addr().AsSlice(); len(raw) > 0 {
-		copy(req[28:44], raw)
+	binary.NativeEndian.PutUint32(req[4:], sockDiagStates(protocol)) // idiag_states
+	binary.BigEndian.PutUint16(req[8:], src.Port())
+	if raw := src.Addr().AsSlice(); len(raw) > 0 {
+		copy(req[12:28], raw)
 	}
 	binary.NativeEndian.PutUint32(req[48:], ^uint32(0)) // idiag_cookie[0]: any
 	binary.NativeEndian.PutUint32(req[52:], ^uint32(0)) // idiag_cookie[1]: any
 	return req
 }
 
+// matchClientSocket reports whether r is the socket that sent a query from src
+// to dst. Connected sockets carry dst as their remote endpoint. Unconnected
+// UDP sockets report state TCP_CLOSE with a zero remote endpoint, so only the
+// local endpoint can be verified for them.
+func matchClientSocket(r SockDiagResult, protocol uint8, src, dst netip.AddrPort) bool {
+	if r.Src != src {
+		return false
+	}
+	if r.Dst == dst {
+		return true
+	}
+	if protocol != ipProtoUDP || r.State != tcpStateClose {
+		return false
+	}
+	return r.Dst.Addr().IsUnspecified() && r.Dst.Port() == 0
+}
+
 // sockDiagRequest wraps the request in a netlink dump message.
-func sockDiagRequest(protocol uint8, dst netip.AddrPort) []byte {
-	req := buildSockDiagRequest(protocol, dst)
+func sockDiagRequest(protocol uint8, src netip.AddrPort) []byte {
+	req := buildSockDiagRequest(protocol, src)
 	msg := make([]byte, nlmsgHdrLen+len(req))
 	binary.NativeEndian.PutUint32(msg[0:], uint32(len(msg)))
 	binary.NativeEndian.PutUint16(msg[4:], sockDiagByFamily)
