@@ -6,7 +6,7 @@ import android.os.Build
 /** Visual design system chosen by the user. */
 enum class UiStyle(val storageKey: String, val label: String, val subtitle: String) {
     MIUIX("miuix", "澎湃 Miuix", "HyperOS 连续曲率圆角与澎湃分组卡片"),
-    MATERIAL("material", "Android 原生 Material 3", "原生 M3 卡片与胶囊导航"),
+    MATERIAL("material", "Material 3", "Android 原生 M3 卡片与胶囊导航"),
     ;
 
     companion object {

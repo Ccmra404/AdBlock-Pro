@@ -114,6 +114,7 @@ fun AdBlockProApp(
     var updateProgressLog by remember { mutableStateOf("") }
 
     var queryLogResult by remember { mutableStateOf<QueryLogResult?>(null) }
+    var queryLogEnabled by remember { mutableStateOf<Boolean?>(null) }
     var queryLoading by remember { mutableStateOf(false) }
     var selectedUid by remember { mutableStateOf<Int?>(null) }
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
@@ -161,6 +162,7 @@ fun AdBlockProApp(
     fun refreshQueryLog(uid: Int? = selectedUid) {
         scope.launch {
             queryLoading = true
+            queryLogEnabled = repository.loadQueryLogEnabled()
             queryLogResult = repository.loadQueryLog(uid = uid, limit = 200)
             queryLoading = false
         }
@@ -330,6 +332,7 @@ fun AdBlockProApp(
             )
             MainTab.OBSERVE -> ObserveAndListsScreen(
                 queryLogResult = queryLogResult,
+                queryLogEnabled = queryLogEnabled,
                 queryLoading = queryLoading,
                 selectedUid = selectedUid,
                 installedApps = installedApps,
@@ -341,6 +344,15 @@ fun AdBlockProApp(
                     refreshQueryLog(uid)
                 },
                 onRefreshQueryLog = { refreshQueryLog(selectedUid) },
+                onToggleQueryLogEnabled = { enabled ->
+                    scope.launch {
+                        busyAction = "querylog_toggle"
+                        val res = repository.setQueryLogEnabled(enabled)
+                        busyAction = null
+                        showMessage(res.message)
+                        refreshQueryLog(selectedUid)
+                    }
+                },
                 onAddPersonalDomain = { isBlock, domain ->
                     scope.launch {
                         busyAction = "personal_add"

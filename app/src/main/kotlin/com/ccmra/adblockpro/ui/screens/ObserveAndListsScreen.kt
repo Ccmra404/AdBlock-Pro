@@ -77,6 +77,7 @@ private enum class VerdictFilter(val label: String) {
 @Composable
 fun ObserveAndListsScreen(
     queryLogResult: QueryLogResult?,
+    queryLogEnabled: Boolean?,
     queryLoading: Boolean,
     selectedUid: Int?,
     installedApps: List<InstalledAppInfo>,
@@ -85,6 +86,7 @@ fun ObserveAndListsScreen(
     busyAction: String?,
     onSelectUid: (Int?) -> Unit,
     onRefreshQueryLog: () -> Unit,
+    onToggleQueryLogEnabled: (Boolean) -> Unit,
     onAddPersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
     onRemovePersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
     modifier: Modifier = Modifier,
@@ -126,6 +128,7 @@ fun ObserveAndListsScreen(
         when (subTab) {
             0 -> LiveQueryTab(
                 result = queryLogResult,
+                queryLogEnabled = queryLogEnabled,
                 loading = queryLoading,
                 selectedApp = selectedApp,
                 appsByUid = appsByUid,
@@ -138,6 +141,7 @@ fun ObserveAndListsScreen(
                 busyAction = busyAction,
                 onOpenAppPicker = { showAppPicker = true },
                 onRefresh = onRefreshQueryLog,
+                onToggleQueryLogEnabled = onToggleQueryLogEnabled,
                 onQuickBlock = { domain -> onAddPersonalDomain(true, domain) },
                 onQuickAllow = { domain -> onAddPersonalDomain(false, domain) },
                 modifier = Modifier.weight(1f),
@@ -181,6 +185,7 @@ fun ObserveAndListsScreen(
 @Composable
 private fun LiveQueryTab(
     result: QueryLogResult?,
+    queryLogEnabled: Boolean?,
     loading: Boolean,
     selectedApp: InstalledAppInfo?,
     appsByUid: Map<Int, InstalledAppInfo>,
@@ -193,6 +198,7 @@ private fun LiveQueryTab(
     busyAction: String?,
     onOpenAppPicker: () -> Unit,
     onRefresh: () -> Unit,
+    onToggleQueryLogEnabled: (Boolean) -> Unit,
     onQuickBlock: (String) -> Unit,
     onQuickAllow: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -352,6 +358,13 @@ private fun LiveQueryTab(
                             )
                         }
                     }
+                    if (queryLogEnabled == true) {
+                        FilterPillButton(
+                            label = "暂停记录",
+                            selected = false,
+                            onClick = { if (busyAction == null) onToggleQueryLogEnabled(false) },
+                        )
+                    }
                 }
             }
         }
@@ -378,6 +391,34 @@ private fun LiveQueryTab(
                         )
                         Spacer(Modifier.width(8.dp))
                         DualTonalButton(text = "重试", onClick = onRefresh)
+                    }
+                }
+            }
+        } else if (queryLogEnabled == false && filtered.isEmpty()) {
+            item(key = "query_disabled") {
+                DualCard(insidePadding = PaddingValues(22.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "内存实时查询记录未开启",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.onCanvas,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "默认关闭以节省内存与隐私；开启后仅驻留内存环形缓冲区，不落盘，随时可关闭。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        DualPrimaryButton(
+                            text = "开启实时查询记录",
+                            enabled = busyAction == null,
+                            onClick = { onToggleQueryLogEnabled(true) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }

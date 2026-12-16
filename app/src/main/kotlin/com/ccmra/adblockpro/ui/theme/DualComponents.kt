@@ -63,6 +63,7 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
 import top.yukonga.miuix.kmp.basic.SmallTitle as MiuixSmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.TabRow as MiuixTabRow
+import top.yukonga.miuix.kmp.basic.TabRowDefaults as MiuixTabRowDefaults
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.extra.SuperArrow as MiuixSuperArrow
@@ -460,6 +461,12 @@ fun DualSegmentedTabs(
             tabs = tabs,
             selectedTabIndex = selectedIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
             modifier = modifier.fillMaxWidth(),
+            colors = MiuixTabRowDefaults.tabRowColors(
+                backgroundColor = tokens.cardHigh,
+                contentColor = tokens.onCanvasSecondary,
+                selectedBackgroundColor = tokens.card,
+                selectedContentColor = tokens.onCanvas,
+            ),
             onTabSelected = onSelected,
         )
     } else {
@@ -591,7 +598,13 @@ fun DualTextField(
             insideMargin = DpSize(14.dp, 12.dp),
             cornerRadius = 14.dp,
             backgroundColor = tokens.cardHigh,
-            leadingIcon = leadingIcon,
+            leadingIcon = leadingIcon?.let { icon ->
+                {
+                    Box(modifier = Modifier.padding(start = 12.dp, end = 4.dp)) {
+                        icon()
+                    }
+                }
+            },
             trailingIcon = trailingIcon,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,

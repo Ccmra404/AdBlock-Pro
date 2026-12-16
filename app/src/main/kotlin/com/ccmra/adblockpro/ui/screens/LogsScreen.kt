@@ -35,7 +35,6 @@ import com.ccmra.adblockpro.data.OperationLogEntry
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDivider
-import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.StatusPill
@@ -94,9 +93,17 @@ fun LogsScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DualTonalButton(text = "刷新", onClick = onRefresh, enabled = !loading)
+                    FilterPillButton(
+                        label = "刷新",
+                        selected = false,
+                        onClick = { if (!loading) onRefresh() },
+                    )
                     if (logs.isNotEmpty()) {
-                        DualTonalButton(text = "清空", onClick = { confirmClear = true }, enabled = !loading)
+                        FilterPillButton(
+                            label = "清空",
+                            selected = false,
+                            onClick = { if (!loading) confirmClear = true },
+                        )
                     }
                 }
             }

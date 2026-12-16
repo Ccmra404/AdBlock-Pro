@@ -50,6 +50,26 @@ class AppRepository(
         )
     }
 
+    suspend fun loadQueryLogEnabled(): Boolean? = withContext(io) {
+        val res = Shell.run("$CURL $CURL_ARGS http://localhost/control/querylog_config", 2_500L)
+        if (!res.ok) return@withContext null
+        val match = Regex("\"enabled\"\\s*:\\s*(true|false)").find(res.stdout)
+        match?.groupValues?.get(1)?.toBoolean()
+    }
+
+    suspend fun setQueryLogEnabled(enabled: Boolean): ActionResult = withContext(io) {
+        val body = """{"enabled":$enabled}"""
+        val res = Shell.run(
+            "$CURL $CURL_ARGS -X POST -H 'Content-Type: application/json' -d '$body' http://localhost/control/querylog_config",
+            3_000L,
+        )
+        if (res.ok) {
+            ActionResult(true, if (enabled) "内存实时查询记录已开启" else "内存实时查询记录已暂停")
+        } else {
+            ActionResult(false, AppDataParsers.friendlyError(res.error))
+        }
+    }
+
     suspend fun loadQueryLog(uid: Int? = null, limit: Int = 200): QueryLogResult = withContext(io) {
         val res = appControl.fetchQueryLog(uid = uid, limit = limit)
         if (res.ok) return@withContext res
