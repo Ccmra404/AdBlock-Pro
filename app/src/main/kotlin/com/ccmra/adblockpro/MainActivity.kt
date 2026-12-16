@@ -51,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var emptyRetry: Button
     private lateinit var emptyProgress: ProgressBar
     private var loadJob: Job? = null
+    private var waitingJob: Job? = null
     private var loadGeneration = 0
     private lateinit var webAssets: BundledWebAssets
     private lateinit var preflight: StartupPreflight
@@ -99,7 +101,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(getColor(R.color.app_background))
+        }
         webAssets = BundledWebAssets(assets)
         preflight = StartupPreflight(readAsset = webAssets::read)
         webView = createWebView()
@@ -127,7 +131,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = !nightMode
         }
 
-        load()
+        load(showWaitingImmediately = false)
     }
 
     override fun onStart() {
@@ -261,10 +265,22 @@ class MainActivity : ComponentActivity() {
      * which interrupts and kills its blocking `su` child, and the generation
      * token keeps a superseded coroutine from touching the UI.
      */
-    private fun load() {
+    private fun load(showWaitingImmediately: Boolean = false) {
         loadJob?.cancel()
+        waitingJob?.cancel()
         val generation = ++loadGeneration
-        showWaiting()
+        if (showWaitingImmediately) {
+            showWaiting()
+        } else {
+            webView.visibility = View.GONE
+            emptyState.visibility = View.GONE
+            // Delay showing the "waiting for Root" card so already-granted cold
+            // starts go straight into the WebUI without a brief flash.
+            waitingJob = scope.launch {
+                delay(WAITING_CARD_DELAY_MS)
+                if (generation == loadGeneration) showWaiting()
+            }
+        }
         loadJob = scope.launch {
             val result = try {
                 runInterruptible(Dispatchers.IO) { preflight.run() }
@@ -273,6 +289,7 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             if (generation != loadGeneration) return@launch
+            waitingJob?.cancel()
             when (result) {
                 is StartupResult.Ready -> showWebUi(result.html)
                 is StartupResult.Failure -> showFailure(result.reason)
@@ -387,7 +404,7 @@ class MainActivity : ComponentActivity() {
         fun dp(v: Int) = (v * d).toInt()
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val bgColor = Color.parseColor(if (night) "#0B0B0D" else "#F4F5F7")
+        val bgColor = getColor(R.color.app_background)
         val cardColor = Color.parseColor(if (night) "#17171A" else "#FFFFFF")
         val borderColor = Color.parseColor(if (night) "#1FFFFFFF" else "#0F000000")
         val badgeColor = Color.parseColor(if (night) "#242429" else "#F0F1F4")
@@ -479,7 +496,7 @@ class MainActivity : ComponentActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     dp(48),
                 )
-                setOnClickListener { load() }
+                setOnClickListener { load(showWaitingImmediately = true) }
             }
             addView(emptyRetry)
         }
@@ -551,3 +568,4 @@ class MainActivity : ComponentActivity() {
 private const val APP_ICON_PREFIX = "/app-icon/"
 private const val APP_ICON_SUFFIX = ".png"
 private const val ICON_SIZE_PX = 96
+private const val WAITING_CARD_DELAY_MS = 400L

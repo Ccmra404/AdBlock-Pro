@@ -11,8 +11,8 @@
 
 | 位置 | 作用 |
 | --- | --- |
-| `MainActivity` | 全屏边到边 `WebView` 宿主，从虚拟源 `https://adblockpro.local/` 加载 APK 内置 `assets/index.html`；启动先跑 `StartupPreflight`（`runInterruptible`，重试/退出即中断并杀掉阻塞的 `su`），等待授权时显示进度卡片，四种失败态分别显示对应文案与重试按钮 |
-| `web/StartupPreflight` | 启动预检：`su -c id` 用 65 s 超时等待 Magisk/KernelSU 授权弹窗（默认 10 s、最长可配 60 s），随后 4 s 内确认模块目录存在且无 `disable`/`remove`，再从 APK `AssetManager` 读取内置 `assets/index.html`；返回 `Ready(html)`、`Cancelled` 或 `ROOT_TIMEOUT`/`ROOT_DENIED`/`MODULE_UNAVAILABLE`/`ASSET_LOAD_FAILED` |
+| `MainActivity` | 全屏边到边 `WebView` 宿主，从虚拟源 `https://adblockpro.local/` 加载 APK 内置 `assets/index.html`；启动先跑 `StartupPreflight`（`runInterruptible`，重试/退出即中断并杀掉阻塞的 `su`），冷启动延迟 400 ms 仅在真正阻塞等待授权弹窗时显示进度卡片（避免已授权场景闪屏），四种失败态分别显示对应文案与重试按钮 |
+| `web/StartupPreflight` | 启动预检：单次 `su -c`（65 s 超时覆盖 Magisk/KernelSU 授权弹窗）同步校验 `uid=0` 与模块目录存在且无 `disable`/`remove`，再从 APK `AssetManager` 读取内置 `assets/index.html`；返回 `Ready(html)`、`Cancelled` 或 `ROOT_TIMEOUT`/`ROOT_DENIED`/`MODULE_UNAVAILABLE`/`ASSET_LOAD_FAILED` |
 | `web/WebAssetPath` | 虚拟源与路径白名单：仅 `https://adblockpro.local`，路径仅 `[A-Za-z0-9._/-]`，拒绝 `..`、空段、百分号编码；扩展名决定 MIME |
 | `web/BundledWebAssets` | 从 APK `AssetManager` 读取 `assets/` 内置的 WebUI 原始字节；先过 `WebAssetPath` 白名单，不再逐个 `su -c cat` 模块 `webroot/` |
 | `web/RootShell` | 一次 `su -c` 调用：stdout/stderr 分流、硬超时；`ShellOutput.timedOut` / `suUnavailable` / `cancelled` 区分超时、`su` 不可用与协程取消（取消时立即 `destroyForcibly()` 杀子进程）；外部链接走 `am start` |
