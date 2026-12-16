@@ -344,6 +344,21 @@ func TestAppSessionValidationAndLimits(t *testing.T) {
 	assertErrorJSON(t, raw)
 	env.allow.Store(true)
 
+	// Repeated launches for the same UID must evict older sessions for that UID
+	// instead of hitting 429 after maxAppSessions launches.
+	var lastTokens []string
+	for i := 0; i < maxAppSessions+5; i++ {
+		resp := env.issueSession(10504)
+		lastTokens = append(lastTokens, resp.Token)
+	}
+	if _, ok := env.server.appSessions.lookup(lastTokens[0]); ok {
+		t.Fatal("oldest session for repeated UID should have been evicted")
+	}
+	if _, ok := env.server.appSessions.lookup(lastTokens[len(lastTokens)-1]); !ok {
+		t.Fatal("newest session for repeated UID must remain valid")
+	}
+	env.server.appSessions.clear()
+
 	var tokens []string
 	for i := 0; i < maxAppSessions; i++ {
 		resp := env.issueSession(int64(10123 + i))

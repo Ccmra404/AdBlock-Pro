@@ -15,19 +15,23 @@ import (
 )
 
 const (
-	maxAppSessions = 16
-	appTokenBytes  = 32
+	maxAppSessions       = 16
+	maxAppSessionsPerUID = 2
+	appTokenBytes        = 32
 )
 
 var errTooManyAppSessions = errors.New("api: too many active app sessions")
 
 type appSession struct {
 	uid uint32
+	seq uint64
 }
 
 type appSessionStore struct {
 	mu       sync.Mutex
 	max      int
+	maxPerID int
+	nextSeq  uint64
 	random   io.Reader
 	sessions map[[32]byte]appSession
 }
@@ -38,6 +42,7 @@ func newAppSessionStore(max int) *appSessionStore {
 	}
 	return &appSessionStore{
 		max:      max,
+		maxPerID: maxAppSessionsPerUID,
 		random:   rand.Reader,
 		sessions: make(map[[32]byte]appSession),
 	}
@@ -45,11 +50,11 @@ func newAppSessionStore(max int) *appSessionStore {
 
 func (st *appSessionStore) issue(uid uint32) (string, error) {
 	st.mu.Lock()
-	if len(st.sessions) >= st.max {
-		st.mu.Unlock()
+	canFit := len(st.sessions) < st.max || st.hasUIDLocked(uid)
+	st.mu.Unlock()
+	if !canFit {
 		return "", errTooManyAppSessions
 	}
-	st.mu.Unlock()
 
 	raw := make([]byte, appTokenBytes)
 	if _, err := io.ReadFull(st.random, raw); err != nil {
@@ -60,11 +65,61 @@ func (st *appSessionStore) issue(uid uint32) (string, error) {
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	// Evict the oldest session(s) for the same UID so repeated app launches
+	// never exhaust the global cap, while still bounding distinct caller UIDs.
+	for st.countUIDLocked(uid) >= st.maxPerID || (len(st.sessions) >= st.max && st.hasUIDLocked(uid)) {
+		if !st.evictOldestUIDLocked(uid) {
+			break
+		}
+	}
 	if len(st.sessions) >= st.max {
 		return "", errTooManyAppSessions
 	}
-	st.sessions[digest] = appSession{uid: uid}
+	st.nextSeq++
+	st.sessions[digest] = appSession{uid: uid, seq: st.nextSeq}
 	return token, nil
+}
+
+func (st *appSessionStore) hasUIDLocked(uid uint32) bool {
+	for _, s := range st.sessions {
+		if s.uid == uid {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *appSessionStore) countUIDLocked(uid uint32) int {
+	n := 0
+	for _, s := range st.sessions {
+		if s.uid == uid {
+			n++
+		}
+	}
+	return n
+}
+
+func (st *appSessionStore) evictOldestUIDLocked(uid uint32) bool {
+	var (
+		oldestHash [32]byte
+		oldestSeq  uint64
+		found      bool
+	)
+	for h, s := range st.sessions {
+		if s.uid != uid {
+			continue
+		}
+		if !found || s.seq < oldestSeq {
+			oldestHash = h
+			oldestSeq = s.seq
+			found = true
+		}
+	}
+	if !found {
+		return false
+	}
+	delete(st.sessions, oldestHash)
+	return true
 }
 
 // lookup finds the session by comparing the SHA-256 of token against every
