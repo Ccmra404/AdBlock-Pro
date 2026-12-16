@@ -207,6 +207,10 @@ if unzip -l "$ZIPFILE" | grep -Eq '^[[:space:]]*[0-9]+[[:space:]].*[[:space:]]Ad
   [ -s "$MODPATH/AdBlock-Pro.apk" ] || fail "The bundled companion APK is empty."
   chmod 644 "$MODPATH/AdBlock-Pro.apk" || fail "Cannot prepare the bundled companion APK."
 fi
+if unzip -l "$ZIPFILE" | grep -Eq '^[[:space:]]*[0-9]+[[:space:]].*[[:space:]]companion\.version$'; then
+  unzip -oq "$ZIPFILE" "companion.version" -d "$MODPATH" || fail "Cannot extract the companion version marker."
+  chmod 644 "$MODPATH/companion.version" || fail "Cannot prepare the companion version marker."
+fi
 if unzip -l "$ZIPFILE" | grep -Eq '^[[:space:]]*[0-9]+[[:space:]].*[[:space:]]debug-build$'; then
   unzip -oq "$ZIPFILE" "debug-build" -d "$MODPATH" || fail "Cannot enable the Debug build marker."
 fi
