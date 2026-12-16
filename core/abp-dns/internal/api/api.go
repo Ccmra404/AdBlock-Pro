@@ -97,6 +97,17 @@ type Options struct {
 	// ProbeName is the name resolved when testing upstreams. Defaults to
 	// "example.com.".
 	ProbeName string
+	// AppListen is the optional loopback listen address for the companion app
+	// control API. Empty disables the app listener.
+	AppListen string
+	// AppSignersFile lists trusted APK signer fingerprints. Defaults to
+	// DefaultAppSignersFile.
+	AppSignersFile string
+	// AppPeerLookup resolves the peer TCP UID for an accepted app connection.
+	// Defaults to INET_DIAG lookup (Linux only); tests can inject a fake.
+	AppPeerLookup func(local, remote *net.TCPAddr) (uint32, error)
+	// AppCallerVerifier overrides the Android app identity/signature check.
+	AppCallerVerifier func(uid uint32) error
 }
 
 // Server is the control plane HTTP server.
@@ -112,6 +123,10 @@ type Server struct {
 	unixHTTP     *http.Server
 	unixListener net.Listener
 	unixPath     string
+	appHTTP      *http.Server
+	appListener  net.Listener
+	appVerifier  appCallerVerifier
+	appSessions  *appSessionStore
 }
 
 // New validates opts and builds the HTTP server (without binding it).
@@ -125,6 +140,14 @@ func New(opts Options) (*Server, error) {
 	if err := validateLoopback(opts.Listen); err != nil {
 		return nil, err
 	}
+	if opts.AppListen != "" {
+		if err := validateLoopback(opts.AppListen); err != nil {
+			return nil, err
+		}
+	}
+	if opts.AppSignersFile == "" {
+		opts.AppSignersFile = DefaultAppSignersFile
+	}
 	if opts.Version == "" {
 		opts.Version = "0.0.0"
 	}
@@ -135,7 +158,12 @@ func New(opts Options) (*Server, error) {
 		opts.ProbeName = "example.com."
 	}
 
-	s := &Server{opts: opts, started: time.Now(), mux: http.NewServeMux()}
+	s := &Server{opts: opts, started: time.Now(), mux: http.NewServeMux(), appSessions: newAppSessionStore(maxAppSessions)}
+	if opts.AppCallerVerifier != nil {
+		s.appVerifier = appVerifierFunc(opts.AppCallerVerifier)
+	} else {
+		s.appVerifier = newDefaultAppVerifier(opts.AppSignersFile)
+	}
 	if err := s.loadCredentials(); err != nil {
 		return nil, err
 	}
@@ -226,6 +254,9 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/v1/network-reset", s.handleNetworkReset)
 	mux.HandleFunc("GET /api/v1/sni-observe", s.handleSNIObserveGet)
 	mux.HandleFunc("POST /api/v1/sni-observe", s.handleSNIObservePost)
+	// App session issuance is only reachable through the main control mux
+	// (Unix socket or Basic Auth TCP), never through the app loopback listener.
+	mux.HandleFunc("POST /api/v1/app/session", s.handleAppSession)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
@@ -278,6 +309,7 @@ func (s *Server) Start() error {
 			return err
 		}
 	}
+	s.startApp()
 	return nil
 }
 
@@ -365,15 +397,21 @@ func (s *Server) Addr() net.Addr {
 	return s.listener.Addr()
 }
 
-// Shutdown stops the control listeners, waits for in-flight requests and
-// removes the Unix socket file.
+// Shutdown stops the control listeners, waits for in-flight requests, clears
+// in-memory app sessions and removes the Unix socket file.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.appSessions != nil {
+		s.appSessions.clear()
+	}
 	var errs []error
 	if s.http != nil {
 		errs = append(errs, s.http.Shutdown(ctx))
 	}
 	if s.unixHTTP != nil {
 		errs = append(errs, s.unixHTTP.Shutdown(ctx))
+	}
+	if appErr := s.shutdownApp(ctx); appErr != nil {
+		errs = append(errs, appErr)
 	}
 	if s.unixListener != nil {
 		if err := s.unixListener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
