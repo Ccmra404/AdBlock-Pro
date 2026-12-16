@@ -67,6 +67,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -241,42 +243,57 @@ fun HeroShieldWatermark(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val cx = w * 0.62f
-        val cy = h * 0.60f
-        val r = minOf(w, h) * 0.42f
+        val cx = w * 0.58f
+        val cy = h * 0.62f
+        val r = minOf(w, h) * 0.38f
 
-        // Concentric subtle radar arcs
+        // Concentric subtle radar arcs matching WebUI .hero-symbol
         drawCircle(
-            color = tint.copy(alpha = 0.08f),
-            radius = r * 1.38f,
+            color = tint.copy(alpha = 0.055f),
+            radius = r * 1.48f,
             center = Offset(cx, cy),
-            style = Stroke(width = 2.dp.toPx()),
+            style = Stroke(width = 1.5.dp.toPx()),
         )
         drawCircle(
-            color = tint.copy(alpha = 0.11f),
-            radius = r * 1.02f,
+            color = tint.copy(alpha = 0.085f),
+            radius = r * 1.12f,
             center = Offset(cx, cy),
-            style = Stroke(width = 2.dp.toPx()),
-        )
-        drawCircle(
-            color = tint.copy(alpha = 0.06f),
-            radius = r * 0.68f,
-            center = Offset(cx, cy),
+            style = Stroke(width = 1.5.dp.toPx()),
         )
 
-        // Crisp shield silhouette
+        // Crisp outlined shield silhouette
+        val sw = r * 0.56f
+        val sh = r * 0.66f
         val shield = Path().apply {
-            val sw = r * 0.56f
-            val sh = r * 0.66f
             moveTo(cx, cy - sh)
-            lineTo(cx + sw, cy - sh * 0.58f)
-            lineTo(cx + sw, cy + sh * 0.05f)
-            cubicTo(cx + sw, cy + sh * 0.55f, cx + sw * 0.35f, cy + sh * 0.86f, cx, cy + sh)
-            cubicTo(cx - sw * 0.35f, cy + sh * 0.86f, cx - sw, cy + sh * 0.55f, cx - sw, cy + sh * 0.05f)
-            lineTo(cx - sw, cy - sh * 0.58f)
+            lineTo(cx + sw, cy - sh * 0.56f)
+            lineTo(cx + sw, cy + sh * 0.06f)
+            cubicTo(cx + sw, cy + sh * 0.55f, cx + sw * 0.36f, cy + sh * 0.86f, cx, cy + sh)
+            cubicTo(cx - sw * 0.36f, cy + sh * 0.86f, cx - sw, cy + sh * 0.55f, cx - sw, cy + sh * 0.06f)
+            lineTo(cx - sw, cy - sh * 0.56f)
             close()
         }
-        drawPath(path = shield, color = tint.copy(alpha = 0.12f), style = Stroke(width = 3.dp.toPx()))
+        drawPath(
+            path = shield,
+            color = tint.copy(alpha = 0.05f),
+        )
+        drawPath(
+            path = shield,
+            color = tint.copy(alpha = 0.13f),
+            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+
+        // Centered checkmark inside the shield
+        val check = Path().apply {
+            moveTo(cx - sw * 0.38f, cy + sh * 0.02f)
+            lineTo(cx - sw * 0.08f, cy + sh * 0.30f)
+            lineTo(cx + sw * 0.44f, cy - sh * 0.24f)
+        }
+        drawPath(
+            path = check,
+            color = tint.copy(alpha = 0.15f),
+            style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
     }
 }
 
@@ -330,7 +347,7 @@ fun DualSheenCard(
                     tint = watermarkTint,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(185.dp),
+                        .size(152.dp),
                 )
             }
             Column(

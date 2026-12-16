@@ -35,8 +35,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.ui.res.painterResource
+import com.ccmra.adblockpro.R
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -822,10 +823,10 @@ private fun AppTopBar(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Shield,
+                    painter = painterResource(R.drawable.ic_tile),
                     contentDescription = null,
                     tint = tokens.onAccentContainer,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
             Text(
