@@ -53,10 +53,11 @@ import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.OperationLogEntry
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
-import com.ccmra.adblockpro.ui.theme.DualDivider
+import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualTextField
+import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import java.text.SimpleDateFormat
@@ -114,9 +115,13 @@ fun LogsScreen(
 
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item(key = "logs_heading") {
+            EditorialPageHeading("运行日志")
+        }
+
         item(key = "logs_search_and_filter") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 DualTextField(
@@ -155,7 +160,7 @@ fun LogsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     DualSectionTitle("操作记录")
                     Text(
                         text = "仅保留最近 120 条操作，不含 DNS 请求详情。",
@@ -165,13 +170,13 @@ fun LogsScreen(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onRefresh, enabled = !loading) {
+                    IconButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.size(38.dp)) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = onCopyAllLogs, enabled = logs.isNotEmpty()) {
+                    IconButton(onClick = onCopyAllLogs, enabled = logs.isNotEmpty(), modifier = Modifier.size(38.dp)) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = "复制日志", tint = tokens.onCanvas, modifier = Modifier.size(19.dp))
                     }
-                    IconButton(onClick = { confirmClear = true }, enabled = logs.isNotEmpty() && !loading) {
+                    IconButton(onClick = { confirmClear = true }, enabled = logs.isNotEmpty() && !loading, modifier = Modifier.size(38.dp)) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "清空日志", tint = tokens.red, modifier = Modifier.size(20.dp))
                     }
                 }
@@ -203,12 +208,11 @@ fun LogsScreen(
                             color = tokens.onCanvasSecondary,
                             modifier = Modifier.padding(start = 6.dp, top = 4.dp),
                         )
-                        DualCard {
-                            entries.forEachIndexed { idx, entry ->
-                                LogEventRow(entry = entry, onClick = { onOpenDetail(entry) })
-                                if (idx < entries.lastIndex) DualDivider()
-                            }
-                        }
+                        DualGroupedSection(
+                            items = entries.map { entry ->
+                                { LogEventRow(entry = entry, onClick = { onOpenDetail(entry) }) }
+                            },
+                        )
                     }
                 }
             }

@@ -6,21 +6,25 @@ import org.junit.Test
 class UiPreferencesTest {
 
     @Test
-    fun xiaomiDevicesDefaultToMiuixAndOthersToMaterial() {
-        assertEquals(UiStyle.MIUIX, UiStyle.defaultForDevice("Xiaomi"))
-        assertEquals(UiStyle.MIUIX, UiStyle.defaultForDevice("Redmi"))
-        assertEquals(UiStyle.MIUIX, UiStyle.defaultForDevice("POCO"))
-        assertEquals(UiStyle.MATERIAL, UiStyle.defaultForDevice("Google"))
-        assertEquals(UiStyle.MATERIAL, UiStyle.defaultForDevice("samsung"))
+    fun defaultsToMaterial3AndFontSize13() {
+        val defaults = UiPreferencesState()
+        assertEquals(UiStyle.MATERIAL, defaults.style)
+        assertEquals(FontScaleOption.SIZE_13, defaults.fontScale)
+        assertEquals("13", defaults.fontScale.label)
+        assertEquals(0.875f, defaults.fontScale.multiplier, 0.0001f)
     }
 
     @Test
     fun parsesStoredPreferenceKeysSafely() {
         assertEquals(UiStyle.MIUIX, UiStyle.fromKey("miuix"))
         assertEquals(UiStyle.MATERIAL, UiStyle.fromKey("material"))
+        assertEquals(UiStyle.MATERIAL, UiStyle.fromKey(null))
         assertEquals(ThemeMode.DARK, ThemeMode.fromKey("dark"))
         assertEquals(ThemeMode.SYSTEM, ThemeMode.fromKey("invalid"))
         assertEquals(AccentPalette.BLUE, AccentPalette.fromKey("blue"))
         assertEquals(AccentPalette.MONO, AccentPalette.fromKey(null))
+        assertEquals(FontScaleOption.SIZE_11, FontScaleOption.fromKey("11"))
+        assertEquals(FontScaleOption.SIZE_13, FontScaleOption.fromKey(null))
+        assertEquals(FontScaleOption.SIZE_16, FontScaleOption.fromKey("16"))
     }
 }

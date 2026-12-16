@@ -1,5 +1,10 @@
 package com.ccmra.adblockpro.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,12 +76,15 @@ import com.ccmra.adblockpro.ui.theme.DualIconWell
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
+import com.ccmra.adblockpro.ui.theme.DualSheenCard
 import com.ccmra.adblockpro.ui.theme.DualTextField
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
+import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
+import com.ccmra.adblockpro.ui.theme.m3HorizontalJoinedShape
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.util.Locale
@@ -169,16 +177,20 @@ fun ObserveAndListsScreen(
 
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. Prominent Domain Observation Card (matching WebUI observation-card aesthetic)
+        item(key = "lists_heading") {
+            EditorialPageHeading("个人规则")
+        }
+
+        // 1. Prominent Domain Observation Card with Sheen + Watermark
         item(key = "observation_card") {
-            DualCard(
-                containerColor = tokens.accentContainer.copy(alpha = 0.55f),
-                borderColor = tokens.accent.copy(alpha = 0.16f),
+            DualSheenCard(
+                containerColor = tokens.heroBg,
+                borderColor = tokens.heroBorder,
                 insidePadding = PaddingValues(18.dp),
-                cornerRadius = if (LocalUiStyle.current == UiStyle.MIUIX) 22.dp else 28.dp,
+                watermarkTint = tokens.accent,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -406,8 +418,9 @@ fun ObserveAndListsScreen(
             }
         }
 
-        // 2. 名单概览 (1:1 with WebUI personal-summary)
+        // 2. 名单概览 (Joined M3 Expressive 2-column count cards)
         item(key = "personal_summary") {
+            val style = LocalUiStyle.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -422,10 +435,11 @@ fun ObserveAndListsScreen(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (style == UiStyle.MIUIX) 10.dp else 3.dp),
             ) {
                 DualCard(
                     modifier = Modifier.weight(1f),
+                    shape = if (style == UiStyle.MATERIAL) m3HorizontalJoinedShape(isLeft = true) else null,
                     insidePadding = PaddingValues(16.dp),
                 ) {
                     Text(
@@ -441,6 +455,7 @@ fun ObserveAndListsScreen(
                 }
                 DualCard(
                     modifier = Modifier.weight(1f),
+                    shape = if (style == UiStyle.MATERIAL) m3HorizontalJoinedShape(isLeft = false) else null,
                     insidePadding = PaddingValues(16.dp),
                 ) {
                     Text(
@@ -595,32 +610,38 @@ fun ObserveAndListsScreen(
                         tint = tokens.onCanvasSecondary,
                     )
                 }
-                if (importExpanded) {
-                    DualDivider()
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        DualSegmentedTabs(
-                            tabs = listOf("导入到拦截黑名单", "导入到放行白名单"),
-                            selectedIndex = if (importTargetBlock) 0 else 1,
-                            onSelected = { importTargetBlock = it == 0 },
-                        )
-                        DualTextField(
-                            value = importText,
-                            onValueChange = { importText = it },
-                            placeholder = "0.0.0.0 ads.example.com\n||tracker.example^",
-                            singleLine = false,
-                        )
-                        DualPrimaryButton(
-                            text = "导入规则并生效",
-                            enabled = importText.isNotBlank() && busyAction == null,
-                            onClick = {
-                                onImportPersonalText(importTargetBlock, importText)
-                                importText = ""
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                AnimatedVisibility(
+                    visible = importExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Column {
+                        DualDivider()
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            DualSegmentedTabs(
+                                tabs = listOf("导入到拦截黑名单", "导入到放行白名单"),
+                                selectedIndex = if (importTargetBlock) 0 else 1,
+                                onSelected = { importTargetBlock = it == 0 },
+                            )
+                            DualTextField(
+                                value = importText,
+                                onValueChange = { importText = it },
+                                placeholder = "0.0.0.0 ads.example.com\n||tracker.example^",
+                                singleLine = false,
+                            )
+                            DualPrimaryButton(
+                                text = "导入规则并生效",
+                                enabled = importText.isNotBlank() && busyAction == null,
+                                onClick = {
+                                    onImportPersonalText(importTargetBlock, importText)
+                                    importText = ""
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.ccmra.adblockpro.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -41,29 +43,25 @@ import com.ccmra.adblockpro.data.ModuleStatus
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.ui.MainTab
 import com.ccmra.adblockpro.ui.UiStyle
+import com.ccmra.adblockpro.ui.theme.AnimatedCounterText
 import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
-import com.ccmra.adblockpro.ui.theme.DualDivider
+import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
+import com.ccmra.adblockpro.ui.theme.DualSheenCard
 import com.ccmra.adblockpro.ui.theme.DualSwitch
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
+import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
+import com.ccmra.adblockpro.ui.theme.m3HorizontalJoinedShape
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * 1:1 feature-aligned Overview page matching `webroot/app.js` `homePage()`:
- * - Hero card (status badge, filtering switch, weekly blocked count, 3 chips)
- * - Private DNS warning banner (only when active)
- * - 2-column metrics (DNS 查询统计 / 本周累计 DNS 解析请求; DNS 核心内存 / 采样说明)
- * - 快捷操作 (3 items: 规则订阅 / 域名观察 / 环境诊断)
- * - 服务状态 (3 rows: AdBlockPro DNS / 系统 DNS 接管 / 最近规则更新)
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
@@ -78,6 +76,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
+    val style = LocalUiStyle.current
     val core = snapshot?.core
     val module = snapshot?.module
     val filteringOn = core?.filteringEnabled ?: module?.filteringEnabled ?: true
@@ -90,11 +89,22 @@ fun HomeScreen(
     val (memValue, memFoot) = formatMemoryView(core?.rssBytes ?: 0L, module)
     val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
 
+    val (statusText, heroBg, heroFg, dotColor, isActivePulse) = when {
+        !running -> HeroTone("核心未运行", tokens.redContainer, tokens.onRedContainer, tokens.red, false)
+        !takeoverOn -> HeroTone("DNS 未接管", tokens.amberContainer, tokens.onAmberContainer, tokens.amber, false)
+        !filteringOn -> HeroTone("过滤已暂停", tokens.amberContainer, tokens.onAmberContainer, tokens.amber, false)
+        else -> HeroTone("防护运行中", tokens.heroBg, tokens.onAccentContainer, tokens.green, true)
+    }
+
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        item(key = "heading") {
+            EditorialPageHeading("总览")
+        }
+
         if (snapshot?.error != null) {
             item(key = "error") {
                 DualCard(
@@ -106,11 +116,7 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = tokens.onRedContainer,
-                        )
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = tokens.onRedContainer)
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = snapshot.error,
@@ -133,11 +139,7 @@ fun HomeScreen(
                     insidePadding = PaddingValues(16.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = tokens.onAmberContainer,
-                        )
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = tokens.onAmberContainer)
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -164,46 +166,48 @@ fun HomeScreen(
             }
         }
 
-        // Hero Protection Card (1:1 with WebUI homePage)
+        // Luminous Hero Card with Radar-Shield Watermark, Pulsing Dot & Frosted Switch Pill
         item(key = "hero") {
-            DualCard(
-                containerColor = tokens.heroBg,
+            DualSheenCard(
+                containerColor = heroBg,
                 borderColor = tokens.heroBorder,
-                insidePadding = PaddingValues(20.dp),
-                cornerRadius = if (LocalUiStyle.current == UiStyle.MIUIX) 22.dp else 28.dp,
+                insidePadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                watermarkTint = if (isActivePulse) tokens.accent else dotColor,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val (statusText, pillBg, pillFg, dotColor) = when {
-                        !running -> Quadruple("核心未运行", tokens.redContainer, tokens.onRedContainer, tokens.red)
-                        !takeoverOn -> Quadruple("DNS 未接管", tokens.amberContainer, tokens.onAmberContainer, tokens.amber)
-                        !filteringOn -> Quadruple("过滤已暂停", tokens.amberContainer, tokens.onAmberContainer, tokens.amber)
-                        else -> Quadruple("防护运行中", tokens.greenContainer, tokens.onGreenContainer, tokens.green)
-                    }
                     StatusPill(
                         text = statusText,
-                        containerColor = pillBg,
-                        contentColor = pillFg,
+                        containerColor = tokens.card.copy(alpha = 0.68f),
+                        contentColor = heroFg,
                         leadingDotColor = dotColor,
+                        pulsing = isActivePulse,
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = tokens.card.copy(alpha = 0.62f),
+                        border = BorderStroke(1.dp, tokens.cardBorder),
                     ) {
-                        Text(
-                            text = "广告过滤",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = tokens.onCanvasSecondary,
-                        )
-                        DualSwitch(
-                            checked = filteringOn,
-                            onCheckedChange = onToggleFiltering,
-                            enabled = busyAction == null,
-                        )
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "广告过滤",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = heroFg,
+                            )
+                            DualSwitch(
+                                checked = filteringOn,
+                                onCheckedChange = onToggleFiltering,
+                                enabled = busyAction == null,
+                            )
+                        }
                     }
                 }
 
@@ -213,20 +217,20 @@ fun HomeScreen(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = numberFmt.format(blockedCount),
-                        style = MaterialTheme.typography.displaySmall.copy(
+                    AnimatedCounterText(
+                        targetValue = blockedCount,
+                        style = MaterialTheme.typography.displayMedium.copy(
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.8).sp,
-                            fontFeatureSettings = "tnum",
+                            letterSpacing = (-1.0).sp,
+                            lineHeight = 46.sp,
                         ),
-                        color = tokens.onCanvas,
+                        color = heroFg,
                     )
                     Text(
                         text = "本周已拦截广告",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.onCanvasSecondary,
-                        modifier = Modifier.padding(bottom = 6.dp),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = heroFg.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(bottom = 7.dp),
                     )
                 }
 
@@ -239,46 +243,52 @@ fun HomeScreen(
                         else -> "DNS 核心已就绪，尚未接管系统 DNS。"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = tokens.onCanvasSecondary,
+                    color = heroFg.copy(alpha = 0.76f),
                 )
 
                 Spacer(Modifier.height(14.dp))
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    HeroMetaChip("${numberFmt.format(activeRules)} 条规则")
-                    HeroMetaChip(if (module?.dnsRedirect == true || takeoverOn) "DNS 已接管" else "未接管")
+                    HeroMetaChip("${numberFmt.format(activeRules)} 条规则", heroFg)
+                    HeroMetaChip(if (module?.dnsRedirect == true || takeoverOn) "DNS 已接管" else "未接管", heroFg)
                     HeroMetaChip(
                         when {
                             avgMs > 0.0 && avgMs < 1.0 -> "响应 < 1 ms"
                             avgMs >= 1.0 -> String.format(Locale.US, "响应 %.1f ms", avgMs)
                             else -> "响应 < 1 ms"
                         },
+                        heroFg,
                     )
                 }
             }
         }
 
-        // 2-Column Metrics (1:1 copy with WebUI: no invented 拦截率 / cache count)
+        // Joined 2-Column Metrics (M3 Expressive 24/6 joined corners, 3.dp gap)
         item(key = "metrics") {
+            val gap = if (style == UiStyle.MIUIX) 10.dp else 3.dp
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
                 MetricTile(
                     icon = Icons.Rounded.Public,
                     title = "DNS 查询统计",
-                    value = if (totalQueries == null) "—" else numberFmt.format(totalQueries),
+                    numericTarget = totalQueries,
+                    staticText = "—",
                     subtitle = if (totalQueries == null || totalQueries <= 0L) "等待查询统计" else "本周累计 DNS 解析请求",
+                    isLeft = true,
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
                     icon = Icons.Rounded.Memory,
                     title = "DNS 核心内存",
-                    value = if (memValue == "—") "—" else "$memValue MB",
+                    numericTarget = null,
+                    staticText = if (memValue == "—") "—" else "$memValue MB",
                     subtitle = memFoot,
+                    isLeft = false,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -288,7 +298,7 @@ fun HomeScreen(
             if (isWide) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -307,7 +317,7 @@ fun HomeScreen(
         }
 
         item(key = "bottom_spacer") {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
         }
     }
 }
@@ -319,29 +329,35 @@ private fun QuickActionsBlock(
     onRunDiagnose: () -> Unit,
 ) {
     DualSectionTitle("快捷操作")
-    DualCard {
-        DualArrowRow(
-            title = "规则订阅",
-            summary = "管理来源与更新",
-            icon = Icons.Rounded.FilterList,
-            onClick = { onNavigateTab(MainTab.RULES) },
-        )
-        DualDivider()
-        DualArrowRow(
-            title = "域名观察",
-            summary = "选择应用并记录请求",
-            icon = Icons.Rounded.Language,
-            onClick = { onNavigateTab(MainTab.LISTS) },
-        )
-        DualDivider()
-        DualArrowRow(
-            title = "环境诊断",
-            summary = "检查 DNS 与接管",
-            icon = Icons.Rounded.HealthAndSafety,
-            enabled = busyAction == null,
-            onClick = onRunDiagnose,
-        )
-    }
+    DualGroupedSection(
+        items = listOf(
+            {
+                DualArrowRow(
+                    title = "规则订阅",
+                    summary = "管理来源与更新",
+                    icon = Icons.Rounded.FilterList,
+                    onClick = { onNavigateTab(MainTab.RULES) },
+                )
+            },
+            {
+                DualArrowRow(
+                    title = "域名观察",
+                    summary = "选择应用并记录请求",
+                    icon = Icons.Rounded.Language,
+                    onClick = { onNavigateTab(MainTab.LISTS) },
+                )
+            },
+            {
+                DualArrowRow(
+                    title = "环境诊断",
+                    summary = "检查 DNS 与接管",
+                    icon = Icons.Rounded.HealthAndSafety,
+                    enabled = busyAction == null,
+                    onClick = onRunDiagnose,
+                )
+            },
+        ),
+    )
 }
 
 @Composable
@@ -355,52 +371,58 @@ private fun ServiceStatusBlock(
     val running = module?.state == "active" || core != null
 
     DualSectionTitle("服务状态")
-    DualCard {
-        DualArrowRow(
-            title = core?.displayName?.ifBlank { "AdBlockPro DNS" } ?: "AdBlockPro DNS",
-            summary = "本地 DNS 过滤核心",
-            trailingText = if (running) "运行中" else if (module != null) "已停止" else "未知",
-            trailingColor = if (running) tokens.accent else tokens.amber,
-            icon = Icons.Rounded.Shield,
-            showArrow = false,
-            onClick = onRefresh,
-        )
-        DualDivider()
-        DualArrowRow(
-            title = "系统 DNS 接管",
-            summary = module?.takeoverModeSubtitle ?: "读取中",
-            trailingText = module?.takeoverStatusTag ?: "读取中",
-            trailingColor = if (module?.dnsRedirect == true) tokens.accent else tokens.amber,
-            icon = Icons.Rounded.Dns,
-            showArrow = false,
-        )
-        DualDivider()
-        DualArrowRow(
-            title = "最近规则更新",
-            trailingText = formatFullUpdateTime(module?.lastUpdateEpoch ?: 0L),
-            trailingColor = tokens.onCanvasSecondary,
-            icon = Icons.Rounded.Update,
-            showArrow = false,
-        )
-    }
+    DualGroupedSection(
+        items = listOf(
+            {
+                DualArrowRow(
+                    title = core?.displayName?.ifBlank { "AdBlockPro DNS" } ?: "AdBlockPro DNS",
+                    summary = "本地 DNS 过滤核心",
+                    trailingText = if (running) "运行中" else if (module != null) "已停止" else "未知",
+                    trailingColor = if (running) tokens.accent else tokens.amber,
+                    icon = Icons.Rounded.Shield,
+                    showArrow = false,
+                    onClick = onRefresh,
+                )
+            },
+            {
+                DualArrowRow(
+                    title = "系统 DNS 接管",
+                    summary = module?.takeoverModeSubtitle ?: "读取中",
+                    trailingText = module?.takeoverStatusTag ?: "读取中",
+                    trailingColor = if (module?.dnsRedirect == true) tokens.accent else tokens.amber,
+                    icon = Icons.Rounded.Dns,
+                    showArrow = false,
+                )
+            },
+            {
+                DualArrowRow(
+                    title = "最近规则更新",
+                    trailingText = formatFullUpdateTime(module?.lastUpdateEpoch ?: 0L),
+                    trailingColor = tokens.onCanvasSecondary,
+                    icon = Icons.Rounded.Update,
+                    showArrow = false,
+                )
+            },
+        ),
+    )
 }
 
 @Composable
-private fun HeroMetaChip(text: String) {
+private fun HeroMetaChip(text: String, contentColor: androidx.compose.ui.graphics.Color) {
     val tokens = LocalAppTokens.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(tokens.cardHigh)
+            .background(tokens.card.copy(alpha = 0.62f))
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
-            color = tokens.onCanvasSecondary,
+            color = contentColor,
             maxLines = 1,
         )
     }
@@ -410,13 +432,17 @@ private fun HeroMetaChip(text: String) {
 private fun MetricTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    value: String,
+    numericTarget: Long?,
+    staticText: String,
     subtitle: String,
+    isLeft: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
+    val style = LocalUiStyle.current
     DualCard(
         modifier = modifier,
+        shape = if (style == UiStyle.MATERIAL) m3HorizontalJoinedShape(isLeft = isLeft) else null,
         insidePadding = PaddingValues(16.dp),
     ) {
         Row(
@@ -426,7 +452,7 @@ private fun MetricTile(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = tokens.onCanvasSecondary,
+                tint = tokens.accent,
                 modifier = Modifier.size(16.dp),
             )
             Text(
@@ -438,16 +464,24 @@ private fun MetricTile(
             )
         }
         Spacer(Modifier.height(10.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum",
-            ),
-            color = tokens.onCanvas,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (numericTarget != null) {
+            AnimatedCounterText(
+                targetValue = numericTarget,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = tokens.onCanvas,
+            )
+        } else {
+            Text(
+                text = staticText,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = tokens.onCanvas,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             text = subtitle,
@@ -496,4 +530,10 @@ private fun formatFullUpdateTime(epochSec: Long): String {
     }
 }
 
-private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+private data class HeroTone(
+    val text: String,
+    val bg: androidx.compose.ui.graphics.Color,
+    val fg: androidx.compose.ui.graphics.Color,
+    val dot: androidx.compose.ui.graphics.Color,
+    val pulse: Boolean,
+)

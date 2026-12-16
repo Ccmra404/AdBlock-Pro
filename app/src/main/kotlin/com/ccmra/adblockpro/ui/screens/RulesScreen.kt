@@ -1,5 +1,10 @@
 package com.ccmra.adblockpro.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,15 +52,19 @@ import com.ccmra.adblockpro.data.RuleCatalog
 import com.ccmra.adblockpro.data.RuleHistoryEntry
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
+import com.ccmra.adblockpro.ui.theme.AnimatedCounterText
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDivider
+import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
+import com.ccmra.adblockpro.ui.theme.DualSheenCard
 import com.ccmra.adblockpro.ui.theme.DualSwitch
 import com.ccmra.adblockpro.ui.theme.DualTextField
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
+import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.StatusPill
@@ -147,25 +156,30 @@ fun RulesScreen(
 
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Summary Hero Card (1:1 with WebUI rules-summary)
+        item(key = "rules_heading") {
+            EditorialPageHeading("规则管理")
+        }
+
+        // Summary Hero Card (1:1 sheen aesthetic with WebUI rules-summary)
         item(key = "rules_summary") {
-            DualCard(insidePadding = PaddingValues(18.dp)) {
+            DualSheenCard(
+                containerColor = tokens.heroBg,
+                borderColor = tokens.heroBorder,
+                insidePadding = PaddingValues(18.dp),
+            ) {
                 Text(
                     text = "已加载规则条目",
                     style = MaterialTheme.typography.labelLarge,
-                    color = tokens.onCanvasSecondary,
+                    color = tokens.onAccentContainer.copy(alpha = 0.8f),
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = numberFmt.format(activeRules),
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = tokens.onCanvas,
+                AnimatedCounterText(
+                    targetValue = activeRules.toLong(),
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.onAccentContainer,
                 )
                 Spacer(Modifier.height(4.dp))
                 val updatedClock = formatShortClock(module?.lastUpdateEpoch ?: 0L)
@@ -175,7 +189,7 @@ fun RulesScreen(
                         if (updatedClock.isNotEmpty()) append(" · 更新于 $updatedClock")
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = tokens.onCanvasSecondary,
+                    color = tokens.onAccentContainer.copy(alpha = 0.78f),
                 )
 
                 Spacer(Modifier.height(14.dp))
@@ -263,9 +277,13 @@ fun RulesScreen(
             }
         }
 
-        // Expandable Add Panel: Online Recommended Catalog + Custom HTTPS
-        if (addPanelOpen) {
-            item(key = "add_panel") {
+        // Expandable Add Panel with smooth expand/collapse animation
+        item(key = "add_panel") {
+            AnimatedVisibility(
+                visible = addPanelOpen,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 DualCard(insidePadding = PaddingValues(16.dp)) {
                     DualSegmentedTabs(
                         tabs = listOf("推荐规则", "自定义 HTTPS"),
@@ -495,27 +513,28 @@ fun RulesScreen(
             }
         } else {
             item(key = "subs_list") {
-                DualCard {
-                    subscriptions.forEachIndexed { idx, sub ->
-                        SubscriptionRow(
-                            sub = sub,
-                            numberFmt = numberFmt,
-                            enabled = !updatingRules && busyAction == null,
-                            onToggle = { checked -> onToggleSubscription(sub, checked) },
-                            onShowDetail = { detailTarget = sub },
-                            onRename = {
-                                renameTarget = sub
-                                renameDraft = sub.name
-                            },
-                            onCopyUrl = {
-                                clipboard.setText(AnnotatedString(sub.rawAddress))
-                                onShowMessage("已复制原始地址")
-                            },
-                            onRemove = { deleteTarget = sub },
-                        )
-                        if (idx < subscriptions.lastIndex) DualDivider()
-                    }
-                }
+                DualGroupedSection(
+                    items = subscriptions.map { sub ->
+                        {
+                            SubscriptionRow(
+                                sub = sub,
+                                numberFmt = numberFmt,
+                                enabled = !updatingRules && busyAction == null,
+                                onToggle = { checked -> onToggleSubscription(sub, checked) },
+                                onShowDetail = { detailTarget = sub },
+                                onRename = {
+                                    renameTarget = sub
+                                    renameDraft = sub.name
+                                },
+                                onCopyUrl = {
+                                    clipboard.setText(AnnotatedString(sub.rawAddress))
+                                    onShowMessage("已复制原始地址")
+                                },
+                                onRemove = { deleteTarget = sub },
+                            )
+                        }
+                    },
+                )
             }
         }
 

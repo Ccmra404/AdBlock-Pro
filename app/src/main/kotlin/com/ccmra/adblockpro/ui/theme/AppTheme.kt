@@ -54,9 +54,9 @@ data class AppPaletteTokens(
     val navBar: Color,
 )
 
-val LocalUiStyle = staticCompositionLocalOf { UiStyle.MIUIX }
+val LocalUiStyle = staticCompositionLocalOf { UiStyle.MATERIAL }
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
-val LocalAppTokens = staticCompositionLocalOf { lightAppTokens(AccentPalette.MONO, UiStyle.MIUIX) }
+val LocalAppTokens = staticCompositionLocalOf { lightAppTokens(AccentPalette.MONO, UiStyle.MATERIAL) }
 
 @Composable
 fun AdBlockProTheme(
@@ -265,6 +265,10 @@ private fun buildMiuixColorScheme(accent: AccentPalette, isDark: Boolean) = if (
             onPrimary = Color(0xFF121214),
             primaryVariant = Color(0xFFDADCE0),
             onPrimaryVariant = Color(0xFF18191C),
+            disabledPrimary = Color(0xFF2C2C30),
+            disabledOnPrimary = Color(0xFF6E717A),
+            disabledPrimaryButton = Color(0xFF2C2C30),
+            disabledOnPrimaryButton = Color(0xFF6E717A),
             background = Color(0xFF000000),
             surface = Color(0xFF000000),
             surfaceContainer = Color(0xFF1C1C1E),
@@ -301,6 +305,10 @@ private fun buildMiuixColorScheme(accent: AccentPalette, isDark: Boolean) = if (
             onPrimary = Color.White,
             primaryVariant = Color(0xFF2F3136),
             onPrimaryVariant = Color(0xFFE4E6EB),
+            disabledPrimary = Color(0xFFE0E2E6),
+            disabledOnPrimary = Color(0xFF8C9099),
+            disabledPrimaryButton = Color(0xFFE0E2E6),
+            disabledOnPrimaryButton = Color(0xFF8C9099),
             background = Color(0xFFF7F7F7),
             surface = Color(0xFFF7F7F7),
             surfaceContainer = Color.White,
@@ -396,11 +404,16 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
     }
     return AppPaletteTokens(
         canvas = canvas,
-        card = Color.White,
-        cardHigh = Color(0xFFF1F2F5),
-        cardBorder = if (miuix) Color(0x0D000000) else Color(0x12000000),
-        heroBg = Color.White,
-        heroBorder = if (miuix) Color(0x0F000000) else Color(0x14000000),
+        card = if (miuix) Color.White else Color(0xFFFAFBFD),
+        cardHigh = if (miuix) Color(0xFFF0F1F4) else when (accent) {
+            AccentPalette.BLUE -> Color(0xFFE7EDF6)
+            AccentPalette.PURPLE -> Color(0xFFEAE6EF)
+            AccentPalette.GREEN -> Color(0xFFE6EFE8)
+            else -> Color(0xFFEFF0F3)
+        },
+        cardBorder = if (miuix) Color(0x0A000000) else Color(0x10000000),
+        heroBg = if (miuix) Color.White else accentContainer,
+        heroBorder = if (miuix) Color(0x0D000000) else accentColor.copy(alpha = 0.14f),
         onCanvas = Color(0xFF141518),
         onCanvasSecondary = Color(0xFF646873),
         accent = accentColor,
@@ -461,10 +474,10 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
     return AppPaletteTokens(
         canvas = canvas,
         card = card,
-        cardHigh = if (miuix) Color(0xFF262629) else Color(0xFF24242A),
-        cardBorder = Color(0x18FFFFFF),
-        heroBg = card,
-        heroBorder = Color(0x20FFFFFF),
+        cardHigh = if (miuix) Color(0xFF262629) else Color(0xFF26252D),
+        cardBorder = Color(0x16FFFFFF),
+        heroBg = if (miuix) card else accentContainer,
+        heroBorder = if (miuix) Color(0x1EFFFFFF) else accentColor.copy(alpha = 0.22f),
         onCanvas = Color(0xFFF2F2F5),
         onCanvasSecondary = Color(0xFF9C9FA8),
         accent = accentColor,

@@ -1,25 +1,18 @@
 package com.ccmra.adblockpro.ui
 
 import android.content.Context
-import android.os.Build
 
-/** Visual design system chosen by the user. */
+/** Visual design system chosen by the user. Defaults to Material 3 on all devices. */
 enum class UiStyle(val storageKey: String, val label: String, val subtitle: String) {
+    MATERIAL("material", "Material 3", "Android 原生 M3 分组卡片与胶囊导航"),
     MIUIX("miuix", "澎湃 Miuix", "HyperOS 连续曲率圆角与澎湃分组卡片"),
-    MATERIAL("material", "Material 3", "Android 原生 M3 卡片与胶囊导航"),
     ;
 
     companion object {
         fun fromKey(key: String?): UiStyle = when (key) {
             MIUIX.storageKey -> MIUIX
             MATERIAL.storageKey -> MATERIAL
-            else -> defaultForDevice()
-        }
-
-        /** Xiaomi / Redmi / POCO devices default to HyperOS Miuix; others default to native M3. */
-        fun defaultForDevice(manufacturer: String = Build.MANUFACTURER.orEmpty()): UiStyle {
-            val m = manufacturer.lowercase()
-            return if ("xiaomi" in m || "redmi" in m || "poco" in m) MIUIX else MATERIAL
+            else -> MATERIAL
         }
     }
 }
@@ -50,33 +43,37 @@ enum class AccentPalette(val storageKey: String, val label: String) {
     }
 }
 
-/** User-selectable text scale matching the WebUI font scale options. */
+/**
+ * Numeric font sizes matching `webroot/style.css` (`11` / `12` / `13` / `14` / `16`),
+ * defaulting to `13` (`0.875x`) for airy magazine-grade typography.
+ */
 enum class FontScaleOption(val storageKey: String, val label: String, val multiplier: Float) {
-    SMALL("12", "较小", 0.88f),
-    COMPACT("14", "紧凑", 0.94f),
-    STANDARD("16", "标准", 1.00f),
-    LARGE("18", "偏大", 1.08f),
+    SIZE_11("11", "11", 0.75f),
+    SIZE_12("12", "12", 0.8125f),
+    SIZE_13("13", "13", 0.875f),
+    SIZE_14("14", "14", 0.9375f),
+    SIZE_16("16", "16", 1.00f),
     ;
 
     companion object {
         fun fromKey(key: String?): FontScaleOption =
-            entries.firstOrNull { it.storageKey == key } ?: STANDARD
+            entries.firstOrNull { it.storageKey == key } ?: SIZE_13
     }
 }
 
 data class UiPreferencesState(
-    val style: UiStyle = UiStyle.defaultForDevice(),
+    val style: UiStyle = UiStyle.MATERIAL,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accent: AccentPalette = AccentPalette.MONO,
-    val fontScale: FontScaleOption = FontScaleOption.STANDARD,
+    val fontScale: FontScaleOption = FontScaleOption.SIZE_13,
 )
 
 object UiPreferencesStore {
     private const val PREFS = "abp_ui_prefs"
-    private const val KEY_STYLE = "ui_style"
+    private const val KEY_STYLE = "ui_style_v2"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_ACCENT = "accent_palette"
-    private const val KEY_FONT_SCALE = "font_scale"
+    private const val KEY_FONT_SCALE = "font_scale_v2"
 
     fun read(context: Context): UiPreferencesState {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

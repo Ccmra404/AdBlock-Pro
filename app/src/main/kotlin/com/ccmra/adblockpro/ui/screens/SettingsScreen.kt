@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,25 +57,17 @@ import com.ccmra.adblockpro.ui.WebToolSection
 import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
-import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualDropdownRow
+import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualSwitchRow
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
+import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 
 private val BLOCK_MODES = listOf("ip" to "0.0.0.0", "nxdomain" to "NXDOMAIN", "refused" to "REFUSED")
 
-/**
- * 1:1 feature-aligned Settings page matching all 6 sections of `webroot/app.js` `managePage()`:
- * 1. 运行与接管 (DNS 接管 / VPN 自动兼容 + 警告条 / 信任 Wi-Fi / 开机启动 / 每日更新 / 通知栏状态卡片)
- * 2. DNS 与分流 (选择应用 / DNS 上游设置 / 拦截与缓存策略含 DoT 853 + HTTPDNS 快速降级)
- * 3. 外观与个性化 (界面风格 / 外观模式 / 主题色 / 字号大小)
- * 4. 诊断与反馈 (运行诊断 / 问题反馈)
- * 5. 维护与工具 (备份与恢复 / AI 域名分析 / 重启 DNS 核心 / 紧急解除接管)
- * 6. 关于 (AdBlock Pro 项目 / 检查模块更新 / 喜欢这个项目？Star & 支持)
- */
 @Composable
 fun SettingsScreen(
     snapshot: Snapshot?,
@@ -113,63 +104,76 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        item(key = "settings_heading") {
+            EditorialPageHeading("设置")
+        }
+
         // 1. 运行与接管
         item(key = "sec_runtime") {
             DualSectionTitle("运行与接管")
-            DualCard {
-                DualSwitchRow(
-                    title = "DNS 接管",
-                    summary = "让模块处理系统 DNS 请求",
-                    checked = module?.takeoverOn ?: false,
-                    onCheckedChange = onToggleTakeover,
-                    icon = Icons.Rounded.Dns,
-                    enabled = idle,
-                )
-                DualDivider()
-                DualSwitchRow(
-                    title = "VPN/TUN 自动兼容",
-                    summary = "检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管",
-                    checked = module?.vpnCompat == "on",
-                    onCheckedChange = onToggleVpnCompat,
-                    icon = Icons.Rounded.Shield,
-                    enabled = idle,
-                )
-                DualDivider()
-                DualArrowRow(
-                    title = "信任 Wi-Fi",
-                    summary = "连接信任的 Wi-Fi 时自动暂停接管",
-                    icon = Icons.Rounded.Wifi,
-                    onClick = { onOpenWebTool(WebToolSection.TRUSTED_WIFI) },
-                )
-                DualDivider()
-                DualSwitchRow(
-                    title = "开机启动 DNS 核心",
-                    checked = module?.autostart ?: true,
-                    onCheckedChange = onToggleAutostart,
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    enabled = idle,
-                )
-                DualDivider()
-                DualSwitchRow(
-                    title = "每日更新规则",
-                    summary = "下载已启用的规则，失败时重试",
-                    checked = module?.autoUpdate ?: true,
-                    onCheckedChange = onToggleAutoUpdate,
-                    icon = Icons.Rounded.Refresh,
-                    enabled = idle,
-                )
-                DualDivider()
-                DualSwitchRow(
-                    title = "通知栏状态卡片",
-                    summary = "可选，事件驱动零后台耗电",
-                    checked = statusNotificationEnabled,
-                    onCheckedChange = onToggleStatusNotification,
-                    icon = Icons.Rounded.NotificationsActive,
-                )
-            }
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualSwitchRow(
+                            title = "DNS 接管",
+                            summary = "让模块处理系统 DNS 请求",
+                            checked = module?.takeoverOn ?: false,
+                            onCheckedChange = onToggleTakeover,
+                            icon = Icons.Rounded.Dns,
+                            enabled = idle,
+                        )
+                    },
+                    {
+                        DualSwitchRow(
+                            title = "VPN/TUN 自动兼容",
+                            summary = "检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管",
+                            checked = module?.vpnCompat == "on",
+                            onCheckedChange = onToggleVpnCompat,
+                            icon = Icons.Rounded.Shield,
+                            enabled = idle,
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "信任 Wi-Fi",
+                            summary = "连接信任的 Wi-Fi 时自动暂停接管",
+                            icon = Icons.Rounded.Wifi,
+                            onClick = { onOpenWebTool(WebToolSection.TRUSTED_WIFI) },
+                        )
+                    },
+                    {
+                        DualSwitchRow(
+                            title = "开机启动 DNS 核心",
+                            checked = module?.autostart ?: true,
+                            onCheckedChange = onToggleAutostart,
+                            icon = Icons.Rounded.PowerSettingsNew,
+                            enabled = idle,
+                        )
+                    },
+                    {
+                        DualSwitchRow(
+                            title = "每日更新规则",
+                            summary = "下载已启用的规则，失败时重试",
+                            checked = module?.autoUpdate ?: true,
+                            onCheckedChange = onToggleAutoUpdate,
+                            icon = Icons.Rounded.Refresh,
+                            enabled = idle,
+                        )
+                    },
+                    {
+                        DualSwitchRow(
+                            title = "通知栏状态卡片",
+                            summary = "可选，事件驱动零后台耗电",
+                            checked = statusNotificationEnabled,
+                            onCheckedChange = onToggleStatusNotification,
+                            icon = Icons.Rounded.NotificationsActive,
+                        )
+                    },
+                ),
+            )
             Spacer(Modifier.height(8.dp))
             DualCard(
                 containerColor = tokens.amberContainer,
@@ -196,157 +200,187 @@ fun SettingsScreen(
         // 2. DNS 与分流
         item(key = "sec_dns") {
             DualSectionTitle("DNS 与分流")
-            DualCard {
-                DualArrowRow(
-                    title = "选择应用",
-                    summary = if (module?.perAppTproxy == true) "分应用 TPROXY 接管已开启 · 管理排除列表" else "选择需要过滤或排除的应用",
-                    icon = Icons.Rounded.Apps,
-                    onClick = { onOpenWebTool(WebToolSection.APP_FILTER) },
-                )
-                DualDivider()
-                DualArrowRow(
-                    title = "DNS 上游设置",
-                    summary = "设置上游、备用、引导 DNS 与清理缓存",
-                    icon = Icons.Rounded.Dns,
-                    onClick = { onOpenWebTool(WebToolSection.DNS_UPSTREAM) },
-                )
-                DualDivider()
-                DualArrowRow(
-                    title = "拦截与缓存策略",
-                    summary = buildString {
-                        append("响应模式 · 乐观缓存 · DoH/DoT 853")
-                        if (module?.httpdnsBlocked == true) append(" · HTTPDNS 降级已开")
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "选择应用",
+                            summary = if (module?.perAppTproxy == true) "分应用 TPROXY 接管已开启 · 管理排除列表" else "选择需要过滤或排除的应用",
+                            icon = Icons.Rounded.Apps,
+                            onClick = { onOpenWebTool(WebToolSection.APP_FILTER) },
+                        )
                     },
-                    icon = Icons.Rounded.Security,
-                    onClick = {
-                        onOpenDnsPolicy()
-                        showPolicyDialog = true
+                    {
+                        DualArrowRow(
+                            title = "DNS 上游设置",
+                            summary = "设置上游、备用、引导 DNS 与清理缓存",
+                            icon = Icons.Rounded.Dns,
+                            onClick = { onOpenWebTool(WebToolSection.DNS_UPSTREAM) },
+                        )
                     },
-                )
-            }
+                    {
+                        DualArrowRow(
+                            title = "拦截与缓存策略",
+                            summary = buildString {
+                                append("响应模式 · 乐观缓存 · DoH/DoT 853")
+                                if (module?.httpdnsBlocked == true) append(" · HTTPDNS 降级已开")
+                            },
+                            icon = Icons.Rounded.Security,
+                            onClick = {
+                                onOpenDnsPolicy()
+                                showPolicyDialog = true
+                            },
+                        )
+                    },
+                ),
+            )
         }
 
         // 3. 外观与个性化
         item(key = "sec_appearance") {
             DualSectionTitle("外观与个性化")
-            DualCard {
-                DualDropdownRow(
-                    title = "界面风格",
-                    summary = prefs.style.subtitle,
-                    items = UiStyle.entries.map { it.label },
-                    selectedIndex = UiStyle.entries.indexOf(prefs.style),
-                    icon = Icons.Rounded.Style,
-                    onSelected = { idx -> UiStyle.entries.getOrNull(idx)?.let(onChangeStyle) },
-                )
-                DualDivider()
-                DualDropdownRow(
-                    title = "外观模式",
-                    summary = "浅色、深色或跟随系统",
-                    items = ThemeMode.entries.map { it.label },
-                    selectedIndex = ThemeMode.entries.indexOf(prefs.themeMode),
-                    icon = Icons.Rounded.DarkMode,
-                    onSelected = { idx -> ThemeMode.entries.getOrNull(idx)?.let(onChangeThemeMode) },
-                )
-                DualDivider()
-                DualDropdownRow(
-                    title = "主题色",
-                    summary = "自定义界面强调色",
-                    items = AccentPalette.entries.map { it.label },
-                    selectedIndex = AccentPalette.entries.indexOf(prefs.accent),
-                    icon = Icons.Rounded.Palette,
-                    onSelected = { idx -> AccentPalette.entries.getOrNull(idx)?.let(onChangeAccent) },
-                )
-                DualDivider()
-                DualDropdownRow(
-                    title = "字号大小",
-                    summary = "调整界面文字显示尺寸",
-                    items = FontScaleOption.entries.map { it.label },
-                    selectedIndex = FontScaleOption.entries.indexOf(prefs.fontScale),
-                    icon = Icons.Rounded.FormatSize,
-                    onSelected = { idx -> FontScaleOption.entries.getOrNull(idx)?.let(onChangeFontScale) },
-                )
-            }
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualDropdownRow(
+                            title = "界面风格",
+                            summary = prefs.style.subtitle,
+                            items = UiStyle.entries.map { it.label },
+                            selectedIndex = UiStyle.entries.indexOf(prefs.style),
+                            icon = Icons.Rounded.Style,
+                            onSelected = { idx -> UiStyle.entries.getOrNull(idx)?.let(onChangeStyle) },
+                        )
+                    },
+                    {
+                        DualDropdownRow(
+                            title = "外观模式",
+                            summary = "浅色、深色或跟随系统",
+                            items = ThemeMode.entries.map { it.label },
+                            selectedIndex = ThemeMode.entries.indexOf(prefs.themeMode),
+                            icon = Icons.Rounded.DarkMode,
+                            onSelected = { idx -> ThemeMode.entries.getOrNull(idx)?.let(onChangeThemeMode) },
+                        )
+                    },
+                    {
+                        DualDropdownRow(
+                            title = "主题色",
+                            summary = "自定义界面强调色",
+                            items = AccentPalette.entries.map { it.label },
+                            selectedIndex = AccentPalette.entries.indexOf(prefs.accent),
+                            icon = Icons.Rounded.Palette,
+                            onSelected = { idx -> AccentPalette.entries.getOrNull(idx)?.let(onChangeAccent) },
+                        )
+                    },
+                    {
+                        DualDropdownRow(
+                            title = "字号大小",
+                            summary = "调整界面文字显示尺寸",
+                            items = FontScaleOption.entries.map { it.label },
+                            selectedIndex = FontScaleOption.entries.indexOf(prefs.fontScale),
+                            icon = Icons.Rounded.FormatSize,
+                            onSelected = { idx -> FontScaleOption.entries.getOrNull(idx)?.let(onChangeFontScale) },
+                        )
+                    },
+                ),
+            )
         }
 
         // 4. 诊断与反馈
         item(key = "sec_diag") {
             DualSectionTitle("诊断与反馈")
-            DualCard {
-                DualArrowRow(
-                    title = "运行诊断",
-                    summary = "检查 DNS 服务和当前接管",
-                    icon = Icons.Rounded.HealthAndSafety,
-                    enabled = idle,
-                    onClick = onRunDiagnose,
-                )
-                DualDivider()
-                DualArrowRow(
-                    title = "问题反馈",
-                    summary = "反馈漏拦、误杀或断网问题，自动附带脱敏日志",
-                    icon = Icons.Rounded.Feedback,
-                    onClick = { onOpenWebTool(WebToolSection.FEEDBACK) },
-                )
-            }
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "运行诊断",
+                            summary = "检查 DNS 服务和当前接管",
+                            icon = Icons.Rounded.HealthAndSafety,
+                            enabled = idle,
+                            onClick = onRunDiagnose,
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "问题反馈",
+                            summary = "反馈漏拦、误杀或断网问题，自动附带脱敏日志",
+                            icon = Icons.Rounded.Feedback,
+                            onClick = { onOpenWebTool(WebToolSection.FEEDBACK) },
+                        )
+                    },
+                ),
+            )
         }
 
         // 5. 维护与工具
         item(key = "sec_maintenance") {
             DualSectionTitle("维护与工具")
-            DualCard {
-                DualArrowRow(
-                    title = "备份与恢复",
-                    summary = "导出、恢复与恢复默认设置",
-                    icon = Icons.Rounded.Backup,
-                    onClick = { onOpenWebTool(WebToolSection.BACKUP) },
-                )
-                DualDivider()
-                DualArrowRow(
-                    title = "AI 域名分析",
-                    summary = "DeepSeek 或自定义兼容接口",
-                    icon = Icons.Rounded.AutoAwesome,
-                    onClick = { onOpenWebTool(WebToolSection.AI_SETTINGS) },
-                )
-                DualDivider()
-                DualArrowRow(
-                    title = "重启 DNS 核心",
-                    summary = "重新启动本机过滤服务",
-                    icon = Icons.Rounded.RestartAlt,
-                    enabled = idle,
-                    onClick = onRestartCore,
-                )
-                DualDivider()
-                DualArrowRow(
-                    title = "紧急解除接管",
-                    summary = "让系统 DNS 恢复原有路径",
-                    trailingColor = tokens.red,
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    enabled = idle,
-                    onClick = { confirmEmergency = true },
-                )
-            }
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "备份与恢复",
+                            summary = "导出、恢复与恢复默认设置",
+                            icon = Icons.Rounded.Backup,
+                            onClick = { onOpenWebTool(WebToolSection.BACKUP) },
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "AI 域名分析",
+                            summary = "DeepSeek 或自定义兼容接口",
+                            icon = Icons.Rounded.AutoAwesome,
+                            onClick = { onOpenWebTool(WebToolSection.AI_SETTINGS) },
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "重启 DNS 核心",
+                            summary = "重新启动本机过滤服务",
+                            icon = Icons.Rounded.RestartAlt,
+                            enabled = idle,
+                            onClick = onRestartCore,
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "紧急解除接管",
+                            summary = "让系统 DNS 恢复原有路径",
+                            icon = Icons.Rounded.PowerSettingsNew,
+                            danger = true,
+                            enabled = idle,
+                            onClick = { confirmEmergency = true },
+                        )
+                    },
+                ),
+            )
         }
 
         // 6. 关于
         item(key = "sec_about") {
             DualSectionTitle("关于")
-            DualCard {
-                DualArrowRow(
-                    title = "AdBlock Pro 项目",
-                    summary = "作者 Ccmra404 · ${module?.moduleVersion?.ifBlank { "GitHub 仓库" } ?: "GitHub 仓库"}",
-                    icon = Icons.Rounded.Info,
-                    onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
-                )
-                DualDivider()
-                DualArrowRow(
-                    title = "检查模块更新",
-                    summary = "当前版本 ${module?.moduleVersion?.ifBlank { "已安装" } ?: "读取中"}",
-                    trailingText = "检查",
-                    trailingColor = tokens.accent,
-                    icon = Icons.Rounded.SystemUpdate,
-                    enabled = idle,
-                    onClick = onCheckUpdate,
-                )
-            }
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "AdBlock Pro 项目",
+                            summary = "作者 Ccmra404 · ${module?.moduleVersion?.ifBlank { "GitHub 仓库" } ?: "GitHub 仓库"}",
+                            icon = Icons.Rounded.Info,
+                            onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "检查模块更新",
+                            summary = "当前版本 ${module?.moduleVersion?.ifBlank { "已安装" } ?: "读取中"}",
+                            trailingText = "检查",
+                            trailingColor = tokens.accent,
+                            icon = Icons.Rounded.SystemUpdate,
+                            enabled = idle,
+                            onClick = onCheckUpdate,
+                        )
+                    },
+                ),
+            )
             Spacer(Modifier.height(10.dp))
             DualCard(insidePadding = PaddingValues(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -464,10 +498,7 @@ private fun DnsPolicyDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { onSave(draft) },
-                enabled = !loading && !saving,
-            ) {
+            TextButton(onClick = { onSave(draft) }, enabled = !loading && !saving) {
                 Text("保存并生效", fontWeight = FontWeight.SemiBold)
             }
         },
