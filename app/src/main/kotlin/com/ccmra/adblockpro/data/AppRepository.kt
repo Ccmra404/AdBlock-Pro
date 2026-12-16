@@ -209,7 +209,7 @@ class AppRepository(
                 }
             }
             val listName = if (isBlock) "拦截名单" else "放行名单"
-            ActionResult(true, "已将 $domain 加入$listName并生效")
+            ActionResult(true, "已将 $domain 加入${listName}并生效")
         }
 
     suspend fun removePersonalDomain(isBlock: Boolean, domain: String, applyNow: Boolean = true): ActionResult =
