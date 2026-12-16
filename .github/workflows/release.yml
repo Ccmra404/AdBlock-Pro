@@ -267,6 +267,16 @@ jobs:
           cp -a META-INF scripts webroot rules certs "$stage/"
           cp companion/AdBlock-Pro.apk "$stage/AdBlock-Pro.apk"
           chmod 644 "$stage/AdBlock-Pro.apk"
+          companion_ver="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' app/build.gradle.kts | head -n 1)"
+          case "$companion_ver" in
+            ''|*[!0-9]*) echo "::error::Failed to parse companion versionCode from app/build.gradle.kts" >&2; exit 1 ;;
+          esac
+          if [ "$companion_ver" -le 0 ]; then
+            echo "::error::Companion versionCode must be a positive integer: $companion_ver" >&2
+            exit 1
+          fi
+          printf '%s\n' "$companion_ver" > "$stage/companion.version"
+          chmod 644 "$stage/companion.version"
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             # Test packages sync the reviewed commit, never an unrelated main snapshot.
             sed -i "s@AdBlock-Pro/main/rules/@AdBlock-Pro/$ARTIFACT_SHA/rules/@" "$stage/scripts/rule-store.sh"
@@ -284,7 +294,9 @@ jobs:
           zip_entries=$(unzip -Z1 "dist/AdBlock-Pro-$TAG-arm64.zip")
           grep -Fxq "bin/adblock-bootstrap" <<< "$zip_entries"
           grep -Fxq "AdBlock-Pro.apk" <<< "$zip_entries"
+          grep -Fxq "companion.version" <<< "$zip_entries"
           grep -Fq '"AdBlock-Pro.apk"' customize.sh
+          grep -Fq '"companion.version"' customize.sh
           grep -Fxq "META-INF/com/google/android/update-binary" <<< "$zip_entries"
           if grep -Eq '(^|/)(admin[.]auth|AdGuardHome[.]yaml|abp-dns[.]json)$' <<< "$zip_entries"; then
             echo "SECURITY ERROR: archived credentials/configuration" >&2
