@@ -1,15 +1,20 @@
 name: Companion app
 
-# Fully isolated from the root-module CI: this workflow only reacts to changes
-# under app/ and never packages, signs or publishes the Magisk module.
+# Fully isolated from the root-module CI: this workflow only reacts to the
+# companion app, its bundled webroot assets and the APK sync checker, and never
+# packages, signs or publishes the Magisk module.
 on:
   push:
     paths:
       - 'app/**'
+      - 'webroot/**'
+      - 'tools/verify_apk_webroot.py'
       - '.github/workflows/android-app.yml'
   pull_request:
     paths:
       - 'app/**'
+      - 'webroot/**'
+      - 'tools/verify_apk_webroot.py'
       - '.github/workflows/android-app.yml'
   workflow_dispatch:
 
@@ -46,6 +51,10 @@ jobs:
 
       - name: Unit tests, lint and APKs
         run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease
+
+      - name: Verify bundled webroot matches APK assets
+        working-directory: ${{ github.workspace }}
+        run: python3 tools/verify_apk_webroot.py app/build/outputs/apk/release/app-release-unsigned.apk webroot
 
       - name: Report APK sizes
         run: |

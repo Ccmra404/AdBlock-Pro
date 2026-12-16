@@ -15,7 +15,7 @@
     <string name="startup_root_denied_action">重新检测</string>
     <string name="startup_module_unavailable_message">未检测到已启用的 AdBlock-Pro 模块，请先刷入并重启</string>
     <string name="startup_module_unavailable_action">重新检测</string>
-    <string name="startup_asset_load_failed_message">WebUI 文件读取失败，模块可能不完整，建议重新刷入</string>
+    <string name="startup_asset_load_failed_message">应用内置的 WebUI 页面缺失或损坏，请重新安装或更新伴侣 App</string>
     <string name="startup_asset_load_failed_action">重试加载</string>
     <string name="shortcut_takeover_short">DNS 接管</string>
     <string name="shortcut_takeover_long">切换 DNS 接管</string>
