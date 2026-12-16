@@ -31,6 +31,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/api"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/apksig"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/server"
@@ -150,6 +151,9 @@ func run(args []string) error {
 		controlUnix = fs.String("control-unix", "", "optional Unix domain socket for the control API (SO_PEERCRED, no Basic Auth; runtime only)")
 		authFile    = fs.String("auth-file", api.DefaultAuthFile, "Basic Auth credentials file (user:password)")
 		devNoAuth   = fs.Bool("dev-no-auth", false, "disable control API authentication (development only)")
+		appListen   = fs.String("app-listen", "", "optional loopback listen address for the app control API (empty disables)")
+		appSigners  = fs.String("app-signers", api.DefaultAppSignersFile, "trusted APK signer fingerprint allow-list for the app control API")
+		apkFinger   = fs.String("apk-fingerprint", "", "print the signer certificate SHA-256 of an APK and exit")
 
 		checkConfig  = fs.Bool("check-config", false, "validate the configuration and exit")
 		migrateMode  = fs.Bool("migrate-legacy", false, "create the first configuration, migrating legacy AdGuard Home files")
@@ -182,6 +186,14 @@ func run(args []string) error {
 	}
 	if *showVersion {
 		fmt.Printf("abp-dns %s\n", version)
+		return nil
+	}
+	if *apkFinger != "" {
+		fingerprint, err := apksig.CertSHA256(*apkFinger)
+		if err != nil {
+			return fmt.Errorf("apk fingerprint: %w", err)
+		}
+		fmt.Println(fingerprint)
 		return nil
 	}
 	if *probeNetlink {
@@ -404,13 +416,15 @@ func run(args []string) error {
 	}
 
 	control, err := api.New(api.Options{
-		Listen:      listen,
-		UnixSocket:  *controlUnix,
-		AuthFile:    *authFile,
-		AllowNoAuth: allowNoAuth,
-		Store:       store,
-		QueryLog:    qlog,
-		Version:     version,
+		Listen:         listen,
+		UnixSocket:     *controlUnix,
+		AuthFile:       *authFile,
+		AllowNoAuth:    allowNoAuth,
+		AppListen:      *appListen,
+		AppSignersFile: *appSigners,
+		Store:          store,
+		QueryLog:       qlog,
+		Version:        version,
 		ApplyDNS: func(d config.DNS) error {
 			next, err := newUpstreamClient(d, bypassMark)
 			if err != nil {
@@ -481,6 +495,9 @@ func run(args []string) error {
 	log.Printf("control API listening on %s", control.Addr())
 	if *controlUnix != "" {
 		log.Printf("control API unix socket %s", *controlUnix)
+	}
+	if appAddr := control.AppAddr(); appAddr != nil {
+		log.Printf("app control API listening on %s", appAddr)
 	}
 
 	// Install the policy rules only after the resolver is fully listening.

@@ -1,0 +1,487 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
+)
+
+type appTestEnv struct {
+	t        *testing.T
+	server   *Server
+	base     string
+	appBase  string
+	auth     string
+	peerUID  atomic.Uint32
+	peerFail atomic.Bool
+	allow    atomic.Bool
+	client   *http.Client
+}
+
+func newTestStore(t *testing.T) *config.Store {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "abp-dns.json")
+	cfg := config.Default()
+	cfg.CacheDir = filepath.Join(dir, "cache")
+	if err := config.Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := config.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func newAppTestEnv(t *testing.T, modify func(*Options)) *appTestEnv {
+	t.Helper()
+	dir := t.TempDir()
+	authPath := filepath.Join(dir, "admin.auth")
+	if err := os.WriteFile(authPath, []byte(testUser+":"+testPass+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := &appTestEnv{t: t, auth: testUser + ":" + testPass}
+	env.allow.Store(true)
+	env.peerUID.Store(10123)
+	opts := Options{
+		Listen:       "127.0.0.1:0",
+		AppListen:    "127.0.0.1:0",
+		AuthFile:     authPath,
+		Store:        newTestStore(t),
+		QueryLog:     querylog.New(64),
+		Version:      "test",
+		Reload:       func() (int, error) { return 3, nil },
+		StatsReset:   func() error { return nil },
+		NetworkReset: func() {},
+		ClearCache:   func() {},
+		SNIStart:     func(int) error { return nil },
+		SNIStop:      func() error { return nil },
+		SNIStatus:    func() (bool, int) { return false, DefaultSNIQueue },
+		AppPeerLookup: func(local, remote *net.TCPAddr) (uint32, error) {
+			if env.peerFail.Load() {
+				return 0, errors.New("peer lookup failed")
+			}
+			return env.peerUID.Load(), nil
+		},
+		AppCallerVerifier: func(uid uint32) error {
+			if !env.allow.Load() {
+				return errors.New("rejected by test verifier")
+			}
+			return nil
+		},
+	}
+	if modify != nil {
+		modify(&opts)
+	}
+	server, err := New(opts)
+	if err != nil {
+		t.Fatalf("api.New: %v", err)
+	}
+	if err := server.Start(); err != nil {
+		t.Fatalf("api.Start: %v", err)
+	}
+	env.server = server
+	env.base = "http://" + server.Addr().String()
+	if server.AppAddr() == nil {
+		t.Fatal("app listener was not started")
+	}
+	env.appBase = "http://" + server.AppAddr().String()
+	env.client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	t.Cleanup(func() {
+		env.client.CloseIdleConnections()
+		http.DefaultClient.CloseIdleConnections()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			t.Errorf("shutdown: %v", err)
+		}
+	})
+	return env
+}
+
+func doJSONRequest(t *testing.T, client *http.Client, method, url string, body any, setup func(*http.Request)) (int, []byte, http.Header) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if setup != nil {
+		setup(req)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, raw, resp.Header
+}
+
+func (e *appTestEnv) mainRequest(method, path string, body any, auth bool) (int, []byte) {
+	e.t.Helper()
+	status, raw, _ := doJSONRequest(e.t, e.client, method, e.base+path, body, func(req *http.Request) {
+		if auth {
+			req.SetBasicAuth(testUser, testPass)
+		}
+	})
+	return status, raw
+}
+
+func (e *appTestEnv) appRequest(method, path string, body any, token string) (int, []byte) {
+	e.t.Helper()
+	status, raw, _ := doJSONRequest(e.t, e.client, method, e.appBase+path, body, func(req *http.Request) {
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+	})
+	return status, raw
+}
+
+func assertErrorJSON(t *testing.T, raw []byte) {
+	t.Helper()
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("error body is not JSON: %v (%s)", err, raw)
+	}
+	msg, ok := payload["error"].(string)
+	if !ok || msg == "" {
+		t.Fatalf("missing error field: %s", raw)
+	}
+}
+
+func (e *appTestEnv) issueSession(uid int64) appSessionResponse {
+	e.t.Helper()
+	status, raw := e.mainRequest(http.MethodPost, "/api/v1/app/session", map[string]any{"uid": uid}, true)
+	if status != http.StatusOK {
+		e.t.Fatalf("issue session = %d: %s", status, raw)
+	}
+	var resp appSessionResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		e.t.Fatalf("decode session: %v (%s)", err, raw)
+	}
+	return resp
+}
+
+func TestAppSessionAndListenerWhitelist(t *testing.T) {
+	env := newAppTestEnv(t, nil)
+	resp := env.issueSession(10123)
+	if resp.Port <= 0 {
+		t.Fatalf("session port = %d", resp.Port)
+	}
+	appTCP, ok := env.server.AppAddr().(*net.TCPAddr)
+	if !ok || resp.Port != appTCP.Port {
+		t.Fatalf("session port = %d, want actual listener port %v", resp.Port, env.server.AppAddr())
+	}
+	if len(resp.Token) != 64 {
+		t.Fatalf("token length = %d, want 64 hex chars", len(resp.Token))
+	}
+	if _, ok := env.server.appSessions.sessions[sha256.Sum256([]byte(resp.Token))]; !ok {
+		t.Fatal("session is not indexed by sha256(token)")
+	}
+	if _, ok := env.server.appSessions.lookup(resp.Token); !ok {
+		t.Fatal("issued token not found")
+	}
+
+	// Missing or invalid bearer tokens are 401 JSON errors.
+	for name, token := range map[string]string{
+		"missing": "",
+		"wrong":   strings.Repeat("0", 64),
+		"junk":    "not-a-token",
+	} {
+		status, raw := env.appRequest(http.MethodGet, "/api/v1/health", nil, token)
+		if status != http.StatusUnauthorized {
+			t.Fatalf("%s token status = %d, want 401 (%s)", name, status, raw)
+		}
+		assertErrorJSON(t, raw)
+	}
+	// Basic auth is not accepted on the app listener.
+	status, raw, _ := doJSONRequest(t, env.client, http.MethodGet, env.appBase+"/api/v1/health", nil, func(req *http.Request) {
+		req.SetBasicAuth(testUser, testPass)
+	})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("basic auth on app listener = %d, want 401 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+
+	// All whitelisted routes work with a valid token and matching peer UID.
+	routes := []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/api/v1/health", nil},
+		{http.MethodGet, "/api/v1/status", nil},
+		{http.MethodGet, "/api/v1/stats", nil},
+		{http.MethodPost, "/api/v1/filtering", map[string]any{"enabled": false}},
+		{http.MethodPost, "/api/v1/cache/clear", struct{}{}},
+		{http.MethodPost, "/api/v1/reload", struct{}{}},
+		{http.MethodPost, "/api/v1/stats-reset", struct{}{}},
+		{http.MethodPost, "/api/v1/network-reset", struct{}{}},
+		{http.MethodGet, "/api/v1/sni-observe", nil},
+		{http.MethodPost, "/api/v1/sni-observe", map[string]any{"enabled": false}},
+	}
+	for _, route := range routes {
+		status, raw := env.appRequest(route.method, route.path, route.body, resp.Token)
+		if status != http.StatusOK {
+			t.Errorf("%s %s = %d: %s", route.method, route.path, status, raw)
+		}
+	}
+
+	// /control/* and session issuance are strict 404s on the app listener,
+	// even with a valid token (and also without one).
+	for _, path := range []string{"/control/status", "/control/dns_info", "/api/v1/app/session"} {
+		for _, route := range []struct {
+			method string
+			token  string
+		}{
+			{http.MethodGet, resp.Token},
+			{http.MethodPost, resp.Token},
+			{http.MethodPost, ""},
+		} {
+			status, raw := env.appRequest(route.method, path, map[string]any{}, route.token)
+			if status != http.StatusNotFound {
+				t.Fatalf("%s %s token=%v = %d, want 404 (%s)", route.method, path, route.token != "", status, raw)
+			}
+			assertErrorJSON(t, raw)
+		}
+	}
+	if status, raw := env.appRequest(http.MethodGet, "/api/v1/unknown", nil, resp.Token); status != http.StatusNotFound {
+		t.Fatalf("unknown app route = %d: %s", status, raw)
+	}
+}
+
+func TestAppListenerUIDAndSignatureChecks(t *testing.T) {
+	env := newAppTestEnv(t, nil)
+	resp := env.issueSession(10123)
+
+	env.peerUID.Store(10200)
+	status, raw := env.appRequest(http.MethodGet, "/api/v1/status", nil, resp.Token)
+	if status != http.StatusForbidden {
+		t.Fatalf("uid mismatch status = %d, want 403 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+
+	env.peerUID.Store(10123)
+	env.allow.Store(false)
+	status, raw = env.appRequest(http.MethodGet, "/api/v1/status", nil, resp.Token)
+	if status != http.StatusForbidden {
+		t.Fatalf("verifier reject status = %d, want 403 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+
+	env.allow.Store(true)
+	env.peerFail.Store(true)
+	status, raw = env.appRequest(http.MethodGet, "/api/v1/status", nil, resp.Token)
+	if status != http.StatusForbidden {
+		t.Fatalf("peer lookup failure status = %d, want 403 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+
+	env.peerFail.Store(false)
+	status, raw = env.appRequest(http.MethodGet, "/api/v1/status", nil, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("valid app request status = %d: %s", status, raw)
+	}
+}
+
+func TestAppSessionValidationAndLimits(t *testing.T) {
+	env := newAppTestEnv(t, nil)
+
+	// Session issuance requires main control authentication.
+	status, raw := env.mainRequest(http.MethodPost, "/api/v1/app/session", map[string]any{"uid": 10123}, false)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("session without auth = %d: %s", status, raw)
+	}
+
+	for name, body := range map[string]any{
+		"missing uid": map[string]any{},
+		"negative":    map[string]any{"uid": -1},
+		"overflow":    map[string]any{"uid": int64(1) << 40},
+		"wrong type":  map[string]any{"uid": "10123"},
+		"unknown key": map[string]any{"uid": 10123, "extra": true},
+	} {
+		status, raw := env.mainRequest(http.MethodPost, "/api/v1/app/session", body, true)
+		if status != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400 (%s)", name, status, raw)
+		}
+		assertErrorJSON(t, raw)
+	}
+
+	env.allow.Store(false)
+	status, raw = env.mainRequest(http.MethodPost, "/api/v1/app/session", map[string]any{"uid": 10123}, true)
+	if status != http.StatusForbidden {
+		t.Fatalf("unauthorized session uid = %d, want 403 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+	env.allow.Store(true)
+
+	var tokens []string
+	for i := 0; i < maxAppSessions; i++ {
+		resp := env.issueSession(int64(10123 + i))
+		tokens = append(tokens, resp.Token)
+	}
+	status, raw = env.mainRequest(http.MethodPost, "/api/v1/app/session", map[string]any{"uid": 19999}, true)
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("session over limit = %d, want 429 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+
+	// Shutdown clears every active session.
+	if _, ok := env.server.appSessions.lookup(tokens[0]); !ok {
+		t.Fatal("session missing before shutdown")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := env.server.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	if _, ok := env.server.appSessions.lookup(tokens[0]); ok {
+		t.Fatal("session survived shutdown")
+	}
+	if env.server.AppAddr() != nil {
+		t.Fatal("app listener still reported after shutdown")
+	}
+}
+
+func TestAppSessionDisabledWithoutAppListen(t *testing.T) {
+	dir := t.TempDir()
+	authPath := filepath.Join(dir, "admin.auth")
+	if err := os.WriteFile(authPath, []byte(testUser+":"+testPass+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(Options{
+		Listen:   "127.0.0.1:0",
+		AuthFile: authPath,
+		Store:    newTestStore(t),
+		QueryLog: querylog.New(8),
+		Version:  "test",
+	})
+	if err != nil {
+		t.Fatalf("api.New: %v", err)
+	}
+	if server.AppAddr() != nil {
+		t.Fatal("app address reported while AppListen is empty")
+	}
+	if err := server.Start(); err != nil {
+		t.Fatalf("api.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+	})
+	status, raw, _ := doJSONRequest(t, http.DefaultClient, http.MethodPost,
+		"http://"+server.Addr().String()+"/api/v1/app/session",
+		map[string]any{"uid": 10123},
+		func(req *http.Request) { req.SetBasicAuth(testUser, testPass) })
+	if status != http.StatusNotFound {
+		t.Fatalf("session without AppListen = %d, want 404 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+	if server.AppAddr() != nil {
+		t.Fatal("app listener started without AppListen")
+	}
+}
+
+func TestAppListenRejectsNonLoopback(t *testing.T) {
+	dir := t.TempDir()
+	authPath := filepath.Join(dir, "admin.auth")
+	if err := os.WriteFile(authPath, []byte(testUser+":"+testPass+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"0.0.0.0:3001", ":3001", "192.0.2.1:3001"} {
+		if _, err := New(Options{
+			Listen:    "127.0.0.1:3000",
+			AppListen: addr,
+			AuthFile:  authPath,
+			Store:     newTestStore(t),
+			QueryLog:  querylog.New(8),
+		}); err == nil {
+			t.Fatalf("non-loopback AppListen %q accepted", addr)
+		}
+	}
+}
+
+func TestAppListenBindFailureIsNonFatal(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	dir := t.TempDir()
+	authPath := filepath.Join(dir, "admin.auth")
+	if err := os.WriteFile(authPath, []byte(testUser+":"+testPass+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(Options{
+		Listen:            "127.0.0.1:0",
+		AppListen:         occupied.Addr().String(),
+		AuthFile:          authPath,
+		Store:             newTestStore(t),
+		QueryLog:          querylog.New(8),
+		Version:           "test",
+		AppPeerLookup:     func(*net.TCPAddr, *net.TCPAddr) (uint32, error) { return 10123, nil },
+		AppCallerVerifier: func(uint32) error { return nil },
+	})
+	if err != nil {
+		t.Fatalf("api.New: %v", err)
+	}
+	if err := server.Start(); err != nil {
+		t.Fatalf("Start must not fail when app listener bind fails: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+	})
+	if server.AppAddr() != nil {
+		t.Fatalf("app address = %v after bind failure", server.AppAddr())
+	}
+	// Main control API still serves.
+	resp, err := http.Get("http://" + server.Addr().String() + "/api/v1/health")
+	if err != nil {
+		t.Fatalf("main control after app bind failure: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("main health = %d", resp.StatusCode)
+	}
+	// Session issuance reports the app listener as unavailable.
+	status, raw, _ := doJSONRequest(t, http.DefaultClient, http.MethodPost,
+		"http://"+server.Addr().String()+"/api/v1/app/session",
+		map[string]any{"uid": 10123},
+		func(req *http.Request) { req.SetBasicAuth(testUser, testPass) })
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("session after bind failure = %d, want 503 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+}
