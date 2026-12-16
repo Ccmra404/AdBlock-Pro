@@ -11,9 +11,14 @@ APP_EXCLUSIONS=${ABP_APP_EXCLUSIONS:-/data/adb/bindhosts_personal/app-exclusions
 ABP_DNS_BIN=${ABP_DNS_BIN:-${AGH_DIR:-/data/adb/adblockpro}/bin/abp-dns}
 # Keys added after a user installed keep their documented default here.
 block_dot_853=${block_dot_853:-off}
+block_httpdns=${block_httpdns:-off}
 STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 PROC_DIR=${ABP_PROC_DIR:-/proc}
 BLOCK_DOT_CHAIN=ADGUARD_BLOCK_DOT
+BLOCK_HTTPDNS_CHAIN=ADGUARD_BLOCK_HTTPDNS
+# Known domestic HTTPDNS endpoints (Alibaba, Tencent DNSPod, Baidu).
+# Only TCP 80/443 and UDP 443 are rejected so SDKs fall back to port-53 DNS.
+HTTPDNS_IPV4_LIST='203.107.1.1 203.107.1.33 203.107.1.34 203.107.1.97 119.29.29.29 119.29.29.98 119.29.29.99 180.76.76.200'
 # Removed before release; retained only so an earlier test build is cleaned up.
 HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 # Per-app TPROXY is an experimental opt-in; any missing kernel/tool piece
@@ -590,6 +595,41 @@ disable_block_dot() {
   disable_iptables_chain "$ip6tables_w" "$BLOCK_DOT_CHAIN" filter
 }
 
+# Optional HTTPDNS fast fallback: reject TCP 80/443 and UDP 443 to known
+# domestic HTTPDNS endpoints (never port 53, never the resolver itself) so app
+# SDKs immediately fall back to system DNS (abp-dns).
+enable_block_httpdns() {
+  local ip
+  remove_chain_jumps "$iptables_w" filter "$BLOCK_HTTPDNS_CHAIN" || return 1
+  if $iptables_w -t filter -L "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1; then
+    $iptables_w -t filter -F "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1 || return 1
+  else
+    $iptables_w -t filter -N "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1 || return 1
+  fi
+  if ! $iptables_w -t filter -A "$BLOCK_HTTPDNS_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
+     ! add_app_exclusions "$iptables_w" filter "$BLOCK_HTTPDNS_CHAIN"; then
+    disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+    return 1
+  fi
+  for ip in $HTTPDNS_IPV4_LIST; do
+    if ! $iptables_w -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p tcp --dport 80 -j REJECT --reject-with tcp-reset ||
+       ! $iptables_w -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p tcp --dport 443 -j REJECT --reject-with tcp-reset ||
+       ! $iptables_w -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable; then
+      disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+      return 1
+    fi
+  done
+  if ! $iptables_w -t filter -I OUTPUT -j "$BLOCK_HTTPDNS_CHAIN"; then
+    disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+    return 1
+  fi
+  return 0
+}
+
+disable_block_httpdns() {
+  disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+}
+
 # The hotspot filter was removed before release. Keep only a one-way cleanup so
 # an earlier test build can never leave a PREROUTING redirect black-holing DNS.
 disable_hotspot_dns() {
@@ -693,6 +733,13 @@ enable)
   else
     disable_block_dot || log "Cannot remove the DoT block" "无法移除 853 阻断规则"
   fi
+  if [ "$block_httpdns" = on ] && ! vpn_proxy_active; then
+    enable_block_httpdns || {
+      log "HTTPDNS fast fallback unavailable; its rules were removed again" "HTTPDNS 快速降级未生效，已尝试撤销相关规则"
+    }
+  else
+    disable_block_httpdns || log "Cannot remove the HTTPDNS fast fallback rules" "无法移除 HTTPDNS 快速降级规则"
+  fi
   disable_hotspot_dns || log "Cannot remove a legacy hotspot DNS redirect" "无法移除旧版热点 DNS 重定向"
   ;;
 disable)
@@ -705,6 +752,7 @@ disable)
   del_block_ipv6_dns || exit 1
   disable_ipv6_iptables || exit 1
   disable_block_dot || exit 1
+  disable_block_httpdns || exit 1
   disable_hotspot_dns || exit 1
   ;;
 sni-capable)

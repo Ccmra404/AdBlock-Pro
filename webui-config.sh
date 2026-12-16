@@ -389,6 +389,10 @@ case "$1" in
     case "$2" in on|off) ;; *) echo '[!] Expected on or off.' >&2; exit 1 ;; esac
     "$BB" sh "$MODDIR/bindhosts.sh" --set-per-app-tproxy "$2" || exit 1
     ;;
+  httpdns)
+    case "$2" in on|off) ;; *) echo '[!] Expected on or off.' >&2; exit 1 ;; esac
+    "$BB" sh "$MODDIR/bindhosts.sh" --set-httpdns "$2" || exit 1
+    ;;
   set-mode)
     case "$2" in light|balanced|strict) ;; *) echo '[!] Invalid blocking profile.' >&2; exit 1 ;; esac
     printf '%s\n' "$2" > "$DIR/blocking-mode.tmp" && mv "$DIR/blocking-mode.tmp" "$DIR/blocking-mode" || exit 1

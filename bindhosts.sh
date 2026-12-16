@@ -1007,6 +1007,9 @@ status() {
   fi
   printf 'sni_supported=%s\n' "$sni_supported"
   printf 'private_dns_mode=%s\n' "$(read_private_dns_mode)"
+  httpdns_setting=$(printf '%s' "${block_httpdns:-off}" | "$BB" tr -d '[:space:]"' | "$BB" tr 'A-Z' 'a-z')
+  case "$httpdns_setting" in on) httpdns_setting=on ;; *) httpdns_setting=off ;; esac
+  printf 'block_httpdns=%s\n' "$httpdns_setting"
 }
 
 save_snapshot() {
@@ -2028,6 +2031,29 @@ set_per_app_tproxy() {
   fi
 }
 
+set_httpdns() {
+  local mode=$1 httpdns_tmp
+  case "$mode" in on|off) ;; *) echo '[!] Expected on or off.' >&2; return 1 ;; esac
+  [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; return 1; }
+  httpdns_tmp=$AGH/settings.conf.tmp.$$
+  "$BB" awk -v value="$mode" '
+    BEGIN { done=0 }
+    /^[[:blank:]]*block_httpdns=/ { if (!done) { print "block_httpdns=" value; done=1 }; next }
+    { print }
+    END { if (!done) print "block_httpdns=" value }
+  ' "$AGH/settings.conf" > "$httpdns_tmp" &&
+    chmod 600 "$httpdns_tmp" && mv -f "$httpdns_tmp" "$AGH/settings.conf" ||
+    { rm -f "$httpdns_tmp"; echo '[!] Cannot save the HTTPDNS fallback setting.' >&2; return 1; }
+  read_redirect_state
+  if [ "$redirected" = 1 ]; then
+    "$BB" sh "$AGH/scripts/iptables.sh" enable || {
+      echo '[!] HTTPDNS setting saved, but applying firewall rules failed.' >&2
+      return 1
+    }
+  fi
+  echo "[+] HTTPDNS fast fallback $mode."
+}
+
 case "$1" in
   --render-user-rules)
     write_personal_filter || exit 1
@@ -2174,6 +2200,9 @@ case "$1" in
     # then start re-reads settings.conf and installs the matching rules.
     "$AGH/scripts/tool.sh" stop || exit 1
     "$AGH/scripts/tool.sh" start
+    ;;
+  --set-httpdns)
+    set_httpdns "$2" || exit 1
     ;;
   --observe) observe_capture "$2" "$3" "${4:-}" ;;
   --sni-observe)
