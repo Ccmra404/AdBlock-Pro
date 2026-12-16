@@ -338,12 +338,12 @@ test('home hero always labels the filtering switch visibly across protection com
   }
 });
 
-test('syncStatusView keeps the topbar connection dot in sync across wait, connected, error, and recovery', () => {
+test('syncStatusView keeps the topbar connection dot in sync across loading, connected, error, and recovery', () => {
   const h = harness();
   const makeIndicator = () => {
-    const dot = { className: 'dot warn' };
-    const label = { textContent: '等待设备', hidden: false };
-    const classes = new Set(['conn-state', 'warn']);
+    const dot = { className: 'dot loading' };
+    const label = { textContent: '读取中', hidden: false };
+    const classes = new Set(['conn-state', 'loading']);
     const el = {
       classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) },
       querySelector: sel => sel === '.dot' ? dot : sel === '[data-conn-label]' ? label : null,
@@ -355,6 +355,20 @@ test('syncStatusView keeps the topbar connection dot in sync across wait, connec
   h.context.document.querySelector = sel => sel === '#app .app' ? {} : prevQuery.call(h.context.document, sel);
   h.context.document.querySelectorAll = sel => sel === '[data-conn-state]' ? indicators.map(item => item.el)
     : sel === '#page-content [data-service-status] .rowitem' ? h.serviceRows : h.controls;
+
+  // Initial loading state stays neutral rather than flashing a yellow warning.
+  h.state.status = null;
+  h.state.error = '';
+  h.syncStatusView();
+  for (const item of indicators) {
+    assert.equal(item.dot.className, 'dot loading');
+    assert.equal(item.label.textContent, '读取中');
+    assert.equal(item.label.hidden, false);
+    assert.equal(item.classes.has('loading'), true);
+    assert.equal(item.classes.has('warn'), false);
+    assert.equal(item.classes.has('connected'), false);
+  }
+
   h.state.status = { state: 'active' };
   h.state.error = '';
   h.syncStatusView();
@@ -363,6 +377,8 @@ test('syncStatusView keeps the topbar connection dot in sync across wait, connec
     assert.equal(item.label.textContent, '');
     assert.equal(item.label.hidden, true, 'connected state shows only the green dot');
     assert.equal(item.classes.has('connected'), true);
+    assert.equal(item.classes.has('loading'), false);
+    assert.equal(item.classes.has('warn'), false);
   }
 
   h.state.error = 'disconnected';
@@ -372,6 +388,8 @@ test('syncStatusView keeps the topbar connection dot in sync across wait, connec
     assert.equal(item.label.textContent, '连接异常');
     assert.equal(item.label.hidden, false);
     assert.equal(item.classes.has('connected'), false);
+    assert.equal(item.classes.has('warn'), true);
+    assert.equal(item.classes.has('loading'), false);
   }
 
   h.state.error = '';

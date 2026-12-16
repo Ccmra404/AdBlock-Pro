@@ -453,17 +453,22 @@ function setFontScale(value) {
 }
 function connectionIndicatorMarkup() {
   const connected = Boolean(state.status) && !state.error;
-  const label = state.error ? '连接异常' : connected ? '' : '等待设备';
-  return `<span class="conn-state ${connected ? 'connected' : 'warn'}" data-conn-state><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="conn-label" data-conn-label${label ? '' : ' hidden'}>${esc(label)}</span></span>`;
+  const errored = Boolean(state.error);
+  const tone = connected ? 'connected' : errored ? 'warn' : 'loading';
+  const dotTone = connected ? 'on' : errored ? 'warn' : 'loading';
+  const label = errored ? '连接异常' : connected ? '' : '读取中';
+  return `<span class="conn-state ${tone}" data-conn-state><i class="dot ${dotTone}" aria-hidden="true"></i><span class="conn-label" data-conn-label${label ? '' : ' hidden'}>${esc(label)}</span></span>`;
 }
 function syncDeviceTag() {
   const connected = Boolean(state.status) && !state.error;
-  const label = state.error ? '连接异常' : connected ? '' : '等待设备';
+  const errored = Boolean(state.error);
+  const label = errored ? '连接异常' : connected ? '' : '读取中';
   $$('[data-conn-state]').forEach(el => {
     el.classList.toggle('connected', connected);
-    el.classList.toggle('warn', !connected);
+    el.classList.toggle('warn', errored);
+    el.classList.toggle('loading', !connected && !errored);
     const dot = $('.dot', el);
-    if (dot) dot.className = 'dot ' + (connected ? 'on' : 'warn');
+    if (dot) dot.className = 'dot ' + (connected ? 'on' : errored ? 'warn' : 'loading');
     const text = $('[data-conn-label]', el);
     if (text) {
       if (text.textContent !== label) text.textContent = label;
@@ -473,7 +478,9 @@ function syncDeviceTag() {
 }
 function layout(content) {
   applyTheme();
-  const sideState = watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideLoading = !state.status && !state.error;
+  const sideDot = state.status?.state === 'active' && !state.error ? 'on' : sideLoading ? 'loading' : 'warn';
+  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const app = $('#app .app');
   if (app) {
     $('#page-content').innerHTML = content;
@@ -485,13 +492,13 @@ function layout(content) {
     });
     $('.breadcrumb b').textContent = pages[state.page];
     const sideLabel = $('.side-footer strong');
-    sideLabel.innerHTML = `<span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}`;
+    sideLabel.innerHTML = `<span class="dot ${sideDot}"></span> ${sideState}`;
     $('.side-footer p').textContent = state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。';
     syncDeviceTag();
     syncNoticeBell();
     return;
   }
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="job-banner" class="job-banner" role="region" aria-label="后台任务状态" hidden></div><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${sideDot}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="job-banner" class="job-banner" role="region" aria-label="后台任务状态" hidden></div><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function watchdogRebootRequired(s = state.status) {
   return s?.dns_health === 'vpn_resume_wait' && s?.watchdog_running === '0';
@@ -799,7 +806,7 @@ function memoryView(s = state.status) {
   };
 }
 function takeoverModeText(s) {
-  if (!s) return '等待设备状态';
+  if (!s) return '读取中';
   if (['vpn_paused', 'vpn_state_unknown', 'vpn_resume_wait'].includes(s.dns_health) || s.dns_takeover === 'off') return '已暂停';
   if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return '接管状态未知';
   if (s.dns_redirect === '1') return (state.appFilterExcluded || []).length ? '分应用 TPROXY 接管中' : '全局 IPv4 重定向';
@@ -2615,11 +2622,13 @@ function setText(selector, value, root = document) {
 }
 function updateChromeStatus() {
   if (!$('#app .app')) return;
-  const sideState = state.error ? '状态读取失败' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideLoading = !state.status && !state.error;
+  const sideDot = !state.error && state.status?.state === 'active' ? 'on' : sideLoading ? 'loading' : 'warn';
+  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const sideLabel = $('.side-footer strong');
   if (sideLabel) {
     const dot = $('.dot', sideLabel);
-    if (dot) dot.className = 'dot ' + (!state.error && state.status?.state === 'active' ? 'on' : 'warn');
+    if (dot) dot.className = 'dot ' + sideDot;
     if (sideLabel.lastChild?.nodeType === 3) sideLabel.lastChild.textContent = ' ' + sideState;
   }
   setText('.side-footer p', state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。');
