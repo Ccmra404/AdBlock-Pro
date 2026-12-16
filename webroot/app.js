@@ -453,17 +453,22 @@ function setFontScale(value) {
 }
 function connectionIndicatorMarkup() {
   const connected = Boolean(state.status) && !state.error;
-  const label = state.error ? '连接异常' : connected ? '' : '等待设备';
-  return `<span class="conn-state ${connected ? 'connected' : 'warn'}" data-conn-state><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="conn-label" data-conn-label${label ? '' : ' hidden'}>${esc(label)}</span></span>`;
+  const errored = Boolean(state.error);
+  const tone = connected ? 'connected' : errored ? 'warn' : 'loading';
+  const dotTone = connected ? 'on' : errored ? 'warn' : 'loading';
+  const label = errored ? '连接异常' : connected ? '' : '读取中';
+  return `<span class="conn-state ${tone}" data-conn-state><i class="dot ${dotTone}" aria-hidden="true"></i><span class="conn-label" data-conn-label${label ? '' : ' hidden'}>${esc(label)}</span></span>`;
 }
 function syncDeviceTag() {
   const connected = Boolean(state.status) && !state.error;
-  const label = state.error ? '连接异常' : connected ? '' : '等待设备';
+  const errored = Boolean(state.error);
+  const label = errored ? '连接异常' : connected ? '' : '读取中';
   $$('[data-conn-state]').forEach(el => {
     el.classList.toggle('connected', connected);
-    el.classList.toggle('warn', !connected);
+    el.classList.toggle('warn', errored);
+    el.classList.toggle('loading', !connected && !errored);
     const dot = $('.dot', el);
-    if (dot) dot.className = 'dot ' + (connected ? 'on' : 'warn');
+    if (dot) dot.className = 'dot ' + (connected ? 'on' : errored ? 'warn' : 'loading');
     const text = $('[data-conn-label]', el);
     if (text) {
       if (text.textContent !== label) text.textContent = label;
@@ -799,7 +804,7 @@ function memoryView(s = state.status) {
   };
 }
 function takeoverModeText(s) {
-  if (!s) return '等待设备状态';
+  if (!s) return '读取中';
   if (['vpn_paused', 'vpn_state_unknown', 'vpn_resume_wait'].includes(s.dns_health) || s.dns_takeover === 'off') return '已暂停';
   if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return '接管状态未知';
   if (s.dns_redirect === '1') return (state.appFilterExcluded || []).length ? '分应用 TPROXY 接管中' : '全局 IPv4 重定向';
