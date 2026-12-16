@@ -5,6 +5,7 @@ internal enum class StartupFailure {
     ROOT_TIMEOUT,
     ROOT_DENIED,
     MODULE_UNAVAILABLE,
+    MODULE_PENDING_REBOOT,
     ASSET_LOAD_FAILED,
 }
 
@@ -42,8 +43,13 @@ internal class StartupPreflight(
         val result = runCommand(PREFLIGHT_COMMAND, ROOT_TIMEOUT_MS)
         if (isCancelled(result)) return StartupResult.Cancelled
         rootFailure(result)?.let { return StartupResult.Failure(it) }
-        if (!hasModuleMarker(result.stdout)) {
-            return StartupResult.Failure(StartupFailure.MODULE_UNAVAILABLE)
+        if (!hasLine(result.stdout, MODULE_OK_MARKER)) {
+            val failure = if (hasLine(result.stdout, MODULE_PENDING_MARKER)) {
+                StartupFailure.MODULE_PENDING_REBOOT
+            } else {
+                StartupFailure.MODULE_UNAVAILABLE
+            }
+            return StartupResult.Failure(failure)
         }
 
         val html = readAsset(WebAssetPath.INDEX)
@@ -77,8 +83,8 @@ internal class StartupPreflight(
     private fun isRootUid(stdout: ByteArray): Boolean =
         ROOT_UID_PATTERN.containsMatchIn(String(stdout, Charsets.UTF_8))
 
-    private fun hasModuleMarker(stdout: ByteArray): Boolean =
-        String(stdout, Charsets.UTF_8).lineSequence().any { it.trim() == MODULE_OK_MARKER }
+    private fun hasLine(stdout: ByteArray, marker: String): Boolean =
+        String(stdout, Charsets.UTF_8).lineSequence().any { it.trim() == marker }
 
     companion object {
         /**
@@ -90,9 +96,11 @@ internal class StartupPreflight(
         private val ROOT_UID_PATTERN = Regex("""\buid=0\b""")
 
         private const val MODULE_DIR = "/data/adb/modules/bindhosts_personal"
+        private const val MODULE_UPDATE_DIR = "/data/adb/modules_update/bindhosts_personal"
         internal const val MODULE_OK_MARKER = "__ABP_MODULE_OK__"
+        internal const val MODULE_PENDING_MARKER = "__ABP_MODULE_PENDING__"
 
         internal const val PREFLIGHT_COMMAND =
-            "id && if [ -d $MODULE_DIR ] && [ ! -e $MODULE_DIR/disable ] && [ ! -e $MODULE_DIR/remove ]; then echo $MODULE_OK_MARKER; fi"
+            "id && if [ -d $MODULE_DIR ] && [ ! -e $MODULE_DIR/disable ] && [ ! -e $MODULE_DIR/remove ]; then echo $MODULE_OK_MARKER; elif [ -d $MODULE_UPDATE_DIR ] && [ ! -e $MODULE_UPDATE_DIR/disable ] && [ ! -e $MODULE_UPDATE_DIR/remove ]; then echo $MODULE_PENDING_MARKER; fi"
     }
 }

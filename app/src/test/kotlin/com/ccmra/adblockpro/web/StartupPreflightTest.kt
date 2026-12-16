@@ -191,6 +191,29 @@ class StartupPreflightTest {
     }
 
     @Test
+    fun `staged modules_update without active module maps to MODULE_PENDING_REBOOT`() {
+        val result = preflight(
+            probe = { shell(stdout = "$ROOT_ID_OUTPUT\n${StartupPreflight.MODULE_PENDING_MARKER}\n") },
+        )
+
+        assertEquals(StartupFailure.MODULE_PENDING_REBOOT, failureOf(result))
+        assertTrue(assetReads.isEmpty())
+    }
+
+    @Test
+    fun `active module wins even when a staged update also exists`() {
+        val result = preflight(
+            probe = {
+                shell(
+                    stdout = "$ROOT_ID_OUTPUT\n${StartupPreflight.MODULE_OK_MARKER}\n${StartupPreflight.MODULE_PENDING_MARKER}\n",
+                )
+            },
+        )
+
+        assertTrue("expected Ready when active module exists, got $result", result is StartupResult.Ready)
+    }
+
+    @Test
     fun `a missing index maps to ASSET_LOAD_FAILED`() {
         val result = preflight(asset = { null })
 

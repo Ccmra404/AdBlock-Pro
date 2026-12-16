@@ -355,4 +355,4 @@ printf '%s\n' "$ROOT_FAMILY" > "$STATE_DIR/root-family.tmp" &&
   chmod 600 "$STATE_DIR/root-family.tmp" && mv "$STATE_DIR/root-family.tmp" "$STATE_DIR/root-family" ||
   fail "Cannot save the installed root family."
 
-ui_print "[AdBlock Pro] ARM64 DNS engine installed. Reboot once to activate it."
+ui_print "[AdBlock Pro] ARM64 DNS engine installed. Soft reboot (KernelSU / temp-root) or reboot once to activate it; upgrades can also restart the DNS core directly."

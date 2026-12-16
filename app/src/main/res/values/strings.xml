@@ -15,6 +15,8 @@
     <string name="startup_root_denied_action">重新检测</string>
     <string name="startup_module_unavailable_message">未检测到已启用的 AdBlock-Pro 模块，请先刷入并重启</string>
     <string name="startup_module_unavailable_action">重新检测</string>
+    <string name="startup_module_pending_reboot_message">模块已刷入待生效，请执行软重启（KernelSU / 临时 Root 推荐）或重启手机后再点重新检测</string>
+    <string name="startup_module_pending_reboot_action">重新检测</string>
     <string name="startup_asset_load_failed_message">应用内置的 WebUI 页面缺失或损坏，请重新安装或更新伴侣 App</string>
     <string name="startup_asset_load_failed_action">重试加载</string>
     <string name="shortcut_takeover_short">DNS 接管</string>

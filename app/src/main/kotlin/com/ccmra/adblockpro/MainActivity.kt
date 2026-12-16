@@ -320,6 +320,8 @@ class MainActivity : ComponentActivity() {
                 R.string.startup_root_denied_message to R.string.startup_root_denied_action
             StartupFailure.MODULE_UNAVAILABLE ->
                 R.string.startup_module_unavailable_message to R.string.startup_module_unavailable_action
+            StartupFailure.MODULE_PENDING_REBOOT ->
+                R.string.startup_module_pending_reboot_message to R.string.startup_module_pending_reboot_action
             StartupFailure.ASSET_LOAD_FAILED ->
                 R.string.startup_asset_load_failed_message to R.string.startup_asset_load_failed_action
         }
