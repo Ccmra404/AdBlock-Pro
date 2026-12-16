@@ -1,12 +1,16 @@
 package com.ccmra.adblockpro.data
 
-import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.InetSocketAddress
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class AppControlClientTest {
@@ -23,35 +27,100 @@ class AppControlClientTest {
         private val responder: (RecordedRequest) -> Pair<Int, String>,
     ) {
         val requests = CopyOnWriteArrayList<RecordedRequest>()
-        private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-
-        init {
-            server.createContext("/") { exchange ->
-                try {
+        private val running = AtomicBoolean(true)
+        private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        private val worker = Thread {
+            while (running.get()) {
+                val socket = try {
+                    server.accept()
+                } catch (_: SocketException) {
+                    break
+                } catch (_: Exception) {
+                    if (!running.get()) break
+                    continue
+                }
+                socket.use { client ->
+                    client.soTimeout = 2_000
+                    val input = BufferedInputStream(client.getInputStream())
+                    val requestLine = readLine(input) ?: return@use
+                    val parts = requestLine.split(" ")
+                    if (parts.size < 2) return@use
+                    val headers = mutableMapOf<String, String>()
+                    while (true) {
+                        val line = readLine(input) ?: break
+                        if (line.isEmpty()) break
+                        val colon = line.indexOf(':')
+                        if (colon > 0) {
+                            headers[line.substring(0, colon).trim().lowercase()] =
+                                line.substring(colon + 1).trim()
+                        }
+                    }
+                    val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+                    val bodyBytes = if (contentLength > 0) {
+                        val buf = ByteArray(contentLength)
+                        var read = 0
+                        while (read < contentLength) {
+                            val n = input.read(buf, read, contentLength - read)
+                            if (n <= 0) break
+                            read += n
+                        }
+                        buf.copyOf(read)
+                    } else {
+                        ByteArray(0)
+                    }
                     val request = RecordedRequest(
-                        method = exchange.requestMethod,
-                        path = exchange.requestURI.toString(),
-                        authorization = exchange.requestHeaders.getFirst("Authorization"),
-                        contentType = exchange.requestHeaders.getFirst("Content-Type"),
-                        body = exchange.requestBody.use { String(it.readBytes(), Charsets.UTF_8) },
+                        method = parts[0],
+                        path = parts[1],
+                        authorization = headers["authorization"],
+                        contentType = headers["content-type"],
+                        body = String(bodyBytes, Charsets.UTF_8),
                     )
                     requests.add(request)
                     val (status, payload) = responder(request)
-                    val bytes = payload.toByteArray(Charsets.UTF_8)
-                    exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
-                    exchange.sendResponseHeaders(status, bytes.size.toLong())
-                    exchange.responseBody.use { it.write(bytes) }
-                } finally {
-                    exchange.close()
+                    val payloadBytes = payload.toByteArray(Charsets.UTF_8)
+                    val reason = when (status) {
+                        200 -> "OK"
+                        401 -> "Unauthorized"
+                        403 -> "Forbidden"
+                        else -> "Status"
+                    }
+                    val head = "HTTP/1.1 $status $reason\r\n" +
+                        "Content-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${payloadBytes.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    val out = client.getOutputStream()
+                    out.write(head.toByteArray(Charsets.US_ASCII))
+                    out.write(payloadBytes)
+                    out.flush()
                 }
             }
-            server.start()
+        }.apply {
+            isDaemon = true
+            start()
         }
 
-        val port: Int get() = server.address.port
+        val port: Int get() = server.localPort
 
         fun stop() {
-            server.stop(0)
+            running.set(false)
+            runCatching { server.close() }
+            worker.join(1_000)
+        }
+
+        private fun readLine(input: BufferedInputStream): String? {
+            val out = ByteArrayOutputStream()
+            var sawAny = false
+            while (true) {
+                val b = input.read()
+                if (b < 0) return if (sawAny) String(out.toByteArray(), Charsets.UTF_8) else null
+                sawAny = true
+                if (b == '\n'.code) {
+                    val raw = out.toByteArray()
+                    val len = if (raw.isNotEmpty() && raw.last() == '\r'.code.toByte()) raw.size - 1 else raw.size
+                    return String(raw, 0, len, Charsets.UTF_8)
+                }
+                out.write(b)
+            }
         }
     }
 
