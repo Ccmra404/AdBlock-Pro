@@ -72,3 +72,41 @@ test('import-personal rejects an invalid target without touching the lists', t =
   assert.notEqual(result.status, 0);
   assert.equal(readFileSync(path.join(f.state, 'blacklist.txt'), 'utf8'), 'ads.example\n');
 });
+
+test('import-personal handles multi-domain hosts lines, inline comments, $important and skips unsupported modifiers fail-closed', t => {
+  const f = fixture(t);
+  writeFileSync(path.join(f.state, 'blacklist.txt'), '');
+  writeFileSync(path.join(f.state, 'whitelist.txt'), '');
+  const input = [
+    '0.0.0.0 multi-a.example multi-b.example # inline hosts comment',
+    '127.0.0.1\ttabbed.example',
+    '::1 v6.example',
+    '255.255.255.255 v4.example',
+    '192.168.1.10 router.example',
+    '127.0.0.1 localhost.localdomain broadcasthost',
+    '||important.example^$important',
+    '@@||allowed.example^$important',
+    '||denyallow.example^$denyallow=ok.example',
+    '||dnstype.example^$dnstype=A',
+    '||unsupported.example^$domain=foo.example',
+    'bad_domain',
+    'plain.example^',
+  ].join('\r\n');
+  const result = f.run('block', input);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /imported=8 skipped=7/);
+  assert.deepEqual(f.read('blacklist'), ['multi-a.example', 'multi-b.example', 'tabbed.example', 'v6.example', 'v4.example', 'important.example', 'plain.example']);
+  assert.deepEqual(f.read('whitelist'), ['allowed.example']);
+});
+
+test('import-personal honors exported TXT sections and explicit markers over the selected target', t => {
+  const f = fixture(t);
+  writeFileSync(path.join(f.state, 'blacklist.txt'), '');
+  writeFileSync(path.join(f.state, 'whitelist.txt'), '');
+  const input = '[拦截名单]\nsection-block.example\n||forced-block.example^\n[放行名单]\nsection-allow.example\n@@||forced-allow.example^';
+  const result = f.run('allow', input);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /imported=4 skipped=0/);
+  assert.deepEqual(f.read('blacklist'), ['section-block.example', 'forced-block.example']);
+  assert.deepEqual(f.read('whitelist'), ['section-allow.example', 'forced-allow.example']);
+});

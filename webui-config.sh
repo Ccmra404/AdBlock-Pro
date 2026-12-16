@@ -112,18 +112,35 @@ import_personal_rules() {
   trap 'rm -rf "$work"' EXIT INT TERM HUP
   if ! "$BB" awk -v target="$target" '
     function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+    function blockip(ip) { return ip ~ /^(0\.0\.0\.0|127\.0\.0\.1|::1|::|255\.255\.255\.255)$/ }
+    BEGIN { dest=target }
     {
       line=trim($0)
       if (line == "" || line ~ /^[#!]/) next
       sub(/[ \t]+#.*$/, "", line)
       line=trim(line)
       if (line == "") next
-      if (line ~ /^@@\|\|[^ \t]+\^$/) { print "allow", substr(line, 5, length(line) - 5); next }
-      if (line ~ /^\|\|[^ \t]+\^$/) { print "block", substr(line, 3, length(line) - 3); next }
+      if (line == "[拦截名单]") { dest="block"; next }
+      if (line == "[放行名单]") { dest="allow"; next }
+      dollar=index(line, "$")
+      if (dollar > 0) {
+        mods=tolower(substr(line, dollar + 1))
+        line=trim(substr(line, 1, dollar - 1))
+        if (line == "" || mods !~ /^important(,important)*$/) { print "skip"; next }
+      }
+      if (line ~ /^@@\|\|[^ \t$^]+\^$/) { print "allow", substr(line, 5, length(line) - 5); next }
+      if (line ~ /^\|\|[^ \t$^]+\^$/) { print "block", substr(line, 3, length(line) - 3); next }
       n=split(line, parts, /[ \t]+/)
-      if (n == 2 && parts[1] ~ /^(0\.0\.0\.0|127\.0\.0\.1|::1|::|255\.255\.255\.255)$/) print target, parts[2]
-      else if (n == 1) print target, parts[1]
-      else print "skip"
+      if (n >= 2 && blockip(parts[1])) {
+        for (i=2; i<=n; i++) if (parts[i] != "" && substr(parts[i], 1, 1) != "#") print dest, parts[i]
+      } else if (n == 1) {
+        if (substr(line, 1, 1) == "|" || index(line, "://") > 0 || index(line, "/") > 0 || index(line, "\\") > 0 || index(line, "*") > 0) print "skip"
+        else {
+          token=line
+          if (substr(token, length(token), 1) == "^" && length(token) > 1) token=substr(token, 1, length(token) - 1)
+          print dest, token
+        }
+      } else print "skip"
     }
   ' > "$work/candidates"; then
     rm -rf "$work"; trap - EXIT INT TERM HUP
@@ -138,7 +155,7 @@ import_personal_rules() {
     esac
     domain=$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')
     domain=${domain%.}
-    case "$domain" in localhost|ip6-localhost|ip6-allnodes|ip6-allrouters) skipped=$((skipped + 1)); continue ;; esac
+    case "$domain" in localhost|localhost.localdomain|local|broadcasthost|ip6-localhost|ip6-loopback|ip6-localnet|ip6-mcastprefix|ip6-allnodes|ip6-allrouters|0.0.0.0|::|::1) skipped=$((skipped + 1)); continue ;; esac
     case "$domain" in
       ''|*[!0-9.]*) ;;
       *) skipped=$((skipped + 1)); continue ;;
