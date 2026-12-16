@@ -205,6 +205,34 @@ test('overview keeps the main status brief and preserves diagnostics below it', 
   assert.equal(h.heroDescription.hidden, false);
 });
 
+test('overview keeps the active status title visible and orders status-first sections', () => {
+  const h = harness();
+  h.state.status = {
+    state: 'active', dns_core_running: '1', dns_listener: '1', dns_takeover: 'on', dns_redirect: '1',
+    filtering_enabled: 'true', dns_stats_json: { num_dns_queries: 1000, num_blocked_filtering: 123 },
+  };
+  h.state.companionInstalled = false;
+  h.state.companionGuideDismissed = false;
+  const markup = h.homePage();
+  assert.match(markup, /<h2 id="overview-status" class="hero-title">广告防护已开启<\/h2>/);
+  assert.match(markup, /本周已拦截广告/);
+  assert.doesNotMatch(markup, /hero-title-sr/);
+  const heroAt = markup.indexOf('class="panel hero"');
+  const serviceAt = markup.indexOf('data-service-status');
+  const metricsAt = markup.indexOf('class="metrics"');
+  const shortcutsAt = markup.indexOf('class="home-shortcuts"');
+  const companionAt = markup.indexOf('data-companion-home-card');
+  assert.ok(heroAt >= 0 && serviceAt > heroAt, 'service status follows the status card');
+  assert.ok(metricsAt > serviceAt, 'metrics follow service status');
+  assert.ok(shortcutsAt > metricsAt, 'shortcuts follow metrics');
+  assert.ok(companionAt > shortcutsAt, 'companion prompt is last');
+  h.syncStatusView();
+  assert.equal(h.heroTitle.textContent, '广告防护已开启');
+  assert.equal(h.heroTitle.classList.contains('hero-title-sr'), false);
+  assert.equal(h.heroStat.hidden, false);
+  assert.equal(h.heroStatValue.textContent, '123');
+});
+
 test('hero tone and icon map every status category on first render', () => {
   const h = harness();
   for (const [name, status, error, subtitle, tone, kind] of [
