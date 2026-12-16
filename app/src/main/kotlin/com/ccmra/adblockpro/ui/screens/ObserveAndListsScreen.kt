@@ -47,17 +47,11 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,8 +72,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.ccmra.adblockpro.data.AppDataParsers
@@ -90,12 +82,18 @@ import com.ccmra.adblockpro.data.QueryLogResult
 import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
+import com.ccmra.adblockpro.ui.theme.DualCheckbox
+import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualIconWell
+import com.ccmra.adblockpro.ui.theme.DualLinearProgress
+import com.ccmra.adblockpro.ui.theme.DualMenuOption
+import com.ccmra.adblockpro.ui.theme.DualPopupMenu
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualSheenCard
+import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualTextField
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
@@ -255,6 +253,10 @@ fun ObserveAndListsScreen(
                 if (observeMode == 0) {
                     // Timed Observation — clean 2-column control row matching WebUI .observe-controls
                     var durationMenuOpen by remember { mutableStateOf(false) }
+                    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+                    val fieldBg = if (isMiuix) tokens.cardHigh else tokens.card
+                    val fieldBorder = if (isMiuix) null else BorderStroke(1.dp, tokens.cardBorder)
+                    val fieldLabelColor = if (isMiuix) tokens.onCanvasSecondary else tokens.onAccentContainer
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -264,7 +266,7 @@ fun ObserveAndListsScreen(
                             Text(
                                 text = "本机应用",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.onAccentContainer,
+                                color = fieldLabelColor,
                             )
                             Spacer(Modifier.height(6.dp))
                             Surface(
@@ -274,8 +276,8 @@ fun ObserveAndListsScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable(enabled = !observationRunning) { showObserveAppPicker = true },
                                 shape = RoundedCornerShape(14.dp),
-                                color = tokens.card,
-                                border = BorderStroke(1.dp, tokens.cardBorder),
+                                color = fieldBg,
+                                border = fieldBorder,
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -314,7 +316,7 @@ fun ObserveAndListsScreen(
                             Text(
                                 text = "观察时长",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.onAccentContainer,
+                                color = fieldLabelColor,
                             )
                             Spacer(Modifier.height(6.dp))
                             Box {
@@ -325,8 +327,8 @@ fun ObserveAndListsScreen(
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable(enabled = !observationRunning) { durationMenuOpen = true },
                                     shape = RoundedCornerShape(14.dp),
-                                    color = tokens.card,
-                                    border = BorderStroke(1.dp, tokens.cardBorder),
+                                    color = fieldBg,
+                                    border = fieldBorder,
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -349,20 +351,17 @@ fun ObserveAndListsScreen(
                                         )
                                     }
                                 }
-                                DropdownMenu(
+                                DualPopupMenu(
                                     expanded = durationMenuOpen,
-                                    onDismissRequest = { durationMenuOpen = false },
-                                ) {
-                                    OBSERVE_DURATIONS.forEachIndexed { idx, sec ->
-                                        DropdownMenuItem(
-                                            text = { Text("$sec 秒") },
-                                            onClick = {
-                                                durationMenuOpen = false
-                                                observeDurationIdx = idx
-                                            },
+                                    onDismiss = { durationMenuOpen = false },
+                                    items = OBSERVE_DURATIONS.mapIndexed { idx, sec ->
+                                        DualMenuOption(
+                                            label = "$sec 秒",
+                                            selected = idx == observeDurationIdx,
+                                            onClick = { observeDurationIdx = idx },
                                         )
-                                    }
-                                }
+                                    },
+                                )
                             }
                         }
                     }
@@ -389,11 +388,12 @@ fun ObserveAndListsScreen(
                             .clickable(enabled = sniSupported && !observationRunning) { sniChecked = !sniChecked },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(
+                        DualCheckbox(
                             checked = sniChecked && sniSupported,
                             onCheckedChange = { if (sniSupported && !observationRunning) sniChecked = it },
                             enabled = sniSupported && !observationRunning,
                         )
+                        Spacer(Modifier.width(8.dp))
                         Column {
                             Text(
                                 text = "同时嗅探 HTTPS 首包 SNI（实验）",
@@ -412,11 +412,7 @@ fun ObserveAndListsScreen(
 
                     if (observationRunning) {
                         Spacer(Modifier.height(10.dp))
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = tokens.accent,
-                            trackColor = tokens.card,
-                        )
+                        DualLinearProgress()
                         if (observationStatus.isNotBlank()) {
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -425,6 +421,37 @@ fun ObserveAndListsScreen(
                                 color = tokens.onCanvasSecondary,
                             )
                         }
+                    }
+
+                    var privacyExpanded by remember { mutableStateOf(false) }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { privacyExpanded = !privacyExpanded }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (privacyExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = tokens.onCanvasSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "记录范围与隐私",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
+                    AnimatedVisibility(visible = privacyExpanded) {
+                        Text(
+                            text = "仅在点击开始后按所选应用与时长临时采集请求的域名，数据仅保留在本机，不会自动上传。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+                        )
                     }
 
                     if (!observationError.isNullOrBlank()) {
@@ -439,8 +466,8 @@ fun ObserveAndListsScreen(
                     if (observationResults.isNotEmpty() && !observationRunning) {
                         Spacer(Modifier.height(12.dp))
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = tokens.card,
+                            shape = RoundedCornerShape(14.dp),
+                            color = fieldBg,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -856,6 +883,9 @@ private fun LiveStreamSection(
     onQuickAllow: (String) -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val innerSurfaceBg = if (isMiuix) tokens.cardHigh else tokens.card
+    val innerSurfaceBorder = if (isMiuix) null else BorderStroke(1.dp, tokens.cardBorder)
     val entries = result?.entries.orEmpty()
     val filtered = remember(entries, search, verdict, appsByUid) {
         val q = search.trim().lowercase()
@@ -887,8 +917,8 @@ private fun LiveStreamSection(
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenAppPicker),
                 shape = RoundedCornerShape(14.dp),
-                color = tokens.card,
-                border = BorderStroke(1.dp, tokens.cardBorder),
+                color = innerSurfaceBg,
+                border = innerSurfaceBorder,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
@@ -918,8 +948,8 @@ private fun LiveStreamSection(
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(enabled = !loading, onClick = onRefresh),
                 shape = RoundedCornerShape(14.dp),
-                color = tokens.card,
-                border = BorderStroke(1.dp, tokens.cardBorder),
+                color = innerSurfaceBg,
+                border = innerSurfaceBorder,
             ) {
                 Box(modifier = Modifier.padding(11.dp), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
@@ -981,7 +1011,7 @@ private fun LiveStreamSection(
                 }
             }
             queryLogEnabled == false && filtered.isEmpty() -> {
-                Surface(shape = RoundedCornerShape(14.dp), color = tokens.card, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(14.dp), color = innerSurfaceBg, modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1004,7 +1034,7 @@ private fun LiveStreamSection(
                 }
             }
             filtered.isEmpty() -> {
-                Surface(shape = RoundedCornerShape(14.dp), color = tokens.card, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(14.dp), color = innerSurfaceBg, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = if (loading) "正在读取实时 DNS 记录…" else "暂无匹配的查询记录，切到目标应用触发网络请求后点刷新即可。",
                         style = MaterialTheme.typography.bodySmall,
@@ -1014,7 +1044,7 @@ private fun LiveStreamSection(
                 }
             }
             else -> {
-                Surface(shape = RoundedCornerShape(16.dp), color = tokens.card, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(16.dp), color = innerSurfaceBg, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         filtered.take(30).forEachIndexed { idx, entry ->
                             LiveQueryCompactRow(
@@ -1079,9 +1109,9 @@ private fun LiveQueryCompactRow(
             val bg = if (entry.blocked) tokens.greenContainer else tokens.redContainer
             Surface(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(enabled = !busy) { if (entry.blocked) onAllow() else onBlock() },
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = bg,
             ) {
                 Row(
@@ -1178,170 +1208,132 @@ private fun AppPickerDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    DualSheetModal(
+        title = title,
+        subtitle = "共 ${filtered.size} 个应用",
+        onDismiss = onDismiss,
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .heightIn(max = 600.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = tokens.canvas,
-            border = BorderStroke(1.dp, tokens.cardBorder),
-            shadowElevation = 8.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = tokens.onCanvas,
-                        )
-                        Text(
-                            text = "共 ${filtered.size} 个应用",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.onCanvasSecondary,
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭",
-                            tint = tokens.onCanvasSecondary,
-                        )
+        DualTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "搜索应用名称或包名",
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = tokens.onCanvasSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
                     }
                 }
+            } else {
+                null
+            },
+        )
 
-                DualTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "搜索应用名称或包名",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = tokens.onCanvasSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = if (query.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                )
+        DualSegmentedTabs(
+            tabs = listOf("用户应用", "包含系统应用"),
+            selectedIndex = if (showSystem) 1 else 0,
+            onSelected = { showSystem = it == 1 },
+        )
 
-                DualSegmentedTabs(
-                    tabs = listOf("用户应用", "包含系统应用"),
-                    selectedIndex = if (showSystem) 1 else 0,
-                    onSelected = { showSystem = it == 1 },
-                )
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (allowAllOption) {
-                        item(key = "all_apps") {
-                            val active = selectedPkg == null
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onSelect(null) },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (active) tokens.accentContainer else tokens.card,
-                                border = BorderStroke(1.dp, if (active) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    DualIconWell(icon = Icons.Rounded.Apps, size = 38.dp)
-                                    Text(
-                                        text = "全部应用",
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        ),
-                                        color = if (active) tokens.onAccentContainer else tokens.onCanvas,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (active) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = tokens.onAccentContainer,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
+        val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+        val rowBg = tokens.card
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (allowAllOption) {
+                item(key = "all_apps") {
+                    val active = selectedPkg == null
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelect(null) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (active) tokens.accentContainer else rowBg,
+                        border = if (isMiuix) null else BorderStroke(1.dp, if (active) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            DualIconWell(icon = Icons.Rounded.Apps, size = 38.dp)
+                            Text(
+                                text = "全部应用",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (active) tokens.onAccentContainer else tokens.onCanvas,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (active) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = tokens.onAccentContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
-                    items(filtered, key = { it.packageName }) { app ->
-                        val active = selectedPkg == app.packageName
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onSelect(app) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (active) tokens.accentContainer else tokens.card,
-                            border = BorderStroke(1.dp, if (active) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                AppIconAvatar(
-                                    packageName = app.packageName,
-                                    label = app.label,
-                                    size = 38.dp,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = app.label,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        ),
-                                        color = if (active) tokens.onAccentContainer else tokens.onCanvas,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = app.packageName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (active) tokens.onAccentContainer.copy(alpha = 0.78f) else tokens.onCanvasSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (active) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = tokens.onAccentContainer,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
+                }
+            }
+            items(filtered, key = { it.packageName }) { app ->
+                val active = selectedPkg == app.packageName
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelect(app) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (active) tokens.accentContainer else rowBg,
+                    border = if (isMiuix) null else BorderStroke(1.dp, if (active) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppIconAvatar(
+                            packageName = app.packageName,
+                            label = app.label,
+                            size = 38.dp,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = app.label,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (active) tokens.onAccentContainer else tokens.onCanvas,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = app.packageName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (active) tokens.onAccentContainer.copy(alpha = 0.78f) else tokens.onCanvasSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (active) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = tokens.onAccentContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
@@ -1364,34 +1356,31 @@ private fun SharedRulesDialog(
         if (q.isEmpty()) rules else rules.filter { it.lowercase().contains(q) }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("共享抓包规则库（${rules.size} 条）", fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "维护者审核后发布的公开抓包规则；同步不会覆盖个人黑白名单。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.onCanvasSecondary,
-                )
-                DualTextField(value = search, onValueChange = { search = it }, placeholder = "搜索共享域名")
-                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
-                    items(filtered.take(100), key = { it }) { d ->
-                        Text(
-                            text = d,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onCanvas,
-                            modifier = Modifier.padding(vertical = 5.dp),
-                        )
-                    }
+    DualConfirmDialog(
+        title = "共享抓包规则库（${rules.size} 条）",
+        onDismiss = onDismiss,
+        confirmText = "同步并应用",
+        onConfirm = onSync,
+        dismissText = "关闭",
+        confirmEnabled = !busy,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "维护者审核后发布的公开抓包规则；同步不会覆盖个人黑白名单。",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.onCanvasSecondary,
+            )
+            DualTextField(value = search, onValueChange = { search = it }, placeholder = "搜索共享域名")
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                items(filtered.take(100), key = { it }) { d ->
+                    Text(
+                        text = d,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvas,
+                        modifier = Modifier.padding(vertical = 5.dp),
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onSync, enabled = !busy) { Text("同步并应用", fontWeight = FontWeight.SemiBold) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
-        },
-    )
+        }
+    }
 }

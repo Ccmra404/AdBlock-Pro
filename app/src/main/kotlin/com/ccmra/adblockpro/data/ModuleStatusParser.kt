@@ -127,7 +127,13 @@ object ModuleStatusParser {
             "per_app_dns_mode" -> status.copy(perAppDnsMode = value)
             "tproxy_supported" -> status.copy(tproxySupported = value == "1" || value == "true" || value == "on")
             "sni_supported" -> status.copy(sniSupported = value == "1" || value == "true" || value == "on")
-            "dns_redirect" -> status.copy(dnsRedirect = value == "1" || value == "true" || value == "on")
+            "dns_redirect" -> status.copy(
+                dnsRedirect = value == "1" || value == "true" || value == "on",
+                dnsRedirectRaw = value,
+            )
+            "dns_core_running" -> status.copy(dnsCoreRunning = value)
+            "dns_listener" -> status.copy(dnsListener = value)
+            "watchdog_running" -> status.copy(watchdogRunning = value)
             "block_httpdns" -> status.copy(httpdnsBlocked = value == "on" || value == "true" || value == "1")
             "block_dot_853" -> status.copy(dot853Blocked = value == "on" || value == "true" || value == "1")
             "last_update" -> status.copy(lastUpdateEpoch = value.toLongOrNull() ?: status.lastUpdateEpoch)

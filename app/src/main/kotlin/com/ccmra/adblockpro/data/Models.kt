@@ -108,6 +108,10 @@ data class ModuleStatus(
     val tproxySupported: Boolean = false,
     val sniSupported: Boolean = false,
     val dnsRedirect: Boolean = false,
+    val dnsRedirectRaw: String = "",
+    val dnsCoreRunning: String = "",
+    val dnsListener: String = "",
+    val watchdogRunning: String = "",
     val httpdnsBlocked: Boolean = false,
     val dot853Blocked: Boolean = false,
     val lastUpdateEpoch: Long = 0L,
@@ -125,6 +129,16 @@ data class ModuleStatus(
     val statsAvgMs: Double? = null,
 ) {
     val takeoverOn: Boolean get() = takeover == "on"
+
+    val watchdogRebootRequired: Boolean
+        get() = dnsHealth == "vpn_resume_wait" && watchdogRunning == "0"
+
+    val coreRunning: Boolean
+        get() = when (dnsCoreRunning) {
+            "1" -> true
+            "0" -> false
+            else -> state in setOf("active", "degraded", "bypassed")
+        }
 
     val privateDnsConflict: Boolean
         get() = privateDnsMode.isNotEmpty() && privateDnsMode != "off" && privateDnsMode != "unknown"
@@ -164,7 +178,14 @@ data class ModuleStatus(
     val takeoverStatusTag: String
         get() = when {
             dnsRedirect -> "重定向已应用"
-            !takeoverOn -> "已关闭"
+            dnsHealth == "vpn_paused" -> if (vpnCompatState.startsWith("netproxy_")) "NetProxy 下暂停" else "VPN 下暂停"
+            dnsHealth == "vpn_state_unknown" -> "状态未知，已旁路"
+            dnsHealth == "vpn_resume_wait" -> if (watchdogRebootRequired) "需重启" else "等待恢复"
+            dnsHealth == "vpn_compat_error" -> "自动旁路状态异常"
+            dnsRedirectRaw == "0" && takeover == "off" -> "主动关闭"
+            dnsRedirectRaw == "0" -> "重定向未应用"
+            dnsRedirectRaw == "unknown" -> "重定向状态未知"
+            !takeoverOn -> "主动关闭"
             else -> "未生效"
         }
 }

@@ -19,12 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
@@ -53,6 +52,7 @@ import com.ccmra.adblockpro.ui.theme.DualSheenCard
 import com.ccmra.adblockpro.ui.theme.DualSwitch
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
+import com.ccmra.adblockpro.ui.theme.HeroCrestKind
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
@@ -80,27 +80,67 @@ fun HomeScreen(
     val core = snapshot?.core
     val module = snapshot?.module
     val filteringOn = core?.filteringEnabled ?: module?.filteringEnabled ?: true
-    val takeoverOn = module?.takeoverOn ?: false
-    val running = module?.state == "active" || core != null
     val activeRules = core?.rules?.takeIf { it > 0 } ?: module?.blockedRules ?: 0
-    val blockedCount = core?.queriesBlocked ?: module?.statsQueriesBlocked ?: 0L
+    val blockedCount = core?.queriesBlocked ?: module?.statsQueriesBlocked
     val totalQueries = core?.queriesTotal ?: module?.statsQueriesTotal
     val avgMs = core?.avgDurationMs?.takeIf { it > 0.0 } ?: module?.statsAvgMs ?: 0.0
     val (memValue, memFoot) = formatMemoryView(core?.rssBytes ?: 0L, module)
     val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
 
-    val (statusText, heroBg, heroFg, dotColor, isActivePulse) = when {
-        !running -> HeroTone("核心未运行", tokens.redContainer, tokens.onRedContainer, tokens.red, false)
-        !takeoverOn -> HeroTone("DNS 未接管", tokens.amberContainer, tokens.onAmberContainer, tokens.amber, false)
-        !filteringOn -> HeroTone("过滤已暂停", tokens.amberContainer, tokens.onAmberContainer, tokens.amber, false)
-        else -> HeroTone(
-            "防护运行中",
-            tokens.heroBg,
-            if (style == UiStyle.MIUIX) tokens.onCanvas else tokens.onAccentContainer,
-            tokens.green,
-            true,
+    val heroSummary = resolveHeroSummary(snapshot, filteringOn)
+    val heroTone = when (heroSummary.tone) {
+        HeroStateTone.ACTIVE -> HeroTone(
+            badge = heroSummary.badge,
+            bg = tokens.heroBg,
+            fg = if (style == UiStyle.MIUIX) tokens.onCanvas else tokens.onAccentContainer,
+            dot = tokens.green,
+            watermark = tokens.accent,
+            crest = HeroCrestKind.SHIELD,
+            pulsing = true,
+            border = tokens.heroBorder,
+        )
+        HeroStateTone.BYPASS -> HeroTone(
+            badge = heroSummary.badge,
+            bg = tokens.amberContainer,
+            fg = tokens.onAmberContainer,
+            dot = tokens.amber,
+            watermark = tokens.amber,
+            crest = HeroCrestKind.GLOBE,
+            pulsing = false,
+            border = if (style == UiStyle.MIUIX) androidx.compose.ui.graphics.Color.Transparent else tokens.amber.copy(alpha = 0.25f),
+        )
+        HeroStateTone.OFF -> HeroTone(
+            badge = heroSummary.badge,
+            bg = tokens.redContainer,
+            fg = tokens.onRedContainer,
+            dot = tokens.red,
+            watermark = tokens.red,
+            crest = HeroCrestKind.POWER,
+            pulsing = false,
+            border = if (style == UiStyle.MIUIX) androidx.compose.ui.graphics.Color.Transparent else tokens.red.copy(alpha = 0.22f),
+        )
+        HeroStateTone.ERROR -> HeroTone(
+            badge = heroSummary.badge,
+            bg = tokens.redContainer,
+            fg = tokens.onRedContainer,
+            dot = tokens.red,
+            watermark = tokens.red,
+            crest = HeroCrestKind.ACTIVITY,
+            pulsing = false,
+            border = if (style == UiStyle.MIUIX) androidx.compose.ui.graphics.Color.Transparent else tokens.red.copy(alpha = 0.26f),
+        )
+        HeroStateTone.PENDING -> HeroTone(
+            badge = heroSummary.badge,
+            bg = tokens.cardHigh,
+            fg = tokens.onCanvas,
+            dot = tokens.onCanvasSecondary,
+            watermark = tokens.onCanvasSecondary,
+            crest = HeroCrestKind.INFO,
+            pulsing = false,
+            border = tokens.cardBorder,
         )
     }
+    val showBlockedCounter = heroSummary.tone == HeroStateTone.ACTIVE && blockedCount != null
 
     LazyColumn(
         modifier = modifier,
@@ -172,13 +212,14 @@ fun HomeScreen(
             }
         }
 
-        // Luminous Hero Card with Radar-Shield Watermark, Pulsing Dot & Frosted Switch Pill
+        // Luminous Hero Card with 5-State Tone & Radar Crest matching webroot/app.js
         item(key = "hero") {
             DualSheenCard(
-                containerColor = heroBg,
-                borderColor = tokens.heroBorder,
+                containerColor = heroTone.bg,
+                borderColor = heroTone.border,
                 insidePadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-                watermarkTint = if (isActivePulse) tokens.accent else dotColor,
+                watermarkTint = heroTone.watermark,
+                watermarkKind = heroTone.crest,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -187,15 +228,19 @@ fun HomeScreen(
                 ) {
                     val isMiuix = style == UiStyle.MIUIX
                     StatusPill(
-                        text = statusText,
-                        containerColor = if (isMiuix) {
-                            if (isActivePulse) tokens.greenContainer else tokens.cardHigh
+                        text = heroTone.badge,
+                        containerColor = if (isMiuix && heroSummary.tone == HeroStateTone.ACTIVE) {
+                            tokens.greenContainer
                         } else {
                             tokens.card.copy(alpha = 0.68f)
                         },
-                        contentColor = if (isMiuix && isActivePulse) tokens.onGreenContainer else heroFg,
-                        leadingDotColor = dotColor,
-                        pulsing = isActivePulse,
+                        contentColor = if (isMiuix && heroSummary.tone == HeroStateTone.ACTIVE) {
+                            tokens.onGreenContainer
+                        } else {
+                            heroTone.fg
+                        },
+                        leadingDotColor = heroTone.dot,
+                        pulsing = heroTone.pulsing,
                     )
 
                     if (isMiuix) {
@@ -206,7 +251,7 @@ fun HomeScreen(
                             Text(
                                 text = "广告过滤",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                color = tokens.onCanvasSecondary,
+                                color = heroTone.fg.copy(alpha = 0.8f),
                             )
                             DualSwitch(
                                 checked = filteringOn,
@@ -216,7 +261,7 @@ fun HomeScreen(
                         }
                     } else {
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = tokens.card.copy(alpha = 0.62f),
                             border = BorderStroke(1.dp, tokens.cardBorder),
                         ) {
@@ -228,7 +273,7 @@ fun HomeScreen(
                                 Text(
                                     text = "广告过滤",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = heroFg,
+                                    color = heroTone.fg,
                                 )
                                 DualSwitch(
                                     checked = filteringOn,
@@ -242,38 +287,47 @@ fun HomeScreen(
 
                 Spacer(Modifier.height(18.dp))
 
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AnimatedCounterText(
-                        targetValue = blockedCount,
-                        style = MaterialTheme.typography.displayMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-1.0).sp,
-                            lineHeight = 46.sp,
-                        ),
-                        color = heroFg,
-                    )
+                if (showBlockedCounter) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AnimatedCounterText(
+                            targetValue = blockedCount ?: 0L,
+                            style = MaterialTheme.typography.displayMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-1.0).sp,
+                                lineHeight = 46.sp,
+                            ),
+                            color = heroTone.fg,
+                        )
+                        Text(
+                            text = "本周已拦截广告",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = heroTone.fg.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(bottom = 7.dp),
+                        )
+                    }
+                } else {
                     Text(
-                        text = "本周已拦截广告",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = heroFg.copy(alpha = 0.78f),
-                        modifier = Modifier.padding(bottom = 7.dp),
+                        text = heroSummary.title,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            lineHeight = 34.sp,
+                        ),
+                        color = heroTone.fg,
                     )
                 }
 
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = when {
-                        !running -> "本地 DNS 核心暂未运行，请运行环境诊断或在设置中重启核心。"
-                        takeoverOn && filteringOn -> "广告过滤和系统 DNS 接管均已启用。"
-                        takeoverOn -> "系统 DNS 接管已开启，广告过滤已暂停。"
-                        else -> "DNS 核心已就绪，尚未接管系统 DNS。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = heroFg.copy(alpha = 0.76f),
-                )
+                if (heroSummary.subtitle.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = heroSummary.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = heroTone.fg.copy(alpha = 0.80f),
+                    )
+                }
 
                 Spacer(Modifier.height(14.dp))
 
@@ -281,16 +335,23 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    HeroMetaChip("${numberFmt.format(activeRules)} 条规则", heroFg)
-                    HeroMetaChip(if (module?.dnsRedirect == true || takeoverOn) "DNS 已接管" else "未接管", heroFg)
-                    HeroMetaChip(
-                        when {
-                            avgMs > 0.0 && avgMs < 1.0 -> "响应 < 1 ms"
-                            avgMs >= 1.0 -> String.format(Locale.US, "响应 %.1f ms", avgMs)
-                            else -> "响应 < 1 ms"
-                        },
-                        heroFg,
-                    )
+                    if (activeRules > 0) {
+                        HeroMetaChip("${numberFmt.format(activeRules)} 条规则", heroTone.fg, heroSummary.tone)
+                    }
+                    if (module != null) {
+                        HeroMetaChip(
+                            if (module.dnsRedirect) "DNS 已接管" else module.takeoverStatusTag,
+                            heroTone.fg,
+                            heroSummary.tone,
+                        )
+                    }
+                    if (avgMs > 0.0) {
+                        HeroMetaChip(
+                            if (avgMs < 1.0) "响应 < 1 ms" else String.format(Locale.US, "响应 %.0f ms", avgMs),
+                            heroTone.fg,
+                            heroSummary.tone,
+                        )
+                    }
                 }
             }
         }
@@ -315,7 +376,8 @@ fun HomeScreen(
                     icon = Icons.Rounded.Memory,
                     title = "DNS 核心内存",
                     numericTarget = null,
-                    staticText = if (memValue == "—") "—" else "$memValue MB",
+                    staticText = memValue,
+                    unitSuffix = if (memValue == "—") null else "MB",
                     subtitle = memFoot,
                     isLeft = false,
                     modifier = Modifier.weight(1f),
@@ -364,7 +426,7 @@ private fun QuickActionsBlock(
                 DualArrowRow(
                     title = "规则订阅",
                     summary = "管理来源与更新",
-                    icon = Icons.Rounded.FilterList,
+                    icon = Icons.Rounded.Tune,
                     onClick = { onNavigateTab(MainTab.RULES) },
                 )
             },
@@ -380,7 +442,7 @@ private fun QuickActionsBlock(
                 DualArrowRow(
                     title = "环境诊断",
                     summary = "检查 DNS 与接管",
-                    icon = Icons.Rounded.HealthAndSafety,
+                    icon = Icons.Rounded.MonitorHeart,
                     enabled = busyAction == null,
                     onClick = onRunDiagnose,
                 )
@@ -397,7 +459,7 @@ private fun ServiceStatusBlock(
     val tokens = LocalAppTokens.current
     val core = snapshot?.core
     val module = snapshot?.module
-    val running = module?.state == "active" || core != null
+    val running = module?.coreRunning ?: (core != null)
 
     DualSectionTitle("服务状态")
     DualGroupedSection(
@@ -408,7 +470,7 @@ private fun ServiceStatusBlock(
                     summary = "本地 DNS 过滤核心",
                     trailingText = if (running) "运行中" else if (module != null) "已停止" else "未知",
                     trailingColor = if (running) tokens.accent else tokens.amber,
-                    icon = Icons.Rounded.Shield,
+                    icon = Icons.Rounded.Dns,
                     showArrow = false,
                     onClick = onRefresh,
                 )
@@ -419,7 +481,7 @@ private fun ServiceStatusBlock(
                     summary = module?.takeoverModeSubtitle ?: "读取中",
                     trailingText = module?.takeoverStatusTag ?: "读取中",
                     trailingColor = if (module?.dnsRedirect == true) tokens.accent else tokens.amber,
-                    icon = Icons.Rounded.Dns,
+                    icon = Icons.Rounded.Public,
                     showArrow = false,
                 )
             },
@@ -437,13 +499,18 @@ private fun ServiceStatusBlock(
 }
 
 @Composable
-private fun HeroMetaChip(text: String, contentColor: androidx.compose.ui.graphics.Color) {
+private fun HeroMetaChip(
+    text: String,
+    contentColor: androidx.compose.ui.graphics.Color,
+    tone: HeroStateTone,
+) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val useNeutralChip = isMiuix && tone == HeroStateTone.ACTIVE
     Box(
         modifier = Modifier
-            .clip(if (isMiuix) RoundedCornerShape(8.dp) else RoundedCornerShape(999.dp))
-            .background(if (isMiuix) tokens.cardHigh else tokens.card.copy(alpha = 0.62f))
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (useNeutralChip) tokens.cardHigh else tokens.card.copy(alpha = 0.62f))
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Text(
@@ -452,7 +519,7 @@ private fun HeroMetaChip(text: String, contentColor: androidx.compose.ui.graphic
                 fontWeight = if (isMiuix) FontWeight.Medium else FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
-            color = if (isMiuix) tokens.onCanvasSecondary else contentColor,
+            color = if (useNeutralChip) tokens.onCanvasSecondary else contentColor,
             maxLines = 1,
         )
     }
@@ -467,6 +534,7 @@ private fun MetricTile(
     subtitle: String,
     isLeft: Boolean,
     modifier: Modifier = Modifier,
+    unitSuffix: String? = null,
 ) {
     val tokens = LocalAppTokens.current
     val style = LocalUiStyle.current
@@ -501,16 +569,29 @@ private fun MetricTile(
                 color = tokens.onCanvas,
             )
         } else {
-            Text(
-                text = staticText,
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = tokens.onCanvas,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = staticText,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = tokens.onCanvas,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!unitSuffix.isNullOrBlank()) {
+                    Text(
+                        text = unitSuffix,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.onCanvasSecondary,
+                        modifier = Modifier.padding(bottom = 3.dp),
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(
@@ -560,10 +641,108 @@ private fun formatFullUpdateTime(epochSec: Long): String {
     }
 }
 
+enum class HeroStateTone {
+    ACTIVE,
+    BYPASS,
+    OFF,
+    ERROR,
+    PENDING,
+}
+
+data class HeroSummary(
+    val title: String,
+    val subtitle: String,
+    val tone: HeroStateTone,
+    val badge: String,
+)
+
+/**
+ * 1:1 port of `webroot/app.js` `summaryText()` + `heroBadgeLabel()` covering all 16 module states
+ * across the 5 Hero tones (`active`, `bypass`, `off`, `error`, `pending`).
+ */
+fun resolveHeroSummary(snapshot: Snapshot?, filteringOn: Boolean): HeroSummary {
+    if (snapshot?.error != null) {
+        return HeroSummary("设备状态暂不可用", "请检查 Root 授权或核心服务状态。", HeroStateTone.ERROR, "状态异常")
+    }
+    val s = snapshot?.module
+        ?: return HeroSummary("正在读取设备状态", "", HeroStateTone.PENDING, "读取状态")
+
+    fun badgeFor(tone: HeroStateTone): String {
+        if (s.watchdogRebootRequired) return "需重启"
+        return when (tone) {
+            HeroStateTone.ACTIVE -> "防护运行中"
+            HeroStateTone.BYPASS -> "旁路暂停中"
+            HeroStateTone.OFF -> "防护未开启"
+            HeroStateTone.ERROR -> "状态异常"
+            HeroStateTone.PENDING -> "读取状态"
+        }
+    }
+
+    fun make(title: String, subtitle: String, tone: HeroStateTone) =
+        HeroSummary(title, subtitle, tone, badgeFor(tone))
+
+    if (s.dnsCoreRunning == "0" || s.state == "paused") {
+        return make("DNS 核心已停止", "", HeroStateTone.OFF)
+    }
+    if (s.dnsHealth == "listener_failed" || s.dnsListener == "0") {
+        return make("DNS 监听异常", "请在环境诊断中检查监听端口。", HeroStateTone.ERROR)
+    }
+    if (s.dnsHealth == "api_failed") {
+        return make("DNS 管理接口异常", "请查看环境诊断。", HeroStateTone.ERROR)
+    }
+    if (s.dnsHealth == "takeover_state_unknown" || s.dnsRedirectRaw == "unknown") {
+        return make("接管状态未知", "请在环境诊断中检查防火墙规则。", HeroStateTone.ERROR)
+    }
+    if (s.dnsHealth == "takeover_cleanup_pending") {
+        return make("接管尚未清理", "重定向仍在，请检查后再停止核心。", HeroStateTone.ERROR)
+    }
+    if (s.dnsHealth == "vpn_paused") {
+        val proxy = when (s.vpnCompatState) {
+            "netproxy_tun" -> "NetProxy（TUN）"
+            "netproxy_ebpf" -> "NetProxy（eBPF）"
+            else -> "VPN 接口"
+        }
+        return make("DNS 接管已旁路", "${proxy} 已连接，停止并稳定约 15 秒后按设置恢复。", HeroStateTone.BYPASS)
+    }
+    if (s.dnsHealth == "vpn_state_unknown") {
+        return make("代理状态未知", "已临时旁路 DNS 接管。", HeroStateTone.BYPASS)
+    }
+    if (s.dnsHealth == "vpn_resume_wait") {
+        return if (s.watchdogRebootRequired) {
+            make("需重启手机以恢复接管", "模块更新后守护进程未运行，自动恢复倒计时不会生效，请重启手机完成更新。", HeroStateTone.BYPASS)
+        } else {
+            make("正在等待恢复接管", "代理停止并稳定约 15 秒后恢复。", HeroStateTone.BYPASS)
+        }
+    }
+    if (s.dnsHealth == "vpn_compat_error") {
+        return make("VPN 自动兼容异常", "请查看运行日志与环境诊断。", HeroStateTone.ERROR)
+    }
+    if (s.takeover == "off") {
+        return make("已关闭系统接管", "DNS 核心仍在运行。", HeroStateTone.OFF)
+    }
+    if (s.dnsHealth == "takeover_unknown") {
+        return make("接管设置无法读取", "请查看环境诊断。", HeroStateTone.ERROR)
+    }
+    if (s.dnsRedirectRaw == "0") {
+        return make("DNS 接管未成功", "请在环境诊断中检查重定向。", HeroStateTone.ERROR)
+    }
+    if (s.state == "degraded") {
+        return make("DNS 服务未就绪", "请检查监听端口和接管状态。", HeroStateTone.ERROR)
+    }
+    if (!filteringOn) {
+        return make("过滤已暂停", "DNS 解析仍在运行。", HeroStateTone.OFF)
+    }
+    val enabled = filteringOn && s.takeoverOn && s.dnsRedirect
+    return make("广告防护已开启", if (enabled) "广告过滤和系统 DNS 接管均已启用。" else "", HeroStateTone.ACTIVE)
+}
+
 private data class HeroTone(
-    val text: String,
+    val badge: String,
     val bg: androidx.compose.ui.graphics.Color,
     val fg: androidx.compose.ui.graphics.Color,
     val dot: androidx.compose.ui.graphics.Color,
-    val pulse: Boolean,
+    val watermark: androidx.compose.ui.graphics.Color,
+    val crest: HeroCrestKind,
+    val pulsing: Boolean,
+    val border: androidx.compose.ui.graphics.Color,
 )

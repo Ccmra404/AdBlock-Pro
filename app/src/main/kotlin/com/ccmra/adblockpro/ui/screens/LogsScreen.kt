@@ -27,12 +27,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -224,37 +222,30 @@ fun LogsScreen(
     }
 
     if (selectedDetailTitle != null && selectedDetailBody != null) {
-        AlertDialog(
-            onDismissRequest = onDismissDetail,
-            title = { Text(selectedDetailTitle, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text(
-                    text = selectedDetailBody.ifBlank { "无详细输出" },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                )
+        DualConfirmDialog(
+            title = selectedDetailTitle,
+            onDismiss = onDismissDetail,
+            confirmText = "复制输出",
+            onConfirm = {
+                clipboard.setText(AnnotatedString(selectedDetailBody))
+                onShowMessage("已复制命令输出")
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(selectedDetailBody))
-                        onShowMessage("已复制命令输出")
-                    },
-                ) {
-                    Text("复制输出")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissDetail) { Text("关闭") }
-            },
-        )
+            dismissText = "关闭",
+        ) {
+            Text(
+                text = selectedDetailBody.ifBlank { "无详细输出" },
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                ),
+                color = tokens.onCanvas,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+        }
     }
 
     if (confirmClear) {

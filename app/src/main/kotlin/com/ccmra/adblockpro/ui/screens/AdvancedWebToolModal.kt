@@ -35,8 +35,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.ccmra.adblockpro.ui.AccentPalette
+import com.ccmra.adblockpro.ui.UiPreferencesState
+import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.WebToolSection
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
+import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.web.BundledWebAssets
 import com.ccmra.adblockpro.web.KsuBridge
 import com.ccmra.adblockpro.web.PackageNames
@@ -56,10 +61,13 @@ import java.io.ByteArrayOutputStream
 fun AdvancedWebToolModal(
     section: WebToolSection,
     webAssets: BundledWebAssets,
+    prefs: UiPreferencesState,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val tokens = LocalAppTokens.current
+    val isDark = LocalIsDarkTheme.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     BackHandler(onBack = onClose)
 
     val holder = remember(context) { WebToolHolder() }
@@ -84,8 +92,8 @@ fun AdvancedWebToolModal(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(tokens.navBar)
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .background(if (isMiuix) tokens.canvas else tokens.navBar)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onClose) {
@@ -98,7 +106,11 @@ fun AdvancedWebToolModal(
             Spacer(Modifier.width(4.dp))
             Text(
                 text = section.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = if (isMiuix) {
+                    MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal)
+                } else {
+                    MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                },
                 color = tokens.onCanvas,
             )
         }
@@ -142,11 +154,30 @@ fun AdvancedWebToolModal(
 
                         override fun onPageFinished(view: WebView, url: String) {
                             val selectorJson = JSONObject.quote(section.actionSelector)
+                            val themeStr = if (isDark) "dark" else "light"
+                            val accentStr = when (prefs.accent) {
+                                AccentPalette.BLUE -> "blue"
+                                AccentPalette.PURPLE -> "purple"
+                                AccentPalette.GREEN -> "green"
+                                else -> "mono"
+                            }
+                            val miuixCss = if (isMiuix) {
+                                "body{background:${if (isDark) "#000000" else "#F3F4F6"}!important}" +
+                                    ".panel,.m3-group,.m3-row,.card{border:none!important;border-radius:18px!important;box-shadow:none!important}" +
+                                    ".btn,.field,input,select,textarea{border-radius:14px!important}"
+                            } else {
+                                ".btn,.field,input,select,textarea{border-radius:14px!important}"
+                            }
+                            val cssJson = JSONObject.quote(
+                                ".mobile-nav,.sidebar,.topbar{display:none!important} main,.page-shell{padding-bottom:24px!important} $miuixCss",
+                            )
                             view.evaluateJavascript(
                                 """
                                 (function(){
+                                  document.documentElement.setAttribute('data-theme', '$themeStr');
+                                  document.documentElement.setAttribute('data-accent', '$accentStr');
                                   var st = document.createElement('style');
-                                  st.textContent = '.mobile-nav,.sidebar,.topbar{display:none!important} main,.page-shell{padding-bottom:24px!important}';
+                                  st.textContent = $cssJson;
                                   document.head.appendChild(st);
                                   var nav = document.querySelector('[data-page="manage"]');
                                   if (nav) nav.click();

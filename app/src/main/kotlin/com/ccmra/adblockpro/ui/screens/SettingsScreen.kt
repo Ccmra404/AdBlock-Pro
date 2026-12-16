@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -32,11 +35,9 @@ import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +62,10 @@ import com.ccmra.adblockpro.ui.theme.DualDropdownRow
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
+import com.ccmra.adblockpro.ui.theme.DualSheetModal
+import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSwitchRow
+import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
@@ -454,56 +458,84 @@ private fun DnsPolicyDialog(
     var draft by remember(initial) { mutableStateOf(initial) }
     val modeIdx = BLOCK_MODES.indexOfFirst { it.first == draft.blockMode }.coerceAtLeast(0)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("拦截与缓存策略", fontWeight = FontWeight.SemiBold) },
-        text = {
-            if (loading) {
-                Text("正在读取当前 DNS 引擎策略…", style = MaterialTheme.typography.bodySmall)
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("拦截返回模式", style = MaterialTheme.typography.labelMedium)
-                    DualSegmentedTabs(
-                        tabs = BLOCK_MODES.map { it.second },
-                        selectedIndex = modeIdx,
-                        onSelected = { idx ->
-                            BLOCK_MODES.getOrNull(idx)?.first?.let { m -> draft = draft.copy(blockMode = m) }
+    DualSheetModal(
+        title = "拦截与缓存策略",
+        subtitle = "调整响应模式、乐观缓存与加密 DNS 拦截策略",
+        onDismiss = onDismiss,
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DualTonalButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                DualPrimaryButton(
+                    text = if (saving) "保存中…" else "保存并生效",
+                    onClick = { onSave(draft) },
+                    enabled = !loading && !saving,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        },
+    ) {
+        if (loading) {
+            Text("正在读取当前 DNS 引擎策略…", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("拦截返回模式", style = MaterialTheme.typography.labelMedium)
+                DualSegmentedTabs(
+                    tabs = BLOCK_MODES.map { it.second },
+                    selectedIndex = modeIdx,
+                    onSelected = { idx ->
+                        BLOCK_MODES.getOrNull(idx)?.first?.let { m -> draft = draft.copy(blockMode = m) }
+                    },
+                )
+                DualGroupedSection(
+                    items = listOf(
+                        {
+                            DualSwitchRow(
+                                title = "乐观缓存",
+                                summary = "命中过期缓存时先返回再异步刷新，降低解析延迟",
+                                checked = draft.optimisticCache,
+                                onCheckedChange = { draft = draft.copy(optimisticCache = it) },
+                            )
                         },
-                    )
-                    DualSwitchRow(
-                        title = "乐观缓存",
-                        summary = "命中过期缓存时先返回再异步刷新，降低解析延迟",
-                        checked = draft.optimisticCache,
-                        onCheckedChange = { draft = draft.copy(optimisticCache = it) },
-                    )
-                    DualSwitchRow(
-                        title = "拦截 DoH Canary / DDR",
-                        summary = "阻止浏览器与应用探测并自动升级到内置 DoH",
-                        checked = draft.blockDohCanary,
-                        onCheckedChange = { draft = draft.copy(blockDohCanary = it) },
-                    )
-                    DualSwitchRow(
-                        title = "阻断 DoT 853 端口",
-                        summary = "防止应用绕过本地 DNS 直连外部 853 端口",
-                        checked = draft.blockDot853,
-                        onCheckedChange = { draft = draft.copy(blockDot853 = it) },
-                    )
-                    DualSwitchRow(
-                        title = "HTTPDNS 快速降级",
-                        summary = "阻断主流阿里/腾讯/百度 HTTPDNS，回退至标准 DNS",
-                        checked = draft.blockHttpDns,
-                        onCheckedChange = { draft = draft.copy(blockHttpDns = it) },
-                    )
-                }
+                        {
+                            DualSwitchRow(
+                                title = "拦截 DoH Canary / DDR",
+                                summary = "阻止浏览器与应用探测并自动升级到内置 DoH",
+                                checked = draft.blockDohCanary,
+                                onCheckedChange = { draft = draft.copy(blockDohCanary = it) },
+                            )
+                        },
+                        {
+                            DualSwitchRow(
+                                title = "阻断 DoT 853 端口",
+                                summary = "防止应用绕过本地 DNS 直连外部 853 端口",
+                                checked = draft.blockDot853,
+                                onCheckedChange = { draft = draft.copy(blockDot853 = it) },
+                            )
+                        },
+                        {
+                            DualSwitchRow(
+                                title = "HTTPDNS 快速降级",
+                                summary = "阻断主流阿里/腾讯/百度 HTTPDNS，回退至标准 DNS",
+                                checked = draft.blockHttpDns,
+                                onCheckedChange = { draft = draft.copy(blockHttpDns = it) },
+                            )
+                        },
+                    ),
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(draft) }, enabled = !loading && !saving) {
-                Text("保存并生效", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+        }
+    }
 }

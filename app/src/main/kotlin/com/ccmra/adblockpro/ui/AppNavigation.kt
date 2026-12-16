@@ -1,9 +1,9 @@
 package com.ccmra.adblockpro.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -14,11 +14,11 @@ enum class MainTab(
     val title: String,
     val icon: ImageVector,
 ) {
-    HOME("总览", "总览", Icons.Rounded.Dashboard),
-    RULES("规则管理", "规则管理", Icons.Rounded.FilterList),
+    HOME("总览", "总览", Icons.Outlined.GridView),
+    RULES("规则管理", "规则管理", Icons.Rounded.Tune),
     LISTS("名单", "个人规则", Icons.Rounded.Language),
-    SETTINGS("设置", "设置", Icons.Rounded.Tune),
-    LOGS("运行日志", "运行日志", Icons.Rounded.History),
+    SETTINGS("设置", "设置", Icons.Outlined.Settings),
+    LOGS("运行日志", "运行日志", Icons.AutoMirrored.Rounded.FormatListBulleted),
 }
 
 /** Optional deep tool page inside the borderless Advanced WebView sheet. */

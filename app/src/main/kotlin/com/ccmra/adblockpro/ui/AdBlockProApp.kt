@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -38,7 +37,6 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.ui.res.painterResource
 import com.ccmra.adblockpro.R
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,7 +53,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,12 +86,16 @@ import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.data.UpdateCheckResult
 import com.ccmra.adblockpro.ui.screens.AdvancedWebToolModal
+import com.ccmra.adblockpro.ui.screens.HeroStateTone
 import com.ccmra.adblockpro.ui.screens.HomeScreen
 import com.ccmra.adblockpro.ui.screens.LogsScreen
 import com.ccmra.adblockpro.ui.screens.ObserveAndListsScreen
 import com.ccmra.adblockpro.ui.screens.RulesScreen
 import com.ccmra.adblockpro.ui.screens.SettingsScreen
+import com.ccmra.adblockpro.ui.screens.resolveHeroSummary
 import com.ccmra.adblockpro.ui.theme.DualCard
+import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
+import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
@@ -321,6 +322,7 @@ fun AdBlockProApp(
         AdvancedWebToolModal(
             section = section,
             webAssets = webAssets,
+            prefs = prefs,
             onClose = {
                 activeWebTool = null
                 refreshOverview()
@@ -333,8 +335,10 @@ fun AdBlockProApp(
 
     val topBar: @Composable () -> Unit = {
         val isDark = LocalIsDarkTheme.current
+        val filteringOn = snapshot?.core?.filteringEnabled ?: snapshot?.module?.filteringEnabled ?: true
+        val heroTone = resolveHeroSummary(snapshot, filteringOn).tone
         AppTopBar(
-            running = snapshot?.module?.state == "active" || snapshot?.core != null,
+            statusTone = heroTone,
             unreadNotices = notices.size,
             isDark = isDark,
             onOpenNotices = {
@@ -625,6 +629,75 @@ fun AdBlockProApp(
         }
     }
 
+    // Shared top-level dialogs — rendered INSIDE MiuixScaffold when in Miuix mode so
+    // SuperDialog & SuperBottomSheet attach cleanly to MiuixScaffold's popupHost.
+    val renderTopLevelDialogs: @Composable () -> Unit = {
+        if (showNoticesDialog) {
+            NoticesDialog(
+                notices = notices,
+                onDismissNotice = { id -> scope.launch { notices = repository.dismissNotice(id) } },
+                onOpenUrl = ::openExternalUrl,
+                onClose = { showNoticesDialog = false },
+            )
+        }
+
+        if (diagnoseOutput != null) {
+            DualConfirmDialog(
+                title = if (diagnoseRunning) "环境诊断（运行中…）" else "环境诊断",
+                onDismiss = { if (!diagnoseRunning) diagnoseOutput = null },
+                confirmText = "关闭",
+                onConfirm = { if (!diagnoseRunning) diagnoseOutput = null },
+                dismissText = null,
+                confirmEnabled = !diagnoseRunning,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (diagnoseRunning) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text("正在采集环境诊断信息…", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                        }
+                    }
+                    Text(
+                        text = diagnoseOutput.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        ),
+                        color = tokens.onCanvas,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
+            }
+        }
+
+        updateCheckResult?.let { result ->
+            DualConfirmDialog(
+                title = "更新检查结果",
+                onDismiss = { updateCheckResult = null },
+                confirmText = "知道了",
+                onConfirm = { updateCheckResult = null },
+                dismissText = null,
+            ) {
+                Text(
+                    text = result.raw.ifBlank { result.summary },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvas,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -632,10 +705,7 @@ fun AdBlockProApp(
     ) {
         val isWide = maxWidth >= 600.dp
         if (isWide) {
-            Scaffold(
-                containerColor = tokens.canvas,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-            ) { innerPadding ->
+            val wideContent: @Composable (PaddingValues) -> Unit = { innerPadding ->
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -673,6 +743,23 @@ fun AdBlockProApp(
                         renderTabContent(Modifier.weight(1f).fillMaxWidth().widthIn(max = 960.dp), true)
                     }
                 }
+                renderTopLevelDialogs()
+            }
+            if (uiStyle == UiStyle.MIUIX) {
+                MiuixScaffold(containerColor = tokens.canvas) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        wideContent(innerPadding)
+                        Box(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
+                            SnackbarHost(snackbarHostState)
+                        }
+                    }
+                }
+            } else {
+                Scaffold(
+                    containerColor = tokens.canvas,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    content = wideContent,
+                )
             }
         } else if (uiStyle == UiStyle.MIUIX) {
             val navItems = remember {
@@ -696,6 +783,7 @@ fun AdBlockProApp(
                         SnackbarHost(snackbarHostState)
                     }
                 }
+                renderTopLevelDialogs()
             }
         } else {
             Scaffold(
@@ -724,77 +812,15 @@ fun AdBlockProApp(
                 },
             ) { innerPadding ->
                 renderTabContent(Modifier.fillMaxSize().padding(innerPadding), false)
+                renderTopLevelDialogs()
             }
         }
-    }
-
-    if (showNoticesDialog) {
-        NoticesDialog(
-            notices = notices,
-            onDismissNotice = { id -> scope.launch { notices = repository.dismissNotice(id) } },
-            onOpenUrl = ::openExternalUrl,
-            onClose = { showNoticesDialog = false },
-        )
-    }
-
-    if (diagnoseOutput != null) {
-        AlertDialog(
-            onDismissRequest = { if (!diagnoseRunning) diagnoseOutput = null },
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("环境诊断", fontWeight = FontWeight.SemiBold)
-                    if (diagnoseRunning) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    }
-                }
-            },
-            text = {
-                Text(
-                    text = diagnoseOutput.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { diagnoseOutput = null }, enabled = !diagnoseRunning) { Text("关闭") }
-            },
-        )
-    }
-
-    updateCheckResult?.let { result ->
-        AlertDialog(
-            onDismissRequest = { updateCheckResult = null },
-            title = { Text("更新检查结果", fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text(
-                    text = result.raw.ifBlank { result.summary },
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { updateCheckResult = null }) { Text("知道了") }
-            },
-        )
     }
 }
 
 @Composable
 private fun AppTopBar(
-    running: Boolean,
+    statusTone: HeroStateTone,
     unreadNotices: Int,
     isDark: Boolean,
     onOpenNotices: () -> Unit,
@@ -819,7 +845,7 @@ private fun AppTopBar(
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .clip(if (isMiuix) CircleShape else RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(tokens.accentContainer),
                 contentAlignment = Alignment.Center,
             ) {
@@ -839,8 +865,13 @@ private fun AppTopBar(
                 color = tokens.onCanvas,
             )
             PulsingStatusDot(
-                color = if (running) tokens.green else tokens.amber,
-                active = running,
+                color = when (statusTone) {
+                    HeroStateTone.ACTIVE -> tokens.green
+                    HeroStateTone.BYPASS -> tokens.amber
+                    HeroStateTone.OFF, HeroStateTone.ERROR -> tokens.red
+                    HeroStateTone.PENDING -> tokens.onCanvasSecondary
+                },
+                active = statusTone == HeroStateTone.ACTIVE,
             )
         }
 
@@ -891,11 +922,12 @@ private fun TopBarCircleAction(
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val shape = RoundedCornerShape(12.dp)
     if (isMiuix) {
         Box(
             modifier = Modifier
                 .size(38.dp)
-                .clip(CircleShape)
+                .clip(shape)
                 .springClickable(pressedScale = 0.9f, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -904,10 +936,10 @@ private fun TopBarCircleAction(
     } else {
         Surface(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
+                .size(38.dp)
+                .clip(shape)
                 .springClickable(pressedScale = 0.92f, onClick = onClick),
-            shape = CircleShape,
+            shape = shape,
             color = tokens.cardHigh,
             border = BorderStroke(1.dp, tokens.cardBorder),
         ) {
@@ -926,49 +958,47 @@ private fun NoticesDialog(
     onClose: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("维护公告", fontWeight = FontWeight.SemiBold) },
-        text = {
-            if (notices.isEmpty()) {
-                Text(
-                    text = "当前暂无新的维护公告。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.onCanvasSecondary,
-                )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 340.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    notices.forEach { notice ->
-                        DualCard(insidePadding = PaddingValues(14.dp)) {
-                            Text(
-                                text = notice.title,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.onCanvas,
-                            )
-                            if (notice.body.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(notice.body, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+    DualSheetModal(
+        title = "维护公告",
+        subtitle = if (notices.isEmpty()) "当前暂无新的维护公告" else "共 ${notices.size} 条公告",
+        onDismiss = onClose,
+    ) {
+        if (notices.isEmpty()) {
+            Text(
+                text = "当前暂无新的维护公告。",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.onCanvasSecondary,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                notices.forEach { notice ->
+                    DualCard(insidePadding = PaddingValues(14.dp)) {
+                        Text(
+                            text = notice.title,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.onCanvas,
+                        )
+                        if (notice.body.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(notice.body, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (notice.url.startsWith("https://")) {
+                                DualTonalButton(text = "查看详情", onClick = { onOpenUrl(notice.url) })
                             }
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (notice.url.startsWith("https://")) {
-                                    DualTonalButton(text = "查看详情", onClick = { onOpenUrl(notice.url) })
-                                }
-                                DualTonalButton(text = "不再提醒", onClick = { onDismissNotice(notice.id) })
-                            }
+                            DualTonalButton(text = "不再提醒", onClick = { onDismissNotice(notice.id) })
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onClose) { Text("关闭") }
-        },
-    )
+        }
+    }
 }

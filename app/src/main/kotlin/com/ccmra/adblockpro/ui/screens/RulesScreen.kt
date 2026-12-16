@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -52,11 +51,15 @@ import com.ccmra.adblockpro.data.RuleCatalog
 import com.ccmra.adblockpro.data.RuleHistoryEntry
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
+import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.theme.AnimatedCounterText
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
+import com.ccmra.adblockpro.ui.theme.DualLinearProgress
+import com.ccmra.adblockpro.ui.theme.DualMenuOption
+import com.ccmra.adblockpro.ui.theme.DualPopupMenu
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
@@ -67,6 +70,7 @@ import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -165,6 +169,7 @@ fun RulesScreen(
 
         // Summary Hero Card (1:1 sheen aesthetic with WebUI rules-summary)
         item(key = "rules_summary") {
+            val summaryFg = if (LocalUiStyle.current == UiStyle.MIUIX) tokens.onCanvas else tokens.onAccentContainer
             DualSheenCard(
                 containerColor = tokens.heroBg,
                 borderColor = tokens.heroBorder,
@@ -173,13 +178,13 @@ fun RulesScreen(
                 Text(
                     text = "已加载规则条目",
                     style = MaterialTheme.typography.labelLarge,
-                    color = tokens.onAccentContainer.copy(alpha = 0.8f),
+                    color = summaryFg.copy(alpha = 0.78f),
                 )
                 Spacer(Modifier.height(4.dp))
                 AnimatedCounterText(
                     targetValue = activeRules.toLong(),
                     style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.onAccentContainer,
+                    color = summaryFg,
                 )
                 Spacer(Modifier.height(4.dp))
                 val updatedClock = formatShortClock(module?.lastUpdateEpoch ?: 0L)
@@ -189,7 +194,7 @@ fun RulesScreen(
                         if (updatedClock.isNotEmpty()) append(" · 更新于 $updatedClock")
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = tokens.onAccentContainer.copy(alpha = 0.78f),
+                    color = summaryFg.copy(alpha = 0.74f),
                 )
 
                 Spacer(Modifier.height(14.dp))
@@ -204,55 +209,46 @@ fun RulesScreen(
                         enabled = !updatingRules,
                     )
                     DualPrimaryButton(
-                        text = if (updatingRules) "更新中…" else "全部更新",
+                        text = if (updatingRules) "更新中…" else "↻ 全部更新",
                         onClick = onUpdateRules,
                         enabled = !updatingRules && busyAction == null,
                         modifier = Modifier.weight(1f),
                     )
                     Box {
                         DualTonalButton(
-                            text = "更多",
+                            text = "更多 ⌄",
                             onClick = { moreMenuExpanded = true },
                             enabled = !updatingRules,
                         )
-                        DropdownMenu(
+                        val autoOn = module?.autoUpdate ?: true
+                        DualPopupMenu(
                             expanded = moreMenuExpanded,
-                            onDismissRequest = { moreMenuExpanded = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("历史回滚") },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    activeTool = RulesMoreTool.HISTORY
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("域名检查") },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    activeTool = RulesMoreTool.DOMAIN_CHECK
-                                },
-                            )
-                            val autoOn = module?.autoUpdate ?: true
-                            DropdownMenuItem(
-                                text = { Text("自动更新：${if (autoOn) "已开启" else "已关闭"}") },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    onToggleAutoUpdate(!autoOn)
-                                },
-                            )
-                        }
+                            onDismiss = { moreMenuExpanded = false },
+                            items = listOf(
+                                DualMenuOption(
+                                    label = "历史回滚",
+                                    selected = activeTool == RulesMoreTool.HISTORY,
+                                    onClick = { activeTool = RulesMoreTool.HISTORY },
+                                ),
+                                DualMenuOption(
+                                    label = "域名检查",
+                                    selected = activeTool == RulesMoreTool.DOMAIN_CHECK,
+                                    onClick = { activeTool = RulesMoreTool.DOMAIN_CHECK },
+                                ),
+                                DualMenuOption(
+                                    label = "自动更新：${if (autoOn) "已开启" else "已关闭"}",
+                                    selected = autoOn,
+                                    onClick = { onToggleAutoUpdate(!autoOn) },
+                                ),
+                            ),
+                        )
                     }
                 }
 
                 if (updatingRules || updateProgressLog.isNotBlank()) {
                     Spacer(Modifier.height(12.dp))
                     if (updatingRules) {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = tokens.accent,
-                            trackColor = tokens.cardHigh,
-                        )
+                        DualLinearProgress()
                         Spacer(Modifier.height(8.dp))
                     }
                     if (updateProgressLog.isNotBlank()) {
@@ -718,58 +714,60 @@ private fun SubscriptionRow(
         }
     }.joinToString(" · ")
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = sub.name,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                color = tokens.onCanvas,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.onCanvasSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Box {
-            IconButton(
-                onClick = { menuOpen = true },
-                enabled = enabled,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "管理",
-                    tint = tokens.onCanvasSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(text = { Text("查看详情") }, onClick = { menuOpen = false; onShowDetail() })
-                DropdownMenuItem(text = { Text("改名") }, onClick = { menuOpen = false; onRename() })
-                DropdownMenuItem(text = { Text("复制原始地址") }, onClick = { menuOpen = false; onCopyUrl() })
-                DropdownMenuItem(
-                    text = { Text("删除", color = tokens.red) },
-                    onClick = { menuOpen = false; onRemove() },
-                )
-            }
-        }
-        Spacer(Modifier.width(4.dp))
-        DualSwitch(
-            checked = sub.enabled,
-            onCheckedChange = onToggle,
-            enabled = enabled,
+        Text(
+            text = sub.name,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = tokens.onCanvas,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = meta,
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.onCanvasSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                Text(
+                    text = "管理",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (enabled) tokens.onCanvas else tokens.onCanvasSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = enabled) { menuOpen = true }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                )
+                DualPopupMenu(
+                    expanded = menuOpen,
+                    onDismiss = { menuOpen = false },
+                    alignEnd = false,
+                    items = listOf(
+                        DualMenuOption(label = "查看详情", onClick = onShowDetail),
+                        DualMenuOption(label = "改名", onClick = onRename),
+                        DualMenuOption(label = "复制原始地址", onClick = onCopyUrl),
+                        DualMenuOption(label = "删除", danger = true, onClick = onRemove),
+                    ),
+                )
+            }
+            DualSwitch(
+                checked = sub.enabled,
+                onCheckedChange = onToggle,
+                enabled = enabled,
+            )
+        }
     }
 }
 

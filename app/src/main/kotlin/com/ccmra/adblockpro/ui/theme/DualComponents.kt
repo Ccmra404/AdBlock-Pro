@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -39,11 +41,14 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -52,7 +57,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,23 +82,31 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ccmra.adblockpro.ui.UiStyle
 import java.text.NumberFormat
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
+import top.yukonga.miuix.kmp.basic.Checkbox as MiuixCheckbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ListPopup as MiuixListPopup
+import top.yukonga.miuix.kmp.basic.ListPopupColumn as MiuixListPopupColumn
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider as MiuixPopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SmallTitle as MiuixSmallTitle
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
-import top.yukonga.miuix.kmp.basic.TabRow as MiuixTabRow
-import top.yukonga.miuix.kmp.basic.TabRowDefaults as MiuixTabRowDefaults
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.extra.SuperArrow as MiuixSuperArrow
+import top.yukonga.miuix.kmp.extra.SuperBottomSheet as MiuixSuperBottomSheet
+import top.yukonga.miuix.kmp.extra.SuperDialog as MiuixSuperDialog
 import top.yukonga.miuix.kmp.extra.SuperDropdown as MiuixSuperDropdown
 import top.yukonga.miuix.kmp.extra.SuperSwitch as MiuixSuperSwitch
 
@@ -247,13 +262,22 @@ fun PulsingStatusDot(
     }
 }
 
+enum class HeroCrestKind {
+    SHIELD,
+    GLOBE,
+    POWER,
+    ACTIVITY,
+    INFO,
+}
+
 /**
- * Watermark radar-shield emblem tucked in the bottom-right corner of the Hero card,
- * recreating `webroot/style.css` `.hero-symbol`.
+ * Watermark radar crest tucked in the bottom-right corner of the Hero card,
+ * recreating all 5 `webroot/app.js` `heroCrest(kind)` states (`shield`, `globe`, `power`, `activity`, `info`).
  */
 @Composable
 fun HeroShieldWatermark(
     tint: Color,
+    kind: HeroCrestKind = HeroCrestKind.SHIELD,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
@@ -277,39 +301,98 @@ fun HeroShieldWatermark(
             style = Stroke(width = 1.5.dp.toPx()),
         )
 
-        // Crisp outlined shield silhouette
-        val sw = r * 0.56f
-        val sh = r * 0.66f
-        val shield = Path().apply {
-            moveTo(cx, cy - sh)
-            lineTo(cx + sw, cy - sh * 0.56f)
-            lineTo(cx + sw, cy + sh * 0.06f)
-            cubicTo(cx + sw, cy + sh * 0.55f, cx + sw * 0.36f, cy + sh * 0.86f, cx, cy + sh)
-            cubicTo(cx - sw * 0.36f, cy + sh * 0.86f, cx - sw, cy + sh * 0.55f, cx - sw, cy + sh * 0.06f)
-            lineTo(cx - sw, cy - sh * 0.56f)
-            close()
-        }
-        drawPath(
-            path = shield,
-            color = tint.copy(alpha = 0.05f),
-        )
-        drawPath(
-            path = shield,
-            color = tint.copy(alpha = 0.13f),
-            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
+        val strokeStyle = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (kind) {
+            HeroCrestKind.SHIELD -> {
+                val sw = r * 0.56f
+                val sh = r * 0.66f
+                val shield = Path().apply {
+                    moveTo(cx, cy - sh)
+                    lineTo(cx + sw, cy - sh * 0.56f)
+                    lineTo(cx + sw, cy + sh * 0.06f)
+                    cubicTo(cx + sw, cy + sh * 0.55f, cx + sw * 0.36f, cy + sh * 0.86f, cx, cy + sh)
+                    cubicTo(cx - sw * 0.36f, cy + sh * 0.86f, cx - sw, cy + sh * 0.55f, cx - sw, cy + sh * 0.06f)
+                    lineTo(cx - sw, cy - sh * 0.56f)
+                    close()
+                }
+                drawPath(path = shield, color = tint.copy(alpha = 0.05f))
+                drawPath(path = shield, color = tint.copy(alpha = 0.14f), style = strokeStyle)
 
-        // Centered checkmark inside the shield
-        val check = Path().apply {
-            moveTo(cx - sw * 0.38f, cy + sh * 0.02f)
-            lineTo(cx - sw * 0.08f, cy + sh * 0.30f)
-            lineTo(cx + sw * 0.44f, cy - sh * 0.24f)
+                val check = Path().apply {
+                    moveTo(cx - sw * 0.38f, cy + sh * 0.02f)
+                    lineTo(cx - sw * 0.08f, cy + sh * 0.30f)
+                    lineTo(cx + sw * 0.44f, cy - sh * 0.24f)
+                }
+                drawPath(
+                    path = check,
+                    color = tint.copy(alpha = 0.16f),
+                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+            HeroCrestKind.GLOBE -> {
+                val gr = r * 0.62f
+                drawCircle(color = tint.copy(alpha = 0.05f), radius = gr, center = Offset(cx, cy))
+                drawCircle(color = tint.copy(alpha = 0.15f), radius = gr, center = Offset(cx, cy), style = strokeStyle)
+                drawLine(
+                    color = tint.copy(alpha = 0.14f),
+                    start = Offset(cx - gr, cy),
+                    end = Offset(cx + gr, cy),
+                    strokeWidth = 2.2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                val meridian = Path().apply {
+                    moveTo(cx, cy - gr)
+                    cubicTo(cx + gr * 0.52f, cy - gr * 0.45f, cx + gr * 0.52f, cy + gr * 0.45f, cx, cy + gr)
+                    cubicTo(cx - gr * 0.52f, cy + gr * 0.45f, cx - gr * 0.52f, cy - gr * 0.45f, cx, cy - gr)
+                }
+                drawPath(path = meridian, color = tint.copy(alpha = 0.14f), style = strokeStyle)
+            }
+            HeroCrestKind.POWER -> {
+                val pr = r * 0.56f
+                drawArc(
+                    color = tint.copy(alpha = 0.16f),
+                    startAngle = -52f,
+                    sweepAngle = 284f,
+                    useCenter = false,
+                    topLeft = Offset(cx - pr, cy - pr),
+                    size = androidx.compose.ui.geometry.Size(pr * 2f, pr * 2f),
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                )
+                drawLine(
+                    color = tint.copy(alpha = 0.18f),
+                    start = Offset(cx, cy - pr * 1.15f),
+                    end = Offset(cx, cy - pr * 0.10f),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+            HeroCrestKind.ACTIVITY -> {
+                val aw = r * 0.68f
+                val ah = r * 0.52f
+                val pulse = Path().apply {
+                    moveTo(cx - aw, cy)
+                    lineTo(cx - aw * 0.42f, cy)
+                    lineTo(cx - aw * 0.16f, cy - ah)
+                    lineTo(cx + aw * 0.18f, cy + ah * 0.92f)
+                    lineTo(cx + aw * 0.44f, cy)
+                    lineTo(cx + aw, cy)
+                }
+                drawPath(path = pulse, color = tint.copy(alpha = 0.17f), style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            HeroCrestKind.INFO -> {
+                val ir = r * 0.58f
+                drawCircle(color = tint.copy(alpha = 0.05f), radius = ir, center = Offset(cx, cy))
+                drawCircle(color = tint.copy(alpha = 0.15f), radius = ir, center = Offset(cx, cy), style = strokeStyle)
+                drawLine(
+                    color = tint.copy(alpha = 0.16f),
+                    start = Offset(cx, cy - ir * 0.05f),
+                    end = Offset(cx, cy + ir * 0.42f),
+                    strokeWidth = 2.8.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawCircle(color = tint.copy(alpha = 0.18f), radius = 2.2.dp.toPx(), center = Offset(cx, cy - ir * 0.34f))
+            }
         }
-        drawPath(
-            path = check,
-            color = tint.copy(alpha = 0.15f),
-            style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
     }
 }
 
@@ -324,6 +407,7 @@ fun DualSheenCard(
     modifier: Modifier = Modifier,
     insidePadding: PaddingValues = PaddingValues(20.dp),
     watermarkTint: Color? = null,
+    watermarkKind: HeroCrestKind = HeroCrestKind.SHIELD,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
@@ -342,6 +426,7 @@ fun DualSheenCard(
                 if (watermarkTint != null) {
                     HeroShieldWatermark(
                         tint = watermarkTint,
+                        kind = watermarkKind,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .size(144.dp),
@@ -389,6 +474,7 @@ fun DualSheenCard(
             if (watermarkTint != null) {
                 HeroShieldWatermark(
                     tint = watermarkTint,
+                    kind = watermarkKind,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .size(152.dp),
@@ -558,11 +644,10 @@ fun DualIconWell(
     containerColor: Color = LocalAppTokens.current.iconWell,
     size: Dp = 38.dp,
 ) {
-    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     Box(
         modifier = Modifier
             .size(size)
-            .clip(if (isMiuix) CircleShape else RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
@@ -570,7 +655,7 @@ fun DualIconWell(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(if (isMiuix) 19.dp else 20.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -804,7 +889,7 @@ fun DualDropdownRow(
     } else {
         var expanded by remember { mutableStateOf(false) }
         val tokens = LocalAppTokens.current
-        Box {
+        Box(modifier = Modifier.fillMaxWidth()) {
             DualArrowRow(
                 title = title,
                 summary = summary,
@@ -814,25 +899,48 @@ fun DualDropdownRow(
                 showArrow = true,
                 onClick = { expanded = true },
             )
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                items.forEachIndexed { idx, label ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = label,
-                                fontWeight = if (idx == safeIndex) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
-                        trailingIcon = if (idx == safeIndex) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                        } else {
-                            null
-                        },
-                        onClick = {
-                            expanded = false
-                            onSelected(idx)
-                        },
-                    )
+            // Anchor right-aligned under the trailing value ("13 >") instead of left edge
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp),
+            ) {
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = tokens.card,
+                    tonalElevation = 4.dp,
+                    offset = DpOffset(0.dp, 4.dp),
+                ) {
+                    items.forEachIndexed { idx, label ->
+                        val active = idx == safeIndex
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = label,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) tokens.accent else tokens.onCanvas,
+                                )
+                            },
+                            trailingIcon = if (active) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = tokens.accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                expanded = false
+                                onSelected(idx)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -847,41 +955,38 @@ fun DualSegmentedTabs(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
-    if (LocalUiStyle.current == UiStyle.MIUIX) {
-        MiuixTabRow(
-            tabs = tabs,
-            selectedTabIndex = selectedIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
-            modifier = modifier.fillMaxWidth(),
-            colors = MiuixTabRowDefaults.tabRowColors(
-                backgroundColor = tokens.cardHigh,
-                contentColor = tokens.onCanvasSecondary,
-                selectedBackgroundColor = tokens.card,
-                selectedContentColor = tokens.onCanvas,
-            ),
-            onTabSelected = onSelected,
-        )
-    } else {
-        Surface(
-            modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(999.dp),
-            color = tokens.cardHigh,
-            border = BorderStroke(1.dp, tokens.cardBorder),
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val isDark = LocalIsDarkTheme.current
+    val outerShape = RoundedCornerShape(if (isMiuix) 12.dp else 14.dp)
+    val innerShape = RoundedCornerShape(if (isMiuix) 9.dp else 11.dp)
+    val activeBg = if (isMiuix && isDark) Color(0xFF34363C) else tokens.card
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = outerShape,
+        color = tokens.cardHigh,
+        border = if (isMiuix) null else BorderStroke(1.dp, tokens.cardBorder),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                tabs.forEachIndexed { idx, label ->
-                    val active = idx == selectedIndex
+            tabs.forEachIndexed { idx, label ->
+                val active = idx == selectedIndex
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(innerShape)
+                        .springClickable(pressedScale = 0.96f) { onSelected(idx) },
+                    shape = innerShape,
+                    color = if (active) activeBg else Color.Transparent,
+                    shadowElevation = if (active && !isDark) 1.5.dp else 0.dp,
+                    tonalElevation = 0.dp,
+                ) {
                     Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (active) tokens.card else Color.Transparent)
-                            .springClickable(pressedScale = 0.96f) { onSelected(idx) }
-                            .padding(vertical = 8.dp, horizontal = 8.dp),
+                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -922,12 +1027,12 @@ fun DualPrimaryButton(
             onClick = onClick,
             modifier = modifier.heightIn(min = 44.dp),
             enabled = enabled,
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = tokens.accent,
                 contentColor = tokens.onAccent,
-                disabledContainerColor = tokens.cardHigh,
-                disabledContentColor = tokens.onCanvasSecondary.copy(alpha = 0.6f),
+                disabledContainerColor = tokens.accent.copy(alpha = 0.42f),
+                disabledContentColor = tokens.onAccent.copy(alpha = 0.92f),
             ),
         ) {
             Text(text = text, fontWeight = FontWeight.SemiBold)
@@ -956,7 +1061,7 @@ fun DualTonalButton(
             onClick = onClick,
             modifier = modifier.heightIn(min = 42.dp),
             enabled = enabled,
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = tokens.card,
                 contentColor = tokens.onCanvas,
@@ -1040,7 +1145,7 @@ fun StatusPill(
     pulsing: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val shape = if (LocalUiStyle.current == UiStyle.MIUIX) RoundedCornerShape(10.dp) else RoundedCornerShape(999.dp)
+    val shape = RoundedCornerShape(10.dp)
     Row(
         modifier = modifier
             .clip(shape)
@@ -1080,7 +1185,7 @@ fun FilterPillButton(
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
-    val shape = if (isMiuix) RoundedCornerShape(10.dp) else RoundedCornerShape(999.dp)
+    val shape = RoundedCornerShape(10.dp)
     Surface(
         modifier = modifier
             .clip(shape)
@@ -1105,29 +1210,361 @@ fun FilterPillButton(
     }
 }
 
+data class DualMenuOption(
+    val label: String,
+    val selected: Boolean = false,
+    val danger: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/**
+ * Dual-style anchored popup menu:
+ * - **澎湃 Miuix**: Authentic native `MiuixListPopup` with HyperOS spring scale-in & dim backdrop.
+ * - **Material 3**: Right-aligned rounded `16dp` M3 `DropdownMenu`.
+ */
+@Composable
+fun DualPopupMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    items: List<DualMenuOption>,
+    alignEnd: Boolean = true,
+) {
+    val tokens = LocalAppTokens.current
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        val showState = remember { mutableStateOf(expanded) }
+        LaunchedEffect(expanded) { showState.value = expanded }
+        MiuixListPopup(
+            show = showState,
+            alignment = if (alignEnd) MiuixPopupPositionProvider.Align.Right else MiuixPopupPositionProvider.Align.Left,
+            minWidth = 148.dp,
+            onDismissRequest = {
+                showState.value = false
+                onDismiss()
+            },
+        ) {
+            MiuixListPopupColumn {
+                Column(
+                    modifier = Modifier
+                        .width(IntrinsicSize.Max)
+                        .widthIn(min = 148.dp, max = 228.dp),
+                ) {
+                    items.forEachIndexed { idx, item ->
+                        val fg = when {
+                            item.danger -> tokens.red
+                            item.selected -> tokens.accent
+                            else -> tokens.onCanvas
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (item.selected) tokens.accentContainer.copy(alpha = 0.55f) else Color.Transparent)
+                                .clickable {
+                                    showState.value = false
+                                    onDismiss()
+                                    item.onClick()
+                                }
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (item.selected) {
+                                Spacer(Modifier.width(14.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                        if (idx < items.lastIndex) {
+                            MiuixHorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            shape = RoundedCornerShape(16.dp),
+            containerColor = tokens.card,
+            tonalElevation = 4.dp,
+            offset = DpOffset(0.dp, 4.dp),
+        ) {
+            items.forEach { item ->
+                val fg = when {
+                    item.danger -> tokens.red
+                    item.selected -> tokens.accent
+                    else -> tokens.onCanvas
+                }
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = item.label,
+                            fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = fg,
+                        )
+                    },
+                    trailingIcon = if (item.selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = tokens.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        onDismiss()
+                        item.onClick()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DualCheckbox(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        MiuixCheckbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
+    } else {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
+    }
+}
+
+@Composable
+fun DualLinearProgress(modifier: Modifier = Modifier) {
+    val tokens = LocalAppTokens.current
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        MiuixLinearProgressIndicator(
+            progress = null,
+            modifier = modifier.fillMaxWidth(),
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = modifier.fillMaxWidth(),
+            color = tokens.accent,
+            trackColor = tokens.cardHigh,
+        )
+    }
+}
+
+/**
+ * Dual-style confirmation / info dialog:
+ * - **澎湃 Miuix**: Native HyperOS bottom-docked `SuperDialog` with equal dual `MiuixTextButton` bar.
+ * - **Material 3**: Centered `24dp` rounded M3 `AlertDialog`.
+ */
 @Composable
 fun DualConfirmDialog(
     title: String,
     onDismiss: () -> Unit,
     confirmText: String,
     onConfirm: () -> Unit,
-    dismissText: String = "取消",
+    dismissText: String? = "取消",
     confirmEnabled: Boolean = true,
     body: @Composable () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = title, fontWeight = FontWeight.SemiBold) },
-        text = body,
-        confirmButton = {
-            TextButton(onClick = onConfirm, enabled = confirmEnabled) {
-                Text(confirmText, fontWeight = FontWeight.SemiBold)
+    val tokens = LocalAppTokens.current
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        val show = remember { mutableStateOf(true) }
+        MiuixSuperDialog(
+            title = title,
+            show = show,
+            onDismissRequest = {
+                show.value = false
+                onDismiss()
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                body()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!dismissText.isNullOrBlank()) {
+                        MiuixTextButton(
+                            text = dismissText,
+                            onClick = {
+                                show.value = false
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f),
+                            cornerRadius = 14.dp,
+                        )
+                    }
+                    MiuixTextButton(
+                        text = confirmText,
+                        onClick = {
+                            show.value = false
+                            onConfirm()
+                        },
+                        enabled = confirmEnabled,
+                        colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                        modifier = Modifier.weight(1f),
+                        cornerRadius = 14.dp,
+                    )
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(dismissText)
+        }
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            shape = RoundedCornerShape(24.dp),
+            containerColor = tokens.card,
+            title = { Text(text = title, fontWeight = FontWeight.SemiBold, color = tokens.onCanvas) },
+            text = body,
+            confirmButton = {
+                TextButton(onClick = onConfirm, enabled = confirmEnabled) {
+                    Text(confirmText, fontWeight = FontWeight.SemiBold, color = tokens.accent)
+                }
+            },
+            dismissButton = dismissText?.let { label ->
+                {
+                    TextButton(onClick = onDismiss) {
+                        Text(label, color = tokens.onCanvasSecondary)
+                    }
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Dual-style rich modal sheet/dialog for pickers & multi-control secondary pages:
+ * - **澎湃 Miuix**: Authentic native HyperOS slide-up `SuperBottomSheet` with drag handle & native header.
+ * - **Material 3**: Sleek centered `24dp` rounded M3 `Dialog` with `1dp` outline.
+ */
+@Composable
+fun DualSheetModal(
+    title: String,
+    subtitle: String? = null,
+    onDismiss: () -> Unit,
+    footer: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        val show = remember { mutableStateOf(true) }
+        MiuixSuperBottomSheet(
+            show = show,
+            title = title,
+            backgroundColor = tokens.canvas,
+            rightAction = {
+                IconButton(
+                    onClick = {
+                        show.value = false
+                        onDismiss()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭",
+                        tint = tokens.onCanvasSecondary,
+                    )
+                }
+            },
+            onDismissRequest = {
+                show.value = false
+                onDismiss()
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                }
+                content()
+                if (footer != null) {
+                    footer()
+                }
             }
-        },
-    )
+        }
+    } else {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .heightIn(max = 620.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = tokens.canvas,
+                border = BorderStroke(1.dp, tokens.cardBorder),
+                shadowElevation = 8.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = tokens.onCanvas,
+                            )
+                            if (!subtitle.isNullOrBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.onCanvasSecondary,
+                                )
+                            }
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "关闭",
+                                tint = tokens.onCanvasSecondary,
+                            )
+                        }
+                    }
+                    content()
+                    if (footer != null) {
+                        footer()
+                    }
+                }
+            }
+        }
+    }
 }

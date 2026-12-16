@@ -104,4 +104,27 @@ class AppDataParsersTest {
         assertEquals(2, status.history.size)
         assertEquals("20261216215306-15453", status.history[0].id)
     }
+
+    @Test
+    fun parsesVpnBypassAndWatchdogFields() {
+        val raw = """
+            state=bypassed blocked=15453 mode=balanced
+            filtering_enabled=true
+            dns_takeover=on
+            vpn_compat=on
+            vpn_compat_state=vpn
+            dns_core_running=1
+            dns_health=vpn_paused
+            watchdog_running=1
+            dns_listener=1
+            dns_redirect=0
+        """.trimIndent()
+
+        val status = ModuleStatusParser.parse(raw)
+        assertTrue(status.coreRunning)
+        assertFalse(status.dnsRedirect)
+        assertEquals("0", status.dnsRedirectRaw)
+        assertEquals("vpn_paused", status.dnsHealth)
+        assertEquals("VPN 下暂停", status.takeoverStatusTag)
+    }
 }

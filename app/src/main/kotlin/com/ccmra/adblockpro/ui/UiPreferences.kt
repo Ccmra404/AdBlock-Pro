@@ -35,7 +35,7 @@ enum class AccentPalette(val storageKey: String, val label: String) {
     PURPLE("purple", "丁香紫"),
     BLUE("blue", "晴空蓝"),
     GREEN("green", "翡翠绿"),
-    DYNAMIC("dynamic", "系统动态取色"),
+    DYNAMIC("dynamic", "莫奈取色"),
     ;
 
     companion object {
