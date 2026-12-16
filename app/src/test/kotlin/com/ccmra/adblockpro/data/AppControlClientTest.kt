@@ -276,6 +276,18 @@ class AppControlClientTest {
                 "GET" to "/control/status",
                 "GET" to "/api/v1/app/session",
                 "GET" to "/api/v1/status?x=1",
+                "GET" to "/api/v1/status?uid=1",
+                "GET" to "/api/v1/querylog?uid=0",
+                "GET" to "/api/v1/querylog?uid=-1",
+                "GET" to "/api/v1/querylog?limit=0",
+                "GET" to "/api/v1/querylog?limit=10000",
+                "GET" to "/api/v1/querylog?foo=bar",
+                "GET" to "/api/v1/querylog?uid=10504&foo=bar",
+                "GET" to "/api/v1/querylog?uid=10504&uid=10505",
+                "GET" to "/api/v1/querylog?limit=50&limit=10",
+                "GET" to "/api/v1/querylog?",
+                "GET" to "/api/v1/querylog#frag",
+                "POST" to "/api/v1/querylog",
                 "GET" to "/api/v1/../api/v1/status",
                 "GET" to "/api/v1/status/../status",
                 "DELETE" to "/api/v1/status",
@@ -351,5 +363,70 @@ class AppControlClientTest {
         } finally {
             server.stop()
         }
+    }
+
+    @Test
+    fun `querylog allows uid and limit query params and parses typed entries`() {
+        val sampleBody = """{"oldest":"2026-12-16T12:00:00Z","data":[{"question":{"name":"ads.example.com","type":"A"},"reason":"FilteredBlackList","rule":"||ads.example.com^","client_uid":10504,"elapsedMs":"4","time":"2026-12-16T12:00:01Z"}]}"""
+        val server = TestServer { 200 to sampleBody }
+        try {
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    ShellResult(true, """{"port":${server.port},"token":"ql-token"}""", "")
+                },
+            )
+
+            assertTrue(client.request("GET", "/api/v1/querylog").ok)
+            assertTrue(client.request("GET", "/api/v1/querylog?uid=10504").ok)
+            assertTrue(client.request("GET", "/api/v1/querylog?limit=50").ok)
+            assertTrue(client.request("GET", "/api/v1/querylog?limit=50&uid=10504").ok)
+
+            val typed = client.fetchQueryLog(uid = 10504, limit = 50)
+            assertTrue(typed.ok)
+            assertFalse(typed.transportUnavailable)
+            assertEquals("2026-12-16T12:00:00Z", typed.oldest)
+            assertEquals(1, typed.entries.size)
+            assertEquals("ads.example.com", typed.entries[0].domain)
+            assertTrue(typed.entries[0].blocked)
+            assertEquals(10504, typed.entries[0].clientUid)
+
+            val allApps = client.fetchQueryLog(uid = null, limit = 200)
+            assertTrue(allApps.ok)
+
+            val invalid = client.fetchQueryLog(uid = 0, limit = 50)
+            assertFalse(invalid.ok)
+            assertFalse(invalid.transportUnavailable)
+            assertTrue(invalid.entries.isEmpty())
+
+            assertEquals(
+                listOf(
+                    "/api/v1/querylog",
+                    "/api/v1/querylog?uid=10504",
+                    "/api/v1/querylog?limit=50",
+                    "/api/v1/querylog?limit=50&uid=10504",
+                    "/api/v1/querylog?uid=10504&limit=50",
+                    "/api/v1/querylog?limit=200",
+                ),
+                server.requests.map { it.path },
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `fetchQueryLog propagates transportUnavailable when handshake fails`() {
+        val client = AppControlClient(
+            myUidProvider = { 10123 },
+            handshakeRunner = { _, _ -> ShellResult(false, "", "handshake unavailable") },
+        )
+
+        val result = client.fetchQueryLog(uid = 10504, limit = 50)
+
+        assertFalse(result.ok)
+        assertTrue(result.transportUnavailable)
+        assertTrue(result.entries.isEmpty())
+        assertTrue(result.error.isNotBlank())
     }
 }
