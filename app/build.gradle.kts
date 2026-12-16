@@ -32,6 +32,12 @@ android {
         jvmTarget = "17"
     }
 
+    // Bundle the repository webroot/ straight from the single source of truth.
+    // No copy task and no timestamps, so the APK stays reproducible for F-Droid.
+    sourceSets.getByName("main") {
+        assets.srcDir(rootProject.file("../webroot"))
+    }
+
     // The app only talks to the module over su + the Unix socket: no packaged
     // native code, no shrinking of the manifest-declared components.
     packaging {

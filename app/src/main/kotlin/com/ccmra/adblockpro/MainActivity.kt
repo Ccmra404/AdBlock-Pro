@@ -36,8 +36,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.ccmra.adblockpro.notify.StatusNotificationManager
+import com.ccmra.adblockpro.web.BundledWebAssets
 import com.ccmra.adblockpro.web.KsuBridge
-import com.ccmra.adblockpro.web.ModuleWebAssets
 import com.ccmra.adblockpro.web.PackageNames
 import com.ccmra.adblockpro.web.RootShell
 import com.ccmra.adblockpro.web.StartupFailure
@@ -58,11 +58,13 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
 /**
- * The app's only activity: an edge-to-edge WebView hosting the module's
- * `webroot/` UI from a virtual `https://adblockpro.local` origin, so ES modules
- * load without `file://` CORS errors. Every request is answered from the
- * module files through `su`; nothing goes to the network. It is exported solely
- * to carry the LAUNCHER intent filter and never reads incoming intents.
+ * The app's only activity: an edge-to-edge WebView hosting the WebUI bundled
+ * in the APK's `assets/` (the repository `webroot/`) from a virtual
+ * `https://adblockpro.local` origin, so ES modules load without `file://` CORS
+ * errors. Every request is answered from the bundled assets through
+ * [BundledWebAssets]; nothing goes to the network. Root access is still
+ * required by [StartupPreflight] and the `window.ksu` bridge. It is exported
+ * solely to carry the LAUNCHER intent filter and never reads incoming intents.
  */
 class MainActivity : ComponentActivity() {
 
@@ -74,7 +76,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var emptyProgress: ProgressBar
     private var loadJob: Job? = null
     private var loadGeneration = 0
-    private val preflight = StartupPreflight()
+    private lateinit var webAssets: BundledWebAssets
+    private lateinit var preflight: StartupPreflight
     private var bridge: KsuBridge? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPrivateDnsPayload: String? = null
@@ -97,6 +100,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val root = FrameLayout(this)
+        webAssets = BundledWebAssets(assets)
+        preflight = StartupPreflight(readAsset = webAssets::read)
         webView = createWebView()
         emptyState = createEmptyState()
         root.addView(webView, matchParent())
@@ -345,7 +350,7 @@ class MainActivity : ComponentActivity() {
                 if (request.url.scheme == "data") return null
                 appIconResponse(request.url)?.let { return it }
                 val path = WebAssetPath.normalize(request.url.toString()) ?: return refused()
-                val bytes = ModuleWebAssets.read(path) ?: return refused()
+                val bytes = webAssets.read(path) ?: return refused()
                 return WebResourceResponse(
                     WebAssetPath.mimeType(path),
                     null,

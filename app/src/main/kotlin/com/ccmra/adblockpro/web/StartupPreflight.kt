@@ -20,11 +20,14 @@ internal sealed interface StartupResult {
 /**
  * Startup gate for [com.ccmra.adblockpro.MainActivity]: one independent root
  * request with a prompt-sized timeout, then a short module check and a short
- * asset read.
+ * read of the APK-bundled index asset.
  *
  * The first `su` call on a fresh install raises the Magisk / KernelSU prompt.
  * Waiting for it is the whole point of [ROOT_TIMEOUT_MS]: killing `su` early
- * cancels the prompt, which is why file reads keep their own short timeout.
+ * cancels the prompt, which is why shell checks keep their own short timeout.
+ * The root and module checks stay in place: the module must still be installed
+ * and enabled, and the app still needs Root for the WebUI bridge. Only the
+ * `index.html` read comes from the APK assets instead of the module's webroot.
  *
  * Run it inside `runInterruptible(Dispatchers.IO)` so a cancelled load kills the
  * blocking `su` child instead of leaving it waiting for the prompt.
@@ -34,7 +37,7 @@ internal sealed interface StartupResult {
  */
 internal class StartupPreflight(
     private val runCommand: (command: String, timeoutMs: Long) -> ShellOutput = RootShell::run,
-    private val readAsset: (relativePath: String) -> ByteArray? = ModuleWebAssets::read,
+    private val readAsset: (relativePath: String) -> ByteArray?,
 ) {
 
     fun run(): StartupResult {
@@ -86,7 +89,7 @@ internal class StartupPreflight(
          */
         const val ROOT_TIMEOUT_MS = 65_000L
 
-        /** The module check and the index read, once the grant is settled. */
+        /** The module check, once the root grant is settled. */
         const val SHORT_TIMEOUT_MS = 4_000L
 
         private const val ROOT_CHECK_COMMAND = "id"

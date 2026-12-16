@@ -67,7 +67,7 @@ class StartupPreflightTest {
 
         assertEquals(StartupFailure.ROOT_TIMEOUT, failureOf(result))
         assertEquals(listOf(Call(ROOT_COMMAND, 65_000L)), calls)
-        assertTrue("a refused prompt must not read the webroot", assetReads.isEmpty())
+        assertTrue("a refused prompt must not read the bundled index asset", assetReads.isEmpty())
     }
 
     @Test
@@ -106,7 +106,7 @@ class StartupPreflightTest {
 
         assertEquals(StartupResult.Cancelled, result)
         assertEquals(listOf(Call(ROOT_COMMAND, 65_000L)), calls)
-        assertTrue("a cancelled prompt must not read the webroot", assetReads.isEmpty())
+        assertTrue("a cancelled prompt must not read the bundled index asset", assetReads.isEmpty())
     }
 
     @Test
@@ -145,7 +145,7 @@ class StartupPreflightTest {
     }
 
     @Test
-    fun `a retry after a cancelled run still reaches the webroot`() {
+    fun `a retry after a cancelled run still reads the bundled index asset`() {
         var first = true
         var cancellations = 0
         val preflight = StartupPreflight(
@@ -169,7 +169,7 @@ class StartupPreflightTest {
 
         assertEquals(StartupResult.Cancelled, preflight.run())
         assertEquals(1, cancellations)
-        assertTrue("a fresh run must reach the webroot", preflight.run() is StartupResult.Ready)
+        assertTrue("a fresh run must read the bundled index asset", preflight.run() is StartupResult.Ready)
         assertEquals(listOf(WebAssetPath.INDEX), assetReads)
     }
 
