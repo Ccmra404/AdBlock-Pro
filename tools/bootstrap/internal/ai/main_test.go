@@ -193,6 +193,75 @@ func TestSDKRequestAndWorkerLifecycle(t *testing.T) {
 		t.Fatal(j, e, calls)
 	}
 }
+func TestReverseFalsePositiveMode(t *testing.T) {
+	s, c := fixture(t)
+	domains := []string{"cdn.example", "ads.example"}
+	raw, _ := json.Marshal(map[string]any{"domains": domains, "endpoint": c.Endpoint, "model": c.Model, "mode": "false_positive"})
+	if e := s.prepare("201", bytes.NewReader(raw)); e != nil {
+		t.Fatal(e)
+	}
+	j, e := s.poll("201")
+	if e != nil || j.Mode != "false_positive" || len(j.Domains) != 2 {
+		t.Fatal(j, e)
+	}
+	bad, _ := json.Marshal(map[string]any{"domains": domains, "endpoint": c.Endpoint, "model": c.Model, "mode": "evil"})
+	if s.prepare("202", bytes.NewReader(bad)) == nil {
+		t.Fatal("unknown mode accepted")
+	}
+	good := []item{{"cdn.example", "false_positive", "可能误杀"}, {"ads.example", "keep_blocked", "仍应拦截"}}
+	got, e := parseResponse([]byte(response(good, "stop")), domains, reverseMode)
+	if e != nil || got[0].Verdict != "false_positive" || got[1].Verdict != "keep_blocked" {
+		t.Fatal(got, e)
+	}
+	if _, e := parseResponse([]byte(response(good, "stop")), domains); e == nil {
+		t.Fatal("reverse verdict accepted in normal mode")
+	}
+	normal := []item{{"cdn.example", "essential", "正常服务"}, {"ads.example", "ad", "广告"}}
+	if _, e := parseResponse([]byte(response(normal, "stop")), domains, reverseMode); e == nil {
+		t.Fatal("normal verdict accepted in reverse mode")
+	}
+
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Messages) != 2 || body.Messages[0].Content != reversePrompt || body.Messages[1].Content != "cdn.example\nads.example" {
+			t.Error("reverse request payload is invalid")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, response(good, "stop"))
+	}))
+	defer server.Close()
+	c.Endpoint = "https://gateway.example/v1/chat/completions"
+	if e := save(filepath.Join(s.dir, "config.json"), c); e != nil {
+		t.Fatal(e)
+	}
+	s.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		clone := r.Clone(r.Context())
+		u := *r.URL
+		clone.URL = &u
+		clone.URL.Scheme = "http"
+		clone.URL.Host = strings.TrimPrefix(server.URL, "http://")
+		return server.Client().Transport.RoundTrip(clone)
+	})}
+	workerPayload, _ := json.Marshal(map[string]any{"domains": domains, "endpoint": c.Endpoint, "model": c.Model, "mode": "false_positive"})
+	if e := s.prepare("203", bytes.NewReader(workerPayload)); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.worker("203"); e != nil {
+		t.Fatal(e)
+	}
+	j, e = s.poll("203")
+	if e != nil || j.Status != "success" || j.Mode != "false_positive" || len(j.Results) != 2 || calls != 1 {
+		t.Fatal(j, e, calls)
+	}
+}
+
 func TestProviderErrorsAreSanitized(t *testing.T) {
 	for _, status := range []int{400, 401, 403, 404, 429, 500} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {

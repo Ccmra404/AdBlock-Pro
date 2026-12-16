@@ -344,6 +344,44 @@ tproxy_listen_options() {
   printf '%s\n' "$options"
 }
 
+# Detect when abp-dns exited because another daemon (commonly a second
+# AdGuardHome module) already owns the listening DNS or control port.
+has_external_adguardhome() {
+  local proc_file dir p argv0 candidates
+  candidates=$("$BB" grep -l -F 'AdGuardHome' /proc/[0-9]*/cmdline 2>/dev/null) || return 1
+  for proc_file in $candidates; do
+    dir=${proc_file%/*}
+    p=${dir##*/}
+    [ "$p" = "$$" ] && continue
+    argv0=$(core_argv0 "$p" 2>/dev/null) || continue
+    case "${argv0##*/}" in
+      AdGuardHome)
+        [ "$argv0" = "$BIN_DIR/AdGuardHome" ] && continue
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+report_start_failure() {
+  if [ -r "$AGH_DIR/bin.log" ] && "$BB" grep -qi 'address already in use' "$AGH_DIR/bin.log" 2>/dev/null; then
+    if has_external_adguardhome; then
+      log "abp-dns failed to bind port $redir_port: another AdGuardHome process is running" \
+        "abp-dns 启动失败：端口 $redir_port（或控制端口 3000）被其他 AdGuardHome 进程占用，请先停用其他 AdGuardHome 模块并重启手机"
+      echo "[!] abp-dns 启动失败：检测到其他 AdGuardHome 进程占用了端口（$redir_port/3000），请先停用冲突模块并重启手机，或修改 settings.conf 中的 redir_port。" >&2
+      update_description "🔴 DNS port conflict (other AdGuardHome)" "🔴 DNS 端口冲突（存在其他 AdGuardHome）"
+    else
+      log "abp-dns failed to bind port $redir_port: address already in use" \
+        "abp-dns 启动失败：监听端口 $redir_port（或控制端口 3000）已被其他进程占用"
+      echo "[!] abp-dns 启动失败：监听端口（$redir_port/3000）已被其他进程占用，请检查占用端口的模块或修改 settings.conf 中的 redir_port。" >&2
+      update_description "🔴 DNS port already in use" "🔴 DNS 监听端口被占用"
+    fi
+    return 0
+  fi
+  return 1
+}
+
 ensure_service_watchdog() {
   [ -r "$MOD_PATH/service.sh" ] || return 0
   "$BB" grep -Fq -- '--watchdog' "$MOD_PATH/service.sh" 2>/dev/null || return 0
@@ -416,9 +454,11 @@ start_adguardhome() {
       -control-unix "$AGH_DIR/run/abp-dns.sock" $listen6_opt $tproxy_opt >"$AGH_DIR/bin.log" 2>&1 &
     adg_pid=$!
     if ! wait_for_adguardhome "$adg_pid"; then
-      log "abp-dns failed to start" "abp-dns 启动失败"
+      if ! report_start_failure; then
+        log "abp-dns failed to start" "abp-dns 启动失败"
+        update_description "🔴 DNS startup failed" "🔴 DNS 启动失败"
+      fi
       "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
-      update_description "🔴 DNS startup failed" "🔴 DNS 启动失败"
       "$SCRIPT_DIR/debug.sh"
       return 1
     fi
@@ -442,8 +482,16 @@ start_adguardhome() {
   # UDP and TCP. If it is still unavailable, fail open instead.
   if ! wait_for_dns_ready; then
     "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
-    log "DNS listener unavailable; takeover skipped" "DNS 监听尚未就绪，已跳过接管"
-    update_description "🟡 DNS running (listener not ready)" "🟡 DNS 运行中（监听未就绪）"
+    if ! kill -0 "$adg_pid" 2>/dev/null; then
+      rm -f "$PID_FILE"
+      if ! report_start_failure; then
+        log "abp-dns exited before DNS listener became ready" "abp-dns 在 DNS 监听就绪前退出"
+        update_description "🔴 DNS startup failed" "🔴 DNS 启动失败"
+      fi
+    else
+      log "DNS listener unavailable; takeover skipped" "DNS 监听尚未就绪，已跳过接管"
+      update_description "🟡 DNS running (listener not ready)" "🟡 DNS 运行中（监听未就绪）"
+    fi
     return 1
   fi
   start_requested || return 75
