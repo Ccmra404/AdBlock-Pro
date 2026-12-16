@@ -311,6 +311,12 @@ wait_for_adguardhome() {
   return 1
 }
 
+# The loopback app control API stays disabled until a non-empty signer
+# allow-list exists. Missing or empty config preserves legacy behavior.
+app_control_enabled() {
+  [ -s "$AGH_DIR/app-signers.conf" ]
+}
+
 # Emit the extra abp-dns arguments for per-app TPROXY, or nothing at all.
 # The kernel probe and -tproxy-listen are always produced together: announcing
 # the transparent port without a working dport policy rule would route DNS at
@@ -449,9 +455,13 @@ start_adguardhome() {
       log "Per-app TPROXY is unavailable; using DNS REDIRECT" \
         "内核不支持分应用 TPROXY，已回退到 DNS REDIRECT"
     fi
+    set -- "$BIN_DIR/abp-dns" -config "$AGH_DIR/abp-dns.json" -auth-file "$AGH_DIR/admin.auth" \
+      -control-unix "$AGH_DIR/run/abp-dns.sock"
+    if app_control_enabled; then
+      set -- "$@" -app-listen 127.0.0.1:0 -app-signers "$AGH_DIR/app-signers.conf"
+    fi
     "$BB" sh "$SCRIPT_DIR/detach.sh" "$BB" "$BB" setuidgid "$adg_user:$adg_group" \
-      "$BIN_DIR/abp-dns" -config "$AGH_DIR/abp-dns.json" -auth-file "$AGH_DIR/admin.auth" \
-      -control-unix "$AGH_DIR/run/abp-dns.sock" $listen6_opt $tproxy_opt >"$AGH_DIR/bin.log" 2>&1 &
+      "$@" $listen6_opt $tproxy_opt >"$AGH_DIR/bin.log" 2>&1 &
     adg_pid=$!
     if ! wait_for_adguardhome "$adg_pid"; then
       if ! report_start_failure; then

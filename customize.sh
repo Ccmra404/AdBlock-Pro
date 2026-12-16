@@ -192,6 +192,7 @@ for file in bindhosts.sh webui-config.sh webui-job.sh; do
 done
 
 unzip -oq "$ZIPFILE" "scripts/*" -d "$DATA_DIR" || fail "Cannot extract runtime scripts."
+[ ! -f "$DATA_DIR/scripts/app-session.sh" ] || chmod 755 "$DATA_DIR/scripts/app-session.sh"
 abp_mkdir_p "$MODPATH/scripts" || fail "Cannot prepare shared root helpers."
 cp "$compat_file" "$MODPATH/scripts/compat.sh" || fail "Cannot install the root compatibility helper."
 unzip -oq "$ZIPFILE" "scripts/adb-debug.sh" -d "$MODPATH" || fail "Cannot install the ADB diagnostics helper."
@@ -225,6 +226,36 @@ unzip -oq "$ZIPFILE" "bin/abp-dns" -d "$DATA_DIR/.install" || fail "Cannot extra
 [ -s "$DATA_DIR/.install/bin/abp-dns" ] || fail "The extracted abp-dns binary is missing."
 mv -f "$DATA_DIR/.install/bin/abp-dns" "$installed_core" || fail "Cannot replace the abp-dns binary."
 chmod 700 "$installed_core" || fail "Cannot make the abp-dns binary executable."
+# Seed or merge the loopback app-control signer allow-list while preserving any
+# user-added fingerprints. Dynamic extraction supports both official Release
+# builds and custom/debug forks; extraction failures fall back safely.
+update_app_signers() {
+  signers_file="$DATA_DIR/app-signers.conf"
+  signers_tmp="$DATA_DIR/.app-signers.conf.$$"
+  official_fp='sha256:06d616e8ad3f54bbc0ae840ceec67e24c7b322e4f87033ba05e656e9ca7fa000'
+  bundled_fp=''
+  if [ -s "$MODPATH/AdBlock-Pro.apk" ]; then
+    raw_fp=$("$installed_core" -apk-fingerprint "$MODPATH/AdBlock-Pro.apk" 2>/dev/null | "$BB" head -n 1 | "$BB" tr -d '\r\n')
+    if printf '%s\n' "$raw_fp" | "$BB" grep -Eq '^sha256:[0-9a-f]{64}$'; then
+      bundled_fp=$raw_fp
+    fi
+  fi
+  (
+    umask 077
+    if [ -s "$signers_file" ]; then
+      cat "$signers_file" > "$signers_tmp"
+    else
+      printf '# Authorized companion APK signer SHA-256 fingerprints\n' > "$signers_tmp"
+    fi
+    if ! "$BB" grep -Fxq "$official_fp" "$signers_tmp" 2>/dev/null; then
+      printf '%s\n' "$official_fp" >> "$signers_tmp"
+    fi
+    if [ -n "$bundled_fp" ] && ! "$BB" grep -Fxq "$bundled_fp" "$signers_tmp" 2>/dev/null; then
+      printf '%s\n' "$bundled_fp" >> "$signers_tmp"
+    fi
+  ) && chmod 600 "$signers_tmp" && mv -f "$signers_tmp" "$signers_file" || rm -f "$signers_tmp"
+}
+update_app_signers
 # The previous engine is no longer used. Removing it frees the largest
 # remaining file of the old installation.
 rm -f "$DATA_DIR/bin/AdGuardHome" 2>/dev/null || :
