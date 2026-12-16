@@ -240,6 +240,8 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .ai-results .observe-copy { min-width: 0; }
 .ai-results .observe-copy small { white-space: normal; line-height: 1.6; }
 .ai-results input { flex-shrink: 0; width: 18px; height: 18px; accent-color: var(--primary); }
+.tag.sdk-hint { background: var(--warning-container); color: var(--amber); font-weight: 600; white-space: normal; text-align: start; }
+.observe-copy small.sdk-reason { color: var(--amber); }
 @media (max-width: 500px) {
   .ai-results .observe-copy { flex: 1; flex-basis: calc(100% - 40px); }
   .ai-results .tag { margin-left: 27px; }
