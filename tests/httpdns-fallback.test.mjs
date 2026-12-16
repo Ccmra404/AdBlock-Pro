@@ -321,9 +321,9 @@ test('bindhosts.sh --status reports block_httpdns=off by default and reflects on
 });
 
 test('webui-job.sh and webui-config.sh whitelist --set-httpdns / httpdns for on|off only', t => {
-  assert.match(webuiJobSource, /--set-per-app-tproxy\|--set-httpdns/);
+  assert.match(webuiJobSource, /\|clear-app-cache\|--set-httpdns\)/);
   assert.match(webuiJobSource, /--filtering\|--takeover\|--set-per-app-tproxy\|--set-httpdns\) case "\$4" in on\|off\)/);
-  assert.match(webuiJobSource, /per-app-tproxy\|httpdns\|auto-update\|autostart\|vpn-compat\|notice\) case "\$3" in on\|off\)/);
+  assert.match(webuiJobSource, /httpdns\) case "\$3" in on\|off\)/);
   assert.match(webuiConfigSource, /\n  httpdns\)\n[\s\S]{0,180}--set-httpdns/);
 
   const dir = mkdtempSync(path.join(tmpdir(), 'abp-httpdns-job-'));
