@@ -9,9 +9,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Lookup sends one INET_DIAG dump and returns the sockets whose remote address
-// is dst. It talks to the kernel only; no DNS or network traffic is involved.
-func Lookup(protocol uint8, dst netip.AddrPort) ([]SockDiagResult, error) {
+// Lookup sends one INET_DIAG dump and returns the sockets whose local address
+// is src. It talks to the kernel only; no DNS or network traffic is involved.
+func Lookup(protocol uint8, src netip.AddrPort) ([]SockDiagResult, error) {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, unix.NETLINK_SOCK_DIAG)
 	if err != nil {
 		return nil, fmt.Errorf("tproxy: netlink socket: %w", err)
@@ -20,7 +20,7 @@ func Lookup(protocol uint8, dst netip.AddrPort) ([]SockDiagResult, error) {
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return nil, fmt.Errorf("tproxy: bind netlink: %w", err)
 	}
-	if err := unix.Sendto(fd, sockDiagRequest(protocol, dst), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+	if err := unix.Sendto(fd, sockDiagRequest(protocol, src), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return nil, fmt.Errorf("tproxy: send sock_diag: %w", err)
 	}
 	var out []SockDiagResult
@@ -49,12 +49,12 @@ func ClientUID(proto string, src, dst netip.AddrPort) (uid, mark uint32, ok bool
 	if proto == "tcp" {
 		protocol = ipProtoTCP
 	}
-	results, err := Lookup(protocol, dst)
+	results, err := Lookup(protocol, src)
 	if err != nil {
 		return 0, 0, false
 	}
 	for _, r := range results {
-		if r.Src == src && r.Dst == dst {
+		if matchClientSocket(r, protocol, src, dst) {
 			return r.UID, r.Mark, true
 		}
 	}
