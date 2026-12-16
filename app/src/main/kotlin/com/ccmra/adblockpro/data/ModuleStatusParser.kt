@@ -1,11 +1,7 @@
 package com.ccmra.adblockpro.data
 
 /**
- * Parses `bindhosts.sh --status`, whose contract is `key=value` lines.
- *
- * The `module=` line carries both versions in one value, the `state=` line packs
- * three fields into one space-separated line, and diagnostic/JSON lines are
- * ignored.
+ * Parses `bindhosts.sh --status` plus key `settings.conf` lines (`key=value`).
  */
 object ModuleStatusParser {
 
@@ -39,14 +35,35 @@ object ModuleStatusParser {
     private fun applyToken(status: ModuleStatus, token: String): ModuleStatus {
         val key = token.substringBefore('=', "")
         if (key.isEmpty()) return status
-        val value = token.substringAfter('=', "").trim()
+        val value = token.substringAfter('=', "").trim().trim('"')
         return when (key) {
             "state" -> status.copy(state = value)
+            "blocked" -> status.copy(blockedRules = value.toIntOrNull() ?: status.blockedRules)
+            "mode" -> status.copy(blockingMode = value.ifEmpty { status.blockingMode })
+            "filtering_enabled" -> status.copy(
+                filteringEnabled = when (value) {
+                    "true", "on", "1" -> true
+                    "false", "off", "0" -> false
+                    else -> status.filteringEnabled
+                },
+            )
             "dns_takeover" -> status.copy(takeover = value)
             "vpn_compat" -> status.copy(vpnCompat = value)
             "vpn_compat_state" -> status.copy(vpnCompatState = value)
             "private_dns_mode" -> status.copy(privateDnsMode = value)
-            "enable_ipv6_dns" -> status.copy(ipv6DnsEnabled = value == "true")
+            "enable_ipv6_dns" -> status.copy(ipv6DnsEnabled = value == "true" || value == "on")
+            "auto_update" -> status.copy(autoUpdate = value == "on" || value == "true")
+            "autostart" -> status.copy(autostart = value == "on" || value == "true")
+            "notice_enabled" -> status.copy(noticeEnabled = value != "off" && value != "false" && value != "0")
+            "per_app_tproxy" -> status.copy(perAppTproxy = value == "on" || value == "true")
+            "per_app_dns_mode" -> status.copy(perAppDnsMode = value)
+            "tproxy_supported" -> status.copy(tproxySupported = value == "1" || value == "true" || value == "on")
+            "block_httpdns" -> status.copy(httpdnsBlocked = value == "on" || value == "true" || value == "1")
+            "block_dot_853" -> status.copy(dot853Blocked = value == "on" || value == "true" || value == "1")
+            "last_update" -> status.copy(lastUpdateEpoch = value.toLongOrNull() ?: status.lastUpdateEpoch)
+            "dns_rss_kb" -> status.copy(dnsRssKb = value.toLongOrNull() ?: status.dnsRssKb)
+            "dns_cache_entries" -> status.copy(dnsCacheEntries = value.toIntOrNull() ?: status.dnsCacheEntries)
+            "dns_health" -> status.copy(dnsHealth = value)
             else -> status
         }
     }

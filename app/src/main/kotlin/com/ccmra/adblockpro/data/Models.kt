@@ -19,7 +19,7 @@ data class CoreStatus(
         get() = rssBytes / (1024.0 * 1024.0)
 }
 
-/** Subset of `bindhosts.sh --status` the companion app shows and toggles. */
+/** Subset of `bindhosts.sh --status` + `settings.conf` shown and controlled by the app. */
 data class ModuleStatus(
     val moduleVersion: String = "",
     val coreVersion: String = "",
@@ -29,6 +29,21 @@ data class ModuleStatus(
     val vpnCompatState: String = "",
     val privateDnsMode: String = "",
     val ipv6DnsEnabled: Boolean = false,
+    val blockedRules: Int = 0,
+    val blockingMode: String = "balanced",
+    val filteringEnabled: Boolean? = null,
+    val autoUpdate: Boolean = false,
+    val autostart: Boolean = false,
+    val noticeEnabled: Boolean = true,
+    val perAppTproxy: Boolean = false,
+    val perAppDnsMode: String = "",
+    val tproxySupported: Boolean = false,
+    val httpdnsBlocked: Boolean = false,
+    val dot853Blocked: Boolean = false,
+    val lastUpdateEpoch: Long = 0L,
+    val dnsRssKb: Long = 0L,
+    val dnsCacheEntries: Int = 0,
+    val dnsHealth: String = "",
 ) {
     val takeoverOn: Boolean get() = takeover == "on"
 
@@ -58,6 +73,20 @@ data class ModuleStatus(
 
     val ipv6Label: String
         get() = if (ipv6DnsEnabled) "IPv6 DNS 接管已启用" else "仅接管 IPv4 DNS，IPv6 未接管"
+
+    val takeoverDetailLabel: String
+        get() = when {
+            !takeoverOn -> "未接管"
+            perAppTproxy || perAppDnsMode == "tproxy" -> "分应用 TPROXY"
+            else -> "全局 IPv4 重定向"
+        }
+
+    val blockingModeLabel: String
+        get() = when (blockingMode) {
+            "light" -> "轻量"
+            "strict" -> "严格"
+            else -> "均衡"
+        }
 }
 
 /** One read of everything the overview needs. Nulls mean "not readable now". */
@@ -65,6 +94,7 @@ data class Snapshot(
     val core: CoreStatus?,
     val module: ModuleStatus?,
     val error: String?,
+    val loopbackConnected: Boolean = false,
 )
 
 /** One compact read for the home-screen widget and the quiet status card. */
@@ -75,3 +105,63 @@ data class WidgetStatus(
 
 /** Outcome of one control action, already reduced to a user-facing message. */
 data class ActionResult(val ok: Boolean, val message: String)
+
+/** One rule subscription source from `webui-config.sh list-sources`. */
+data class RuleSource(
+    val id: String,
+    val name: String,
+    val url: String,
+    val enabled: Boolean,
+    val kind: String,
+    val removable: Boolean,
+    val rulesCount: Int? = null,
+) {
+    val isCustom: Boolean get() = id == "custom"
+    val isShared: Boolean get() = url == "shared" || id == "shared"
+}
+
+/** Parsed payload of `webui-config.sh list-sources`. */
+data class RuleSourcesSnapshot(
+    val mode: String = "balanced",
+    val sources: List<RuleSource> = emptyList(),
+)
+
+/** One entry from `webui-job.sh recent`. */
+data class OperationLogEntry(
+    val id: String,
+    val status: String,
+    val action: String,
+    val argument: String,
+    val summary: String,
+) {
+    val isSuccess: Boolean get() = status == "success"
+    val isFailure: Boolean get() = status == "failure"
+    val isRunning: Boolean get() = status == "running"
+}
+
+/** One maintenance notice from `scripts/notice.sh list`. */
+data class NoticeItem(
+    val id: String,
+    val type: String,
+    val title: String,
+    val body: String,
+    val url: String,
+    val priority: String,
+) {
+    val isHighPriority: Boolean get() = priority == "high"
+}
+
+/** Result of `webui-config.sh check-update`. */
+data class UpdateCheckResult(
+    val ok: Boolean,
+    val summary: String,
+    val raw: String = "",
+)
+
+/** Installed Android app info used by the Live Query per-app picker. */
+data class InstalledAppInfo(
+    val uid: Int,
+    val packageName: String,
+    val label: String,
+    val isSystem: Boolean,
+)
