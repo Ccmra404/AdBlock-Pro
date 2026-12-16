@@ -3,6 +3,7 @@ MODDIR=${0%/*}
 AGH=/data/adb/adblockpro
 STATE=/data/adb/bindhosts_personal
 API=http://127.0.0.1:3000/control
+CONTROL_SOCK=$AGH/run/abp-dns.sock
 AUTH_FILE=$AGH/admin.auth
 BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}
 HISTORY=$STATE/dns-history
@@ -51,6 +52,18 @@ api() {
   method=$1; path=$2; body=${3-}; timeout=${4:-20}
   [ "$method" != GET ] || timeout=${3:-20}
   if [ -z "${CURL:-}" ]; then CURL=$(abp_find_curl) || return 1; fi
+  if [ -n "${CONTROL_SOCK:-}" ] && [ -S "$CONTROL_SOCK" ]; then
+    if [ "$method" = GET ]; then
+      "$CURL" --unix-socket "$CONTROL_SOCK" --noproxy '*' --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
+        "http://localhost/control$path"
+    else
+      "$CURL" --unix-socket "$CONTROL_SOCK" --noproxy '*' --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
+        -H 'Content-Type: application/json' -X "$method" \
+        --data-binary "$body" "http://localhost/control$path"
+    fi
+    return $?
+  fi
+  api_http_fallback_allowed || return 1
   [ -r "$AUTH_FILE" ] || { echo '[!] Local API credentials are missing.' >&2; return 1; }
   if [ "$method" = GET ]; then
     "$CURL" --noproxy '*' --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
@@ -62,11 +75,36 @@ api() {
   fi
 }
 
+# Never send local admin.auth Basic Auth credentials to 127.0.0.1:3000 when our
+# own abp-dns process is not running; another AdGuardHome module may own port
+# 3000 and respond with a misleading HTTP 401.
+api_http_fallback_allowed() {
+  local pid=''
+  [ -n "${AGH:-}" ] && [ -d "$AGH/bin" ] || return 0
+  command -v is_our_process >/dev/null 2>&1 || return 0
+  [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null)
+  if is_our_process "$pid"; then
+    return 0
+  fi
+  if [ -r "$AGH/bin.log" ] && grep -qi 'address already in use' "$AGH/bin.log" 2>/dev/null; then
+    echo '[!] abp-dns 未运行：监听端口已被其他进程占用（如其他 AdGuardHome 模块），请先停用冲突模块并重启手机，或修改 settings.conf 中的 redir_port。' >&2
+  else
+    echo '[!] abp-dns 未运行，已跳过向本地 3000 端口发送管理凭据。' >&2
+  fi
+  return 1
+}
+
 # Native (non AdGuard-compatible) status endpoint. Used only for read-only
 # extras such as the upstream cache size; failure never blocks the status page.
 native_api() {
   path=$1; timeout=${2:-4}
   if [ -z "${CURL:-}" ]; then CURL=$(abp_find_curl) || return 1; fi
+  if [ -n "${CONTROL_SOCK:-}" ] && [ -S "$CONTROL_SOCK" ]; then
+    "$CURL" --unix-socket "$CONTROL_SOCK" --noproxy '*' --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
+      "http://localhost/api/v1$path"
+    return $?
+  fi
+  api_http_fallback_allowed 2>/dev/null || return 1
   [ -r "$AUTH_FILE" ] || return 1
   "$CURL" --noproxy '*' --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
     --user "$(cat "$AUTH_FILE")" "${API%/control}/api/v1$path"
@@ -77,6 +115,13 @@ native_api() {
 native_api_post() {
   path=$1; body=$2; timeout=${3:-8}
   if [ -z "${CURL:-}" ]; then CURL=$(abp_find_curl) || return 1; fi
+  if [ -n "${CONTROL_SOCK:-}" ] && [ -S "$CONTROL_SOCK" ]; then
+    "$CURL" --unix-socket "$CONTROL_SOCK" --noproxy '*' --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
+      -H 'Content-Type: application/json' -X POST \
+      --data-binary "$body" "http://localhost/api/v1$path"
+    return $?
+  fi
+  api_http_fallback_allowed || return 1
   [ -r "$AUTH_FILE" ] || return 1
   "$CURL" --noproxy '*' --basic --silent --show-error --fail --connect-timeout 3 --max-time "$timeout" \
     --user "$(cat "$AUTH_FILE")" -H 'Content-Type: application/json' -X POST \
