@@ -133,14 +133,30 @@ fun EditorialPageHeading(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
-    Column(modifier = modifier.padding(start = 2.dp, top = 2.dp, bottom = 6.dp)) {
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    Column(
+        modifier = modifier.padding(
+            start = if (isMiuix) 6.dp else 2.dp,
+            top = if (isMiuix) 6.dp else 2.dp,
+            bottom = if (isMiuix) 8.dp else 6.dp,
+        ),
+    ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
-                lineHeight = 34.sp,
-            ),
+            style = if (isMiuix) {
+                MaterialTheme.typography.headlineLarge.copy(
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 32.sp,
+                    letterSpacing = (-0.2).sp,
+                    lineHeight = 38.sp,
+                )
+            } else {
+                MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
+                    lineHeight = 34.sp,
+                )
+            },
             color = tokens.onCanvas,
         )
         if (!subtitle.isNullOrBlank()) {
@@ -312,9 +328,37 @@ fun DualSheenCard(
 ) {
     val style = LocalUiStyle.current
     val isDark = LocalIsDarkTheme.current
-    val radius = if (style == UiStyle.MIUIX) 22.dp else 30.dp
-    val shape = RoundedCornerShape(radius)
-    val sheenAlpha = if (style == UiStyle.MIUIX) 0f else if (isDark) 0.08f else 0.42f
+    if (style == UiStyle.MIUIX) {
+        // Authentic HyperOS borderless smooth-corner MiuixCard
+        MiuixCard(
+            modifier = modifier.fillMaxWidth(),
+            cornerRadius = 18.dp,
+            colors = MiuixCardDefaults.defaultColors(
+                color = containerColor,
+                contentColor = LocalAppTokens.current.onCanvas,
+            ),
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (watermarkTint != null) {
+                    HeroShieldWatermark(
+                        tint = watermarkTint,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(144.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(insidePadding),
+                    content = content,
+                )
+            }
+        }
+        return
+    }
+    val shape = RoundedCornerShape(30.dp)
+    val sheenAlpha = if (isDark) 0.08f else 0.42f
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -514,10 +558,11 @@ fun DualIconWell(
     containerColor: Color = LocalAppTokens.current.iconWell,
     size: Dp = 38.dp,
 ) {
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(if (isMiuix) CircleShape else RoundedCornerShape(12.dp))
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
@@ -525,7 +570,7 @@ fun DualIconWell(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(if (isMiuix) 19.dp else 20.dp),
         )
     }
 }
@@ -995,9 +1040,10 @@ fun StatusPill(
     pulsing: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val shape = if (LocalUiStyle.current == UiStyle.MIUIX) RoundedCornerShape(10.dp) else RoundedCornerShape(999.dp)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shape)
             .background(containerColor)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1033,20 +1079,26 @@ fun FilterPillButton(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val shape = if (isMiuix) RoundedCornerShape(10.dp) else RoundedCornerShape(999.dp)
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shape)
             .springClickable(pressedScale = 0.95f, onClick = onClick),
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) tokens.accentContainer else tokens.card,
-        border = BorderStroke(1.dp, if (selected) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder),
+        shape = shape,
+        color = if (selected) tokens.accentContainer else if (isMiuix) tokens.cardHigh else tokens.card,
+        border = if (isMiuix) null else BorderStroke(1.dp, if (selected) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            color = if (selected) tokens.onAccentContainer else tokens.onCanvasSecondary,
+            color = if (selected) {
+                if (isMiuix) tokens.accent else tokens.onAccentContainer
+            } else {
+                tokens.onCanvasSecondary
+            },
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
         )

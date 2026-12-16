@@ -815,17 +815,18 @@ private fun AppTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(if (isMiuix) CircleShape else RoundedCornerShape(12.dp))
                     .background(tokens.accentContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_tile),
                     contentDescription = null,
-                    tint = tokens.onAccentContainer,
+                    tint = if (isMiuix) tokens.accent else tokens.onAccentContainer,
                     modifier = Modifier.size(21.dp),
                 )
             }
@@ -889,17 +890,30 @@ private fun TopBarCircleAction(
     content: @Composable () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    Surface(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .springClickable(pressedScale = 0.92f, onClick = onClick),
-        shape = CircleShape,
-        color = tokens.cardHigh,
-        border = BorderStroke(1.dp, tokens.cardBorder),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    if (isMiuix) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .springClickable(pressedScale = 0.9f, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
             content()
+        }
+    } else {
+        Surface(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .springClickable(pressedScale = 0.92f, onClick = onClick),
+            shape = CircleShape,
+            color = tokens.cardHigh,
+            border = BorderStroke(1.dp, tokens.cardBorder),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                content()
+            }
         }
     }
 }

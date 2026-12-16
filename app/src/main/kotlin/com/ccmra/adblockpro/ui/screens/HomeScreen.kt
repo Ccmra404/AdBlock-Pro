@@ -93,7 +93,13 @@ fun HomeScreen(
         !running -> HeroTone("核心未运行", tokens.redContainer, tokens.onRedContainer, tokens.red, false)
         !takeoverOn -> HeroTone("DNS 未接管", tokens.amberContainer, tokens.onAmberContainer, tokens.amber, false)
         !filteringOn -> HeroTone("过滤已暂停", tokens.amberContainer, tokens.onAmberContainer, tokens.amber, false)
-        else -> HeroTone("防护运行中", tokens.heroBg, tokens.onAccentContainer, tokens.green, true)
+        else -> HeroTone(
+            "防护运行中",
+            tokens.heroBg,
+            if (style == UiStyle.MIUIX) tokens.onCanvas else tokens.onAccentContainer,
+            tokens.green,
+            true,
+        )
     }
 
     LazyColumn(
@@ -179,34 +185,57 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val isMiuix = style == UiStyle.MIUIX
                     StatusPill(
                         text = statusText,
-                        containerColor = tokens.card.copy(alpha = 0.68f),
-                        contentColor = heroFg,
+                        containerColor = if (isMiuix) {
+                            if (isActivePulse) tokens.greenContainer else tokens.cardHigh
+                        } else {
+                            tokens.card.copy(alpha = 0.68f)
+                        },
+                        contentColor = if (isMiuix && isActivePulse) tokens.onGreenContainer else heroFg,
                         leadingDotColor = dotColor,
                         pulsing = isActivePulse,
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = tokens.card.copy(alpha = 0.62f),
-                        border = BorderStroke(1.dp, tokens.cardBorder),
-                    ) {
+                    if (isMiuix) {
                         Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
                                 text = "广告过滤",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = heroFg,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.onCanvasSecondary,
                             )
                             DualSwitch(
                                 checked = filteringOn,
                                 onCheckedChange = onToggleFiltering,
                                 enabled = busyAction == null,
                             )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = tokens.card.copy(alpha = 0.62f),
+                            border = BorderStroke(1.dp, tokens.cardBorder),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "广告过滤",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = heroFg,
+                                )
+                                DualSwitch(
+                                    checked = filteringOn,
+                                    onCheckedChange = onToggleFiltering,
+                                    enabled = busyAction == null,
+                                )
+                            }
                         }
                     }
                 }
@@ -410,19 +439,20 @@ private fun ServiceStatusBlock(
 @Composable
 private fun HeroMetaChip(text: String, contentColor: androidx.compose.ui.graphics.Color) {
     val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(tokens.card.copy(alpha = 0.62f))
+            .clip(if (isMiuix) RoundedCornerShape(8.dp) else RoundedCornerShape(999.dp))
+            .background(if (isMiuix) tokens.cardHigh else tokens.card.copy(alpha = 0.62f))
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (isMiuix) FontWeight.Medium else FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
-            color = contentColor,
+            color = if (isMiuix) tokens.onCanvasSecondary else contentColor,
             maxLines = 1,
         )
     }

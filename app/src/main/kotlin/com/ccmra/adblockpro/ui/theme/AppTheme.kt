@@ -260,20 +260,6 @@ private fun buildMaterial3ColorScheme(
 
 private fun buildMiuixColorScheme(accent: AccentPalette, isDark: Boolean) = if (isDark) {
     when (accent) {
-        AccentPalette.MONO -> miuixDarkColorScheme(
-            primary = Color(0xFFE8EAED),
-            onPrimary = Color(0xFF121214),
-            primaryVariant = Color(0xFFDADCE0),
-            onPrimaryVariant = Color(0xFF18191C),
-            disabledPrimary = Color(0xFF2C2C30),
-            disabledOnPrimary = Color(0xFF6E717A),
-            disabledPrimaryButton = Color(0xFF2C2C30),
-            disabledOnPrimaryButton = Color(0xFF6E717A),
-            background = Color(0xFF000000),
-            surface = Color(0xFF000000),
-            surfaceContainer = Color(0xFF1C1C1E),
-            surfaceContainerHigh = Color(0xFF242426),
-        )
         AccentPalette.PURPLE -> miuixDarkColorScheme(
             primary = Color(0xFFA78BFA),
             onPrimary = Color.White,
@@ -281,6 +267,7 @@ private fun buildMiuixColorScheme(accent: AccentPalette, isDark: Boolean) = if (
             background = Color(0xFF000000),
             surface = Color(0xFF000000),
             surfaceContainer = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF26262A),
         )
         AccentPalette.GREEN -> miuixDarkColorScheme(
             primary = Color(0xFF34C77B),
@@ -289,53 +276,56 @@ private fun buildMiuixColorScheme(accent: AccentPalette, isDark: Boolean) = if (
             background = Color(0xFF000000),
             surface = Color(0xFF000000),
             surfaceContainer = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF26262A),
         )
+        // HyperOS Miuix signature blue for default MONO & BLUE palettes
         else -> miuixDarkColorScheme(
-            primary = Color(0xFF3482FF),
+            primary = Color(0xFF277AF7),
             onPrimary = Color.White,
+            primaryVariant = Color(0xFF3482FF),
+            disabledPrimary = Color(0xFF242B36),
+            disabledOnPrimary = Color(0xFF6B778C),
+            disabledPrimaryButton = Color(0xFF242B36),
+            disabledOnPrimaryButton = Color(0xFF6B778C),
             background = Color(0xFF000000),
             surface = Color(0xFF000000),
             surfaceContainer = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF26262A),
         )
     }
 } else {
     when (accent) {
-        AccentPalette.MONO -> miuixLightColorScheme(
-            primary = Color(0xFF1C1D20),
-            onPrimary = Color.White,
-            primaryVariant = Color(0xFF2F3136),
-            onPrimaryVariant = Color(0xFFE4E6EB),
-            disabledPrimary = Color(0xFFE0E2E6),
-            disabledOnPrimary = Color(0xFF8C9099),
-            disabledPrimaryButton = Color(0xFFE0E2E6),
-            disabledOnPrimaryButton = Color(0xFF8C9099),
-            background = Color(0xFFF7F7F7),
-            surface = Color(0xFFF7F7F7),
-            surfaceContainer = Color.White,
-            surfaceContainerHigh = Color(0xFFF0F1F4),
-        )
         AccentPalette.PURPLE -> miuixLightColorScheme(
             primary = Color(0xFF6B5CE7),
             onPrimary = Color.White,
             primaryVariant = Color(0xFF5B4CD7),
-            background = Color(0xFFF7F7F7),
-            surface = Color(0xFFF7F7F7),
+            background = Color(0xFFF3F4F6),
+            surface = Color(0xFFF3F4F6),
             surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFEBECEF),
         )
         AccentPalette.GREEN -> miuixLightColorScheme(
             primary = Color(0xFF2F8F57),
             onPrimary = Color.White,
             primaryVariant = Color(0xFF267647),
-            background = Color(0xFFF7F7F7),
-            surface = Color(0xFFF7F7F7),
+            background = Color(0xFFF3F4F6),
+            surface = Color(0xFFF3F4F6),
             surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFEBECEF),
         )
+        // HyperOS Miuix signature blue for default MONO & BLUE palettes
         else -> miuixLightColorScheme(
             primary = Color(0xFF3482FF),
             onPrimary = Color.White,
-            background = Color(0xFFF7F7F7),
-            surface = Color(0xFFF7F7F7),
+            primaryVariant = Color(0xFF277AF7),
+            disabledPrimary = Color(0xFFDCE6F7),
+            disabledOnPrimary = Color(0xFF8CA4C8),
+            disabledPrimaryButton = Color(0xFFDCE6F7),
+            disabledOnPrimaryButton = Color(0xFF8CA4C8),
+            background = Color(0xFFF3F4F6),
+            surface = Color(0xFFF3F4F6),
             surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFEBECEF),
         )
     }
 }
@@ -379,25 +369,26 @@ private fun buildAppTokens(
 
 private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTokens {
     val miuix = style == UiStyle.MIUIX
-    val canvas = if (miuix) Color(0xFFF7F7F7) else when (accent) {
+    val effectiveAccent = if (miuix && accent == AccentPalette.MONO) AccentPalette.BLUE else accent
+    val canvas = if (miuix) Color(0xFFF3F4F6) else when (effectiveAccent) {
         AccentPalette.BLUE -> Color(0xFFF4F7FB)
         AccentPalette.GREEN -> Color(0xFFF4F7F4)
         else -> Color(0xFFF4F5F7)
     }
-    val accentColor = when (accent) {
+    val accentColor = when (effectiveAccent) {
         AccentPalette.BLUE -> if (miuix) Color(0xFF3482FF) else Color(0xFF3F5F90)
         AccentPalette.PURPLE -> if (miuix) Color(0xFF6B5CE7) else Color(0xFF65558F)
         AccentPalette.GREEN -> if (miuix) Color(0xFF2F8F57) else Color(0xFF386A4C)
         else -> Color(0xFF1A1B1E)
     }
-    val accentContainer = when (accent) {
-        AccentPalette.BLUE -> Color(0xFFE3EEFF)
+    val accentContainer = when (effectiveAccent) {
+        AccentPalette.BLUE -> if (miuix) Color(0xFFEAF2FF) else Color(0xFFE3EEFF)
         AccentPalette.PURPLE -> Color(0xFFECE5FF)
         AccentPalette.GREEN -> Color(0xFFDDF3E5)
         else -> Color(0xFFECEEF1)
     }
-    val onAccentContainer = when (accent) {
-        AccentPalette.BLUE -> Color(0xFF0E336E)
+    val onAccentContainer = when (effectiveAccent) {
+        AccentPalette.BLUE -> if (miuix) Color(0xFF1755BF) else Color(0xFF0E336E)
         AccentPalette.PURPLE -> Color(0xFF2B1B54)
         AccentPalette.GREEN -> Color(0xFF0D3D22)
         else -> Color(0xFF141518)
@@ -405,17 +396,17 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
     return AppPaletteTokens(
         canvas = canvas,
         card = if (miuix) Color.White else Color(0xFFFAFBFD),
-        cardHigh = if (miuix) Color(0xFFF0F1F4) else when (accent) {
+        cardHigh = if (miuix) Color(0xFFEFEFF2) else when (effectiveAccent) {
             AccentPalette.BLUE -> Color(0xFFE7EDF6)
             AccentPalette.PURPLE -> Color(0xFFEAE6EF)
             AccentPalette.GREEN -> Color(0xFFE6EFE8)
             else -> Color(0xFFEFF0F3)
         },
-        cardBorder = if (miuix) Color(0x0A000000) else Color(0x10000000),
+        cardBorder = if (miuix) Color.Transparent else Color(0x10000000),
         heroBg = if (miuix) Color.White else accentContainer,
-        heroBorder = if (miuix) Color(0x0D000000) else accentColor.copy(alpha = 0.14f),
+        heroBorder = if (miuix) Color.Transparent else accentColor.copy(alpha = 0.14f),
         onCanvas = Color(0xFF141518),
-        onCanvasSecondary = Color(0xFF646873),
+        onCanvasSecondary = if (miuix) Color(0xFF737780) else Color(0xFF646873),
         accent = accentColor,
         onAccent = Color.White,
         accentContainer = accentContainer,
@@ -429,44 +420,45 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
         red = Color(0xFFC62828),
         redContainer = Color(0xFFFDECEB),
         onRedContainer = Color(0xFF7B1515),
-        divider = Color(0x14000000),
-        iconWell = Color(0xFFF2F3F6),
-        navBar = if (miuix) Color(0xFFF7F7F7) else Color.White,
+        divider = if (miuix) Color(0x0F000000) else Color(0x14000000),
+        iconWell = if (miuix) accentContainer else Color(0xFFF2F3F6),
+        navBar = if (miuix) Color(0xFFF7F7F9) else Color.White,
     )
 }
 
 private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTokens {
     val miuix = style == UiStyle.MIUIX
-    val canvas = if (miuix) Color(0xFF000000) else when (accent) {
+    val effectiveAccent = if (miuix && accent == AccentPalette.MONO) AccentPalette.BLUE else accent
+    val canvas = if (miuix) Color(0xFF000000) else when (effectiveAccent) {
         AccentPalette.BLUE -> Color(0xFF11161E)
         AccentPalette.GREEN -> Color(0xFF111712)
         AccentPalette.PURPLE -> Color(0xFF141318)
         else -> Color(0xFF0E0E10)
     }
-    val card = if (miuix) Color(0xFF1C1C1E) else when (accent) {
+    val card = if (miuix) Color(0xFF1C1C1E) else when (effectiveAccent) {
         AccentPalette.BLUE -> Color(0xFF1A2029)
         AccentPalette.GREEN -> Color(0xFF19201B)
         AccentPalette.PURPLE -> Color(0xFF211F26)
         else -> Color(0xFF1A1A1E)
     }
-    val accentColor = when (accent) {
-        AccentPalette.BLUE -> Color(0xFF5DA0FF)
+    val accentColor = when (effectiveAccent) {
+        AccentPalette.BLUE -> if (miuix) Color(0xFF3482FF) else Color(0xFF5DA0FF)
         AccentPalette.PURPLE -> Color(0xFFC3B1FF)
         AccentPalette.GREEN -> Color(0xFF6ED398)
         else -> Color(0xFFE8EAED)
     }
-    val onAccent = when (accent) {
+    val onAccent = when (effectiveAccent) {
         AccentPalette.MONO -> Color(0xFF121316)
-        else -> Color(0xFF091426)
+        else -> if (miuix) Color.White else Color(0xFF091426)
     }
-    val accentContainer = when (accent) {
-        AccentPalette.BLUE -> Color(0xFF1E365C)
+    val accentContainer = when (effectiveAccent) {
+        AccentPalette.BLUE -> if (miuix) Color(0xFF142847) else Color(0xFF1E365C)
         AccentPalette.PURPLE -> Color(0xFF3A2E5C)
         AccentPalette.GREEN -> Color(0xFF1A3D29)
         else -> Color(0xFF2C2E34)
     }
-    val onAccentContainer = when (accent) {
-        AccentPalette.BLUE -> Color(0xFFD6E6FF)
+    val onAccentContainer = when (effectiveAccent) {
+        AccentPalette.BLUE -> if (miuix) Color(0xFF7CB2FF) else Color(0xFFD6E6FF)
         AccentPalette.PURPLE -> Color(0xFFEAE2FF)
         AccentPalette.GREEN -> Color(0xFFC8F4D8)
         else -> Color(0xFFF2F3F6)
@@ -474,10 +466,10 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
     return AppPaletteTokens(
         canvas = canvas,
         card = card,
-        cardHigh = if (miuix) Color(0xFF262629) else Color(0xFF26252D),
-        cardBorder = Color(0x16FFFFFF),
+        cardHigh = if (miuix) Color(0xFF26262A) else Color(0xFF26252D),
+        cardBorder = if (miuix) Color.Transparent else Color(0x16FFFFFF),
         heroBg = if (miuix) card else accentContainer,
-        heroBorder = if (miuix) Color(0x1EFFFFFF) else accentColor.copy(alpha = 0.22f),
+        heroBorder = if (miuix) Color.Transparent else accentColor.copy(alpha = 0.22f),
         onCanvas = Color(0xFFF2F2F5),
         onCanvasSecondary = Color(0xFF9C9FA8),
         accent = accentColor,
@@ -494,7 +486,7 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
         redContainer = Color(0xFF471E1C),
         onRedContainer = Color(0xFFF9DEDC),
         divider = Color(0x18FFFFFF),
-        iconWell = if (miuix) Color(0xFF28282C) else Color(0xFF26262C),
-        navBar = if (miuix) Color(0xFF0D0D0F) else card,
+        iconWell = if (miuix) accentContainer else Color(0xFF26262C),
+        navBar = if (miuix) Color(0xFF0A0A0C) else card,
     )
 }
