@@ -14,6 +14,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import com.ccmra.adblockpro.ui.AccentPalette
 import com.ccmra.adblockpro.ui.ThemeMode
 import com.ccmra.adblockpro.ui.UiPreferencesState
@@ -71,9 +73,15 @@ fun AdBlockProTheme(
 
     val m3Scheme = buildMaterial3ColorScheme(context, prefs.accent, isDark)
     val tokens = buildAppTokens(prefs.accent, prefs.style, isDark, m3Scheme)
+    val baseDensity = LocalDensity.current
+    val scaledDensity = Density(
+        density = baseDensity.density,
+        fontScale = baseDensity.fontScale * prefs.fontScale.multiplier,
+    )
 
     val themedContent: @Composable () -> Unit = {
         CompositionLocalProvider(
+            LocalDensity provides scaledDensity,
             LocalUiStyle provides prefs.style,
             LocalIsDarkTheme provides isDark,
             LocalAppTokens provides tokens,

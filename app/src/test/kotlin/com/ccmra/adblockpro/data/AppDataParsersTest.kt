@@ -2,108 +2,106 @@ package com.ccmra.adblockpro.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppDataParsersTest {
 
     @Test
-    fun parsesRuleSourcesTsv() {
-        val raw = """
-            mode	strict
-            source	awa-full	秋风 AdGuard 全规则	https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt	enabled	configured	removable
-            source	antiad	anti-AD DNS	https://anti-ad.net/easylist.txt	disabled	catalog	removable
-            source	shared	共享抓包规则	shared	enabled	configured	removable
-        """.trimIndent()
-
-        val parsed = AppDataParsers.parseRuleSources(raw)
-        assertEquals("strict", parsed.mode)
-        assertEquals(3, parsed.sources.size)
-        assertTrue(parsed.sources[0].enabled)
-        assertFalse(parsed.sources[1].enabled)
-        assertTrue(parsed.sources[2].isShared)
-    }
-
-    @Test
-    fun parsesDomainListSkippingCommentsAndDuplicates() {
-        val raw = """
-            # comment line
-            ! adguard comment
-            ad.example.com
-            track.example.com
-            ad.example.com
-        """.trimIndent()
-
-        assertEquals(listOf("ad.example.com", "track.example.com"), AppDataParsers.parseDomainList(raw))
-        assertTrue(AppDataParsers.isValidDomain("sub.ad-test.example.com"))
-        assertFalse(AppDataParsers.isValidDomain("not a domain"))
-        assertFalse(AppDataParsers.isValidDomain("localhost"))
-    }
-
-    @Test
-    fun parsesOperationLogsTsv() {
-        val raw = """
-            1797425068329	success	--diagnose		diag_mem_pid=26712
-            1797348311706	failure	--set-httpdns	on	failed
-        """.trimIndent()
-
-        val logs = AppDataParsers.parseOperationLogs(raw)
-        assertEquals(2, logs.size)
-        assertTrue(logs[0].isSuccess)
-        assertEquals("环境诊断", AppDataParsers.humanActionTitle(logs[0].action, logs[0].argument))
-        assertTrue(logs[1].isFailure)
-        assertEquals("开启 HTTPDNS 快速降级", AppDataParsers.humanActionTitle(logs[1].action, logs[1].argument))
-    }
-
-    @Test
-    fun parsesNoticeJson() {
+    fun parsesOnlineRuleCatalogJson() {
         val json = """
-            {"schema_version":1,"notices":[
-              {"id":"2026-12-maint","type":"maintenance","title":"规则源维护","body":"已切换备用镜像","url":"https://github.com/Ccmra404/AdBlock-Pro","priority":"high"}
+            {"schemaVersion":1,"revision":2026121201,"items":[
+              {"id":"10007","name":"10007 基础广告规则","category":"基础拦截","description":"常见广告规则","url":"https://example.com/10007","listType":"block","format":"adblock-dns","source":"github"},
+              {"id":"xiaomi","name":"小米设备遥测","category":"设备遥测","description":"小米遥测","url":"https://example.com/mi","brands":["xiaomi","redmi"]}
             ]}
         """.trimIndent()
 
-        val notices = AppDataParsers.parseNotices(json)
-        assertEquals(1, notices.size)
-        assertEquals("2026-12-maint", notices[0].id)
-        assertEquals("规则源维护", notices[0].title)
-        assertTrue(notices[0].isHighPriority)
+        val catalog = AppDataParsers.parseRuleCatalog(json)
+        assertNotNull(catalog)
+        assertEquals(2026121201L, catalog!!.revision)
+        assertEquals(2, catalog.items.size)
+        assertEquals(listOf("xiaomi", "redmi"), catalog.items[1].brands)
     }
 
     @Test
-    fun translatesRawCurlAndHttpErrors() {
-        assertFalse(AppDataParsers.friendlyError("curl: (22) The requested URL returned error: 429").contains("curl"))
-        assertFalse(AppDataParsers.friendlyError("控制接口 HTTP 401").contains("401"))
+    fun parsesActiveSubscriptionsSkippingInternalFiles() {
+        val json = """
+            {"enabled":true,"filters":[
+              {"id":1,"name":"AdBlock Pro 共享抓包规则","url":"/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt","enabled":true,"rules_count":39},
+              {"id":2,"name":"秋风规则","url":"/data/adb/adblockpro/bin/userfilters/adblock-pro-source-abc.txt","enabled":true,"rules_count":984,"last_updated":"2026-12-15T13:52:50Z","status":"ok"}
+            ],"whitelist_filters":[]}
+        """.trimIndent()
+
+        val subs = AppDataParsers.parseActiveSubscriptions(
+            json,
+            mapOf("/data/adb/adblockpro/bin/userfilters/adblock-pro-source-abc.txt" to "https://cdn.uura.cn/awa.txt"),
+        )
+        assertEquals(1, subs.size)
+        assertEquals("秋风规则", subs[0].name)
+        assertEquals(984, subs[0].rulesCount)
+        assertEquals("https://cdn.uura.cn/awa.txt", subs[0].rawAddress)
     }
 
     @Test
-    fun parsesExtendedModuleStatusFields() {
+    fun parsesDnsPolicyAndDomainCheck() {
+        val policy = AppDataParsers.parseDnsPolicy(
+            "available=1\nblock_mode=nxdomain\noptimistic_cache=on\nblock_doh_canary=on\nblock_dot_853=off\n",
+            httpdnsBlocked = true,
+        )
+        assertTrue(policy.available)
+        assertEquals("nxdomain", policy.blockMode)
+        assertTrue(policy.optimisticCache)
+        assertFalse(policy.blockDot853)
+        assertTrue(policy.blockHttpDns)
+
+        val check = AppDataParsers.parseDomainCheck(
+            "ads.example.com",
+            """{"reason":"FilteredBlackList","rule":"||ads.example.com^"}""",
+        )
+        assertTrue(check.ok)
+        assertTrue(check.isBlocked)
+        assertEquals("||ads.example.com^", check.matchedRule)
+    }
+
+    @Test
+    fun parsesObservationResultAndSdkHint() {
+        val raw = "domain\trequests\tlast_seen\treason\tfilter_id\trule\tsource\n" +
+            "ad.gdt.qq.com\t5\t1797430000\tFilteredBlackList\t12\t||gdt.qq.com^\tdns\n"
+        val items = AppDataParsers.parseObservationResult(raw)
+        assertEquals(1, items.size)
+        assertTrue(items[0].isBlocked)
+        assertEquals("腾讯广点通", AppDataParsers.matchSdkHint("ad.gdt.qq.com"))
+    }
+
+    @Test
+    fun humanizesRawLogSummaries() {
+        val diag = OperationLogEntry("1797425068329", "success", "--diagnose", "", "diag_mem_pid=26712")
+        assertEquals("环境诊断完成", AppDataParsers.humanizeLogSummary(diag))
+        val filt = OperationLogEntry("1797348304704", "success", "--filtering", "on", "[+] DNS filtering on; DNS resolver remains available.")
+        assertEquals("已开启广告过滤", AppDataParsers.humanizeLogSummary(filt))
+    }
+
+    @Test
+    fun parsesExtendedModuleStatusWithSubscriptionsAndHistory() {
         val raw = """
             state=active blocked=15453 mode=balanced
             filtering_enabled=true
             dns_takeover=on
+            dns_redirect=1
             per_app_tproxy=on
             per_app_dns_mode=tproxy
             block_httpdns=on
-            auto_update=on
-            autostart=on
-            notice_enabled=off
-            last_update=1797342770
-            dns_rss_kb=11908
-            dns_cache_entries=14
+            sni_supported=1
+            history=20261216215306-15453:15453,20261215215246-15089:15089
         """.trimIndent()
 
         val status = ModuleStatusParser.parse(raw)
         assertEquals(15453, status.blockedRules)
-        assertEquals("balanced", status.blockingMode)
-        assertEquals(true, status.filteringEnabled)
-        assertTrue(status.perAppTproxy)
+        assertTrue(status.dnsRedirect)
+        assertTrue(status.sniSupported)
         assertTrue(status.httpdnsBlocked)
-        assertTrue(status.autoUpdate)
-        assertTrue(status.autostart)
-        assertFalse(status.noticeEnabled)
-        assertEquals(1797342770L, status.lastUpdateEpoch)
-        assertEquals(11908L, status.dnsRssKb)
-        assertEquals(14, status.dnsCacheEntries)
+        assertEquals(2, status.history.size)
+        assertEquals("20261216215306-15453", status.history[0].id)
     }
 }

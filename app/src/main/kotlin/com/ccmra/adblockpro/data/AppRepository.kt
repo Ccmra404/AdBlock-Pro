@@ -2,6 +2,7 @@ package com.ccmra.adblockpro.data
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.util.Base64
 import com.ccmra.adblockpro.web.RootShell
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -9,13 +10,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * Unified data repository for all five native tabs.
- *
- * Read-heavy core endpoints (`/api/v1/status`, `/api/v1/querylog`, filtering,
- * cache clear) go over the in-memory loopback Bearer client first (zero `su`
- * once warm) and fall back to `su` seamlessly. Module configuration, rule
- * sources, personal lists, notices and background jobs reuse the exact audited
- * shell scripts already shipped with the module.
+ * Unified data repository for all five native tabs, 1:1 aligned with the
+ * module's audited CLI scripts and loopback API.
  */
 class AppRepository(
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -24,7 +20,7 @@ class AppRepository(
 ) {
 
     suspend fun loadSnapshot(): Snapshot = withContext(io) {
-        val moduleResult = Shell.run(EXTENDED_MODULE_STATUS_CMD, 4_000L)
+        val moduleResult = Shell.run(EXTENDED_MODULE_STATUS_CMD, 4_500L)
         val module = moduleResult.stdout.takeIf { moduleResult.ok }?.let(ModuleStatusParser::parse)
 
         val loopbackResp = appControl.request("GET", "/api/v1/status")
@@ -53,8 +49,7 @@ class AppRepository(
     suspend fun loadQueryLogEnabled(): Boolean? = withContext(io) {
         val res = Shell.run("$CURL $CURL_ARGS http://localhost/control/querylog_config", 2_500L)
         if (!res.ok) return@withContext null
-        val match = Regex("\"enabled\"\\s*:\\s*(true|false)").find(res.stdout)
-        match?.groupValues?.get(1)?.toBoolean()
+        Regex("\"enabled\"\\s*:\\s*(true|false)").find(res.stdout)?.groupValues?.get(1)?.toBoolean()
     }
 
     suspend fun setQueryLogEnabled(enabled: Boolean): ActionResult = withContext(io) {
@@ -78,18 +73,11 @@ class AppRepository(
                 if (uid != null) append("uid=").append(uid).append('&')
                 append("limit=").append(limit)
             }
-            val fallback = Shell.run(
-                "$CURL $CURL_ARGS '$API/querylog?$query'",
-                3_000L,
-            )
+            val fallback = Shell.run("$CURL $CURL_ARGS '$API/querylog?$query'", 3_000L)
             if (fallback.ok) {
                 val payload = QueryLogParser.parsePayload(fallback.stdout)
                 if (payload != null) {
-                    return@withContext QueryLogResult(
-                        ok = true,
-                        entries = payload.entries,
-                        oldest = payload.oldest,
-                    )
+                    return@withContext QueryLogResult(ok = true, entries = payload.entries, oldest = payload.oldest)
                 }
             }
             return@withContext QueryLogResult(
@@ -125,13 +113,6 @@ class AppRepository(
             if (it.ok) it else it.copy(message = AppDataParsers.friendlyError(it.message))
         }
 
-    suspend fun setPerAppTproxy(enabled: Boolean): ActionResult = runJobSync(
-        action = "--set-per-app-tproxy",
-        arg = if (enabled) "on" else "off",
-        successMsg = if (enabled) "分应用 TPROXY 已开启" else "分应用 TPROXY 已关闭",
-        timeoutMs = 15_000L,
-    )
-
     suspend fun setHttpDns(enabled: Boolean): ActionResult = runJobSync(
         action = "--set-httpdns",
         arg = if (enabled) "on" else "off",
@@ -151,30 +132,52 @@ class AppRepository(
             }
         }
 
+    // ---- Rules & Online Rule Catalog (1:1 with WebUI) ----
+
     suspend fun loadRuleSources(): RuleSourcesSnapshot = withContext(io) {
-        val result = Shell.run("sh $WEBUI_CONFIG list-sources", 4_000L)
+        val result = Shell.run("sh $WEBUI_JOB config list-sources", 4_000L)
         if (!result.ok) return@withContext RuleSourcesSnapshot()
         AppDataParsers.parseRuleSources(result.stdout)
     }
 
-    suspend fun setBlockingMode(mode: String): ActionResult = withContext(io) {
-        if (mode !in setOf("light", "balanced", "strict")) {
-            return@withContext ActionResult(false, "无效的拦截模式")
+    /** Loads the online rule catalog (`webui-job.sh config rule-catalog [refresh]`). */
+    suspend fun loadRuleCatalog(refresh: Boolean = false): Pair<RuleCatalog?, String?> = withContext(io) {
+        val cmd = if (refresh) "sh $WEBUI_JOB config rule-catalog refresh" else "sh $WEBUI_JOB config rule-catalog"
+        val res = Shell.run(cmd, if (refresh) 20_000L else 6_000L)
+        if (!res.ok) {
+            return@withContext null to AppDataParsers.friendlyError(res.error.ifBlank { "读取推荐规则目录失败" })
         }
-        val eventId = System.currentTimeMillis().toString()
-        val res = Shell.run("sh $WEBUI_JOB config set-mode $mode $eventId", 8_000L)
-        if (res.ok) ActionResult(true, "已切换模式，点击「立即更新规则」后生效")
+        val parsed = AppDataParsers.parseRuleCatalog(res.stdout)
+        if (parsed == null) {
+            null to "推荐目录格式无效，请稍后刷新重试"
+        } else {
+            parsed to null
+        }
+    }
+
+    suspend fun toggleSubscription(sub: ActiveSubscription, enabled: Boolean): ActionResult = withContext(io) {
+        val syncArg = if (sub.sourceUrl.startsWith("https://")) " ${RootShell.quote(sub.sourceUrl)}" else ""
+        val cmd = "sh $WEBUI_JOB config subscription-set ${RootShell.quote(sub.url)} ${sub.listType} enabled $enabled$syncArg"
+        val res = Shell.run(cmd, 10_000L)
+        if (res.ok) ActionResult(true, if (enabled) "已启用「${sub.name}」" else "已停用「${sub.name}」")
         else ActionResult(false, AppDataParsers.friendlyError(res.error))
     }
 
-    suspend fun setSourceEnabled(url: String, enabled: Boolean): ActionResult = withContext(io) {
-        val state = if (enabled) "on" else "off"
-        val eventId = System.currentTimeMillis().toString()
-        val res = Shell.run(
-            "sh $WEBUI_JOB config set-source ${RootShell.quote(url)} $state $eventId",
-            8_000L,
-        )
-        if (res.ok) ActionResult(true, if (enabled) "已启用规则源" else "已停用规则源")
+    suspend fun renameSubscription(sub: ActiveSubscription, newName: String): ActionResult = withContext(io) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return@withContext ActionResult(false, "名称不能为空")
+        val syncArg = if (sub.sourceUrl.startsWith("https://")) " ${RootShell.quote(sub.sourceUrl)}" else ""
+        val cmd = "sh $WEBUI_JOB config subscription-set ${RootShell.quote(sub.url)} ${sub.listType} name ${RootShell.quote(clean)}$syncArg"
+        val res = Shell.run(cmd, 10_000L)
+        if (res.ok) ActionResult(true, "已改名为「$clean」")
+        else ActionResult(false, AppDataParsers.friendlyError(res.error))
+    }
+
+    suspend fun removeSubscription(sub: ActiveSubscription): ActionResult = withContext(io) {
+        val syncArg = if (sub.sourceUrl.startsWith("https://")) " ${RootShell.quote(sub.sourceUrl)}" else ""
+        val cmd = "sh $WEBUI_JOB config subscription-remove ${RootShell.quote(sub.url)} ${sub.listType}$syncArg"
+        val res = Shell.run(cmd, 10_000L)
+        if (res.ok) ActionResult(true, "已移除「${sub.name}」")
         else ActionResult(false, AppDataParsers.friendlyError(res.error))
     }
 
@@ -182,28 +185,92 @@ class AppRepository(
         val trimmedUrl = url.trim()
         val trimmedName = name.trim()
         if (!trimmedUrl.startsWith("https://")) {
-            return@withContext ActionResult(false, "规则源地址需以 https:// 开头")
+            return@withContext ActionResult(false, "订阅地址需以 https:// 开头")
         }
         if (trimmedName.isEmpty()) {
-            return@withContext ActionResult(false, "请填写规则源名称")
+            return@withContext ActionResult(false, "请填写订阅名称")
         }
         val eventId = System.currentTimeMillis().toString()
         val res = Shell.run(
             "sh $WEBUI_JOB config add-source ${RootShell.quote(trimmedUrl)} ${RootShell.quote(trimmedName)} $eventId",
             8_000L,
         )
-        if (res.ok) ActionResult(true, "已添加规则源「$trimmedName」")
+        if (res.ok) ActionResult(true, "已加入「$trimmedName」，点击「全部更新」下载并生效")
         else ActionResult(false, AppDataParsers.friendlyError(res.error))
     }
 
-    suspend fun removeSource(url: String): ActionResult = withContext(io) {
-        val eventId = System.currentTimeMillis().toString()
-        val res = Shell.run(
-            "sh $WEBUI_JOB config remove-source ${RootShell.quote(url)} $eventId",
-            8_000L,
+    suspend fun checkDomain(rawDomain: String): DomainCheckResult = withContext(io) {
+        val domain = AppDataParsers.normalizeDomain(rawDomain)
+        if (!AppDataParsers.isValidDomain(domain)) {
+            return@withContext DomainCheckResult(domain, false, "域名格式无效", "请输入完整域名，例如 ads.example.com")
+        }
+        val res = Shell.run("sh $BINDHOSTS_SCRIPT --check-domain ${RootShell.quote(domain)}", 6_000L)
+        if (!res.ok) {
+            return@withContext DomainCheckResult(domain, false, "检查失败", AppDataParsers.friendlyError(res.error))
+        }
+        AppDataParsers.parseDomainCheck(domain, res.stdout)
+    }
+
+    suspend fun rollbackHistory(historyId: String): ActionResult = runJobSync(
+        action = "--rollback-history",
+        arg = historyId,
+        successMsg = "已恢复历史规则快照",
+        timeoutMs = 30_000L,
+    )
+
+    suspend fun updateRulesWithProgress(onLog: (String) -> Unit): ActionResult =
+        runJobWithPolling("--update", "", "规则更新完成", 180_000L, onLog)
+
+    // ---- Domain Observation (`--observe`) & Personal Lists ----
+
+    suspend fun runObservationJob(
+        durationSec: Int,
+        packageName: String,
+        sniEnabled: Boolean,
+        onStatus: (String) -> Unit,
+    ): Pair<List<ObservationDomain>, String?> = withContext(io) {
+        val jobId = System.currentTimeMillis().toString()
+        if (sniEnabled) {
+            appControl.request("POST", "/api/v1/sni-observe", """{"enabled":true}""")
+        }
+        val start = Shell.run(
+            "sh $WEBUI_JOB start $jobId --observe $durationSec ${RootShell.quote(packageName)}",
+            6_000L,
         )
-        if (res.ok) ActionResult(true, "已移除规则源")
-        else ActionResult(false, AppDataParsers.friendlyError(res.error))
+        if (!start.ok) {
+            return@withContext emptyList<ObservationDomain>() to AppDataParsers.friendlyError(start.error)
+        }
+        val deadline = System.currentTimeMillis() + (durationSec + 25) * 1000L
+        while (System.currentTimeMillis() < deadline) {
+            delay(800L)
+            val poll = Shell.run("sh $WEBUI_JOB poll $jobId", 4_000L)
+            if (!poll.ok) continue
+            val text = poll.stdout
+            val doneIdx = text.lastIndexOf("\nJOB_DONE=")
+            val invalidIdx = text.lastIndexOf("JOB_INVALID=")
+            val cleanLog = when {
+                doneIdx >= 0 -> text.substring(0, doneIdx).trim()
+                invalidIdx >= 0 -> text.substring(0, invalidIdx).trim()
+                else -> text.trim()
+            }
+            if (cleanLog.isNotEmpty()) onStatus(cleanLog.lineSequence().lastOrNull().orEmpty())
+            if (doneIdx >= 0) {
+                val code = text.substring(doneIdx + "\nJOB_DONE=".length).trim().toIntOrNull() ?: 1
+                if (code != 0) {
+                    return@withContext emptyList<ObservationDomain>() to "观察未完成（退出码 $code），请检查目标应用与 DNS 核心"
+                }
+                val result = Shell.run("sh $WEBUI_JOB observe-result $jobId", 5_000L)
+                if (!result.ok) {
+                    return@withContext emptyList<ObservationDomain>() to AppDataParsers.friendlyError(result.error)
+                }
+                val domains = AppDataParsers.parseObservationResult(result.stdout)
+                return@withContext domains to null
+            }
+            if (invalidIdx >= 0) {
+                return@withContext emptyList<ObservationDomain>() to "观察任务意外中断，请重试"
+            }
+        }
+        emptyList<ObservationDomain>() to "等待观察结果超时，请重试"
     }
 
     suspend fun loadPersonalLists(): Pair<List<String>, List<String>> = withContext(io) {
@@ -216,7 +283,7 @@ class AppRepository(
         withContext(io) {
             val domain = AppDataParsers.normalizeDomain(rawDomain)
             if (!AppDataParsers.isValidDomain(domain)) {
-                return@withContext ActionResult(false, "域名格式无效，请输入如 ad.example.com")
+                return@withContext ActionResult(false, "域名格式无效，请输入如 ads.example.com")
             }
             val cmd = if (isBlock) "add-blacklist" else "add-whitelist"
             val eventId = System.currentTimeMillis().toString()
@@ -225,7 +292,7 @@ class AppRepository(
             if (applyNow) {
                 val applied = runJobSync("--apply-personal", "", "已应用个人名单", 15_000L)
                 if (!applied.ok) {
-                    return@withContext ActionResult(true, "已保存 $domain（生效中：${applied.message}）")
+                    return@withContext ActionResult(true, "已保存 $domain（应用提示：${applied.message}）")
                 }
             }
             val listName = if (isBlock) "拦截名单" else "放行名单"
@@ -245,8 +312,57 @@ class AppRepository(
             ActionResult(true, "已移除 $clean")
         }
 
-    suspend fun updateRulesWithProgress(onLog: (String) -> Unit): ActionResult =
-        runJobWithPolling("--update", "", "规则更新完成", 180_000L, onLog)
+    suspend fun importPersonalText(targetBlock: Boolean, rawText: String): ActionResult = withContext(io) {
+        if (rawText.isBlank()) return@withContext ActionResult(false, "请先粘贴要导入的规则文本")
+        val target = if (targetBlock) "block" else "allow"
+        val encoded = Base64.encodeToString(rawText.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val eventId = System.currentTimeMillis().toString()
+        val res = Shell.run("sh $WEBUI_JOB config import-personal $target $encoded $eventId", 15_000L)
+        if (!res.ok) return@withContext ActionResult(false, AppDataParsers.friendlyError(res.error))
+        runJobSync("--apply-personal", "", "已应用个人名单", 15_000L)
+        val summaryLine = res.stdout.lineSequence().lastOrNull { it.isNotBlank() }?.trim() ?: "个人规则已导入并生效"
+        ActionResult(true, summaryLine)
+    }
+
+    suspend fun exportPersonalRules(): ActionResult = withContext(io) {
+        val eventId = System.currentTimeMillis().toString()
+        val res = Shell.run("sh $WEBUI_JOB config export-rules local $eventId", 8_000L)
+        if (res.ok) ActionResult(true, "已导出至 Download/AdBlock Pro")
+        else ActionResult(false, AppDataParsers.friendlyError(res.error))
+    }
+
+    suspend fun loadSharedRules(): List<String> = withContext(io) {
+        val res = Shell.run("sh $WEBUI_JOB config shared-rules", 4_000L)
+        if (!res.ok) return@withContext emptyList()
+        AppDataParsers.parseDomainList(res.stdout)
+    }
+
+    suspend fun syncSharedRules(): ActionResult = runJobSync(
+        action = "--sync-shared",
+        arg = "",
+        successMsg = "共享抓包规则已同步并应用",
+        timeoutMs = 30_000L,
+    )
+
+    // ---- DNS Policy, Diagnostics, Notices, Update & Logs ----
+
+    suspend fun loadDnsPolicy(httpdnsBlocked: Boolean): DnsPolicyInfo = withContext(io) {
+        val res = Shell.run("sh $BINDHOSTS_SCRIPT --dns-policy-info", 4_000L)
+        if (!res.ok) return@withContext DnsPolicyInfo(available = false, blockHttpDns = httpdnsBlocked)
+        AppDataParsers.parseDnsPolicy(res.stdout, httpdnsBlocked = httpdnsBlocked)
+    }
+
+    suspend fun saveDnsPolicy(policy: DnsPolicyInfo, previousHttpDns: Boolean): ActionResult = withContext(io) {
+        val payload = "${policy.blockMode}:${if (policy.optimisticCache) "on" else "off"}:" +
+            "${if (policy.blockDohCanary) "on" else "off"}:${if (policy.blockDot853) "on" else "off"}"
+        val main = runJobSync("--dns-policy", payload, "拦截与缓存策略已保存", 20_000L)
+        if (!main.ok) return@withContext main
+        if (policy.blockHttpDns != previousHttpDns) {
+            val h = setHttpDns(policy.blockHttpDns)
+            if (!h.ok) return@withContext h
+        }
+        ActionResult(true, "拦截与缓存策略已保存并生效")
+    }
 
     suspend fun runDiagnoseWithProgress(onLog: (String) -> Unit): ActionResult =
         runJobWithPolling("--diagnose", "", "环境诊断完成", 45_000L, onLog)
@@ -291,18 +407,22 @@ class AppRepository(
         if (res.ok) res.stdout.trim() else AppDataParsers.friendlyError(res.error)
     }
 
+    suspend fun loadRecentFullLogsText(): String = withContext(io) {
+        val res = Shell.run("sh $WEBUI_JOB recent-full", 5_000L)
+        if (res.ok) res.stdout.trim() else ""
+    }
+
     suspend fun clearOperationLogs(): ActionResult = withContext(io) {
         val res = Shell.run("sh $WEBUI_JOB clear", 5_000L)
-        if (res.ok) ActionResult(true, "已完成日志清理")
+        if (res.ok) ActionResult(true, "已清空已完成日志")
         else ActionResult(false, AppDataParsers.friendlyError(res.error))
     }
 
     suspend fun loadInstalledApps(context: Context): List<InstalledAppInfo> = withContext(io) {
         try {
             val pm = context.packageManager
-            val byUid = LinkedHashMap<Int, InstalledAppInfo>()
-            val apps = pm.getInstalledApplications(0)
-            for (info in apps) {
+            val byPkg = LinkedHashMap<String, InstalledAppInfo>()
+            for (info in pm.getInstalledApplications(0)) {
                 if (info.packageName == context.packageName) continue
                 val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
                     (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
@@ -311,17 +431,14 @@ class AppRepository(
                 } catch (_: Exception) {
                     info.packageName
                 }
-                val existing = byUid[info.uid]
-                if (existing == null || (existing.isSystem && !isSystem)) {
-                    byUid[info.uid] = InstalledAppInfo(
-                        uid = info.uid,
-                        packageName = info.packageName,
-                        label = label,
-                        isSystem = isSystem,
-                    )
-                }
+                byPkg[info.packageName] = InstalledAppInfo(
+                    uid = info.uid,
+                    packageName = info.packageName,
+                    label = label,
+                    isSystem = isSystem,
+                )
             }
-            byUid.values.sortedWith(compareBy<InstalledAppInfo> { it.isSystem }.thenBy { it.label.lowercase() })
+            byPkg.values.sortedWith(compareBy<InstalledAppInfo> { it.isSystem }.thenBy { it.label.lowercase() })
         } catch (_: Exception) {
             emptyList()
         }

@@ -1,7 +1,9 @@
 package com.ccmra.adblockpro.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,21 +12,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PriorityHigh
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,19 +54,25 @@ import com.ccmra.adblockpro.data.OperationLogEntry
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDivider
-import com.ccmra.adblockpro.ui.theme.FilterPillButton
+import com.ccmra.adblockpro.ui.theme.DualSectionTitle
+import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
+import com.ccmra.adblockpro.ui.theme.DualTextField
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class LogFilter(val label: String) {
-    ALL("全部"),
-    SUCCESS("成功"),
-    FAILURE("失败"),
-}
+private val LOG_FILTERS = listOf("all" to "全部", "running" to "进行中", "failure" to "提醒", "success" to "成功")
 
+/**
+ * 1:1 feature-aligned Operation Logs page matching `webroot/app.js` `logsPage()`:
+ * - Search bar (`搜索操作日志`)
+ * - 4-segment status bar (`全部` | `进行中` | `提醒` | `成功`)
+ * - Section header `操作记录` + compact icon buttons (刷新 / 复制日志 / 清空)
+ * - Retention caption `仅保留最近 120 条操作，不含 DNS 请求详情。`
+ * - Grouped by day, with status icon badge (`✓`/`!`/`i`), humanized Chinese summary & expandable detail dialog
+ */
 @Composable
 fun LogsScreen(
     logs: List<OperationLogEntry>,
@@ -55,21 +80,36 @@ fun LogsScreen(
     selectedDetailTitle: String?,
     selectedDetailBody: String?,
     onRefresh: () -> Unit,
+    onCopyAllLogs: () -> Unit,
     onOpenDetail: (OperationLogEntry) -> Unit,
     onDismissDetail: () -> Unit,
     onClearLogs: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
-    var filter by remember { mutableStateOf(LogFilter.ALL) }
+    val clipboard = LocalClipboardManager.current
+    var search by remember { mutableStateOf("") }
+    var filterIdx by remember { mutableIntStateOf(0) }
     var confirmClear by remember { mutableStateOf(false) }
 
-    val filtered = remember(logs, filter) {
-        when (filter) {
-            LogFilter.ALL -> logs
-            LogFilter.SUCCESS -> logs.filter { it.isSuccess }
-            LogFilter.FAILURE -> logs.filter { it.isFailure }
+    val filterKey = LOG_FILTERS[filterIdx].first
+    val groupedByDay = remember(logs, filterKey, search) {
+        val q = search.trim().lowercase()
+        val matched = logs.filter { entry ->
+            val okStatus = filterKey == "all" || entry.status == filterKey
+            if (!okStatus) return@filter false
+            if (q.isEmpty()) return@filter true
+            val title = AppDataParsers.humanActionTitle(entry.action, entry.argument).lowercase()
+            val summary = AppDataParsers.humanizeLogSummary(entry).lowercase()
+            title.contains(q) || summary.contains(q) || entry.argument.lowercase().contains(q)
         }
+        val groups = LinkedHashMap<String, MutableList<OperationLogEntry>>()
+        for (entry in matched) {
+            val day = formatDayLabel(entry.id)
+            groups.getOrPut(day) { ArrayList() }.add(entry)
+        }
+        groups.entries.toList()
     }
 
     LazyColumn(
@@ -77,39 +117,68 @@ fun LogsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(key = "logs_toolbar") {
+        item(key = "logs_search_and_filter") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DualTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = "搜索操作日志",
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = tokens.onCanvasSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = if (search.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { search = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
+                DualSegmentedTabs(
+                    tabs = LOG_FILTERS.map { it.second },
+                    selectedIndex = filterIdx,
+                    onSelected = { filterIdx = it },
+                )
+            }
+        }
+
+        item(key = "logs_head") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LogFilter.entries.forEach { f ->
-                        FilterPillButton(
-                            label = f.label,
-                            selected = filter == f,
-                            onClick = { filter = f },
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterPillButton(
-                        label = "刷新",
-                        selected = false,
-                        onClick = { if (!loading) onRefresh() },
+                Column {
+                    DualSectionTitle("操作记录")
+                    Text(
+                        text = "仅保留最近 120 条操作，不含 DNS 请求详情。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                        modifier = Modifier.padding(start = 6.dp),
                     )
-                    if (logs.isNotEmpty()) {
-                        FilterPillButton(
-                            label = "清空",
-                            selected = false,
-                            onClick = { if (!loading) confirmClear = true },
-                        )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onRefresh, enabled = !loading) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = onCopyAllLogs, enabled = logs.isNotEmpty()) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "复制日志", tint = tokens.onCanvas, modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(onClick = { confirmClear = true }, enabled = logs.isNotEmpty() && !loading) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "清空日志", tint = tokens.red, modifier = Modifier.size(20.dp))
                     }
                 }
             }
         }
 
-        if (filtered.isEmpty()) {
+        if (groupedByDay.isEmpty()) {
             item(key = "logs_empty") {
                 DualCard(insidePadding = PaddingValues(24.dp)) {
                     Column(
@@ -117,71 +186,29 @@ fun LogsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = if (loading) "正在读取运行日志…" else "暂无匹配的操作记录",
+                            text = if (loading) "正在读取日志…" else if (logs.isEmpty()) "暂无操作记录" else "没有符合条件的日志",
                             style = MaterialTheme.typography.titleSmall,
                             color = tokens.onCanvas,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "规则更新、环境诊断、开关切换等操作会按时间自动记录于此。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onCanvasSecondary,
                         )
                     }
                 }
             }
         } else {
-            item(key = "logs_card") {
-                DualCard {
-                    filtered.forEachIndexed { idx, entry ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenDetail(entry) }
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = AppDataParsers.humanActionTitle(entry.action, entry.argument),
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = tokens.onCanvas,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                val (statusLabel, bg, fg) = when {
-                                    entry.isSuccess -> Triple("成功", tokens.greenContainer, tokens.onGreenContainer)
-                                    entry.isFailure -> Triple("失败", tokens.redContainer, tokens.onRedContainer)
-                                    else -> Triple("进行中", tokens.amberContainer, tokens.onAmberContainer)
-                                }
-                                StatusPill(text = statusLabel, containerColor = bg, contentColor = fg)
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = entry.summary.ifBlank { entry.argument.ifBlank { "点击查看命令输出" } },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = tokens.onCanvasSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = formatJobIdTime(entry.id),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = tokens.onCanvasSecondary,
-                                )
+            groupedByDay.forEach { (day, entries) ->
+                item(key = "day_$day") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = day,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.onCanvasSecondary,
+                            modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+                        )
+                        DualCard {
+                            entries.forEachIndexed { idx, entry ->
+                                LogEventRow(entry = entry, onClick = { onOpenDetail(entry) })
+                                if (idx < entries.lastIndex) DualDivider()
                             }
                         }
-                        if (idx < filtered.lastIndex) DualDivider()
                     }
                 }
             }
@@ -211,6 +238,16 @@ fun LogsScreen(
                 )
             },
             confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(selectedDetailBody))
+                        onShowMessage("已复制命令输出")
+                    },
+                ) {
+                    Text("复制输出")
+                }
+            },
+            dismissButton = {
                 TextButton(onClick = onDismissDetail) { Text("关闭") }
             },
         )
@@ -231,12 +268,90 @@ fun LogsScreen(
     }
 }
 
-private fun formatJobIdTime(id: String): String {
-    val ms = id.toLongOrNull() ?: return id
+@Composable
+private fun LogEventRow(
+    entry: OperationLogEntry,
+    onClick: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val (icon, iconBg, iconTint) = when {
+        entry.isSuccess -> Triple(Icons.Rounded.Check, tokens.greenContainer, tokens.onGreenContainer)
+        entry.isFailure -> Triple(Icons.Rounded.PriorityHigh, tokens.redContainer, tokens.onRedContainer)
+        else -> Triple(Icons.Rounded.Info, tokens.cardHigh, tokens.onCanvasSecondary)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = AppDataParsers.humanActionTitle(entry.action, entry.argument),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = tokens.onCanvas,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (entry.isFailure || entry.isRunning) {
+                    Spacer(Modifier.width(6.dp))
+                    StatusPill(
+                        text = if (entry.isFailure) "提醒" else "进行中",
+                        containerColor = if (entry.isFailure) tokens.redContainer else tokens.amberContainer,
+                        contentColor = if (entry.isFailure) tokens.onRedContainer else tokens.onAmberContainer,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = formatTimeLabel(entry.id),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = tokens.onCanvasSecondary,
+                )
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = AppDataParsers.humanizeLogSummary(entry),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.onCanvasSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun formatDayLabel(id: String): String {
+    val ms = id.toLongOrNull() ?: return "日期未知"
+    val epochMs = if (ms < 10_000_000_000L) ms * 1000L else ms
     return try {
-        val epochMs = if (ms < 10_000_000_000L) ms * 1000L else ms
-        SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(epochMs))
+        SimpleDateFormat("yyyy/M/d", Locale.CHINA).format(Date(epochMs))
     } catch (_: Exception) {
-        id
+        "日期未知"
+    }
+}
+
+private fun formatTimeLabel(id: String): String {
+    val ms = id.toLongOrNull() ?: return ""
+    val epochMs = if (ms < 10_000_000_000L) ms * 1000L else ms
+    return try {
+        SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date(epochMs))
+    } catch (_: Exception) {
+        ""
     }
 }

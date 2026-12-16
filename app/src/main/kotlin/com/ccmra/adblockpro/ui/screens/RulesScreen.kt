@@ -1,6 +1,7 @@
 package com.ccmra.adblockpro.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,26 +14,37 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ccmra.adblockpro.data.RuleSource
+import com.ccmra.adblockpro.data.ActiveSubscription
+import com.ccmra.adblockpro.data.CatalogItem
+import com.ccmra.adblockpro.data.DomainCheckResult
+import com.ccmra.adblockpro.data.RuleCatalog
+import com.ccmra.adblockpro.data.RuleHistoryEntry
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.ui.theme.DualCard
@@ -44,104 +56,179 @@ import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualSwitch
 import com.ccmra.adblockpro.ui.theme.DualTextField
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
+import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.StatusPill
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
-private val MODES = listOf("light" to "轻量", "balanced" to "均衡", "strict" to "严格")
+private enum class RulesMoreTool { NONE, HISTORY, DOMAIN_CHECK }
 
+/**
+ * 1:1 feature-aligned Rules Management page matching `webroot/app.js` `rulesPage()`:
+ * - Summary card: 已加载规则条目 + 已启用 X / Y 个订阅 · 更新于 ... + [+ 添加] [全部更新] [更多]
+ * - Add panel: Online 推荐规则 (`rule-catalog` + `刷新目录` + brand highlight) & 自定义 HTTPS
+ * - 我的订阅: real active subscriptions from `dns_filter_json` with rule count, toggle & manage menu
+ * - 更多工具: 历史回滚 (`history`) + 域名检查 (`--check-domain`) + 自动更新状态
+ */
 @Composable
 fun RulesScreen(
     snapshot: Snapshot?,
     sourcesSnapshot: RuleSourcesSnapshot,
+    catalog: RuleCatalog?,
+    catalogLoading: Boolean,
+    catalogError: String?,
     updatingRules: Boolean,
     updateProgressLog: String,
+    domainCheckResult: DomainCheckResult?,
+    domainCheckLoading: Boolean,
     busyAction: String?,
-    onSelectMode: (String) -> Unit,
-    onToggleSource: (RuleSource, Boolean) -> Unit,
-    onAddSource: (url: String, name: String) -> Unit,
-    onRemoveSource: (RuleSource) -> Unit,
+    onOpenCatalog: () -> Unit,
+    onRefreshCatalog: () -> Unit,
+    onAddCustomSource: (url: String, name: String) -> Unit,
+    onToggleSubscription: (ActiveSubscription, Boolean) -> Unit,
+    onRenameSubscription: (ActiveSubscription, String) -> Unit,
+    onRemoveSubscription: (ActiveSubscription) -> Unit,
     onUpdateRules: () -> Unit,
+    onToggleAutoUpdate: (Boolean) -> Unit,
+    onCheckDomain: (String) -> Unit,
+    onQuickBlockDomain: (String) -> Unit,
+    onQuickAllowDomain: (String) -> Unit,
+    onRollbackHistory: (RuleHistoryEntry) -> Unit,
+    onOpenSharedRules: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
+    val clipboard = LocalClipboardManager.current
     val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
-    val activeRules = snapshot?.core?.rules?.takeIf { it > 0 } ?: snapshot?.module?.blockedRules ?: 0
-    val enabledSources = remember(sourcesSnapshot.sources) { sourcesSnapshot.sources.filter { it.enabled } }
-    val catalogSources = remember(sourcesSnapshot.sources) { sourcesSnapshot.sources.filter { !it.enabled } }
+    val module = snapshot?.module
+    val activeRules = snapshot?.core?.rules?.takeIf { it > 0 } ?: module?.blockedRules ?: 0
+    val subscriptions = module?.subscriptions.orEmpty()
+    val enabledCount = subscriptions.count { it.enabled }
+    val knownUrls = remember(subscriptions, sourcesSnapshot.pendingAdds) {
+        buildSet {
+            subscriptions.forEach {
+                add(it.url)
+                if (it.sourceUrl.isNotBlank()) add(it.sourceUrl)
+            }
+            sourcesSnapshot.pendingAdds.forEach { add(it) }
+        }
+    }
 
-    var showAddDialog by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("") }
-    var newUrl by remember { mutableStateOf("") }
-    var pendingDelete by remember { mutableStateOf<RuleSource?>(null) }
+    var addPanelOpen by remember { mutableStateOf(false) }
+    var addModeTab by remember { mutableIntStateOf(0) } // 0 = 推荐规则, 1 = 自定义 HTTPS
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+    var activeTool by remember { mutableStateOf(RulesMoreTool.NONE) }
 
-    val selectedModeIndex = MODES.indexOfFirst { it.first == sourcesSnapshot.mode }.coerceAtLeast(1)
+    var customName by remember { mutableStateOf("") }
+    var customUrl by remember { mutableStateOf("") }
+    var checkInput by remember { mutableStateOf("") }
+
+    var renameTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
+    var detailTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
+
+    LaunchedEffect(addPanelOpen, addModeTab) {
+        if (addPanelOpen && addModeTab == 0) {
+            onOpenCatalog()
+        }
+    }
+
+    val deviceBrand = module?.deviceBrand.orEmpty()
+    val sortedCatalogItems = remember(catalog, deviceBrand) {
+        val items = catalog?.items.orEmpty()
+        if (deviceBrand.isBlank()) items
+        else items.sortedByDescending { item -> item.brands.any { it.equals(deviceBrand, ignoreCase = true) } }
+    }
 
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "rules_hero") {
+        // Summary Hero Card (1:1 with WebUI rules-summary)
+        item(key = "rules_summary") {
             DualCard(insidePadding = PaddingValues(18.dp)) {
                 Text(
-                    text = "当前生效规则",
+                    text = "已加载规则条目",
                     style = MaterialTheme.typography.labelLarge,
                     color = tokens.onCanvasSecondary,
                 )
                 Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = numberFmt.format(activeRules),
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = tokens.onCanvas,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "已启用 ${enabledSources.size} 个规则源",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                        modifier = Modifier.padding(bottom = 5.dp),
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "拦截强度",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tokens.onCanvasSecondary,
+                    text = numberFmt.format(activeRules),
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = tokens.onCanvas,
                 )
-                Spacer(Modifier.height(8.dp))
-                DualSegmentedTabs(
-                    tabs = MODES.map { it.second },
-                    selectedIndex = selectedModeIndex,
-                    onSelected = { idx ->
-                        val target = MODES.getOrNull(idx)?.first ?: return@DualSegmentedTabs
-                        if (target != sourcesSnapshot.mode && busyAction == null && !updatingRules) {
-                            onSelectMode(target)
-                        }
+                Spacer(Modifier.height(4.dp))
+                val updatedClock = formatShortClock(module?.lastUpdateEpoch ?: 0L)
+                Text(
+                    text = buildString {
+                        append("已启用 $enabledCount / ${subscriptions.size} 个订阅")
+                        if (updatedClock.isNotEmpty()) append(" · 更新于 $updatedClock")
                     },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
                 )
 
                 Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    DualTonalButton(
+                        text = if (addPanelOpen) "收起" else "+ 添加",
+                        onClick = { addPanelOpen = !addPanelOpen },
+                        enabled = !updatingRules,
+                    )
                     DualPrimaryButton(
-                        text = if (updatingRules) "正在更新规则…" else "立即更新规则",
+                        text = if (updatingRules) "更新中…" else "全部更新",
                         onClick = onUpdateRules,
                         enabled = !updatingRules && busyAction == null,
                         modifier = Modifier.weight(1f),
                     )
-                    DualTonalButton(
-                        text = "添加源",
-                        onClick = { showAddDialog = true },
-                        enabled = !updatingRules && busyAction == null,
-                    )
+                    Box {
+                        DualTonalButton(
+                            text = "更多",
+                            onClick = { moreMenuExpanded = true },
+                            enabled = !updatingRules,
+                        )
+                        DropdownMenu(
+                            expanded = moreMenuExpanded,
+                            onDismissRequest = { moreMenuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("历史回滚") },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    activeTool = RulesMoreTool.HISTORY
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("域名检查") },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    activeTool = RulesMoreTool.DOMAIN_CHECK
+                                },
+                            )
+                            val autoOn = module?.autoUpdate ?: true
+                            DropdownMenuItem(
+                                text = { Text("自动更新：${if (autoOn) "已开启" else "已关闭"}") },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onToggleAutoUpdate(!autoOn)
+                                },
+                            )
+                        }
+                    }
                 }
 
                 if (updatingRules || updateProgressLog.isNotBlank()) {
@@ -176,124 +263,451 @@ fun RulesScreen(
             }
         }
 
-        if (enabledSources.isNotEmpty()) {
-            item(key = "enabled_header") {
-                DualSectionTitle("已启用订阅（${enabledSources.size}）")
-            }
-            item(key = "enabled_list") {
-                DualCard {
-                    enabledSources.forEachIndexed { idx, src ->
-                        RuleSourceRow(
-                            source = src,
-                            enabled = !updatingRules && busyAction == null,
-                            onToggle = { checked -> onToggleSource(src, checked) },
-                            onDelete = if (src.isCustom && src.removable) {
-                                { pendingDelete = src }
-                            } else {
-                                null
-                            },
+        // Expandable Add Panel: Online Recommended Catalog + Custom HTTPS
+        if (addPanelOpen) {
+            item(key = "add_panel") {
+                DualCard(insidePadding = PaddingValues(16.dp)) {
+                    DualSegmentedTabs(
+                        tabs = listOf("推荐规则", "自定义 HTTPS"),
+                        selectedIndex = addModeTab,
+                        onSelected = { addModeTab = it },
+                    )
+                    Spacer(Modifier.height(12.dp))
+
+                    if (addModeTab == 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (catalog != null) {
+                                    "推荐目录修订 ${catalog.revision} · 在线动态获取"
+                                } else {
+                                    "正在加载在线推荐规则目录…"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            FilterPillButton(
+                                label = if (catalogLoading) "刷新中…" else "刷新目录",
+                                selected = false,
+                                onClick = { if (!catalogLoading) onRefreshCatalog() },
+                            )
+                        }
+
+                        if (!catalogError.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = catalogError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.red,
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        if (sortedCatalogItems.isEmpty()) {
+                            Text(
+                                text = if (catalogLoading) "正在读取推荐规则…" else "暂无可用推荐规则，可点上方「刷新目录」重试。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            )
+                        } else {
+                            sortedCatalogItems.forEachIndexed { idx, item ->
+                                val alreadyAdded = item.url in knownUrls
+                                val brandMatched = deviceBrand.isNotBlank() &&
+                                    item.brands.any { it.equals(deviceBrand, ignoreCase = true) }
+                                CatalogItemRow(
+                                    item = item,
+                                    alreadyAdded = alreadyAdded,
+                                    brandMatched = brandMatched,
+                                    busy = busyAction != null,
+                                    onAdd = {
+                                        if (item.isShared) onOpenSharedRules()
+                                        else onAddCustomSource(item.url, item.name)
+                                    },
+                                )
+                                if (idx < sortedCatalogItems.lastIndex) {
+                                    DualDivider(modifier = Modifier.padding(vertical = 6.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "仅支持添加 HTTPS 拦截订阅；加入后点击「全部更新」下载并生效。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
                         )
-                        if (idx < enabledSources.lastIndex) DualDivider()
+                        Spacer(Modifier.height(10.dp))
+                        DualTextField(
+                            value = customName,
+                            onValueChange = { customName = it },
+                            placeholder = "订阅名称（如：自定义广告规则）",
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DualTextField(
+                            value = customUrl,
+                            onValueChange = { customUrl = it },
+                            placeholder = "https://example.com/rules.txt",
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        DualPrimaryButton(
+                            text = "添加到订阅列表",
+                            enabled = customName.isNotBlank() && customUrl.trim().startsWith("https://") && busyAction == null,
+                            onClick = {
+                                onAddCustomSource(customUrl.trim(), customName.trim())
+                                customName = ""
+                                customUrl = ""
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
         }
 
-        if (catalogSources.isNotEmpty()) {
-            item(key = "catalog_header") {
-                DualSectionTitle("可选规则目录（${catalogSources.size}）")
+        // Optional More Tools: History Rollback or Domain Check
+        if (activeTool == RulesMoreTool.HISTORY) {
+            item(key = "tool_history") {
+                val history = module?.history.orEmpty()
+                DualCard(insidePadding = PaddingValues(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("历史回滚", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                        TextButton(onClick = { activeTool = RulesMoreTool.NONE }) { Text("收起") }
+                    }
+                    Text(
+                        text = "恢复历史快照会同时回滚规则来源、缓存与订阅配置，并重启 DNS 核心。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (history.isEmpty()) {
+                        Text("暂无可恢复的历史版本。", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                    } else {
+                        history.forEachIndexed { idx, entry ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(entry.id, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+                                    Text("${numberFmt.format(entry.count)} 条规则", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                                }
+                                FilterPillButton(
+                                    label = "恢复",
+                                    selected = false,
+                                    onClick = { if (busyAction == null) onRollbackHistory(entry) },
+                                )
+                            }
+                            if (idx < history.lastIndex) DualDivider()
+                        }
+                    }
+                }
             }
-            item(key = "catalog_list") {
-                DualCard {
-                    catalogSources.forEachIndexed { idx, src ->
-                        RuleSourceRow(
-                            source = src,
-                            enabled = !updatingRules && busyAction == null,
-                            onToggle = { checked -> onToggleSource(src, checked) },
-                            onDelete = if (src.isCustom && src.removable) {
-                                { pendingDelete = src }
-                            } else {
-                                null
-                            },
+        } else if (activeTool == RulesMoreTool.DOMAIN_CHECK) {
+            item(key = "tool_domain_check") {
+                DualCard(insidePadding = PaddingValues(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("域名检查", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                        TextButton(onClick = { activeTool = RulesMoreTool.NONE }) { Text("收起") }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DualTextField(
+                            value = checkInput,
+                            onValueChange = { checkInput = it },
+                            placeholder = "例如 ads.example.com",
+                            modifier = Modifier.weight(1f),
                         )
-                        if (idx < catalogSources.lastIndex) DualDivider()
+                        DualPrimaryButton(
+                            text = if (domainCheckLoading) "检查中" else "检查",
+                            enabled = checkInput.isNotBlank() && !domainCheckLoading && busyAction == null,
+                            onClick = { onCheckDomain(checkInput) },
+                        )
+                    }
+                    domainCheckResult?.let { res ->
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "${res.domain} · ${res.verdictTitle}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (res.isBlocked) tokens.amber else if (res.ok) tokens.green else tokens.red,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(res.detail, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                        if (res.matchedRule.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "命中规则：${res.matchedRule}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = tokens.onCanvas,
+                            )
+                        }
+                        if (res.isBlocked) {
+                            Spacer(Modifier.height(8.dp))
+                            DualTonalButton(
+                                text = "尝试加入个人放行名单",
+                                enabled = busyAction == null,
+                                onClick = { onQuickAllowDomain(res.domain) },
+                            )
+                        } else if (res.isNotFound) {
+                            Spacer(Modifier.height(8.dp))
+                            DualTonalButton(
+                                text = "加入个人拦截名单",
+                                enabled = busyAction == null,
+                                onClick = { onQuickBlockDomain(res.domain) },
+                            )
+                        }
                     }
                 }
             }
         }
 
-        item(key = "rules_spacer") {
-            Spacer(Modifier.height(12.dp))
+        // My Active Subscriptions (`dns_filter_json` 1:1)
+        item(key = "subs_header") {
+            DualSectionTitle("我的订阅（${subscriptions.size} 项）")
+        }
+
+        if (subscriptions.isEmpty()) {
+            item(key = "subs_empty") {
+                DualCard(insidePadding = PaddingValues(20.dp)) {
+                    Text(
+                        text = "暂无已加载的规则订阅，点击上方「+ 添加」可从在线推荐目录或自定义 HTTPS 链接加入。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                }
+            }
+        } else {
+            item(key = "subs_list") {
+                DualCard {
+                    subscriptions.forEachIndexed { idx, sub ->
+                        SubscriptionRow(
+                            sub = sub,
+                            numberFmt = numberFmt,
+                            enabled = !updatingRules && busyAction == null,
+                            onToggle = { checked -> onToggleSubscription(sub, checked) },
+                            onShowDetail = { detailTarget = sub },
+                            onRename = {
+                                renameTarget = sub
+                                renameDraft = sub.name
+                            },
+                            onCopyUrl = {
+                                clipboard.setText(AnnotatedString(sub.rawAddress))
+                                onShowMessage("已复制原始地址")
+                            },
+                            onRemove = { deleteTarget = sub },
+                        )
+                        if (idx < subscriptions.lastIndex) DualDivider()
+                    }
+                }
+            }
+        }
+
+        if (sourcesSnapshot.pendingAdds.isNotEmpty()) {
+            item(key = "pending_adds") {
+                DualCard(
+                    containerColor = tokens.amberContainer,
+                    insidePadding = PaddingValues(14.dp),
+                ) {
+                    Text(
+                        text = "有 ${sourcesSnapshot.pendingAdds.size} 个新增订阅待下载，点击上方「全部更新」后生效。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onAmberContainer,
+                    )
+                }
+            }
+        }
+
+        item(key = "rules_footer_hint") {
+            Text(
+                text = "个人黑白名单与共享抓包规则在「名单」页单独管理。",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.onCanvasSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(10.dp))
         }
     }
 
-    if (showAddDialog) {
+    renameTarget?.let { sub ->
         DualConfirmDialog(
-            title = "添加自定义规则源",
-            onDismiss = { showAddDialog = false },
-            confirmText = "添加",
-            confirmEnabled = newName.isNotBlank() && newUrl.trim().startsWith("https://"),
+            title = "重命名订阅",
+            onDismiss = { renameTarget = null },
+            confirmText = "保存",
+            confirmEnabled = renameDraft.isNotBlank(),
             onConfirm = {
-                val url = newUrl.trim()
-                val name = newName.trim()
-                showAddDialog = false
-                newName = ""
-                newUrl = ""
-                onAddSource(url, name)
+                val next = renameDraft.trim()
+                renameTarget = null
+                onRenameSubscription(sub, next)
             },
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            DualTextField(
+                value = renameDraft,
+                onValueChange = { renameDraft = it },
+                placeholder = "输入新名称",
+            )
+        }
+    }
+
+    detailTarget?.let { sub ->
+        DualConfirmDialog(
+            title = sub.name,
+            onDismiss = { detailTarget = null },
+            confirmText = "复制地址",
+            onConfirm = {
+                clipboard.setText(AnnotatedString(sub.rawAddress))
+                detailTarget = null
+                onShowMessage("已复制原始地址")
+            },
+            dismissText = "关闭",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "支持 AdGuard / Hosts 格式的 HTTPS 规则订阅地址。",
+                    text = "类型：${if (sub.listType == "allow") "放行订阅" else "拦截订阅"} · ${sub.rulesCount?.let { "${numberFmt.format(it)} 条规则" } ?: "待更新"}",
                     style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = "原始地址：\n${sub.rawAddress}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = tokens.onCanvasSecondary,
                 )
-                DualTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    placeholder = "规则源名称（如：自定义去广告）",
-                )
-                DualTextField(
-                    value = newUrl,
-                    onValueChange = { newUrl = it },
-                    placeholder = "https://example.com/rules.txt",
-                )
             }
         }
     }
 
-    pendingDelete?.let { src ->
+    deleteTarget?.let { sub ->
         DualConfirmDialog(
-            title = "移除规则源",
-            onDismiss = { pendingDelete = null },
-            confirmText = "移除",
+            title = "删除订阅",
+            onDismiss = { deleteTarget = null },
+            confirmText = "删除",
             onConfirm = {
-                pendingDelete = null
-                onRemoveSource(src)
+                deleteTarget = null
+                onRemoveSubscription(sub)
             },
         ) {
-            Text("确定移除自定义规则源「${src.name}」吗？")
+            Text("确定移除订阅「${sub.name}」吗？")
         }
     }
 }
 
 @Composable
-private fun RuleSourceRow(
-    source: RuleSource,
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onDelete: (() -> Unit)?,
+private fun CatalogItemRow(
+    item: CatalogItem,
+    alreadyAdded: Boolean,
+    brandMatched: Boolean,
+    busy: Boolean,
+    onAdd: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.onCanvas,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.category.isNotBlank()) {
+                    StatusPill(
+                        text = item.category,
+                        containerColor = tokens.cardHigh,
+                        contentColor = tokens.onCanvasSecondary,
+                    )
+                }
+                if (brandMatched) {
+                    StatusPill(
+                        text = "适配本机",
+                        containerColor = tokens.accentContainer,
+                        contentColor = tokens.onAccentContainer,
+                    )
+                }
+            }
+            if (item.description.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = item.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        FilterPillButton(
+            label = when {
+                item.isShared -> "前往"
+                alreadyAdded -> "已添加"
+                else -> "添加"
+            },
+            selected = !alreadyAdded && !item.isShared,
+            onClick = { if (!busy && (!alreadyAdded || item.isShared)) onAdd() },
+        )
+    }
+}
+
+@Composable
+private fun SubscriptionRow(
+    sub: ActiveSubscription,
+    numberFmt: NumberFormat,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onShowDetail: () -> Unit,
+    onRename: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    var menuOpen by remember { mutableStateOf(false) }
+
+    val meta = buildList {
+        add(if (sub.listType == "allow") "放行订阅" else "拦截订阅")
+        when (sub.status) {
+            "cache_missing" -> add("缓存缺失，待更新")
+            "parse_error" -> add("解析失败，请更新")
+            else -> sub.rulesCount?.let { add("${numberFmt.format(it)} 条规则") }
+        }
+        if (sub.lastUpdated.length >= 16) {
+            add(sub.lastUpdated.substring(5, 16).replace('T', ' '))
+        }
+    }.joinToString(" · ")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = source.name,
+                text = sub.name,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                 color = tokens.onCanvas,
                 maxLines = 1,
@@ -301,32 +715,50 @@ private fun RuleSourceRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (source.isShared) "模块内置共享抓包规则" else source.url,
+                text = meta,
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.onCanvasSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (onDelete != null) {
+        Box {
             IconButton(
-                onClick = onDelete,
+                onClick = { menuOpen = true },
                 enabled = enabled,
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "移除",
-                    tint = tokens.red,
-                    modifier = Modifier.size(19.dp),
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "管理",
+                    tint = tokens.onCanvasSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("查看详情") }, onClick = { menuOpen = false; onShowDetail() })
+                DropdownMenuItem(text = { Text("改名") }, onClick = { menuOpen = false; onRename() })
+                DropdownMenuItem(text = { Text("复制原始地址") }, onClick = { menuOpen = false; onCopyUrl() })
+                DropdownMenuItem(
+                    text = { Text("删除", color = tokens.red) },
+                    onClick = { menuOpen = false; onRemove() },
                 )
             }
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
         DualSwitch(
-            checked = source.enabled,
+            checked = sub.enabled,
             onCheckedChange = onToggle,
             enabled = enabled,
         )
+    }
+}
+
+private fun formatShortClock(epochSec: Long): String {
+    if (epochSec <= 0L) return ""
+    return try {
+        SimpleDateFormat("MM/dd HH:mm", Locale.CHINA).format(Date(epochSec * 1000L))
+    } catch (_: Exception) {
+        ""
     }
 }

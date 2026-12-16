@@ -28,14 +28,18 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,19 +58,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.InstalledAppInfo
+import com.ccmra.adblockpro.data.ObservationDomain
 import com.ccmra.adblockpro.data.QueryLogEntry
 import com.ccmra.adblockpro.data.QueryLogResult
+import com.ccmra.adblockpro.ui.UiStyle
+import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualDivider
+import com.ccmra.adblockpro.ui.theme.DualIconWell
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
+import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualTextField
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import kotlinx.coroutines.delay
+import java.text.NumberFormat
+import java.util.Locale
+
+private val OBSERVE_DURATIONS = listOf(5, 10, 15, 30)
 
 private enum class VerdictFilter(val label: String) {
     ALL("全部"),
@@ -74,31 +89,69 @@ private enum class VerdictFilter(val label: String) {
     ALLOWED("未拦截"),
 }
 
+/**
+ * 1:1 feature-aligned Lists & Observation page matching `webroot/app.js` `personalRulesPage()`:
+ * - Prominent Domain Observation hero card (expanded by default) with BOTH:
+ *   1) Original timed app observation (`--observe` + SNI + SDK pre-labels + 1-tap block/allow)
+ *   2) Zero-su live loopback DNS query stream (`GET /api/v1/querylog`)
+ * - 名单概览 (2 balanced count cards + Export)
+ * - 拦截名单 / 放行名单 segmented list with add, search & delete
+ * - Collapsible 导入规则（兼容 AdAway / bindhosts）
+ * - 共享抓包规则库 modal
+ */
 @Composable
 fun ObserveAndListsScreen(
+    sniSupported: Boolean,
     queryLogResult: QueryLogResult?,
     queryLogEnabled: Boolean?,
     queryLoading: Boolean,
     selectedUid: Int?,
     installedApps: List<InstalledAppInfo>,
+    observationRunning: Boolean,
+    observationStatus: String,
+    observationResults: List<ObservationDomain>,
+    observationError: String?,
     blacklist: List<String>,
     whitelist: List<String>,
+    sharedRules: List<String>,
     busyAction: String?,
+    onRefreshApps: () -> Unit,
+    onStartTimedObservation: (pkg: String, durationSec: Int, sni: Boolean) -> Unit,
     onSelectUid: (Int?) -> Unit,
     onRefreshQueryLog: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onAddPersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
     onRemovePersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
+    onImportPersonalText: (targetBlock: Boolean, text: String) -> Unit,
+    onExportPersonalRules: () -> Unit,
+    onOpenSharedRules: () -> Unit,
+    onSyncSharedRules: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var subTab by remember { mutableIntStateOf(0) }
-    var search by remember { mutableStateOf("") }
-    var verdict by remember { mutableStateOf(VerdictFilter.ALL) }
-    var autoRefresh by remember { mutableStateOf(false) }
-    var showAppPicker by remember { mutableStateOf(false) }
+    val tokens = LocalAppTokens.current
+    val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
 
-    LaunchedEffect(subTab, autoRefresh, selectedUid) {
-        if (subTab == 0 && autoRefresh) {
+    var observeMode by remember { mutableIntStateOf(0) } // 0 = 定时观察, 1 = 实时查询流
+    var listTab by remember { mutableIntStateOf(0) } // 0 = 拦截名单, 1 = 放行名单
+    var selectedObserveApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var observeDurationIdx by remember { mutableIntStateOf(1) } // default 10s
+    var sniChecked by remember { mutableStateOf(false) }
+    var showObserveAppPicker by remember { mutableStateOf(false) }
+    var showLiveAppPicker by remember { mutableStateOf(false) }
+
+    var liveSearch by remember { mutableStateOf("") }
+    var liveVerdict by remember { mutableStateOf(VerdictFilter.ALL) }
+    var autoRefresh by remember { mutableStateOf(false) }
+
+    var newDomain by remember { mutableStateOf("") }
+    var listSearch by remember { mutableStateOf("") }
+    var importExpanded by remember { mutableStateOf(false) }
+    var importTargetBlock by remember { mutableStateOf(true) }
+    var importText by remember { mutableStateOf("") }
+    var showSharedDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(observeMode, autoRefresh, selectedUid) {
+        if (observeMode == 1 && autoRefresh) {
             while (true) {
                 delay(3_000L)
                 onRefreshQueryLog()
@@ -107,83 +160,593 @@ fun ObserveAndListsScreen(
     }
 
     val appsByUid = remember(installedApps) { installedApps.associateBy { it.uid } }
-    val selectedApp = selectedUid?.let { appsByUid[it] }
+    val selectedLiveApp = selectedUid?.let { appsByUid[it] }
+    val currentDomains = if (listTab == 0) blacklist else whitelist
+    val filteredDomains = remember(currentDomains, listSearch) {
+        val q = listSearch.trim().lowercase()
+        if (q.isEmpty()) currentDomains else currentDomains.filter { it.lowercase().contains(q) }
+    }
 
-    Column(modifier = modifier) {
-        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // 1. Prominent Domain Observation Card (matching WebUI observation-card aesthetic)
+        item(key = "observation_card") {
+            DualCard(
+                containerColor = tokens.accentContainer.copy(alpha = 0.55f),
+                borderColor = tokens.accent.copy(alpha = 0.16f),
+                insidePadding = PaddingValues(18.dp),
+                cornerRadius = if (LocalUiStyle.current == UiStyle.MIUIX) 22.dp else 28.dp,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DualIconWell(
+                        icon = Icons.Rounded.Language,
+                        tint = tokens.onAccent,
+                        containerColor = tokens.accent,
+                        size = 44.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "域名观察",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = tokens.onCanvas,
+                        )
+                        Text(
+                            text = if (observeMode == 0) "开始时会重开应用并聚合抓取域名" else "零 Root 实时查看本机 DNS 请求",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
+                    FilterPillButton(
+                        label = "刷新应用",
+                        selected = false,
+                        onClick = onRefreshApps,
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                DualSegmentedTabs(
+                    tabs = listOf("定时抓包观察", "实时查询流"),
+                    selectedIndex = observeMode,
+                    onSelected = {
+                        observeMode = it
+                        if (it == 1) onRefreshQueryLog()
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+
+                if (observeMode == 0) {
+                    // Timed Observation (1:1 with WebUI observationPanel)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !observationRunning) { showObserveAppPicker = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = tokens.card,
+                        border = BorderStroke(1.dp, tokens.cardBorder),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Apps,
+                                contentDescription = null,
+                                tint = tokens.onCanvasSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = selectedObserveApp?.label ?: "选择要观察的本机应用",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = if (selectedObserveApp != null) tokens.onCanvas else tokens.onCanvasSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (selectedObserveApp != null) {
+                                    Text(
+                                        text = selectedObserveApp!!.packageName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.onCanvasSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "时长",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.onCanvasSecondary,
+                        )
+                        OBSERVE_DURATIONS.forEachIndexed { idx, sec ->
+                            FilterPillButton(
+                                label = "${sec} 秒",
+                                selected = observeDurationIdx == idx,
+                                onClick = { if (!observationRunning) observeDurationIdx = idx },
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = sniSupported && !observationRunning) { sniChecked = !sniChecked },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = sniChecked && sniSupported,
+                            onCheckedChange = { if (sniSupported && !observationRunning) sniChecked = it },
+                            enabled = sniSupported && !observationRunning,
+                        )
+                        Column {
+                            Text(
+                                text = "同时嗅探 HTTPS 首包 SNI（实验）",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = if (sniSupported) tokens.onCanvas else tokens.onCanvasSecondary,
+                            )
+                            if (!sniSupported) {
+                                Text(
+                                    text = "当前内核不支持 NFQUEUE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.onCanvasSecondary,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    DualPrimaryButton(
+                        text = if (observationRunning) "观察中…" else "开始并打开应用",
+                        enabled = selectedObserveApp != null && !observationRunning && busyAction == null,
+                        onClick = {
+                            val app = selectedObserveApp ?: return@DualPrimaryButton
+                            onStartTimedObservation(
+                                app.packageName,
+                                OBSERVE_DURATIONS[observeDurationIdx],
+                                sniChecked && sniSupported,
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (observationRunning) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = tokens.accent,
+                            trackColor = tokens.card,
+                        )
+                        if (observationStatus.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = observationStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
+                    }
+
+                    if (!observationError.isNullOrBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = observationError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.red,
+                        )
+                    }
+
+                    if (observationResults.isNotEmpty() && !observationRunning) {
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = tokens.card,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "观察结果（共 ${observationResults.size} 个域名）",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.onCanvas,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                observationResults.take(40).forEachIndexed { idx, item ->
+                                    TimedObservationRow(
+                                        item = item,
+                                        busy = busyAction != null,
+                                        onBlock = { onAddPersonalDomain(true, item.domain) },
+                                        onAllow = { onAddPersonalDomain(false, item.domain) },
+                                    )
+                                    if (idx < minOf(observationResults.size, 40) - 1) DualDivider()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Live Zero-SU Query Stream inside Observation Card
+                    LiveStreamSection(
+                        result = queryLogResult,
+                        queryLogEnabled = queryLogEnabled,
+                        loading = queryLoading,
+                        selectedApp = selectedLiveApp,
+                        appsByUid = appsByUid,
+                        search = liveSearch,
+                        onSearchChange = { liveSearch = it },
+                        verdict = liveVerdict,
+                        onVerdictChange = { liveVerdict = it },
+                        autoRefresh = autoRefresh,
+                        onToggleAutoRefresh = { autoRefresh = !autoRefresh },
+                        busyAction = busyAction,
+                        onOpenAppPicker = { showLiveAppPicker = true },
+                        onRefresh = onRefreshQueryLog,
+                        onToggleQueryLogEnabled = onToggleQueryLogEnabled,
+                        onQuickBlock = { onAddPersonalDomain(true, it) },
+                        onQuickAllow = { onAddPersonalDomain(false, it) },
+                    )
+                }
+            }
+        }
+
+        // 2. 名单概览 (1:1 with WebUI personal-summary)
+        item(key = "personal_summary") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DualSectionTitle("名单概览")
+                FilterPillButton(
+                    label = "导出名单",
+                    selected = false,
+                    onClick = { if (busyAction == null) onExportPersonalRules() },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DualCard(
+                    modifier = Modifier.weight(1f),
+                    insidePadding = PaddingValues(16.dp),
+                ) {
+                    Text(
+                        text = numberFmt.format(blacklist.size),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = tokens.onCanvas,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text("拦截域名", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                }
+                DualCard(
+                    modifier = Modifier.weight(1f),
+                    insidePadding = PaddingValues(16.dp),
+                ) {
+                    Text(
+                        text = numberFmt.format(whitelist.size),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = tokens.onCanvas,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text("放行域名", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                }
+            }
+        }
+
+        // 3. 拦截名单 / 放行名单 Segmented Tabs + List
+        item(key = "list_tabs") {
             DualSegmentedTabs(
-                tabs = listOf(
-                    "实时查询",
-                    "拦截 (${blacklist.size})",
-                    "放行 (${whitelist.size})",
-                ),
-                selectedIndex = subTab,
+                tabs = listOf("拦截名单 (${blacklist.size})", "放行名单 (${whitelist.size})"),
+                selectedIndex = listTab,
                 onSelected = {
-                    subTab = it
-                    search = ""
+                    listTab = it
+                    listSearch = ""
                 },
             )
         }
 
-        when (subTab) {
-            0 -> LiveQueryTab(
-                result = queryLogResult,
-                queryLogEnabled = queryLogEnabled,
-                loading = queryLoading,
-                selectedApp = selectedApp,
-                appsByUid = appsByUid,
-                search = search,
-                onSearchChange = { search = it },
-                verdict = verdict,
-                onVerdictChange = { verdict = it },
-                autoRefresh = autoRefresh,
-                onToggleAutoRefresh = { autoRefresh = !autoRefresh },
-                busyAction = busyAction,
-                onOpenAppPicker = { showAppPicker = true },
-                onRefresh = onRefreshQueryLog,
-                onToggleQueryLogEnabled = onToggleQueryLogEnabled,
-                onQuickBlock = { domain -> onAddPersonalDomain(true, domain) },
-                onQuickAllow = { domain -> onAddPersonalDomain(false, domain) },
-                modifier = Modifier.weight(1f),
-            )
-            1 -> DomainListTab(
-                isBlock = true,
-                domains = blacklist,
-                search = search,
-                onSearchChange = { search = it },
-                busy = busyAction != null,
-                onAdd = { onAddPersonalDomain(true, it) },
-                onRemove = { onRemovePersonalDomain(true, it) },
-                modifier = Modifier.weight(1f),
-            )
-            else -> DomainListTab(
-                isBlock = false,
-                domains = whitelist,
-                search = search,
-                onSearchChange = { search = it },
-                busy = busyAction != null,
-                onAdd = { onAddPersonalDomain(false, it) },
-                onRemove = { onRemovePersonalDomain(false, it) },
-                modifier = Modifier.weight(1f),
-            )
+        item(key = "list_editor") {
+            val isBlock = listTab == 0
+            DualCard(insidePadding = PaddingValues(14.dp)) {
+                Text(
+                    text = if (isBlock) "拦截名单 · 拦截指定域名" else "放行名单 · 允许指定域名通过过滤",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    color = tokens.onCanvasSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DualTextField(
+                        value = newDomain,
+                        onValueChange = { newDomain = it },
+                        placeholder = if (isBlock) "ads.example.com" else "login.example.com",
+                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (newDomain.isNotBlank() && busyAction == null) {
+                                    onAddPersonalDomain(isBlock, newDomain)
+                                    newDomain = ""
+                                }
+                            },
+                        ),
+                    )
+                    DualPrimaryButton(
+                        text = "添加",
+                        enabled = newDomain.isNotBlank() && busyAction == null,
+                        onClick = {
+                            onAddPersonalDomain(isBlock, newDomain)
+                            newDomain = ""
+                        },
+                    )
+                }
+                if (currentDomains.size > 4) {
+                    Spacer(Modifier.height(8.dp))
+                    DualTextField(
+                        value = listSearch,
+                        onValueChange = { listSearch = it },
+                        placeholder = if (isBlock) "搜索拦截名单" else "搜索放行名单",
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = tokens.onCanvasSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                if (filteredDomains.isEmpty()) {
+                    Text(
+                        text = if (listSearch.isNotBlank()) "没有符合条件的域名" else "暂无域名",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                } else {
+                    filteredDomains.forEachIndexed { idx, domain ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = domain,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.onCanvas,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { onRemovePersonalDomain(isBlock, domain) },
+                                enabled = busyAction == null,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除",
+                                    tint = tokens.red,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                        if (idx < filteredDomains.lastIndex) DualDivider()
+                    }
+                }
+            }
+        }
+
+        // 4. Collapsible Import Rules (1:1 with WebUI paste-import)
+        item(key = "import_rules") {
+            DualCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { importExpanded = !importExpanded }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DualIconWell(icon = Icons.Rounded.Download)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "导入规则（兼容 AdAway / bindhosts）",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.onCanvas,
+                        )
+                        Text(
+                            text = "粘贴 Hosts、纯域名、||domain^ 或 @@||domain^",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (importExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = tokens.onCanvasSecondary,
+                    )
+                }
+                if (importExpanded) {
+                    DualDivider()
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DualSegmentedTabs(
+                            tabs = listOf("导入到拦截黑名单", "导入到放行白名单"),
+                            selectedIndex = if (importTargetBlock) 0 else 1,
+                            onSelected = { importTargetBlock = it == 0 },
+                        )
+                        DualTextField(
+                            value = importText,
+                            onValueChange = { importText = it },
+                            placeholder = "0.0.0.0 ads.example.com\n||tracker.example^",
+                            singleLine = false,
+                        )
+                        DualPrimaryButton(
+                            text = "导入规则并生效",
+                            enabled = importText.isNotBlank() && busyAction == null,
+                            onClick = {
+                                onImportPersonalText(importTargetBlock, importText)
+                                importText = ""
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Shared Captured Rules Library (1:1 with WebUI)
+        item(key = "shared_rules") {
+            DualCard {
+                DualArrowRow(
+                    title = "共享抓包规则库",
+                    summary = if (sharedRules.isNotEmpty()) "当前 ${sharedRules.size} 条公开抓包规则 · 查看与同步" else "查看与同步公开抓包规则",
+                    icon = Icons.Rounded.Language,
+                    onClick = {
+                        onOpenSharedRules()
+                        showSharedDialog = true
+                    },
+                )
+            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 
-    if (showAppPicker) {
+    if (showObserveAppPicker) {
         AppPickerDialog(
+            title = "选择要观察的本机应用",
             apps = installedApps,
-            selectedUid = selectedUid,
-            onSelect = { uid ->
-                showAppPicker = false
-                onSelectUid(uid)
+            allowAllOption = false,
+            selectedPkg = selectedObserveApp?.packageName,
+            onSelect = { app ->
+                showObserveAppPicker = false
+                selectedObserveApp = app
             },
-            onDismiss = { showAppPicker = false },
+            onDismiss = { showObserveAppPicker = false },
+        )
+    }
+
+    if (showLiveAppPicker) {
+        AppPickerDialog(
+            title = "按应用筛选实时查询",
+            apps = installedApps,
+            allowAllOption = true,
+            selectedPkg = selectedLiveApp?.packageName,
+            onSelect = { app ->
+                showLiveAppPicker = false
+                onSelectUid(app?.uid)
+            },
+            onDismiss = { showLiveAppPicker = false },
+        )
+    }
+
+    if (showSharedDialog) {
+        SharedRulesDialog(
+            rules = sharedRules,
+            busy = busyAction != null,
+            onSync = onSyncSharedRules,
+            onDismiss = { showSharedDialog = false },
         )
     }
 }
 
 @Composable
-private fun LiveQueryTab(
+private fun TimedObservationRow(
+    item: ObservationDomain,
+    busy: Boolean,
+    onBlock: () -> Unit,
+    onAllow: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val sdk = remember(item.domain) { AppDataParsers.matchSdkHint(item.domain) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = item.domain,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = tokens.onCanvas,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            StatusPill(
+                text = if (item.isBlocked) "已拦截" else "未拦截",
+                containerColor = if (item.isBlocked) tokens.greenContainer else tokens.cardHigh,
+                contentColor = if (item.isBlocked) tokens.onGreenContainer else tokens.onCanvasSecondary,
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = buildString {
+                append("${item.count} 次请求")
+                if (sdk != null) append(" · 疑似 $sdk")
+                if (item.ruleText.isNotBlank()) append(" · ${item.ruleText}")
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.onCanvasSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            FilterPillButton(
+                label = "拦截",
+                selected = false,
+                onClick = { if (!busy) onBlock() },
+            )
+            FilterPillButton(
+                label = "放行",
+                selected = false,
+                onClick = { if (!busy) onAllow() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveStreamSection(
     result: QueryLogResult?,
     queryLogEnabled: Boolean?,
     loading: Boolean,
@@ -201,19 +764,18 @@ private fun LiveQueryTab(
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onQuickBlock: (String) -> Unit,
     onQuickAllow: (String) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
     val entries = result?.entries.orEmpty()
     val filtered = remember(entries, search, verdict, appsByUid) {
         val q = search.trim().lowercase()
         entries.filter { e ->
-            val matchVerdict = when (verdict) {
+            val okVerdict = when (verdict) {
                 VerdictFilter.ALL -> true
                 VerdictFilter.BLOCKED -> e.blocked
                 VerdictFilter.ALLOWED -> !e.blocked
             }
-            if (!matchVerdict) return@filter false
+            if (!okVerdict) return@filter false
             if (q.isEmpty()) return@filter true
             val appName = appsByUid[e.clientUid]?.label.orEmpty().lowercase()
             e.domain.lowercase().contains(q) ||
@@ -223,196 +785,117 @@ private fun LiveQueryTab(
         }
     }
 
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item(key = "controls") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenAppPicker),
+                shape = RoundedCornerShape(14.dp),
+                color = tokens.card,
+                border = BorderStroke(1.dp, tokens.cardBorder),
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onOpenAppPicker),
-                        shape = RoundedCornerShape(14.dp),
-                        color = tokens.card,
-                        border = BorderStroke(1.dp, tokens.cardBorder),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Apps,
-                                contentDescription = null,
-                                tint = tokens.onCanvasSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = selectedApp?.label ?: "全部应用",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = tokens.onCanvas,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !loading, onClick = onRefresh),
-                        shape = RoundedCornerShape(14.dp),
-                        color = tokens.card,
-                        border = BorderStroke(1.dp, tokens.cardBorder),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(11.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新",
-                                tint = tokens.onCanvas,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
+                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = tokens.onCanvasSecondary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = selectedApp?.label ?: "全部应用",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.onCanvas,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-
-                DualTextField(
-                    value = search,
-                    onValueChange = onSearchChange,
-                    placeholder = "搜索域名、CNAME 或规则",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = tokens.onCanvasSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = if (search.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { onSearchChange("") }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "清除",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VerdictFilter.entries.forEach { f ->
-                        FilterPillButton(
-                            label = f.label,
-                            selected = verdict == f,
-                            onClick = { onVerdictChange(f) },
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onToggleAutoRefresh),
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (autoRefresh) tokens.greenContainer else tokens.card,
-                        border = BorderStroke(
-                            1.dp,
-                            if (autoRefresh) tokens.green.copy(alpha = 0.25f) else tokens.cardBorder,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (autoRefresh) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = if (autoRefresh) tokens.onGreenContainer else tokens.onCanvasSecondary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = if (autoRefresh) "自动刷新中" else "自动刷新",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = if (autoRefresh) tokens.onGreenContainer else tokens.onCanvasSecondary,
-                            )
-                        }
-                    }
-                    if (queryLogEnabled == true) {
-                        FilterPillButton(
-                            label = "暂停记录",
-                            selected = false,
-                            onClick = { if (busyAction == null) onToggleQueryLogEnabled(false) },
-                        )
-                    }
+            }
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = !loading, onClick = onRefresh),
+                shape = RoundedCornerShape(14.dp),
+                color = tokens.card,
+                border = BorderStroke(1.dp, tokens.cardBorder),
+            ) {
+                Box(modifier = Modifier.padding(11.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
                 }
             }
         }
 
-        if (result != null && !result.ok) {
-            item(key = "query_error") {
-                DualCard(
-                    containerColor = tokens.redContainer,
-                    borderColor = tokens.red.copy(alpha = 0.25f),
-                    insidePadding = PaddingValues(16.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = tokens.onRedContainer,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = result.error.ifBlank { "暂时无法读取实时查询记录" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = tokens.onRedContainer,
-                            modifier = Modifier.weight(1f),
-                        )
+        DualTextField(
+            value = search,
+            onValueChange = onSearchChange,
+            placeholder = "搜索域名、CNAME 或规则",
+            leadingIcon = {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = tokens.onCanvasSecondary, modifier = Modifier.size(18.dp))
+            },
+            trailingIcon = if (search.isNotEmpty()) {
+                {
+                    IconButton(onClick = { onSearchChange("") }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                    }
+                }
+            } else {
+                null
+            },
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VerdictFilter.entries.forEach { f ->
+                FilterPillButton(label = f.label, selected = verdict == f, onClick = { onVerdictChange(f) })
+            }
+            FilterPillButton(
+                label = if (autoRefresh) "自动刷新中" else "自动刷新",
+                selected = autoRefresh,
+                onClick = onToggleAutoRefresh,
+            )
+            if (queryLogEnabled == true) {
+                FilterPillButton(
+                    label = "暂停记录",
+                    selected = false,
+                    onClick = { if (busyAction == null) onToggleQueryLogEnabled(false) },
+                )
+            }
+        }
+
+        when {
+            result != null && !result.ok -> {
+                Surface(shape = RoundedCornerShape(14.dp), color = tokens.redContainer, modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = tokens.onRedContainer)
                         Spacer(Modifier.width(8.dp))
-                        DualTonalButton(text = "重试", onClick = onRefresh)
+                        Text(result.error, style = MaterialTheme.typography.bodySmall, color = tokens.onRedContainer, modifier = Modifier.weight(1f))
+                        FilterPillButton(label = "重试", selected = false, onClick = onRefresh)
                     }
                 }
             }
-        } else if (queryLogEnabled == false && filtered.isEmpty()) {
-            item(key = "query_disabled") {
-                DualCard(insidePadding = PaddingValues(22.dp)) {
+            queryLogEnabled == false && filtered.isEmpty() -> {
+                Surface(shape = RoundedCornerShape(14.dp), color = tokens.card, modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        Text("内存实时查询记录未开启", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "内存实时查询记录未开启",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.onCanvas,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "默认关闭以节省内存与隐私；开启后仅驻留内存环形缓冲区，不落盘，随时可关闭。",
+                            text = "默认关闭以节省内存与隐私；开启后仅驻留内存环形缓冲区，不落盘。",
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.onCanvasSecondary,
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(10.dp))
                         DualPrimaryButton(
                             text = "开启实时查询记录",
                             enabled = busyAction == null,
@@ -422,50 +905,38 @@ private fun LiveQueryTab(
                     }
                 }
             }
-        } else if (filtered.isEmpty()) {
-            item(key = "query_empty") {
-                DualCard(insidePadding = PaddingValues(24.dp)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = if (loading) "正在读取实时 DNS 记录…" else "暂无匹配的查询记录",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                            color = tokens.onCanvas,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "切到目标应用触发网络请求后，回来点右上角刷新或开启自动刷新即可查看。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onCanvasSecondary,
-                        )
+            filtered.isEmpty() -> {
+                Surface(shape = RoundedCornerShape(14.dp), color = tokens.card, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (loading) "正在读取实时 DNS 记录…" else "暂无匹配的查询记录，切到目标应用触发网络请求后点刷新即可。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+            else -> {
+                Surface(shape = RoundedCornerShape(16.dp), color = tokens.card, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        filtered.take(30).forEachIndexed { idx, entry ->
+                            LiveQueryCompactRow(
+                                entry = entry,
+                                appLabel = appsByUid[entry.clientUid]?.label,
+                                busy = busyAction != null,
+                                onBlock = { onQuickBlock(entry.domain) },
+                                onAllow = { onQuickAllow(entry.domain) },
+                            )
+                            if (idx < minOf(filtered.size, 30) - 1) DualDivider()
+                        }
                     }
                 }
             }
-        } else {
-            items(
-                items = filtered.take(150),
-                key = { e -> "${e.time}|${e.domain}|${e.clientUid}|${e.qtype}|${e.reason}" },
-            ) { entry ->
-                QueryLogRowCard(
-                    entry = entry,
-                    appLabel = appsByUid[entry.clientUid]?.label,
-                    busy = busyAction != null,
-                    onBlock = { onQuickBlock(entry.domain) },
-                    onAllow = { onQuickAllow(entry.domain) },
-                )
-            }
-        }
-
-        item(key = "query_bottom") {
-            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
 @Composable
-private fun QueryLogRowCard(
+private fun LiveQueryCompactRow(
     entry: QueryLogEntry,
     appLabel: String?,
     busy: Boolean,
@@ -473,12 +944,9 @@ private fun QueryLogRowCard(
     onAllow: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    DualCard(insidePadding = PaddingValues(14.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+    val sdk = remember(entry.domain) { AppDataParsers.matchSdkHint(entry.domain) }
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = entry.domain,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -494,232 +962,50 @@ private fun QueryLogRowCard(
                 contentColor = if (entry.blocked) tokens.onRedContainer else tokens.onGreenContainer,
             )
         }
-
-        val metaParts = buildList {
+        val meta = buildList {
             if (!appLabel.isNullOrBlank()) add(appLabel)
             else if (entry.clientUid > 0) add("UID ${entry.clientUid}")
+            if (sdk != null) add("疑似 $sdk")
             if (entry.qtype.isNotBlank()) add(entry.qtype)
             if (entry.elapsedMs.isNotBlank()) add("${entry.elapsedMs} ms")
-            if (entry.time.length >= 19) add(entry.time.substring(11, 19))
+        }.joinToString(" · ")
+        if (meta.isNotEmpty()) {
+            Spacer(Modifier.height(3.dp))
+            Text(meta, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (metaParts.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = metaParts.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.onCanvasSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        if (entry.rule.isNotBlank() || entry.cname.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = buildString {
-                    if (entry.rule.isNotBlank()) append("规则：${entry.rule}")
-                    if (entry.cname.isNotBlank()) {
-                        if (isNotEmpty()) append(" · ")
-                        append("CNAME：${entry.cname}")
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.onCanvasSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val actionColor = if (entry.blocked) tokens.green else tokens.red
-            val actionBg = if (entry.blocked) tokens.greenContainer else tokens.redContainer
-            val actionText = if (entry.blocked) "放行此域名" else "拦截此域名"
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             val actionIcon = if (entry.blocked) Icons.Rounded.CheckCircleOutline else Icons.Rounded.Block
+            val actionLabel = if (entry.blocked) "放行" else "拦截"
+            val tint = if (entry.blocked) tokens.green else tokens.red
+            val bg = if (entry.blocked) tokens.greenContainer else tokens.redContainer
             Surface(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = !busy) {
-                        if (entry.blocked) onAllow() else onBlock()
-                    },
+                    .clickable(enabled = !busy) { if (entry.blocked) onAllow() else onBlock() },
                 shape = RoundedCornerShape(999.dp),
-                color = actionBg,
+                color = bg,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = actionIcon,
-                        contentDescription = null,
-                        tint = actionColor,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = actionText,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = actionColor,
-                    )
+                    Icon(actionIcon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+                    Text(actionLabel, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tint)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun DomainListTab(
-    isBlock: Boolean,
-    domains: List<String>,
-    search: String,
-    onSearchChange: (String) -> Unit,
-    busy: Boolean,
-    onAdd: (String) -> Unit,
-    onRemove: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = LocalAppTokens.current
-    var newDomain by remember { mutableStateOf("") }
-    val filtered = remember(domains, search) {
-        val q = search.trim().lowercase()
-        if (q.isEmpty()) domains else domains.filter { it.lowercase().contains(q) }
-    }
-
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item(key = "add_domain") {
-            DualCard(insidePadding = PaddingValues(14.dp)) {
-                Text(
-                    text = if (isBlock) "添加个人拦截域名" else "添加个人放行域名",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = tokens.onCanvas,
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DualTextField(
-                        value = newDomain,
-                        onValueChange = { newDomain = it },
-                        placeholder = "例如 ad.example.com",
-                        modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                if (newDomain.isNotBlank() && !busy) {
-                                    onAdd(newDomain)
-                                    newDomain = ""
-                                }
-                            },
-                        ),
-                    )
-                    DualPrimaryButton(
-                        text = "添加",
-                        enabled = newDomain.isNotBlank() && !busy,
-                        onClick = {
-                            onAdd(newDomain)
-                            newDomain = ""
-                        },
-                    )
-                }
-            }
-        }
-
-        if (domains.size > 4) {
-            item(key = "filter_domains") {
-                DualTextField(
-                    value = search,
-                    onValueChange = onSearchChange,
-                    placeholder = "筛选已保存域名…",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = tokens.onCanvasSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                )
-            }
-        }
-
-        if (filtered.isEmpty()) {
-            item(key = "empty_list") {
-                DualCard(insidePadding = PaddingValues(24.dp)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = if (isBlock) "暂无个人拦截域名" else "暂无个人放行域名",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = tokens.onCanvas,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "可在上方直接输入域名，或在「实时查询」里一键加入。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onCanvasSecondary,
-                        )
-                    }
-                }
-            }
-        } else {
-            item(key = "domain_items") {
-                DualCard {
-                    filtered.forEachIndexed { idx, domain ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = domain,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = tokens.onCanvas,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = { onRemove(domain) },
-                                enabled = !busy,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "删除",
-                                    tint = tokens.red,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        if (idx < filtered.lastIndex) DualDivider()
-                    }
-                }
-            }
-        }
-
-        item(key = "list_spacer") {
-            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
 @Composable
 private fun AppPickerDialog(
+    title: String,
     apps: List<InstalledAppInfo>,
-    selectedUid: Int?,
-    onSelect: (Int?) -> Unit,
+    allowAllOption: Boolean,
+    selectedPkg: String?,
+    onSelect: (InstalledAppInfo?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
@@ -735,69 +1021,52 @@ private fun AppPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("按应用筛选实时查询", fontWeight = FontWeight.SemiBold) },
+        title = { Text(title, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DualTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "搜索应用名或包名",
-                )
+                DualTextField(value = query, onValueChange = { query = it }, placeholder = "搜索应用名或包名")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterPillButton(
-                        label = "用户应用",
-                        selected = !showSystem,
-                        onClick = { showSystem = false },
-                    )
-                    FilterPillButton(
-                        label = "包含系统应用",
-                        selected = showSystem,
-                        onClick = { showSystem = true },
-                    )
+                    FilterPillButton(label = "用户应用", selected = !showSystem, onClick = { showSystem = false })
+                    FilterPillButton(label = "包含系统应用", selected = showSystem, onClick = { showSystem = true })
                 }
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp),
-                ) {
-                    item(key = "all_apps") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selectedUid == null) tokens.accentContainer else tokens.card)
-                                .clickable { onSelect(null) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "全部应用",
-                                fontWeight = if (selectedUid == null) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selectedUid == null) tokens.onAccentContainer else tokens.onCanvas,
-                            )
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    if (allowAllOption) {
+                        item(key = "all_apps") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selectedPkg == null) tokens.accentContainer else tokens.card)
+                                    .clickable { onSelect(null) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = "全部应用",
+                                    fontWeight = if (selectedPkg == null) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selectedPkg == null) tokens.onAccentContainer else tokens.onCanvas,
+                                )
+                            }
                         }
                     }
-                    items(filtered, key = { it.uid }) { app ->
-                        val active = selectedUid == app.uid
+                    items(filtered, key = { it.packageName }) { app ->
+                        val active = selectedPkg == app.packageName
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) tokens.accentContainer else tokens.card)
-                                .clickable { onSelect(app.uid) }
+                                .clickable { onSelect(app) }
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                         ) {
                             Text(
                                 text = app.label,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
                                 color = if (active) tokens.onAccentContainer else tokens.onCanvas,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${app.packageName} · UID ${app.uid}",
+                                text = app.packageName,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tokens.onCanvasSecondary,
                                 maxLines = 1,
@@ -808,7 +1077,51 @@ private fun AppPickerDialog(
                 }
             }
         },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+@Composable
+private fun SharedRulesDialog(
+    rules: List<String>,
+    busy: Boolean,
+    onSync: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    var search by remember { mutableStateOf("") }
+    val filtered = remember(rules, search) {
+        val q = search.trim().lowercase()
+        if (q.isEmpty()) rules else rules.filter { it.lowercase().contains(q) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("共享抓包规则库（${rules.size} 条）", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "维护者审核后发布的公开抓包规则；同步不会覆盖个人黑白名单。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                )
+                DualTextField(value = search, onValueChange = { search = it }, placeholder = "搜索共享域名")
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+                    items(filtered.take(100), key = { it }) { d ->
+                        Text(
+                            text = d,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvas,
+                            modifier = Modifier.padding(vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+        },
         confirmButton = {
+            TextButton(onClick = onSync, enabled = !busy) { Text("同步并应用", fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = {
             TextButton(onClick = onDismiss) { Text("关闭") }
         },
     )

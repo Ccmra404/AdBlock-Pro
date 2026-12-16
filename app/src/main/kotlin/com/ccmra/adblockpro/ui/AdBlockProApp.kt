@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -57,18 +56,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ccmra.adblockpro.data.ActionResult
 import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.AppRepository
+import com.ccmra.adblockpro.data.DnsPolicyInfo
+import com.ccmra.adblockpro.data.DomainCheckResult
 import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.NoticeItem
+import com.ccmra.adblockpro.data.ObservationDomain
 import com.ccmra.adblockpro.data.OperationLogEntry
 import com.ccmra.adblockpro.data.QueryLogResult
+import com.ccmra.adblockpro.data.RuleCatalog
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.data.UpdateCheckResult
@@ -99,6 +105,7 @@ fun AdBlockProApp(
     onToggleStatusNotification: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val tokens = LocalAppTokens.current
@@ -109,34 +116,62 @@ fun AdBlockProApp(
     var overviewLoading by remember { mutableStateOf(true) }
     var busyAction by remember { mutableStateOf<String?>(null) }
 
+    // Rules & Online Catalog
     var sourcesSnapshot by remember { mutableStateOf(RuleSourcesSnapshot()) }
+    var catalog by remember { mutableStateOf<RuleCatalog?>(null) }
+    var catalogLoading by remember { mutableStateOf(false) }
+    var catalogError by remember { mutableStateOf<String?>(null) }
+    var catalogAutoRefreshed by remember { mutableStateOf(false) }
     var updatingRules by remember { mutableStateOf(false) }
     var updateProgressLog by remember { mutableStateOf("") }
+    var domainCheckResult by remember { mutableStateOf<DomainCheckResult?>(null) }
+    var domainCheckLoading by remember { mutableStateOf(false) }
 
+    // Lists & Domain Observation
     var queryLogResult by remember { mutableStateOf<QueryLogResult?>(null) }
     var queryLogEnabled by remember { mutableStateOf<Boolean?>(null) }
     var queryLoading by remember { mutableStateOf(false) }
     var selectedUid by remember { mutableStateOf<Int?>(null) }
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
+    var observationRunning by remember { mutableStateOf(false) }
+    var observationStatus by remember { mutableStateOf("") }
+    var observationResults by remember { mutableStateOf<List<ObservationDomain>>(emptyList()) }
+    var observationError by remember { mutableStateOf<String?>(null) }
     var blacklist by remember { mutableStateOf<List<String>>(emptyList()) }
     var whitelist by remember { mutableStateOf<List<String>>(emptyList()) }
+    var sharedRules by remember { mutableStateOf<List<String>>(emptyList()) }
 
+    // Settings
+    var dnsPolicy by remember { mutableStateOf<DnsPolicyInfo?>(null) }
+    var dnsPolicyLoading by remember { mutableStateOf(false) }
+    var activeWebTool by remember { mutableStateOf<WebToolSection?>(null) }
+
+    // Logs
     var logs by remember { mutableStateOf<List<OperationLogEntry>>(emptyList()) }
     var logsLoading by remember { mutableStateOf(false) }
     var logDetailTitle by remember { mutableStateOf<String?>(null) }
     var logDetailBody by remember { mutableStateOf<String?>(null) }
 
+    // Notices, Diagnostics & Update Check
     var notices by remember { mutableStateOf<List<NoticeItem>>(emptyList()) }
     var showNoticesDialog by remember { mutableStateOf(false) }
     var diagnoseRunning by remember { mutableStateOf(false) }
     var diagnoseOutput by remember { mutableStateOf<String?>(null) }
     var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
-    var showAdvancedToolbox by remember { mutableStateOf(false) }
 
     fun showMessage(msg: String) {
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    fun openExternalUrl(url: String) {
+        if (!url.startsWith("https://")) return
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            showMessage("无法打开外部链接")
         }
     }
 
@@ -156,6 +191,33 @@ fun AdBlockProApp(
     fun refreshRules() {
         scope.launch {
             sourcesSnapshot = repository.loadRuleSources()
+        }
+    }
+
+    fun loadCatalog(forceRefresh: Boolean, silent: Boolean = false) {
+        scope.launch {
+            val prevRev = catalog?.revision ?: 0L
+            if (!silent) {
+                catalogLoading = true
+                catalogError = null
+            }
+            val (loaded, err) = repository.loadRuleCatalog(refresh = forceRefresh)
+            if (loaded != null) {
+                catalog = loaded
+                catalogError = null
+                if (forceRefresh) {
+                    catalogAutoRefreshed = true
+                    if (!silent) {
+                        showMessage(
+                            if (prevRev > 0L && loaded.revision > prevRev) "推荐目录已更新至修订 ${loaded.revision}"
+                            else "推荐目录已是最新（修订 ${loaded.revision}）",
+                        )
+                    }
+                }
+            } else if (!silent && err != null) {
+                catalogError = err
+            }
+            if (!silent) catalogLoading = false
         }
     }
 
@@ -184,7 +246,12 @@ fun AdBlockProApp(
         }
     }
 
-    fun runAction(label: String, afterRefreshRules: Boolean = false, block: suspend () -> com.ccmra.adblockpro.data.ActionResult) {
+    fun runAction(
+        label: String,
+        afterRefreshRules: Boolean = false,
+        afterRefreshLists: Boolean = false,
+        block: suspend () -> ActionResult,
+    ) {
         scope.launch {
             busyAction = label
             val res = block()
@@ -192,6 +259,18 @@ fun AdBlockProApp(
             showMessage(res.message)
             refreshOverview()
             if (afterRefreshRules) refreshRules()
+            if (afterRefreshLists) refreshPersonalLists()
+        }
+    }
+
+    fun startDiagnose() {
+        diagnoseOutput = "正在执行环境诊断…"
+        diagnoseRunning = true
+        scope.launch {
+            val res = repository.runDiagnoseWithProgress { log -> diagnoseOutput = log }
+            diagnoseRunning = false
+            if (!res.ok) showMessage(res.message)
+            refreshOverview()
         }
     }
 
@@ -212,21 +291,25 @@ fun AdBlockProApp(
     LaunchedEffect(currentTab) {
         when (currentTab) {
             MainTab.HOME -> refreshOverview()
-            MainTab.RULES -> refreshRules()
-            MainTab.OBSERVE -> {
-                refreshQueryLog(selectedUid)
+            MainTab.RULES -> {
+                refreshOverview()
+                refreshRules()
+            }
+            MainTab.LISTS -> {
                 refreshPersonalLists()
+                refreshQueryLog(selectedUid)
             }
             MainTab.SETTINGS -> refreshOverview()
             MainTab.LOGS -> refreshLogs()
         }
     }
 
-    if (showAdvancedToolbox) {
+    activeWebTool?.let { section ->
         AdvancedWebToolModal(
+            section = section,
             webAssets = webAssets,
             onClose = {
-                showAdvancedToolbox = false
+                activeWebTool = null
                 refreshOverview()
                 refreshRules()
                 refreshPersonalLists()
@@ -258,9 +341,9 @@ fun AdBlockProApp(
                         refreshOverview()
                         refreshRules()
                     }
-                    MainTab.OBSERVE -> {
-                        refreshQueryLog(selectedUid)
+                    MainTab.LISTS -> {
                         refreshPersonalLists()
+                        refreshQueryLog(selectedUid)
                     }
                     MainTab.LOGS -> refreshLogs()
                 }
@@ -272,49 +355,46 @@ fun AdBlockProApp(
         when (currentTab) {
             MainTab.HOME -> HomeScreen(
                 snapshot = snapshot,
-                isLoading = overviewLoading,
                 busyAction = busyAction,
                 isWide = isWide,
                 onRefresh = ::refreshOverview,
                 onToggleFiltering = { enabled ->
                     runAction("filtering") { repository.setFiltering(enabled) }
                 },
-                onClearCache = {
-                    runAction("cache") { repository.clearDnsCache() }
-                },
                 onDisablePrivateDns = {
                     runAction("private_dns") { repository.disablePrivateDns() }
                 },
-                onRunDiagnose = {
-                    diagnoseOutput = "正在执行环境诊断…"
-                    diagnoseRunning = true
-                    scope.launch {
-                        val res = repository.runDiagnoseWithProgress { log -> diagnoseOutput = log }
-                        diagnoseRunning = false
-                        if (!res.ok) showMessage(res.message)
-                        refreshOverview()
-                    }
-                },
+                onRunDiagnose = ::startDiagnose,
                 onNavigateTab = { currentTab = it },
                 modifier = contentMod,
             )
             MainTab.RULES -> RulesScreen(
                 snapshot = snapshot,
                 sourcesSnapshot = sourcesSnapshot,
+                catalog = catalog,
+                catalogLoading = catalogLoading,
+                catalogError = catalogError,
                 updatingRules = updatingRules,
                 updateProgressLog = updateProgressLog,
+                domainCheckResult = domainCheckResult,
+                domainCheckLoading = domainCheckLoading,
                 busyAction = busyAction,
-                onSelectMode = { mode ->
-                    runAction("mode", afterRefreshRules = true) { repository.setBlockingMode(mode) }
+                onOpenCatalog = {
+                    if (catalog == null && !catalogLoading) loadCatalog(forceRefresh = false)
+                    if (!catalogAutoRefreshed) loadCatalog(forceRefresh = true, silent = true)
                 },
-                onToggleSource = { src, enabled ->
-                    runAction("source", afterRefreshRules = true) { repository.setSourceEnabled(src.url, enabled) }
-                },
-                onAddSource = { url, name ->
+                onRefreshCatalog = { loadCatalog(forceRefresh = true, silent = false) },
+                onAddCustomSource = { url, name ->
                     runAction("add_source", afterRefreshRules = true) { repository.addCustomSource(url, name) }
                 },
-                onRemoveSource = { src ->
-                    runAction("rm_source", afterRefreshRules = true) { repository.removeSource(src.url) }
+                onToggleSubscription = { sub, enabled ->
+                    runAction("sub_toggle", afterRefreshRules = true) { repository.toggleSubscription(sub, enabled) }
+                },
+                onRenameSubscription = { sub, newName ->
+                    runAction("sub_rename", afterRefreshRules = true) { repository.renameSubscription(sub, newName) }
+                },
+                onRemoveSubscription = { sub ->
+                    runAction("sub_remove", afterRefreshRules = true) { repository.removeSubscription(sub) }
                 },
                 onUpdateRules = {
                     if (updatingRules) return@RulesScreen
@@ -328,17 +408,72 @@ fun AdBlockProApp(
                         refreshRules()
                     }
                 },
+                onToggleAutoUpdate = { enabled ->
+                    runAction("auto_update") { repository.setSimpleConfig("auto-update", enabled, "每日更新规则") }
+                },
+                onCheckDomain = { domain ->
+                    scope.launch {
+                        domainCheckLoading = true
+                        domainCheckResult = repository.checkDomain(domain)
+                        domainCheckLoading = false
+                    }
+                },
+                onQuickBlockDomain = { domain ->
+                    runAction("quick_block", afterRefreshLists = true) {
+                        repository.addPersonalDomain(isBlock = true, rawDomain = domain, applyNow = true)
+                    }
+                },
+                onQuickAllowDomain = { domain ->
+                    runAction("quick_allow", afterRefreshLists = true) {
+                        repository.addPersonalDomain(isBlock = false, rawDomain = domain, applyNow = true)
+                    }
+                },
+                onRollbackHistory = { entry ->
+                    runAction("rollback", afterRefreshRules = true) { repository.rollbackHistory(entry.id) }
+                },
+                onOpenSharedRules = { currentTab = MainTab.LISTS },
+                onShowMessage = ::showMessage,
                 modifier = contentMod,
             )
-            MainTab.OBSERVE -> ObserveAndListsScreen(
+            MainTab.LISTS -> ObserveAndListsScreen(
+                sniSupported = snapshot?.module?.sniSupported == true,
                 queryLogResult = queryLogResult,
                 queryLogEnabled = queryLogEnabled,
                 queryLoading = queryLoading,
                 selectedUid = selectedUid,
                 installedApps = installedApps,
+                observationRunning = observationRunning,
+                observationStatus = observationStatus,
+                observationResults = observationResults,
+                observationError = observationError,
                 blacklist = blacklist,
                 whitelist = whitelist,
+                sharedRules = sharedRules,
                 busyAction = busyAction,
+                onRefreshApps = {
+                    scope.launch {
+                        installedApps = repository.loadInstalledApps(context)
+                        showMessage("已刷新应用列表（${installedApps.size} 个）")
+                    }
+                },
+                onStartTimedObservation = { pkg, durationSec, sni ->
+                    if (observationRunning) return@ObserveAndListsScreen
+                    observationRunning = true
+                    observationError = null
+                    observationStatus = "正在准备 $durationSec 秒域名观察并打开目标应用…"
+                    scope.launch {
+                        val (domains, err) = repository.runObservationJob(
+                            durationSec = durationSec,
+                            packageName = pkg,
+                            sniEnabled = sni,
+                            onStatus = { observationStatus = it },
+                        )
+                        observationRunning = false
+                        observationResults = domains
+                        observationError = err
+                        if (err == null) showMessage("观察完成，记录到 ${domains.size} 个域名")
+                    }
+                },
                 onSelectUid = { uid ->
                     selectedUid = uid
                     refreshQueryLog(uid)
@@ -354,23 +489,31 @@ fun AdBlockProApp(
                     }
                 },
                 onAddPersonalDomain = { isBlock, domain ->
-                    scope.launch {
-                        busyAction = "personal_add"
-                        val res = repository.addPersonalDomain(isBlock, domain, applyNow = true)
-                        busyAction = null
-                        showMessage(res.message)
-                        refreshPersonalLists()
-                        refreshOverview()
+                    runAction("personal_add", afterRefreshLists = true) {
+                        repository.addPersonalDomain(isBlock, domain, applyNow = true)
                     }
                 },
                 onRemovePersonalDomain = { isBlock, domain ->
-                    scope.launch {
-                        busyAction = "personal_rm"
-                        val res = repository.removePersonalDomain(isBlock, domain, applyNow = true)
-                        busyAction = null
-                        showMessage(res.message)
-                        refreshPersonalLists()
-                        refreshOverview()
+                    runAction("personal_rm", afterRefreshLists = true) {
+                        repository.removePersonalDomain(isBlock, domain, applyNow = true)
+                    }
+                },
+                onImportPersonalText = { targetBlock, text ->
+                    runAction("import_personal", afterRefreshLists = true) {
+                        repository.importPersonalText(targetBlock, text)
+                    }
+                },
+                onExportPersonalRules = {
+                    runAction("export_personal") { repository.exportPersonalRules() }
+                },
+                onOpenSharedRules = {
+                    scope.launch { sharedRules = repository.loadSharedRules() }
+                },
+                onSyncSharedRules = {
+                    runAction("sync_shared") {
+                        val res = repository.syncSharedRules()
+                        if (res.ok) sharedRules = repository.loadSharedRules()
+                        res
                     }
                 },
                 modifier = contentMod,
@@ -379,6 +522,8 @@ fun AdBlockProApp(
                 snapshot = snapshot,
                 prefs = prefs,
                 statusNotificationEnabled = statusNotificationEnabled,
+                dnsPolicy = dnsPolicy,
+                dnsPolicyLoading = dnsPolicyLoading,
                 busyAction = busyAction,
                 onChangeStyle = { style ->
                     onUpdatePrefs(prefs.copy(style = style))
@@ -386,28 +531,32 @@ fun AdBlockProApp(
                 },
                 onChangeThemeMode = { mode -> onUpdatePrefs(prefs.copy(themeMode = mode)) },
                 onChangeAccent = { accent -> onUpdatePrefs(prefs.copy(accent = accent)) },
-                onToggleTakeover = { enabled ->
-                    runAction("takeover") { repository.setTakeover(enabled) }
-                },
-                onTogglePerAppTproxy = { enabled ->
-                    runAction("tproxy") { repository.setPerAppTproxy(enabled) }
-                },
-                onToggleHttpDns = { enabled ->
-                    runAction("httpdns") { repository.setHttpDns(enabled) }
-                },
+                onChangeFontScale = { scale -> onUpdatePrefs(prefs.copy(fontScale = scale)) },
+                onToggleTakeover = { enabled -> runAction("takeover") { repository.setTakeover(enabled) } },
                 onToggleVpnCompat = { enabled ->
-                    runAction("vpn") { repository.setSimpleConfig("vpn-compat", enabled, "VPN 自动避让") }
-                },
-                onToggleAutoUpdate = { enabled ->
-                    runAction("auto_update") { repository.setSimpleConfig("auto-update", enabled, "规则自动更新") }
+                    runAction("vpn") { repository.setSimpleConfig("vpn-compat", enabled, "VPN/TUN 自动兼容") }
                 },
                 onToggleAutostart = { enabled ->
-                    runAction("autostart") { repository.setSimpleConfig("autostart", enabled, "开机自启") }
+                    runAction("autostart") { repository.setSimpleConfig("autostart", enabled, "开机启动 DNS 核心") }
                 },
-                onToggleNoticeChannel = { enabled ->
-                    runAction("notice") { repository.setSimpleConfig("notice", enabled, "维护公告频道") }
+                onToggleAutoUpdate = { enabled ->
+                    runAction("auto_update") { repository.setSimpleConfig("auto-update", enabled, "每日更新规则") }
                 },
                 onToggleStatusNotification = onToggleStatusNotification,
+                onOpenDnsPolicy = {
+                    scope.launch {
+                        dnsPolicyLoading = true
+                        dnsPolicy = repository.loadDnsPolicy(snapshot?.module?.httpdnsBlocked ?: false)
+                        dnsPolicyLoading = false
+                    }
+                },
+                onSaveDnsPolicy = { updated ->
+                    val prevHttpDns = snapshot?.module?.httpdnsBlocked ?: false
+                    runAction("dns_policy") { repository.saveDnsPolicy(updated, prevHttpDns) }
+                },
+                onRunDiagnose = ::startDiagnose,
+                onRestartCore = { runAction("restart") { repository.restartCore() } },
+                onEmergencyDisableTakeover = { runAction("emergency_off") { repository.setTakeover(false) } },
                 onCheckUpdate = {
                     scope.launch {
                         busyAction = "check_update"
@@ -416,19 +565,8 @@ fun AdBlockProApp(
                         updateCheckResult = res
                     }
                 },
-                onClearCache = { runAction("cache") { repository.clearDnsCache() } },
-                onRestartCore = { runAction("restart") { repository.restartCore() } },
-                onRunDiagnose = {
-                    diagnoseOutput = "正在执行环境诊断…"
-                    diagnoseRunning = true
-                    scope.launch {
-                        val res = repository.runDiagnoseWithProgress { log -> diagnoseOutput = log }
-                        diagnoseRunning = false
-                        if (!res.ok) showMessage(res.message)
-                        refreshOverview()
-                    }
-                },
-                onOpenAdvancedToolbox = { showAdvancedToolbox = true },
+                onOpenExternalUrl = ::openExternalUrl,
+                onOpenWebTool = { section -> activeWebTool = section },
                 modifier = contentMod,
             )
             MainTab.LOGS -> LogsScreen(
@@ -437,6 +575,17 @@ fun AdBlockProApp(
                 selectedDetailTitle = logDetailTitle,
                 selectedDetailBody = logDetailBody,
                 onRefresh = ::refreshLogs,
+                onCopyAllLogs = {
+                    scope.launch {
+                        val full = repository.loadRecentFullLogsText()
+                        if (full.isNotEmpty()) {
+                            clipboard.setText(AnnotatedString(full))
+                            showMessage("已复制最近 20 条操作日志")
+                        } else {
+                            showMessage("暂无可复制的日志")
+                        }
+                    }
+                },
                 onOpenDetail = { entry ->
                     logDetailTitle = AppDataParsers.humanActionTitle(entry.action, entry.argument)
                     logDetailBody = "正在读取日志输出…"
@@ -455,6 +604,7 @@ fun AdBlockProApp(
                         refreshLogs()
                     }
                 },
+                onShowMessage = ::showMessage,
                 modifier = contentMod,
             )
         }
@@ -467,7 +617,6 @@ fun AdBlockProApp(
     ) {
         val isWide = maxWidth >= 600.dp
         if (isWide) {
-            // Responsive wide layout (tablets / foldables / landscape): NavigationRail + centered pane
             Scaffold(
                 containerColor = tokens.canvas,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -505,25 +654,12 @@ fun AdBlockProApp(
                             .fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 960.dp),
-                        ) {
-                            topBar()
-                        }
-                        renderTabContent(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .widthIn(max = 960.dp),
-                            true,
-                        )
+                        Box(modifier = Modifier.fillMaxWidth().widthIn(max = 960.dp)) { topBar() }
+                        renderTabContent(Modifier.weight(1f).fillMaxWidth().widthIn(max = 960.dp), true)
                     }
                 }
             }
         } else if (uiStyle == UiStyle.MIUIX) {
-            // Authentic HyperOS Miuix Scaffold + Miuix NavigationBar
             val navItems = remember {
                 MainTab.entries.map { MiuixNavigationItem(label = it.label, icon = it.icon) }
             }
@@ -539,32 +675,20 @@ fun AdBlockProApp(
                     )
                 },
             ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                     renderTabContent(Modifier.fillMaxSize(), false)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 8.dp),
-                    ) {
+                    Box(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
                         SnackbarHost(snackbarHostState)
                     }
                 }
             }
         } else {
-            // Authentic Android Native Material 3 Scaffold + M3 NavigationBar
             Scaffold(
                 containerColor = tokens.canvas,
                 topBar = topBar,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
-                    NavigationBar(
-                        containerColor = tokens.navBar,
-                        tonalElevation = 0.dp,
-                    ) {
+                    NavigationBar(containerColor = tokens.navBar, tonalElevation = 0.dp) {
                         MainTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationBarItem(
@@ -584,12 +708,7 @@ fun AdBlockProApp(
                     }
                 },
             ) { innerPadding ->
-                renderTabContent(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    false,
-                )
+                renderTabContent(Modifier.fillMaxSize().padding(innerPadding), false)
             }
         }
     }
@@ -597,18 +716,8 @@ fun AdBlockProApp(
     if (showNoticesDialog) {
         NoticesDialog(
             notices = notices,
-            onDismissNotice = { id ->
-                scope.launch { notices = repository.dismissNotice(id) }
-            },
-            onOpenUrl = { url ->
-                if (url.startsWith("https://")) {
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    } catch (_: Exception) {
-                        showMessage("无法打开外部链接")
-                    }
-                }
-            },
+            onDismissNotice = { id -> scope.launch { notices = repository.dismissNotice(id) } },
+            onOpenUrl = ::openExternalUrl,
             onClose = { showNoticesDialog = false },
         )
     }
@@ -642,12 +751,7 @@ fun AdBlockProApp(
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = { diagnoseOutput = null },
-                    enabled = !diagnoseRunning,
-                ) {
-                    Text("关闭")
-                }
+                TextButton(onClick = { diagnoseOutput = null }, enabled = !diagnoseRunning) { Text("关闭") }
             },
         )
     }
@@ -742,26 +846,14 @@ private fun AppTopBar(
                             }
                         },
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsNone,
-                            contentDescription = "维护公告",
-                            tint = tokens.onCanvas,
-                        )
+                        Icon(Icons.Rounded.NotificationsNone, contentDescription = "维护公告", tint = tokens.onCanvas)
                     }
                 }
                 IconButton(onClick = onQuickToggleStyle) {
-                    Icon(
-                        imageVector = Icons.Rounded.Style,
-                        contentDescription = "切换界面风格",
-                        tint = tokens.onCanvas,
-                    )
+                    Icon(Icons.Rounded.Style, contentDescription = "切换界面风格", tint = tokens.onCanvas)
                 }
                 IconButton(onClick = onRefresh, enabled = !isLoading) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新",
-                        tint = tokens.onCanvas,
-                    )
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = tokens.onCanvas)
                 }
             }
         }
@@ -782,7 +874,7 @@ private fun NoticesDialog(
         text = {
             if (notices.isEmpty()) {
                 Text(
-                    text = "当前暂无新的维护公告。如需管理通知栏状态卡片或版本更新，请前往「设置 → 通知与更新」。",
+                    text = "当前暂无新的维护公告。",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.onCanvasSecondary,
                 )
@@ -803,24 +895,14 @@ private fun NoticesDialog(
                             )
                             if (notice.body.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = notice.body,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = tokens.onCanvasSecondary,
-                                )
+                                Text(notice.body, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (notice.url.startsWith("https://")) {
-                                    DualTonalButton(
-                                        text = "查看详情",
-                                        onClick = { onOpenUrl(notice.url) },
-                                    )
+                                    DualTonalButton(text = "查看详情", onClick = { onOpenUrl(notice.url) })
                                 }
-                                DualTonalButton(
-                                    text = "不再提醒",
-                                    onClick = { onDismissNotice(notice.id) },
-                                )
+                                DualTonalButton(text = "不再提醒", onClick = { onDismissNotice(notice.id) })
                             }
                         }
                     }

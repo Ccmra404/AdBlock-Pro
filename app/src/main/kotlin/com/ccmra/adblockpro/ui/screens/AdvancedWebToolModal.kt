@@ -35,27 +35,26 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.ccmra.adblockpro.ui.WebToolSection
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.web.BundledWebAssets
 import com.ccmra.adblockpro.web.KsuBridge
 import com.ccmra.adblockpro.web.PackageNames
 import com.ccmra.adblockpro.web.RootShell
 import com.ccmra.adblockpro.web.WebAssetPath
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
 /**
- * Full-screen modal for deep legacy tools (Upstream DNS editor, AI analysis,
- * per-app exclusion list, config backup/restore, diagnostic archive export,
- * feedback submission).
- *
- * Importantly, this modal opens directly on the Settings (`manage`) view AND
- * hides the WebUI's bottom navigation bar / sidebar so a user NEVER sees two
- * bottom navigation bars stacked on top of each other.
+ * Full-screen borderless subpage for deep configuration panels (选择应用 / DNS 上游设置 /
+ * 信任 Wi-Fi / 备份与恢复 / AI 域名分析 / 问题反馈). Automatically navigates to and opens
+ * the exact requested panel while hiding the WebUI's bottom bar and sidebar.
  */
 @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
 @Composable
 fun AdvancedWebToolModal(
+    section: WebToolSection,
     webAssets: BundledWebAssets,
     onClose: () -> Unit,
 ) {
@@ -98,7 +97,7 @@ fun AdvancedWebToolModal(
             }
             Spacer(Modifier.width(4.dp))
             Text(
-                text = "高级工具箱",
+                text = section.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = tokens.onCanvas,
             )
@@ -142,16 +141,27 @@ fun AdvancedWebToolModal(
                         }
 
                         override fun onPageFinished(view: WebView, url: String) {
-                            // Hide WebUI's bottom bar and jump straight to Settings tools so
-                            // there is never a double bottom bar.
+                            val selectorJson = JSONObject.quote(section.actionSelector)
                             view.evaluateJavascript(
                                 """
                                 (function(){
                                   var st = document.createElement('style');
                                   st.textContent = '.mobile-nav,.sidebar,.topbar{display:none!important} main,.page-shell{padding-bottom:24px!important}';
                                   document.head.appendChild(st);
-                                  var btn = document.querySelector('[data-page="manage"]');
-                                  if (btn) btn.click();
+                                  var nav = document.querySelector('[data-page="manage"]');
+                                  if (nav) nav.click();
+                                  var attempts = 0;
+                                  var timer = setInterval(function(){
+                                    attempts++;
+                                    var target = document.querySelector($selectorJson);
+                                    if (target) {
+                                      clearInterval(timer);
+                                      target.click();
+                                      setTimeout(function(){ target.scrollIntoView({behavior:'smooth', block:'start'}); }, 220);
+                                    } else if (attempts > 25) {
+                                      clearInterval(timer);
+                                    }
+                                  }, 120);
                                 })();
                                 """.trimIndent(),
                                 null,
