@@ -247,6 +247,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/status", s.handleNativeStatus)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
+	mux.HandleFunc("GET /api/v1/querylog", s.handleQueryLog)
 	mux.HandleFunc("POST /api/v1/filtering", s.handleNativeFiltering)
 	mux.HandleFunc("POST /api/v1/cache/clear", s.handleCacheClear)
 	mux.HandleFunc("POST /api/v1/reload", s.handleReload)

@@ -47,11 +47,13 @@ const (
 )
 
 // dohCanaryNames are the documented probes of application-level DoH: the
-// Firefox canary domain and the iCloud Private Relay masks.
+// Firefox canary domain, the iCloud Private Relay masks, and the RFC 9462 DDR
+// (Discovery of Designated Resolvers) SVCB probe.
 var dohCanaryNames = []string{
 	"use-application-dns.net",
 	"mask.icloud.com",
 	"mask-h2.icloud.com",
+	"_dns.resolver.arpa",
 }
 
 func isDoHCanary(name string) bool {

@@ -397,6 +397,23 @@ func TestZeroTimeIsFilled(t *testing.T) {
 	}
 }
 
+func TestEntriesFilterByUID(t *testing.T) {
+	l := New(8)
+	l.Configure(Settings{Enabled: true})
+	l.Add(Entry{QName: "app1.example", ClientUID: 10100, Verdict: VerdictAllowed})
+	l.Add(Entry{QName: "app2.example", ClientUID: 10200, Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "unknown.example", ClientUID: 0, Verdict: VerdictAllowed})
+	l.Add(Entry{QName: "app1-ad.example", ClientUID: 10100, Verdict: VerdictBlocked})
+
+	got := l.Entries(Query{UID: 10100})
+	if len(got) != 2 || got[0].QName != "app1-ad.example" || got[1].QName != "app1.example" {
+		t.Fatalf("Entries(UID=10100) = %+v, want [app1-ad.example, app1.example]", got)
+	}
+	if all := l.Entries(Query{}); len(all) != 4 {
+		t.Fatalf("Entries(UID=0) = %d, want 4", len(all))
+	}
+}
+
 func TestTopDomainsWhenQueryLogDisabled(t *testing.T) {
 	l := New(8)
 	l.Configure(Settings{Enabled: false})

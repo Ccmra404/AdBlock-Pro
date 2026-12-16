@@ -59,6 +59,14 @@ func (s *Server) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 	if verdict := values.Get("verdict"); verdict != "" {
 		query.Verdict = querylog.Verdict(verdict)
 	}
+	if rawUID := values.Get("uid"); rawUID != "" {
+		uid, err := strconv.Atoi(rawUID)
+		if err != nil || uid <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid uid filter")
+			return
+		}
+		query.UID = uid
+	}
 	if cursor := values.Get("older_than"); cursor != "" {
 		if ts, err := parseCursor(cursor); err == nil {
 			query.OlderThan = ts

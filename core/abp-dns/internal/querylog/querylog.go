@@ -84,6 +84,7 @@ type Settings struct {
 type Query struct {
 	Search    string
 	Verdict   Verdict
+	UID       int
 	OlderThan time.Time
 	Limit     int
 	Offset    int
@@ -258,6 +259,9 @@ func (l *Log) Entries(q Query) []Entry {
 			continue
 		}
 		if q.Verdict != "" && e.Verdict != q.Verdict {
+			continue
+		}
+		if q.UID > 0 && e.ClientUID != q.UID {
 			continue
 		}
 		if search != "" && !matches(e, search) {
