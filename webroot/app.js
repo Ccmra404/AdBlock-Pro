@@ -27,7 +27,7 @@ const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'd
 const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, listTab: 'blacklist', busy: false, job: null, jobStalled: false, observation: null, observationOpen: false, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
 Object.assign(state, { observationSearch: '', observationFilter: 'all' });
-Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
+Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiMode: 'analyze', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 Object.assign(state, { dnsOpen: false, dnsInfo: null, dnsDraft: null, dnsLoading: false, dnsBusy: false, dnsError: '', dnsResults: [], dnsMessage: '', dnsPolicyOpen: false, dnsPolicyLoaded: false, dnsPolicyInfo: null, dnsPolicyDraft: null, dnsPolicyBusy: false, dnsPolicyError: '', dnsPolicyMessage: '', backupOpen: false, companionInstalled: null, companionBundled: false, companionInstalling: false, companionDetectError: '', companionGuideDismissed: typeof localStorage !== 'undefined' && localStorage.getItem('abp-companion-guide-dismissed') === '1' });
 
 const COMPANION_PKG = 'com.ccmra.adblockpro';
@@ -2341,6 +2341,39 @@ function domainInList(domain, list) {
   }
 }
 const domainListIndexes = new WeakMap();
+// Conservative, offline pre-labels for common ad/analytics SDK domains. They
+// never change classification, selection or personal rules; matching is on
+// whole domain suffixes so ordinary service domains are not swept in.
+const SDK_SIGNATURES = [
+  { name: '字节穿山甲/巨量', category: '广告', reason: '字节跳动穿山甲/巨量广告 SDK 常见域名', suffixes: ['pangolin-sdk-toutiao.com', 'pangolin-sdk-toutiao-b.com', 'pglstatp-toutiao.com', 'pglstatp-toutiao-b.com'] },
+  { name: '字节跳动统计接口', category: '统计', reason: '字节系应用统计/接口常见域名', suffixes: ['zijieapi.com'] },
+  { name: '腾讯广点通', category: '广告', reason: '腾讯广点通广告投放/监测常见域名', suffixes: ['gdt.qq.com'] },
+  { name: '友盟统计', category: '统计', reason: '友盟移动统计/分析 SDK 常见域名', suffixes: ['umeng.com', 'umengcloud.com'] },
+  { name: '快手联盟', category: '广告', reason: '快手广告联盟投放/点击监测常见域名', suffixes: ['ad.kuaishou.com', 'adserver.kuaishou.com', 'e.kuaishou.com', 'union.kuaishou.com', 'adx.kuaishou.com'] },
+  { name: '百度联盟/移动广告', category: '广告', reason: '百度广告联盟/移动广告 SDK 常见域名', suffixes: ['cpro.baidu.com', 'pos.baidu.com', 'cbjs.baidu.com', 'mobads.baidu.com', 'mobads-logs.baidu.com', 'eclick.baidu.com'] },
+  { name: '百度统计', category: '统计', reason: '百度统计/分析常见域名', suffixes: ['hm.baidu.com'] },
+  { name: '阿里广告/统计', category: '广告', reason: '阿里妈妈/TanX 广告投放及移动统计常见域名', suffixes: ['tanx.com', 'alimama.com', 'mmstat.com'] },
+  { name: 'Google 广告 SDK', category: '广告', reason: 'Google AdMob/AdSense 等广告 SDK 常见域名', suffixes: ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com'] },
+  { name: 'Firebase/Google 分析', category: '统计', reason: 'Firebase/Google Analytics 统计 SDK 常见域名', suffixes: ['app-measurement.com', 'google-analytics.com'] },
+  { name: 'AppsFlyer', category: '追踪', reason: '移动归因/追踪 SDK 常见域名', suffixes: ['appsflyer.com'] },
+  { name: 'Adjust', category: '追踪', reason: '移动归因/追踪 SDK 常见域名', suffixes: ['adjust.com'] }
+];
+function matchSdkSignature(domain) {
+  const value = String(domain || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!validObservedDomain(value)) return null;
+  for (const signature of SDK_SIGNATURES) {
+    for (const suffix of signature.suffixes) {
+      if (value === suffix || value.endsWith(`.${suffix}`)) return { ...signature, matched: suffix };
+    }
+  }
+  return null;
+}
+function sdkBadgeMarkup(signature) {
+  return signature ? `<span class="tag sdk-hint" title="${esc(signature.reason)}">疑似广告/统计 SDK（${esc(signature.name)}）</span>` : '';
+}
+function sdkReasonText(signature) {
+  return `本地预标注：${signature.category} · ${signature.reason}（匹配 ${signature.matched}）`;
+}
 function classifyObservedDomain(item) {
   const domain = item.domain;
   if (domainInList(domain, state.lists.whitelist)) return { label: '白名单', tone: 'yellow', add: false };
@@ -2362,13 +2395,31 @@ function selectedObservationDomains() {
   return [...new Set(state.selectedObservationDomains || [])].filter(domain => validObservedDomain(domain) && observed.has(domain));
 }
 const observationDomainIndexes = new WeakMap();
+function isBlockedObservationDomain(item) {
+  const reason = String(item?.reason || '');
+  return reason !== 'FilteredSafeSearch' && (/^Filtered/i.test(reason) || (Number(item?.filterId) > 0 && !/^NotFiltered/i.test(reason)));
+}
 function filteredObservationDomains() {
   const query = state.observationSearch.trim().toLowerCase();
   return state.observationDomains.filter(item => {
-    const reason = String(item.reason || '');
-    const blocked = reason !== 'FilteredSafeSearch' && (/^Filtered/i.test(reason) || (Number(item.filterId) > 0 && !/^NotFiltered/i.test(reason)));
+    const blocked = isBlockedObservationDomain(item);
     return (!query || item.domain.toLowerCase().includes(query)) && (state.observationFilter !== 'blocked' || blocked);
   });
+}
+function reverseCandidateDomains() {
+  const blocked = state.observationDomains.filter(item => validObservedDomain(item.domain) && isBlockedObservationDomain(item));
+  const target = String(state.observation?.appPackage || state.selectedApp?.packageName || '');
+  const index = typeof uidPackageIndex === 'undefined' ? null : uidPackageIndex;
+  if (!target || !index) return blocked.map(item => item.domain);
+  const targetUids = new Set();
+  let targetKnown = false;
+  for (const [uid, pkg] of index) {
+    if (pkg === target) { targetUids.add(uid); targetKnown = true; }
+  }
+  if (!targetKnown) return blocked.map(item => item.domain);
+  const anyUid = blocked.some(item => Array.isArray(item.uids) && item.uids.length);
+  if (!anyUid) return blocked.map(item => item.domain);
+  return blocked.filter(item => Array.isArray(item.uids) && item.uids.some(uid => targetUids.has(uid))).map(item => item.domain);
 }
 function observationExportText() {
   const selected = selectedObservationDomains();
@@ -2383,7 +2434,10 @@ function observationSelectionTools(selected = selectedObservationDomains()) {
   const disabled = selected.length ? '' : 'disabled';
   const aiDisabled = state.aiBusy || !selected.length || selected.length > 50;
   const aiLabel = state.aiBusy ? 'AI 分析中…' : selected.length > 50 ? 'AI 一次最多 50 个' : `AI 分析所选（${selected.length}）`;
-  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button><button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入只处理已选域名。提交共享候选请前往共享规则库。</p></div>`;
+  const reverseAiLabel = state.aiBusy ? 'AI 分析中…' : selected.length > 50 ? '误杀排查一次最多 50 个' : `AI 误杀排查（${selected.length}）`;
+  const reverseCandidates = reverseCandidateDomains();
+  const reverseSelect = reverseCandidates.length ? `<button class="btn" data-action="observe-select-reverse" ${state.aiBusy ? 'disabled' : ''}>选择误杀候选（${reverseCandidates.length}）</button>` : '';
+  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button>${reverseSelect}<button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button><button class="btn" data-action="ai-reverse-open" ${aiDisabled ? 'disabled' : ''}>${reverseAiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入只处理已选域名。误杀排查优先列出当前会话已拦截项（有 UID 归属时仅计目标应用），仍只发送已勾选域名。提交共享候选请前往共享规则库。</p></div>`;
 }
 function observationAIPrompt() {
   return `请分析下面这些在短时 DNS 观察中出现的候选域名。观察期间可能混入后台应用请求，请将每项谨慎分为“疑似广告/跟踪”“疑似正常服务”“无法判断”，说明判断依据，不要声称仅凭域名可以确定。只返回输入中已有的域名，不要编造域名。最后只输出可导入的纯文本，不要代码围栏、解释文字或列表标记：\n[拦截名单]\n<仅放入有较强广告/跟踪证据的域名>\n\n[放行名单]\n<确认属于必要服务且用户希望放行的域名>\n\n候选域名：\n${selectedObservationDomains().join('\n')}`;
@@ -2424,8 +2478,9 @@ function observationRows() {
   const selected = new Set(selectedObservationDomains());
   return `${visible.map(item => {
     const classification = classifyObservedDomain(item);
+    const sdkHint = matchSdkSignature(item.domain);
     const action = `<div class="btn-row">${classification.add ? `<button class="btn" data-action="observe-add" data-domain="${esc(item.domain)}">拦截</button>` : ''}${!domainInList(item.domain, state.lists.whitelist) ? `<button class="btn" data-action="observe-allow" data-domain="${esc(item.domain)}">放行</button>` : ''}</div>`;
-    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><div class="observe-domain-line"><strong>${esc(item.domain)}</strong>${observationAppBadge(item)}${observationSourceBadge(item)}</div><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small>${item.ruleText ? `<small>命中规则：${esc(item.ruleText)}</small>` : ''}</div>${tag(classification.label, classification.tone)}${action}</div>`;
+    return `<div class="observe-row"><label class="observe-select"><input type="checkbox" data-observation-domain="${esc(item.domain)}" aria-label="选择 ${esc(item.domain)}" ${selected.has(item.domain) ? 'checked' : ''}></label><div class="observe-copy"><div class="observe-domain-line"><strong>${esc(item.domain)}</strong>${observationAppBadge(item)}${observationSourceBadge(item)}${sdkBadgeMarkup(sdkHint)}</div><small>${fmt(item.count)} 次请求${item.filterId ? ` · 规则 ${esc(item.filterId)}` : ''}</small>${sdkHint ? `<small class="sdk-reason">${esc(sdkReasonText(sdkHint))}</small>` : ''}${item.ruleText ? `<small>命中规则：${esc(item.ruleText)}</small>` : ''}</div>${tag(classification.label, classification.tone)}${action}</div>`;
   }).join('')}<nav class="observe-pagination logs-pagination" aria-label="观察结果分页"><button class="btn" data-action="observe-page" data-page="${state.observationPage - 1}" ${state.observationPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.observationPage + 1} / ${pageCount} 页 · ${start + 1}–${start + visible.length} 条，共 ${candidateCount} 条</span><button class="btn" data-action="observe-page" data-page="${state.observationPage + 1}" ${state.observationPage >= pageCount - 1 ? 'disabled' : ''}>下一页</button></nav>`;
 }
 function observationPanel() {
@@ -2446,7 +2501,7 @@ function aiSettingsMarkup() {
   const c = state.aiConfig;
   const saved = c?.configured ? `<div class="notice ai-config-status" role="status"><span><b>当前配置已保存</b><br>接口：${esc(c.endpoint)}<br>模型：${esc(c.model)}<br>API 密钥：${c.has_key === false ? '未设置' : '已保存（不回显）'}</span></div>` : '<div class="notice ai-config-status" role="status">尚未配置 AI 接口。</div>';
   const settings = state.aiSettingsOpen ? `<form id="ai-config-form" class="ai-form"><label>服务商预设<select class="field" id="ai-provider-preset"><option value="">选择后填入接口地址</option><option value="deepseek">DeepSeek</option><option value="siliconflow">硅基流动</option><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="ollama">Ollama（本机）</option></select></label><label>接口地址<input class="field" name="endpoint" type="url" required maxlength="2048" value="${esc(c?.endpoint || 'https://api.deepseek.com/chat/completions')}" placeholder="https://…/v1/chat/completions"></label><label>模型名称<input class="field" name="model" required maxlength="120" value="${esc(c?.model || 'deepseek-flash')}" placeholder="服务商提供的模型 ID"></label><label>API 密钥<input class="field" name="key" type="password" maxlength="4096" autocomplete="new-password" placeholder="${c?.configured ? '留空保留原密钥；换接口需重新填写' : '在本机填写，不要发到聊天或 GitHub'}"></label><p class="field-help">填写模型 ID；本机或局域网 IP 可用 HTTP，密钥可留空。公网接口需使用 HTTPS 和密钥。请求会发送所选域名到配置的服务。</p><div class="btn-row"><button class="btn btn-primary" ${state.aiBusy ? 'disabled' : ''}>保存配置</button><button class="btn" type="button" data-action="ai-deepseek" ${state.aiBusy ? 'disabled' : ''}>填入 DeepSeek 预设</button><button class="btn btn-danger" type="button" data-action="ai-clear" ${!c?.configured || state.aiBusy ? 'disabled' : ''}>删除密钥与配置</button></div></form>` : '';
-  return `<section class="panel ai-settings"><div class="panel-head"><div><h2 class="section-title">AI 接口设置</h2><p class="section-sub">配置一次，在名单页分析选中的域名</p></div><button type="button" class="btn" data-action="ai-settings-close">收起</button></div>${saved}${settings}<p class="field-help">密钥不会回显；留空保存时保留原密钥。保存后返回「名单 → 域名观察」操作。不会自动发送域名或调用付费接口。</p></section>`;
+  return `<section class="panel ai-settings"><div class="panel-head"><div><h2 class="section-title">AI 接口设置</h2><p class="section-sub">配置一次，在名单页分析或误杀排查选中的域名</p></div><button type="button" class="btn" data-action="ai-settings-close">收起</button></div>${saved}${settings}<p class="field-help">密钥不会回显；留空保存时保留原密钥。保存后返回「名单 → 域名观察」操作。不会自动发送域名或调用付费接口。</p></section>`;
 }
 function renderAISettings() {
   pageFragments.delete('manage');
@@ -2458,15 +2513,34 @@ function revealAI(selector = '#ai-panel') {
   const panel = $(selector);
   panel?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
 }
+function aiResultSelectable(r) {
+  return state.aiMode === 'false_positive' ? r.verdict !== 'keep_blocked' : r.verdict !== 'essential';
+}
 function aiPanelMarkup() {
   if (!state.aiOpen) return '';
-  const c = state.aiConfig;
+  const reverse = state.aiMode === 'false_positive';
   const selected = selectedAIResults();
   const total = state.aiResults.length, pages = Math.max(1, Math.ceil(total / 10));
   state.aiPage = Math.max(0, Math.min(state.aiPage, pages - 1));
-  const labels = { ad: '疑似广告/跟踪', essential: '疑似正常服务', unknown: '无法判断' };
-  const results = total ? `<p class="field-help">仅凭域名无法确定广告来源，默认不勾选。正常服务不提供批量拦截。</p><div class="observe-selection-head"><b>${selected.length} 个已选</b><button class="btn" data-action="ai-select-all" ${state.aiResults.some(r => r.verdict !== 'essential' && validObservedDomain(r.domain)) ? '' : 'disabled'}>全选可选项</button><button class="btn" data-action="ai-clear-selection" ${selected.length ? '' : 'disabled'}>取消全选</button></div><div class="ai-results">${state.aiResults.slice(state.aiPage * 10, state.aiPage * 10 + 10).map(r => `<label class="observe-row"><input type="checkbox" data-ai-domain="${esc(r.domain)}" aria-label="选择 ${esc(r.domain)}" ${r.verdict === 'essential' ? 'disabled' : ''} ${selected.includes(r.domain) ? 'checked' : ''}><span class="observe-copy"><strong>${esc(r.domain)}</strong><small>${esc(r.reason)}${domainInList(r.domain, state.lists.blacklist) ? ' · 已保存到个人名单' : ''}</small></span>${tag(labels[r.verdict], r.verdict === 'ad' ? 'yellow' : '')}</label>`).join('')}</div><nav class="observe-pagination logs-pagination" aria-label="AI 结果分页"><button class="btn" data-action="ai-page" data-page="${state.aiPage - 1}" ${state.aiPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.aiPage + 1} / ${pages} 页 · 共 ${total} 条</span><button class="btn" data-action="ai-page" data-page="${state.aiPage + 1}" ${state.aiPage >= pages - 1 ? 'disabled' : ''}>下一页</button></nav><div class="btn-row"><button class="btn" data-action="ai-import" ${selected.length ? '' : 'disabled'}>加入个人拦截（${selected.length}）</button><button class="btn" data-action="ai-submit" ${selected.length ? '' : 'disabled'}>提交共享候选</button></div>` : '';
-  return `<div class="ai-panel" aria-live="polite"><div class="panel-head"><div><h3>AI 分析结果</h3><p class="section-sub">${state.aiBusy ? '正在分析所选域名…' : `本轮 ${total} 个域名 · 结果仅供核对`}</p></div><div class="btn-row"><button class="btn" data-action="ai-back-observation" ${state.aiBusy ? 'disabled' : ''}>返回观察结果</button><button class="btn" data-action="ai-settings" ${state.aiBusy ? 'disabled' : ''}>接口设置</button></div></div><p class="field-help" role="status">${state.aiBusy ? '后台任务运行中，可切换页面，返回后查看结果。' : '加入个人名单后自动应用，无需更新订阅；仍有广告需继续观察实际来源。'}</p>${state.aiError ? `<div class="notice warn" role="alert">${esc(state.aiError)}</div>` : ''}${results}</div>`;
+  const labels = reverse
+    ? { false_positive: '疑似误杀', likely_normal: '可能正常', keep_blocked: '仍应拦截', unknown: '无法判断' }
+    : { ad: '疑似广告/跟踪', essential: '疑似正常服务', unknown: '无法判断' };
+  const tones = reverse
+    ? { false_positive: 'yellow', likely_normal: 'yellow', keep_blocked: 'green', unknown: '' }
+    : { ad: 'yellow', essential: '', unknown: '' };
+  const resultHelp = reverse ? '仅凭域名无法确认误杀，默认不勾选。仍应拦截不提供加入白名单。' : '仅凭域名无法确定广告来源，默认不勾选。正常服务不提供批量拦截。';
+  const selectAllLabel = reverse ? '全选可加入白名单项' : '全选可选项';
+  const results = total ? `<p class="field-help">${resultHelp}</p><div class="observe-selection-head"><b>${selected.length} 个已选</b><button class="btn" data-action="ai-select-all" ${state.aiResults.some(r => aiResultSelectable(r) && validObservedDomain(r.domain)) ? '' : 'disabled'}>${selectAllLabel}</button><button class="btn" data-action="ai-clear-selection" ${selected.length ? '' : 'disabled'}>取消全选</button></div><div class="ai-results">${state.aiResults.slice(state.aiPage * 10, state.aiPage * 10 + 10).map(r => {
+    const sdkHint = matchSdkSignature(r.domain);
+    const savedNote = reverse
+      ? (domainInList(r.domain, state.lists.whitelist) ? ' · 已在个人白名单' : '')
+      : (domainInList(r.domain, state.lists.blacklist) ? ' · 已保存到个人名单' : '');
+    return `<label class="observe-row"><input type="checkbox" data-ai-domain="${esc(r.domain)}" aria-label="选择 ${esc(r.domain)}" ${aiResultSelectable(r) ? '' : 'disabled'} ${selected.includes(r.domain) ? 'checked' : ''}><span class="observe-copy"><span class="observe-domain-line"><strong>${esc(r.domain)}</strong>${sdkBadgeMarkup(sdkHint)}</span><small>${esc(r.reason)}${savedNote}${sdkHint ? ` · ${esc(sdkReasonText(sdkHint))}` : ''}</small></span>${tag(labels[r.verdict], tones[r.verdict] || '')}</label>`;
+  }).join('')}</div><nav class="observe-pagination logs-pagination" aria-label="AI 结果分页"><button class="btn" data-action="ai-page" data-page="${state.aiPage - 1}" ${state.aiPage === 0 ? 'disabled' : ''}>上一页</button><span>第 ${state.aiPage + 1} / ${pages} 页 · 共 ${total} 条</span><button class="btn" data-action="ai-page" data-page="${state.aiPage + 1}" ${state.aiPage >= pages - 1 ? 'disabled' : ''}>下一页</button></nav><div class="btn-row">${reverse ? `<button class="btn" data-action="ai-import" ${selected.length ? '' : 'disabled'}>加入个人白名单（${selected.length}）</button>` : `<button class="btn" data-action="ai-import" ${selected.length ? '' : 'disabled'}>加入个人拦截（${selected.length}）</button><button class="btn" data-action="ai-submit" ${selected.length ? '' : 'disabled'}>提交共享候选</button>`}</div>` : '';
+  const heading = reverse ? 'AI 误杀排查结果' : 'AI 分析结果';
+  const subtitle = state.aiBusy ? (reverse ? '正在进行误杀排查…' : '正在分析所选域名…') : `本轮 ${total} 个域名 · 结果仅供核对`;
+  const status = state.aiBusy ? '后台任务运行中，可切换页面，返回后查看结果。' : (reverse ? '加入个人白名单后自动应用，无需更新订阅；结果仅供核对，不会自动修改规则。' : '加入个人名单后自动应用，无需更新订阅；仍有广告需继续观察实际来源。');
+  return `<div class="ai-panel" aria-live="polite"><div class="panel-head"><div><h3>${heading}</h3><p class="section-sub">${subtitle}</p></div><div class="btn-row"><button class="btn" data-action="ai-back-observation" ${state.aiBusy ? 'disabled' : ''}>返回观察结果</button><button class="btn" data-action="ai-settings" ${state.aiBusy ? 'disabled' : ''}>接口设置</button></div></div><p class="field-help" role="status">${status}</p>${state.aiError ? `<div class="notice warn" role="alert">${esc(state.aiError)}</div>` : ''}${results}</div>`;
 }
 function renderAI() {
   pageFragments.delete('lists');
@@ -2482,7 +2556,7 @@ async function aiCall(action, ...args) {
   try { return JSON.parse(r.stdout); } catch { throw new Error('AI 组件返回格式无效，请升级模块'); }
 }
 let aiOpening = false;
-async function openAI(settings = false) {
+async function openAI(settings = false, mode = 'analyze') {
   if (state.aiBusy) { revealAI(); return; }
   if (aiOpening) return;
   aiOpening = true;
@@ -2497,11 +2571,12 @@ async function openAI(settings = false) {
       if (!settings) toast('请先保存 AI 接口配置，再返回名单页分析');
       return;
     }
-    requestAIAnalysis();
+    requestAIAnalysis(mode);
   } catch (e) {
     state.aiOpen = true; state.aiError = e.message; renderAI(); revealAI();
   } finally { aiOpening = false; }
 }
+function openAIReverse() { return openAI(false, 'false_positive'); }
 function normalizeAIEndpoint(raw) {
   const u = new URL(String(raw).trim());
   if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.search || u.hash) throw new Error('请填写不含账号或参数的 HTTP 或 HTTPS 接口地址');
@@ -2518,12 +2593,13 @@ async function saveAIConfig(form) {
   renderAISettings();
 }
 function selectedAIResults() {
-  const allowed = new Set(state.aiResults.filter(r => r.verdict !== 'essential').map(r => r.domain));
+  const allowed = new Set(state.aiResults.filter(aiResultSelectable).map(r => r.domain));
   return [...new Set(state.aiSelected)].filter(d => allowed.has(d) && validObservedDomain(d));
 }
-function validateAIResult(j) {
+function validateAIResult(j, mode = 'analyze') {
   if (!Array.isArray(j.domains) || !j.domains.length || j.domains.length > 50 || j.domains.some(d => typeof d !== 'string' || !validObservedDomain(d)) || new Set(j.domains).size !== j.domains.length) throw new Error('AI 候选格式无效，未修改名单');
-  if (!Array.isArray(j.results) || j.results.length !== j.domains.length || new Set(j.results.map(r => r.domain)).size !== j.domains.length || j.results.some(r => !j.domains.includes(r.domain) || !['ad','essential','unknown'].includes(r.verdict) || typeof r.reason !== 'string' || [...r.reason].length > 240)) throw new Error('AI 结果与候选不匹配，未修改名单');
+  const verdicts = mode === 'false_positive' ? ['false_positive', 'likely_normal', 'keep_blocked', 'unknown'] : ['ad', 'essential', 'unknown'];
+  if (!Array.isArray(j.results) || j.results.length !== j.domains.length || new Set(j.results.map(r => r.domain)).size !== j.domains.length || j.results.some(r => !j.domains.includes(r.domain) || !verdicts.includes(r.verdict) || typeof r.reason !== 'string' || [...r.reason].length > 240)) throw new Error('AI 结果与候选不匹配，未修改名单');
   return j.results;
 }
 let aiMonitoring = false;
@@ -2533,7 +2609,8 @@ async function monitorAI(id) {
   try {
     for (let attempt = 0; attempt < 55; attempt++) {
       const j = await aiCall('poll', id);
-      if (j.status === 'success') { state.aiResults = validateAIResult(j); state.aiSelected = []; state.aiPage = 0; state.aiError = ''; return; }
+      if (typeof j?.mode === 'string' && j.mode) state.aiMode = j.mode === 'false_positive' ? 'false_positive' : 'analyze';
+      if (j.status === 'success') { state.aiResults = validateAIResult(j, state.aiMode); state.aiSelected = []; state.aiPage = 0; state.aiError = ''; return; }
       if (j.status === 'failed') throw new Error(j.error || 'AI 分析失败，未修改名单');
       if (!['queued','running'].includes(j.status)) throw new Error('AI 任务状态无效');
       await sleep(2000);
@@ -2542,25 +2619,31 @@ async function monitorAI(id) {
   } catch (e) { state.aiError = e.message; }
   finally { state.aiBusy = false; aiMonitoring = false; localStorage.removeItem(AI_PENDING_KEY); renderAI(); }
 }
-function requestAIAnalysis() {
+function requestAIAnalysis(mode = 'analyze') {
   if (state.aiBusy) return;
+  const reverse = mode === 'false_positive';
   const domains = selectedObservationDomains(), c = state.aiConfig;
-  if (domains.length > 50) { toast('AI 一次最多分析 50 个域名，请减少选择'); return; }
+  if (domains.length > 50) { toast(reverse ? '误杀排查一次最多 50 个域名，请减少选择' : 'AI 一次最多分析 50 个域名，请减少选择'); return; }
   if (!c?.configured || !domains.length) { toast('请配置接口并选择域名'); return; }
   // Freeze the consent snapshot before confirming an external request.
-  const target = { domains, endpoint: c.endpoint, model: c.model };
-  confirm('发送域名给 AI？', `将 ${domains.length} 个所选域名发送到 ${c.endpoint}，模型 ${c.model}。服务商会收到这些域名，可能产生 API 费用。不会发送完整日志，也不会自动修改名单。`, '确认并分析', async () => {
+  const target = reverse ? { domains, endpoint: c.endpoint, model: c.model, mode: 'false_positive' } : { domains, endpoint: c.endpoint, model: c.model };
+  const title = reverse ? '发送域名给 AI 误杀排查？' : '发送域名给 AI？';
+  const message = reverse
+    ? `将 ${domains.length} 个所选域名发送到 ${c.endpoint}，模型 ${c.model}，按“可能被误杀/正常服务”方向复核。服务商会收到这些域名，可能产生 API 费用。不会发送应用名、IP、设备标识或完整日志，也不会自动修改名单。`
+    : `将 ${domains.length} 个所选域名发送到 ${c.endpoint}，模型 ${c.model}。服务商会收到这些域名，可能产生 API 费用。不会发送完整日志，也不会自动修改名单。`;
+  confirm(title, message, reverse ? '确认并排查' : '确认并分析', async () => {
     if (state.aiBusy) return;
-    const id = nextJobId(); state.aiOpen = true; state.aiBusy = true; state.aiError = ''; state.aiResults = []; state.aiSelected = []; renderAI(); revealAI();
+    const id = nextJobId(); state.aiOpen = true; state.aiBusy = true; state.aiMode = reverse ? 'false_positive' : 'analyze'; state.aiError = ''; state.aiResults = []; state.aiSelected = []; state.aiPage = 0; renderAI(); revealAI();
     try { await aiCall('start', id, aiPayload(target)); localStorage.setItem(AI_PENDING_KEY, id); void monitorAI(id); }
     catch (e) { state.aiBusy = false; state.aiError = e.message; renderAI(); }
   });
 }
 async function importAIResults() {
   const domains = selectedAIResults(); if (!domains.length) return;
+  const reverse = state.aiMode === 'false_positive';
   await ensurePersonalListsReady(true);
-  const preview = preparePersonalImport({ blacklist: domains, whitelist: [] });
-  const count = preview.lists.blacklist.length;
+  const preview = preparePersonalImport(reverse ? { blacklist: [], whitelist: domains } : { blacklist: domains, whitelist: [] });
+  const count = preview.lists[reverse ? 'whitelist' : 'blacklist'].length;
   if (!count) {
     const details = domains.map(domain => {
       for (const [kind, label] of [['blacklist', '拦截'], ['whitelist', '放行']]) {
@@ -2574,6 +2657,12 @@ async function importAIResults() {
     return;
   }
   state.aiError = '';
+  if (reverse) {
+    confirm('加入个人白名单？', `合并导入 ${count} 个域名到放行名单；保留已有名单并跳过冲突项。AI 可能误判，请核对后操作。保存后自动应用个人名单，无需更新订阅。`, '合并导入', async () => {
+      try { await importPersonalLists(preview.lists, `已加入个人白名单，共 ${count} 个域名`); state.aiSelected = []; renderAI(); } catch (e) { toast(e.message); }
+    });
+    return;
+  }
   confirm('加入个人拦截名单？', `合并导入 ${count} 个域名；保留已有名单并跳过放行项。AI 可能误判，请核对后操作。保存后自动应用个人名单，无需更新订阅。`, '合并导入', async () => {
     try { await importPersonalLists(preview.lists); state.aiSelected = []; renderAI(); } catch (e) { toast(e.message); }
   });
@@ -3213,7 +3302,7 @@ async function monitorJob(id, action) {
         state.sharedLoaded = false;
         state.sharedRules = []; state.sharedError = ''; state.aiConfig = null;
         state.aiSettingsOpen = false;
-        state.aiResults = []; state.aiSelected = []; state.aiError = ''; state.aiOpen = false;
+        state.aiResults = []; state.aiSelected = []; state.aiError = ''; state.aiOpen = false; state.aiMode = 'analyze';
         state.observation = null; state.observationDomains = []; state.selectedObservationDomains = [];
         state.observationError = ''; state.observationResultsOpen = false; state.observationOpen = false;
         state.sniObserve = false; state.sniObserveChecked = false;
@@ -3453,7 +3542,7 @@ async function startObservation() {
   const duration = $('#observe-duration')?.value || '10';
   if (!['5','10','15','30'].includes(duration)) throw new Error('请选择有效观察时长');
   const wantSni = state.status?.sni_supported === '1' && Boolean($('#observe-sni')?.checked);
-  state.aiResults = []; state.aiSelected = []; state.aiError = ''; state.aiOpen = false;
+  state.aiResults = []; state.aiSelected = []; state.aiError = ''; state.aiOpen = false; state.aiMode = 'analyze';
   state.observationOpen = true;
   state.sniObserve = false;
   if (wantSni) {
@@ -4029,6 +4118,7 @@ document.addEventListener('click', async event => {
     case 'app-filter-reload': await Promise.allSettled([loadAppFilter(), loadApplications(true)]); break;
     case 'app-filter-page': if (Number.isInteger(Number(button.dataset.page))) { state.appFilterPage = Number(button.dataset.page); renderAppFilterResults(); } break;
     case 'ai-open': void openAI(); break;
+    case 'ai-reverse-open': void openAIReverse(); break;
     case 'ai-settings':
       if (state.page === 'manage' && state.aiSettingsOpen) {
         state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true);
@@ -4044,7 +4134,7 @@ document.addEventListener('click', async event => {
     case 'ai-clear': confirm('删除 AI 配置？', '删除本机保存的接口密钥，不影响 DNS 或个人规则。', '删除配置', async () => { try { await aiCall('clear'); state.aiConfig = null; state.aiSettingsOpen = true; renderAISettings(); } catch (e) { toast(e.message); } }); break;
     case 'ai-analyze': requestAIAnalysis(); break;
     case 'ai-page': state.aiPage = Math.max(0, Number(button.dataset.page) || 0); renderAI(); break;
-    case 'ai-select-all': state.aiSelected = [...new Set(state.aiResults.filter(r => r.verdict !== 'essential' && validObservedDomain(r.domain)).map(r => r.domain))]; renderAI(); break;
+    case 'ai-select-all': state.aiSelected = [...new Set(state.aiResults.filter(r => aiResultSelectable(r) && validObservedDomain(r.domain)).map(r => r.domain))]; renderAI(); break;
     case 'ai-clear-selection': state.aiSelected = []; renderAI(); break;
     case 'ai-import': importAIResults().catch(e => toast(e.message)); break;
     case 'ai-submit': { const domains = selectedAIResults(); if (domains.length) confirm('准备共享候选草稿？', '所选域名将写入 GitHub 草稿链接。请仅选择愿意公开的域名；需你手动提交，审核通过后才会进入共享规则。', '复制草稿链接', async () => { try { await copyText(communityIssueUrl(domains)); toast('草稿链接已复制，请在浏览器检查并手动提交'); } catch (e) { toast(e.message); } }); break; }
@@ -4131,6 +4221,14 @@ document.addEventListener('click', async event => {
       break;
     }
     case 'observe-select-all': state.selectedObservationDomains = [...new Set([...selectedObservationDomains(), ...filteredObservationDomains().map(item => item.domain).filter(validObservedDomain)])]; renderObservationSelection(); break;
+    case 'observe-select-reverse': {
+      const candidates = reverseCandidateDomains();
+      if (!candidates.length) { toast('当前观察会话没有可排查的已拦截域名'); break; }
+      state.selectedObservationDomains = candidates;
+      renderObservationSelection();
+      toast(`已选择 ${candidates.length} 个已拦截候选，点击「AI 误杀排查」确认发送`);
+      break;
+    }
     case 'observe-select-visible': {
       const start = state.observationPage * OBSERVATION_PAGE_SIZE;
       const visible = filteredObservationDomains().slice(start, start + OBSERVATION_PAGE_SIZE).map(item => item.domain).filter(validObservedDomain);
