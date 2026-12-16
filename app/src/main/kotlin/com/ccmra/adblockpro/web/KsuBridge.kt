@@ -10,6 +10,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.FileProvider
 import com.ccmra.adblockpro.MainActivity
+import com.ccmra.adblockpro.data.AppControlClient
 import com.ccmra.adblockpro.notify.StatusNotificationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,29 @@ class KsuBridge(private val webView: WebView) {
             val script = "window['$callbackName'](${result.code}, " +
                 "${JSONObject.quote(String(result.stdout, Charsets.UTF_8))}, " +
                 "${JSONObject.quote(result.stderr)});"
+            webView.post { webView.evaluateJavascript(script, null) }
+        }
+    }
+
+    /**
+     * Loopback control request for the companion app. The native client only
+     * permits the allowlisted GET/POST routes, and answers with
+     * `{ok, status, body, error, fallback}` where `fallback` means the loopback
+     * transport is unavailable and the caller should use the `su` path.
+     */
+    @JavascriptInterface
+    fun abpRequest(method: String?, path: String?, bodyJson: String?, callbackName: String) {
+        if (!KsuCallbacks.isValid(callbackName)) return
+        scope.launch {
+            val response = AppControlClient.shared.request(method, path, bodyJson)
+            val payload = JSONObject()
+                .put("ok", response.ok)
+                .put("status", response.statusCode)
+                .put("body", response.body)
+                .put("error", response.error)
+                .put("fallback", response.transportUnavailable)
+                .toString()
+            val script = "window['$callbackName'](${JSONObject.quote(payload)});"
             webView.post { webView.evaluateJavascript(script, null) }
         }
     }
@@ -119,8 +143,8 @@ class KsuBridge(private val webView: WebView) {
      * Shares the exported diagnostic archive through `ACTION_SEND`. The WebUI
      * only supplies the archive path: the bytes are read as root from the fixed
      * export folder into `cacheDir/diag`, re-checked, then granted to the
-     * chooser as a one-shot read through [FileProvider]. No storage or INTERNET
-     * permission is involved.
+     * chooser as a one-shot read through [FileProvider]. The share itself needs
+     * no storage permission and never touches the network.
      */
     @JavascriptInterface
     fun shareFile(path: String?): Boolean {

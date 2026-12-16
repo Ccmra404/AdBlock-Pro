@@ -47,7 +47,7 @@ function companionHomeBannerMarkup() {
       <div class="companion-mini-icon" aria-hidden="true">${icon('shield')}</div>
       <div class="companion-copy">
         <span class="companion-title">独立伴侣 App</span>
-        <span class="companion-sub">桌面图标 · 快捷磁贴 · 零联网权限</span>
+        <span class="companion-sub">桌面图标 · 快捷磁贴 · 本地直连核心</span>
       </div>
     </div>
     <div class="companion-actions">
@@ -60,7 +60,7 @@ function companionAboutRowMarkup() {
   if (!companionGuideVisible(false)) return '';
   const tagText = state.companionInstalling ? '安装中…' : (state.companionBundled ? '一键安装' : '前往下载 ↗');
   const actionAttr = state.companionBundled ? 'data-action="install-companion-app"' : 'data-action="open-companion-download"';
-  return actionRow('shield', '获取独立伴侣 App', '快捷磁贴 · 原生应用名与图标 · 零联网权限', actionAttr, false, `<span class="companion-about-tag">${tagText}</span>`);
+  return actionRow('shield', '获取独立伴侣 App', '快捷磁贴 · 原生应用名与图标 · 本地直连核心', actionAttr, false, `<span class="companion-about-tag">${tagText}</span>`);
 }
 // The Root bridge resolves { errno, stdout, stderr }; some legacy hosts answer
 // with a bare string. Normalise both so no caller ever inspects "[object Object]".
@@ -1747,10 +1747,10 @@ async function openInBrowser(url, label = '链接') {
 
 // ---------------------------------------------------------- feedback ----
 // In-app feedback: the page only collects four fields and hands them to
-// scripts/feedback-submit.sh through the Root shell. The App has no INTERNET
-// permission, so webroot/ never performs direct network requests. The sheet is
-// a native <dialog> outside the page fragment so typing and re-renders never
-// close it.
+// scripts/feedback-submit.sh through the Root shell. The App's loopback control
+// client lives in native code, so webroot/ never performs direct network
+// requests itself. The sheet is a native <dialog> outside the page fragment so
+// typing and re-renders never close it.
 const FEEDBACK_KINDS = [['ad_leak', '广告漏拦'], ['false_positive', '页面误杀'], ['network_conflict', '断网 / 代理冲突'], ['other', '其他建议']];
 const FEEDBACK_MAX_BYTES = 65536;
 const FEEDBACK_RECEIPT = /^FB-[A-Za-z0-9-]{1,40}$/;
