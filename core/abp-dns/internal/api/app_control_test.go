@@ -485,3 +485,36 @@ func TestAppListenBindFailureIsNonFatal(t *testing.T) {
 	}
 	assertErrorJSON(t, raw)
 }
+
+func TestAppControlQueryLogUIDFilter(t *testing.T) {
+	env := newAppTestEnv(t, nil)
+	env.server.opts.QueryLog.Configure(querylog.Settings{Enabled: true})
+	env.server.opts.QueryLog.Add(querylog.Entry{QName: "a.example", ClientUID: 10123, Verdict: querylog.VerdictBlocked})
+	env.server.opts.QueryLog.Add(querylog.Entry{QName: "b.example", ClientUID: 10999, Verdict: querylog.VerdictAllowed})
+
+	session := env.issueSession(10123)
+	status, raw, _ := doJSONRequest(t, env.client, http.MethodGet,
+		env.appBase+"/api/v1/querylog?uid=10123", nil,
+		func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+session.Token) })
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/querylog?uid=10123 = %d (%s)", status, raw)
+	}
+	var resp queryLogResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("decode querylog: %v", err)
+	}
+	if len(resp.Data) != 1 || resp.Data[0].Question.Name != "a.example" || resp.Data[0].ClientUID != 10123 {
+		t.Fatalf("filtered querylog = %+v, want only a.example for uid 10123", resp.Data)
+	}
+
+	// Malformed or non-positive uid must return 400 rather than leaking all entries.
+	for _, bad := range []string{"0", "-5", "abc"} {
+		status, raw, _ = doJSONRequest(t, env.client, http.MethodGet,
+			env.appBase+"/api/v1/querylog?uid="+bad, nil,
+			func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+session.Token) })
+		if status != http.StatusBadRequest {
+			t.Fatalf("GET /api/v1/querylog?uid=%s = %d, want 400 (%s)", bad, status, raw)
+		}
+		assertErrorJSON(t, raw)
+	}
+}

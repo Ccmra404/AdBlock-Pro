@@ -638,6 +638,12 @@ func TestDoHCanaryAnswersNXDOMAINOnlyWhenEnabled(t *testing.T) {
 		if resp.Rcode != dns.RcodeNameError || len(resp.Answer) != 0 {
 			t.Fatalf("%s with the canary enabled = %+v, want NXDOMAIN", name, resp)
 		}
+		if name == "_dns.resolver.arpa" {
+			svcb := exchange(t, "udp", on.UDPAddr().String(), name, dns.TypeSVCB)
+			if svcb.Rcode != dns.RcodeNameError || len(svcb.Answer) != 0 {
+				t.Fatalf("SVCB %s with the canary enabled = %+v, want NXDOMAIN", name, svcb)
+			}
+		}
 	}
 }
 

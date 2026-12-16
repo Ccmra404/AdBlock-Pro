@@ -40,6 +40,7 @@ func (s *Server) appHandler() http.Handler {
 		{http.MethodGet, "/api/v1/health"}:         s.handleHealth,
 		{http.MethodGet, "/api/v1/status"}:         s.handleNativeStatus,
 		{http.MethodGet, "/api/v1/stats"}:          s.handleStats,
+		{http.MethodGet, "/api/v1/querylog"}:       s.handleQueryLog,
 		{http.MethodPost, "/api/v1/filtering"}:     s.handleNativeFiltering,
 		{http.MethodPost, "/api/v1/cache/clear"}:   s.handleCacheClear,
 		{http.MethodPost, "/api/v1/reload"}:        s.handleReload,
