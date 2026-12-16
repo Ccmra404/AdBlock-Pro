@@ -9,7 +9,7 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const ACCENT_OPTIONS = [['mono', '极简白'], ['purple', '紫色'], ['blue', '蓝色'], ['green', '绿色']];
 const THEME_OPTIONS = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']];
-const UI_STYLE_OPTIONS = [['material', 'Material'], ['miuix', 'Miuix']];
+const UI_STYLE_OPTIONS = [['material', 'Material'], ['miuix', 'Miuix'], ['prism', 'FlClash']];
 const FONT_SCALE_OPTIONS = [['11', '11'], ['12', '12'], ['13', '13'], ['14', '14'], ['16', '16']];
 const LEGACY_FONT_SCALE_MAP = { compact: '14', standard: '16', large: '16', xlarge: '16', '18': '16' };
 const normalizeAccent = value => ACCENT_OPTIONS.some(([accent]) => accent === value) ? value : 'mono';
@@ -298,7 +298,9 @@ function applyTheme() {
     ? (state.theme === 'dark' ? '#0e0e10' : '#f4f5f7')
     : state.uiStyle === 'miuix'
       ? (state.theme === 'dark' ? '#000000' : '#f7f7f7')
-      : (state.theme === 'dark' ? '#141318' : '#f4f5f7');
+      : state.uiStyle === 'prism'
+        ? (state.theme === 'dark' ? '#0e0e10' : '#f4f5f7')
+        : (state.theme === 'dark' ? '#141318' : '#f4f5f7');
   $('meta[name="theme-color"]')?.setAttribute('content', themeColor);
   const shortcut = $('.theme-btn');
   if (shortcut && shortcut.title !== themeShortcutLabel()) {

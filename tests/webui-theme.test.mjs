@@ -534,3 +534,107 @@ test('legacy WebView focus reset avoids :is() and color-mix has static fallbacks
   assert.match(app, /\.dropdown-val\{[^}]*background:var\(--primary-container\);background:color-mix/);
   assert.match(app, /\.dropdown-option\.selected\{background:var\(--primary-container\);background:color-mix/);
 });
+
+test('prism FlClash style option persists dataset, labels menus and maps theme-color', () => {
+  const h = harness({ storedAccent: 'purple', media: createMedia(false) });
+  h.applyTheme();
+  h.openAppearanceMenu('uiStyle');
+  const styleMenu = h.appearanceMenuMarkup();
+  assert.match(styleMenu, /data-value="material"/);
+  assert.match(styleMenu, /data-value="miuix"/);
+  assert.match(styleMenu, /data-value="prism"[\s\S]*?FlClash/);
+  h.selectAppearanceOption('uiStyle', 'prism');
+  assert.equal(h.state.uiStyle, 'prism');
+  assert.equal(h.storage.get('abp-ui-style'), 'prism');
+  assert.equal(h.document.documentElement.dataset.uiStyle, 'prism');
+  assert.equal(h.appearanceValues.uiStyle.textContent, 'FlClash');
+  assert.equal(h.meta.content, '#f4f5f7', 'prism light theme-color matches its page background');
+  h.setThemeMode('dark');
+  assert.equal(h.document.documentElement.dataset.theme, 'dark');
+  assert.equal(h.meta.content, '#0e0e10', 'prism dark theme-color matches its page background');
+
+  const stored = harness({ storedTheme: 'dark', storedUiStyle: 'prism', storedAccent: 'purple', media: createMedia(true) });
+  stored.applyTheme();
+  assert.equal(stored.state.uiStyle, 'prism');
+  assert.equal(stored.document.documentElement.dataset.uiStyle, 'prism');
+  assert.equal(stored.appearanceValues.uiStyle.textContent, 'FlClash');
+  assert.equal(stored.meta.content, '#0e0e10');
+
+  const mono = harness({ storedTheme: 'light', storedUiStyle: 'prism', storedAccent: 'mono', media: createMedia(false) });
+  mono.applyTheme();
+  assert.equal(mono.meta.content, '#f4f5f7');
+  mono.setThemeMode('dark');
+  assert.equal(mono.meta.content, '#0e0e10');
+  mono.setUiStyle('miuix');
+  assert.equal(mono.meta.content, '#0e0e10', 'mono accent still overrides prism and Miuix chrome');
+  mono.setAccent('purple');
+  assert.equal(mono.meta.content, '#000000', 'Miuix keeps its dark chrome colour after leaving mono');
+
+  const h2 = harness({ storedAccent: 'purple', media: createMedia(false) });
+  h2.applyTheme();
+  h2.setUiStyle('prism');
+  h2.setUiStyle('material');
+  assert.equal(h2.state.uiStyle, 'material');
+  assert.equal(h2.storage.has('abp-ui-style'), false);
+  h2.setThemeMode('dark');
+  assert.equal(h2.meta.content, '#141318', 'Material dark chrome colour is unchanged');
+});
+
+test('invalid or mis-cased prism values fall back to material and the inline bootstrap accepts prism', () => {
+  assert.equal(harness({ storedUiStyle: 'prism-unknown' }).state.uiStyle, 'material');
+  assert.equal(harness({ storedUiStyle: 'Prism' }).state.uiStyle, 'material');
+  const prismDark = runThemeBootstrap({ stored: { 'abp-theme': 'dark', 'abp-ui-style': 'prism', 'abp-accent': 'purple' } });
+  assert.equal(prismDark.dataset.uiStyle, 'prism');
+  assert.equal(prismDark.dataset.accent, 'purple');
+  assert.equal(prismDark.meta.content, '#0e0e10');
+  const prismLight = runThemeBootstrap({ stored: { 'abp-theme': 'light', 'abp-ui-style': 'prism', 'abp-accent': 'blue' } });
+  assert.equal(prismLight.dataset.uiStyle, 'prism');
+  assert.equal(prismLight.meta.content, '#f4f5f7');
+  assert.equal(runThemeBootstrap({ stored: { 'abp-theme': 'dark', 'abp-ui-style': 'prism', 'abp-accent': 'mono' } }).meta.content, '#0e0e10');
+});
+
+test('prism style ships a scoped CSS block with key tokens, legacy-safe syntax and color-mix fallbacks', () => {
+  const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
+  const marker = '/* FlClash/Prism-inspired optional interface style';
+  const start = style.indexOf(marker);
+  assert.ok(start >= 0, 'prism CSS block exists');
+  const prism = style.slice(start);
+  assert.match(prism, /:root\[data-ui-style="prism"\]\{[^}]*--bg:#F4F5F7/);
+  assert.match(prism, /:root\[data-ui-style="prism"\]\{[^}]*--surface:#FFFFFF/);
+  assert.match(prism, /:root\[data-ui-style="prism"\]\{[^}]*--radius-group:26px/);
+  assert.match(prism, /:root\[data-ui-style="prism"\]\{[^}]*--nav-height:80px/);
+  assert.match(prism, /:root\[data-ui-style="prism"\]\{[^}]*--motion-ease:cubic-bezier\(\.05,\.7,\.1,1\)/);
+  assert.match(prism, /:root\[data-ui-style="prism"\]\[data-theme="dark"\]\{[^}]*--bg:#0E0E10/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.m3-group,[\s\S]*?\{background:var\(--surface\);border:1px solid var\(--card-border\);border-radius:var\(--radius-group\);box-shadow:none;overflow:hidden\}/);
+  assert.match(prism, /\.source-list>\.source-row\+\.source-row,[\s\S]{0,700}?\{border-top:1px solid var\(--outline-variant\)\}/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.switch \.track\{width:52px;height:32px;border:0;background:var\(--surface-high\)/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.switch input:checked\+\.track::before\{width:24px;height:24px;background:var\(--on-primary\);transform:translate\(20px,-50%\)\}/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.segmented\{[^}]*min-height:44px;padding:4px/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.segment\{[^}]*min-height:36px/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.segment\.selected\{background:var\(--primary\);color:var\(--on-primary\)\}/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.btn\{[^}]*border-radius:999px;background:var\(--surface-high\)/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.btn-primary\{background:var\(--primary\);color:var\(--on-primary\)/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.mobile-nav\{[^}]*min-height:calc\(var\(--nav-height\) \+ var\(--safe-bottom\)\)/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.mobile-item svg\{width:24px;height:24px;padding:4px 20px;border-radius:999px/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.mobile-item\.selected svg\{background:var\(--surface-high\);color:var\(--primary\)\}/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.dialog-backdrop\{border-radius:34px/);
+  assert.match(prism, /:root\[data-ui-style="prism"\] \.feedback-sheet\{border-radius:38px 38px 0 0/);
+  assert.doesNotMatch(prism, /:is\(|:where\(|:has\(|@container|dvh|radial-gradient/);
+
+  for (const match of prism.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = match[1].trim();
+    const seen = new Set();
+    for (const part of match[2].split(';')) {
+      const index = part.indexOf(':');
+      if (index < 0) continue;
+      const prop = part.slice(0, index).trim().toLowerCase();
+      const value = part.slice(index + 1).trim();
+      if (!prop) continue;
+      if (value.includes('color-mix(')) {
+        assert.ok(seen.has(prop), `${selector} uses color-mix() for ${prop} without a static fallback`);
+      } else {
+        seen.add(prop);
+      }
+    }
+  }
+});

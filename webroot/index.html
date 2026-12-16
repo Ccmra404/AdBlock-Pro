@@ -24,7 +24,7 @@
           dark = mode === 'dark';
         }
         var theme = dark ? 'dark' : 'light';
-        var uiStyle = pick(read('abp-ui-style'), ['material', 'miuix'], 'material');
+        var uiStyle = pick(read('abp-ui-style'), ['material', 'miuix', 'prism'], 'material');
         var accent = pick(read('abp-accent'), ['mono', 'purple', 'blue', 'green'], 'mono');
         var legacyScale = { compact: '14', standard: '16', large: '16', xlarge: '16', '18': '16' };
         var scaleRaw = read('abp-font-scale');
@@ -38,7 +38,9 @@
           ? (theme === 'dark' ? '#0e0e10' : '#f4f5f7')
           : uiStyle === 'miuix'
             ? (theme === 'dark' ? '#000000' : '#f7f7f7')
-            : (theme === 'dark' ? '#141318' : '#f4f5f7');
+            : uiStyle === 'prism'
+              ? (theme === 'dark' ? '#0e0e10' : '#f4f5f7')
+              : (theme === 'dark' ? '#141318' : '#f4f5f7');
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', themeColor);
       } catch (e) {}
