@@ -19,6 +19,15 @@ data class AppControlResponse(
     val transportUnavailable: Boolean = false,
 )
 
+/** Structured outcome of `GET /api/v1/querylog`. */
+data class QueryLogResult(
+    val ok: Boolean,
+    val entries: List<QueryLogEntry> = emptyList(),
+    val oldest: String = "",
+    val error: String = "",
+    val transportUnavailable: Boolean = false,
+)
+
 /**
  * Loopback Bearer client for the module's `abp-dns` app control listener.
  *
@@ -90,8 +99,37 @@ class AppControlClient(
         }
     }
 
+    fun fetchQueryLog(uid: Int? = null, limit: Int = 200): QueryLogResult {
+        val query = buildString {
+            if (uid != null) {
+                append("uid=").append(uid).append('&')
+            }
+            append("limit=").append(limit)
+        }
+        val response = request("GET", "/api/v1/querylog?$query")
+        if (!response.ok) {
+            return QueryLogResult(
+                ok = false,
+                error = response.error.ifBlank { "读取查询日志失败" },
+                transportUnavailable = response.transportUnavailable,
+            )
+        }
+        val payload = QueryLogParser.parsePayload(response.body)
+            ?: return QueryLogResult(
+                ok = false,
+                error = "查询日志返回无效数据",
+            )
+        return QueryLogResult(
+            ok = true,
+            entries = payload.entries,
+            oldest = payload.oldest,
+        )
+    }
+
     private fun allowed(method: String, path: String): Boolean {
-        if (path.contains('?') || path.contains('#') || path.contains("..")) return false
+        if (path.contains('#') || path.contains("..")) return false
+        if (method == "GET" && QUERYLOG_ROUTE_PATTERN.matches(path)) return true
+        if (path.contains('?')) return false
         return when (method) {
             "GET" -> path in GET_ROUTES
             "POST" -> path in POST_ROUTES
@@ -381,6 +419,10 @@ private const val HANDSHAKE_TIMEOUT_MS = 3_000L
 private const val HANDSHAKE_SCRIPT = "/data/adb/adblockpro/scripts/app-session.sh"
 private const val MAX_TOKEN_LENGTH = 256
 private const val MAX_RESPONSE_BYTES = 256 * 1024
+
+private val QUERYLOG_ROUTE_PATTERN = Regex(
+    "^/api/v1/querylog(?:\\?(?:uid=[1-9][0-9]{0,8}(?:&limit=[1-9][0-9]{0,3})?|limit=[1-9][0-9]{0,3}(?:&uid=[1-9][0-9]{0,8})?))?$",
+)
 
 private val GET_ROUTES = setOf(
     "/api/v1/health",
