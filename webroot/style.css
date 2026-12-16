@@ -257,7 +257,7 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .mobile-brand{display:none}
 .conn-state{display:inline-flex;align-items:center;gap:.375rem;vertical-align:middle;margin-inline-start:.4rem}
 .conn-state .conn-label{font-size:.6875rem;font-weight:600;color:var(--amber);line-height:1.4;white-space:nowrap}
-.conn-state.connected .conn-label{color:var(--muted)}
+.conn-state.connected .conn-label,.conn-state.loading .conn-label{color:var(--muted)}
 .conn-state .dot{height:8px;width:8px}
 .mobile-brand .conn-state{margin-inline-start:.375rem}
 

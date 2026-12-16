@@ -55,6 +55,17 @@ test('v1 query-log matched rules retain their source ID in observation results',
   assert.equal(result.domains[0].reason, 'FilteredBlackList');
 });
 
+test('allowed filter isolates unblocked domains and preserves selection', () => {
+  const h = fixture();
+  h.state.selectedObservationDomains = ['ads.example'];
+  h.state.observationFilter = 'allowed';
+  assert.deepEqual(Array.from(h.filteredObservationDomains(), x => x.domain), ['safe.example', 'rewrite.example']);
+  assert.deepEqual(Array.from(h.selectedObservationDomains()), ['ads.example']);
+  assert.match(h.observationRows(), /safe\.example/);
+  assert.doesNotMatch(h.observationRows(), /ads\.example/);
+  assert.match(h.observationSelectionTools(), /全选筛选结果/);
+});
+
 test('displayed matched rule text is escaped', () => {
   const h=fixture(); h.state.observationDomains=[{domain:'ads.example',reason:'FilteredBlackList',count:1,ruleText:'<script>alert(1)</script>'}];
   const markup=h.observationRows();

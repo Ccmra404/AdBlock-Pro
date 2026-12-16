@@ -453,17 +453,22 @@ function setFontScale(value) {
 }
 function connectionIndicatorMarkup() {
   const connected = Boolean(state.status) && !state.error;
-  const label = state.error ? '连接异常' : connected ? '' : '等待设备';
-  return `<span class="conn-state ${connected ? 'connected' : 'warn'}" data-conn-state><i class="dot ${connected ? 'on' : 'warn'}" aria-hidden="true"></i><span class="conn-label" data-conn-label${label ? '' : ' hidden'}>${esc(label)}</span></span>`;
+  const errored = Boolean(state.error);
+  const tone = connected ? 'connected' : errored ? 'warn' : 'loading';
+  const dotTone = connected ? 'on' : errored ? 'warn' : 'loading';
+  const label = errored ? '连接异常' : connected ? '' : '读取中';
+  return `<span class="conn-state ${tone}" data-conn-state><i class="dot ${dotTone}" aria-hidden="true"></i><span class="conn-label" data-conn-label${label ? '' : ' hidden'}>${esc(label)}</span></span>`;
 }
 function syncDeviceTag() {
   const connected = Boolean(state.status) && !state.error;
-  const label = state.error ? '连接异常' : connected ? '' : '等待设备';
+  const errored = Boolean(state.error);
+  const label = errored ? '连接异常' : connected ? '' : '读取中';
   $$('[data-conn-state]').forEach(el => {
     el.classList.toggle('connected', connected);
-    el.classList.toggle('warn', !connected);
+    el.classList.toggle('warn', errored);
+    el.classList.toggle('loading', !connected && !errored);
     const dot = $('.dot', el);
-    if (dot) dot.className = 'dot ' + (connected ? 'on' : 'warn');
+    if (dot) dot.className = 'dot ' + (connected ? 'on' : errored ? 'warn' : 'loading');
     const text = $('[data-conn-label]', el);
     if (text) {
       if (text.textContent !== label) text.textContent = label;
@@ -473,7 +478,9 @@ function syncDeviceTag() {
 }
 function layout(content) {
   applyTheme();
-  const sideState = watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideLoading = !state.status && !state.error;
+  const sideDot = state.status?.state === 'active' && !state.error ? 'on' : sideLoading ? 'loading' : 'warn';
+  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const app = $('#app .app');
   if (app) {
     $('#page-content').innerHTML = content;
@@ -485,13 +492,13 @@ function layout(content) {
     });
     $('.breadcrumb b').textContent = pages[state.page];
     const sideLabel = $('.side-footer strong');
-    sideLabel.innerHTML = `<span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}`;
+    sideLabel.innerHTML = `<span class="dot ${sideDot}"></span> ${sideState}`;
     $('.side-footer p').textContent = state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。';
     syncDeviceTag();
     syncNoticeBell();
     return;
   }
-  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${state.status?.state === 'active' ? 'on' : 'warn'}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="job-banner" class="job-banner" role="region" aria-label="后台任务状态" hidden></div><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
+  $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${sideDot}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="job-banner" class="job-banner" role="region" aria-label="后台任务状态" hidden></div><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
 }
 function watchdogRebootRequired(s = state.status) {
   return s?.dns_health === 'vpn_resume_wait' && s?.watchdog_running === '0';
@@ -799,7 +806,7 @@ function memoryView(s = state.status) {
   };
 }
 function takeoverModeText(s) {
-  if (!s) return '等待设备状态';
+  if (!s) return '读取中';
   if (['vpn_paused', 'vpn_state_unknown', 'vpn_resume_wait'].includes(s.dns_health) || s.dns_takeover === 'off') return '已暂停';
   if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return '接管状态未知';
   if (s.dns_redirect === '1') return (state.appFilterExcluded || []).length ? '分应用 TPROXY 接管中' : '全局 IPv4 重定向';
@@ -2403,7 +2410,8 @@ function filteredObservationDomains() {
   const query = state.observationSearch.trim().toLowerCase();
   return state.observationDomains.filter(item => {
     const blocked = isBlockedObservationDomain(item);
-    return (!query || item.domain.toLowerCase().includes(query)) && (state.observationFilter !== 'blocked' || blocked);
+    const matchFilter = state.observationFilter === 'blocked' ? blocked : state.observationFilter === 'allowed' ? !blocked : true;
+    return (!query || item.domain.toLowerCase().includes(query)) && matchFilter;
   });
 }
 function reverseCandidateDomains() {
@@ -2493,7 +2501,7 @@ function observationPanel() {
   const error = state.observationError ? `<div class="notice warn observe-error">${icon('info')}<span>${esc(state.observationError)}${observation?.id ? ` <button class="btn btn-plain" data-action="observe-retry">重试读取</button>` : ''}</span></div>` : '';
   const truncation = state.observationTruncated ? '<div class="notice warn" role="status">请求量较高或后续分页读取失败，本次最多读取 2,000 条 DNS 记录，结果可能不完整。</div>' : '';
   const debugNotice = DEBUG_BUILD && observation && !active ? `<p class="field-help">${state.debugSaveError ? esc(state.debugSaveError) : '调试版会在本机保留脱敏后的域名摘要 24 小时，供电脑通过 ADB 读取；不保存原始 DNS 日志。'}</p>` : '';
-  const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 重复请求合并计数；以前出现过的域名再次查询也会显示。</p>${truncation}${debugNotice}<div class="btn-row"><label>搜索域名<input id="observation-search" class="field" type="search" placeholder="输入域名" value="${esc(state.observationSearch)}"></label><label>结果筛选<select id="observation-filter" class="field"><option value="all" ${state.observationFilter === 'all' ? 'selected' : ''}>全部域名</option><option value="blocked" ${state.observationFilter === 'blocked' ? 'selected' : ''}>已拦截</option></select></label></div><div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
+  const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 重复请求合并计数；以前出现过的域名再次查询也会显示。</p>${truncation}${debugNotice}<div class="btn-row"><label>搜索域名<input id="observation-search" class="field" type="search" placeholder="输入域名" value="${esc(state.observationSearch)}"></label><label>结果筛选<select id="observation-filter" class="field"><option value="all" ${state.observationFilter === 'all' ? 'selected' : ''}>全部域名</option><option value="blocked" ${state.observationFilter === 'blocked' ? 'selected' : ''}>已拦截</option><option value="allowed" ${state.observationFilter === 'allowed' ? 'selected' : ''}>未拦截</option></select></label></div><div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
   return `<section id="domain-observation" class="panel observation-card" tabindex="-1" aria-labelledby="domain-observation-title"><div class="panel-head observation-head"><span class="observation-icon">${icon('globe')}</span><div class="entry-copy"><h2 id="domain-observation-title" class="section-title">域名观察</h2><p class="section-sub">开始时会重开应用</p></div><button class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button></div><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div class="observe-sni">${sniInput}</div><div id="observe-app-results" class="app-results">${applicationResults()}</div><details class="more-help"><summary>记录范围与隐私</summary><p>只记录经过 AdBlockPro DNS 的 DNS 请求，来自整台设备，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或 VPN 可能不可见。结果不会自动上传；复制或导出只含所选域名，不含应用名、设备标识或原始 DNS 日志。AI 分析需另行确认。</p></details>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
 }
 function aiSettingsMarkup() {
@@ -2704,11 +2712,13 @@ function setText(selector, value, root = document) {
 }
 function updateChromeStatus() {
   if (!$('#app .app')) return;
-  const sideState = state.error ? '状态读取失败' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideLoading = !state.status && !state.error;
+  const sideDot = !state.error && state.status?.state === 'active' ? 'on' : sideLoading ? 'loading' : 'warn';
+  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const sideLabel = $('.side-footer strong');
   if (sideLabel) {
     const dot = $('.dot', sideLabel);
-    if (dot) dot.className = 'dot ' + (!state.error && state.status?.state === 'active' ? 'on' : 'warn');
+    if (dot) dot.className = 'dot ' + sideDot;
     if (sideLabel.lastChild?.nodeType === 3) sideLabel.lastChild.textContent = ' ' + sideState;
   }
   setText('.side-footer p', state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。');
@@ -3679,37 +3689,99 @@ async function loadSharedRules(force = false) {
   try { await sharedPending; } finally { sharedPending = null; }
 }
 
-function parsePersonalImport(text) {
+function parsePersonalImport(text, target = 'block') {
   if (new TextEncoder().encode(text).length > 65536) throw new Error('文件不能超过 64 KB，请拆分后导入');
   const result = { blacklist: [], whitelist: [] };
   const raw = text.replace(/^\uFEFF/, '').trim();
+  const blockedHosts = new Set(['0.0.0.0', '127.0.0.1', '::1', '::', '255.255.255.255']);
+  const skippedHosts = new Set(['localhost', 'localhost.localdomain', 'local', 'broadcasthost', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', '0.0.0.0', '::', '::1']);
+  const normalizeHost = value => {
+    const domain = String(value).trim().toLowerCase().replace(/\.$/, '');
+    if (!domain || skippedHosts.has(domain) || /^[0-9.]+$/.test(domain) || domain.includes(':')) return '';
+    return validObservedDomain(domain) ? domain : '';
+  };
   if (raw.startsWith('{')) {
     let data; try { data = JSON.parse(raw); } catch { throw new Error('JSON 格式无效'); }
     if (!data || (data.format && data.format !== 'adblock-pro-personal-rules') || (data.version !== undefined && data.version !== 1) || (!Array.isArray(data.blacklist) && !Array.isArray(data.whitelist))) throw new Error('请使用个人名单 JSON 或导出的 TXT 文件');
     for (const kind of ['blacklist','whitelist']) {
       if (data[kind] !== undefined && !Array.isArray(data[kind])) throw new Error('名单字段必须是数组');
-      result[kind] = data[kind] || [];
+      result[kind] = (data[kind] || []).map(value => {
+        if (typeof value !== 'string') throw new Error('名单只能包含域名文本');
+        const domain = value.trim().toLowerCase().replace(/\.$/, '');
+        if (!validObservedDomain(domain)) throw new Error('名单包含无效域名，请检查文件后重试');
+        return domain;
+      });
+      result[kind] = [...new Set(result[kind])];
     }
   } else {
-    let kind = 'blacklist';
-    for (const line of raw.split(/\r?\n/)) {
-      const value = line.trim();
+    let kind = target === 'allow' ? 'whitelist' : 'blacklist';
+    for (let line of raw.split(/\r\n?|\n/)) {
+      let value = line.trim();
       if (!value || /^[#!]/.test(value)) continue;
       if (value === '[拦截名单]') { kind = 'blacklist'; continue; }
       if (value === '[放行名单]') { kind = 'whitelist'; continue; }
-      if (/^@@\|\|[^\s]+\^$/.test(value)) result.whitelist.push(value.slice(4,-1));
-      else if (/^\|\|[^\s]+\^$/.test(value)) result.blacklist.push(value.slice(2,-1));
-      else result[kind].push(value);
+      value = value.replace(/[ \t]+#.*$/, '').trim();
+      if (!value) continue;
+      if (/##|#@#|#\?#/.test(value)) continue;
+      if (value.length > 2 && value.startsWith('/') && value.endsWith('/')) continue;
+      // EasyList/AdGuard URL path rules such as /ads/banner.js are not bare
+      // domains and cannot be represented in personal lists. Skip them
+      // fail-closed, while still rejecting absolute filesystem paths.
+      if (/^\/(?:[A-Za-z0-9._~%-]+\/)*[A-Za-z0-9._~%-]+\.[A-Za-z0-9]{1,10}(?:[?#][A-Za-z0-9._~%=+-]*)?$/.test(value) &&
+        !value.includes('..') && !value.includes('&&') &&
+        !/^\/(?:etc|proc|sys|dev|tmp|var|usr|bin|sbin|boot|root|home)\//.test(value)) continue;
+      const dollar = value.indexOf('$');
+      let pattern = value;
+      if (dollar > 0) {
+        pattern = value.slice(0, dollar).trim();
+        const modifier = value.slice(dollar + 1).trim().toLowerCase();
+        // AdGuard/EasyList modifier rules are not bare domains. Their values
+        // may legitimately contain ';' (e.g. $dnsrewrite=NOERROR;A;1.2.3.4),
+        // so recognize safe filter syntax and skip unsupported modifiers
+        // fail-closed before the shell-safety check below.
+        const modifierRule = /^[A-Za-z0-9._:/=,+^|*?~@%!-]+$/.test(pattern) &&
+          /^(?:~?[a-z][a-z0-9_-]*(?:=[a-z0-9_.:/,;+^|*?~@%!-]+)?)(?:,~?[a-z][a-z0-9_-]*(?:=[a-z0-9_.:/,;+^|*?~@%!-]+)?)*$/.test(modifier);
+        if (modifierRule) {
+          if (pattern.includes('../') || pattern.includes('..\\')) throw new Error('名单包含无效域名，请检查文件后重试');
+          if (!/^important(?:,important)*$/.test(modifier)) continue;
+        }
+      }
+      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f<>;`"'()\\]/.test(value) || value.includes('../') || value.includes('..\\') || value.includes('&&') || /^(?:\/|\.{1,2}[\\/]|[A-Za-z]:[\\/]|~[\\/])/.test(value) || /(?:^|[\s|])(?:\/|~[\\/])/.test(value)) throw new Error('名单包含无效域名，请检查文件后重试');
+      if (dollar >= 0) {
+        pattern = value.slice(0, dollar).trim();
+        const modifier = value.slice(dollar + 1).trim().toLowerCase();
+        // A personal list stores bare domains, so only $important (already
+        // implied by the personal priority band) can be represented. Skip
+        // other modifiers fail-closed instead of widening scoped rules.
+        if (!pattern || !/^important(?:,important)*$/.test(modifier)) continue;
+      }
+      if (pattern.startsWith('@@||') || pattern.startsWith('||')) {
+        const allow = pattern.startsWith('@@||');
+        const body = pattern.slice(allow ? 4 : 2);
+        if (!body.endsWith('^') || /[ \t]/.test(body)) continue;
+        const token = body.slice(0, -1);
+        if (!token || /[*/\\]/.test(token)) continue;
+        const domain = normalizeHost(token);
+        if (domain) result[allow ? 'whitelist' : 'blacklist'].push(domain);
+        continue;
+      }
+      if (pattern.startsWith('|') || pattern.includes('://')) continue;
+      const fields = pattern.split(/[ \t]+/).filter(Boolean);
+      if (fields.length > 1) {
+        if (!blockedHosts.has(fields[0])) continue;
+        for (const host of fields.slice(1)) {
+          if (host.startsWith('#')) continue;
+          const domain = normalizeHost(host);
+          if (domain) result[kind].push(domain);
+        }
+      } else if (fields.length === 1) {
+        const token = fields[0];
+        if (/[*/\\]/.test(token) || token.startsWith('@@')) continue;
+        const domain = normalizeHost(token.endsWith('^') ? token.slice(0, -1) : token);
+        if (domain) result[kind].push(domain);
+      }
     }
-  }
-  for (const kind of ['blacklist','whitelist']) {
-    result[kind] = result[kind].map(value => {
-      if (typeof value !== 'string') throw new Error('名单只能包含域名文本');
-      const domain = value.trim().toLowerCase().replace(/\.$/, '');
-      if (!validObservedDomain(domain)) throw new Error('名单包含无效域名，请检查文件后重试');
-      return domain;
-    });
-    result[kind] = [...new Set(result[kind])];
+    for (const kind of ['blacklist','whitelist']) result[kind] = [...new Set(result[kind])];
   }
   const allowed = new Set(result.whitelist);
   if (result.blacklist.some(domain => allowed.has(domain))) throw new Error('同一域名不能同时加入拦截和放行名单');
@@ -3787,12 +3859,13 @@ async function importPersonalLists(lists, message = '个人名单已合并保存
 async function importPersonalFile(file) {
   if (!file) return;
   if (file.size > 65536) throw new Error('文件不能超过 64 KB，请拆分后导入');
-  const parsed = parsePersonalImport(await file.text());
+  const target = $('#personal-import-target')?.value === 'allow' ? 'allow' : 'block';
+  const parsed = parsePersonalImport(await file.text(), target);
   await ensurePersonalListsReady();
   const preview = preparePersonalImport(parsed);
   const additions = preview.lists.blacklist.length + preview.lists.whitelist.length;
   if (!additions) throw new Error('没有新域名可导入；现有名单中的重复或冲突项已跳过');
-  confirm('确认导入个人名单？', `预览：新增拦截 ${preview.lists.blacklist.length} 个、放行 ${preview.lists.whitelist.length} 个；跳过现有名单重复或冲突项 ${preview.skipped} 个。无效域名会在预览前拒绝。`, '确认导入', async () => {
+  confirm('确认导入个人名单？', `预览：新增拦截 ${preview.lists.blacklist.length} 个、放行 ${preview.lists.whitelist.length} 个；跳过现有名单重复或冲突项 ${preview.skipped} 个。注释、无效主机和重复项会跳过；不安全或非法格式会在预览前拒绝。`, '确认导入', async () => {
     try { await importPersonalLists(preview.lists, `已导入 ${additions} 个个人规则`); }
     catch (error) { toast(error.message || '导入失败'); }
   });
@@ -4523,7 +4596,7 @@ document.addEventListener('change', async event => {
       setTimeout(() => sw.classList.remove('is-toggling'), 260);
     }
   }
-  if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' ? 'blocked' : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
+  if (input.matches('#observation-filter')) { state.observationFilter = input.value === 'blocked' || input.value === 'allowed' ? input.value : 'all'; state.observationPage = 0; $('#observation-list').innerHTML = observationRows(); renderObservationSelection(); return; }
   if (input.matches('#ai-provider-preset')) {
     const providers = {
       deepseek: ['https://api.deepseek.com/chat/completions', 'deepseek-flash'],
