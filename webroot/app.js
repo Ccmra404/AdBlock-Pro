@@ -3590,37 +3590,99 @@ async function loadSharedRules(force = false) {
   try { await sharedPending; } finally { sharedPending = null; }
 }
 
-function parsePersonalImport(text) {
+function parsePersonalImport(text, target = 'block') {
   if (new TextEncoder().encode(text).length > 65536) throw new Error('文件不能超过 64 KB，请拆分后导入');
   const result = { blacklist: [], whitelist: [] };
   const raw = text.replace(/^\uFEFF/, '').trim();
+  const blockedHosts = new Set(['0.0.0.0', '127.0.0.1', '::1', '::', '255.255.255.255']);
+  const skippedHosts = new Set(['localhost', 'localhost.localdomain', 'local', 'broadcasthost', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', '0.0.0.0', '::', '::1']);
+  const normalizeHost = value => {
+    const domain = String(value).trim().toLowerCase().replace(/\.$/, '');
+    if (!domain || skippedHosts.has(domain) || /^[0-9.]+$/.test(domain) || domain.includes(':')) return '';
+    return validObservedDomain(domain) ? domain : '';
+  };
   if (raw.startsWith('{')) {
     let data; try { data = JSON.parse(raw); } catch { throw new Error('JSON 格式无效'); }
     if (!data || (data.format && data.format !== 'adblock-pro-personal-rules') || (data.version !== undefined && data.version !== 1) || (!Array.isArray(data.blacklist) && !Array.isArray(data.whitelist))) throw new Error('请使用个人名单 JSON 或导出的 TXT 文件');
     for (const kind of ['blacklist','whitelist']) {
       if (data[kind] !== undefined && !Array.isArray(data[kind])) throw new Error('名单字段必须是数组');
-      result[kind] = data[kind] || [];
+      result[kind] = (data[kind] || []).map(value => {
+        if (typeof value !== 'string') throw new Error('名单只能包含域名文本');
+        const domain = value.trim().toLowerCase().replace(/\.$/, '');
+        if (!validObservedDomain(domain)) throw new Error('名单包含无效域名，请检查文件后重试');
+        return domain;
+      });
+      result[kind] = [...new Set(result[kind])];
     }
   } else {
-    let kind = 'blacklist';
-    for (const line of raw.split(/\r?\n/)) {
-      const value = line.trim();
+    let kind = target === 'allow' ? 'whitelist' : 'blacklist';
+    for (let line of raw.split(/\r\n?|\n/)) {
+      let value = line.trim();
       if (!value || /^[#!]/.test(value)) continue;
       if (value === '[拦截名单]') { kind = 'blacklist'; continue; }
       if (value === '[放行名单]') { kind = 'whitelist'; continue; }
-      if (/^@@\|\|[^\s]+\^$/.test(value)) result.whitelist.push(value.slice(4,-1));
-      else if (/^\|\|[^\s]+\^$/.test(value)) result.blacklist.push(value.slice(2,-1));
-      else result[kind].push(value);
+      value = value.replace(/[ \t]+#.*$/, '').trim();
+      if (!value) continue;
+      if (/##|#@#|#\?#/.test(value)) continue;
+      if (value.length > 2 && value.startsWith('/') && value.endsWith('/')) continue;
+      // EasyList/AdGuard URL path rules such as /ads/banner.js are not bare
+      // domains and cannot be represented in personal lists. Skip them
+      // fail-closed, while still rejecting absolute filesystem paths.
+      if (/^\/(?:[A-Za-z0-9._~%-]+\/)*[A-Za-z0-9._~%-]+\.[A-Za-z0-9]{1,10}(?:[?#][A-Za-z0-9._~%=+-]*)?$/.test(value) &&
+        !value.includes('..') && !value.includes('&&') &&
+        !/^\/(?:etc|proc|sys|dev|tmp|var|usr|bin|sbin|boot|root|home)\//.test(value)) continue;
+      const dollar = value.indexOf('$');
+      let pattern = value;
+      if (dollar > 0) {
+        pattern = value.slice(0, dollar).trim();
+        const modifier = value.slice(dollar + 1).trim().toLowerCase();
+        // AdGuard/EasyList modifier rules are not bare domains. Their values
+        // may legitimately contain ';' (e.g. $dnsrewrite=NOERROR;A;1.2.3.4),
+        // so recognize safe filter syntax and skip unsupported modifiers
+        // fail-closed before the shell-safety check below.
+        const modifierRule = /^[A-Za-z0-9._:/=,+^|*?~@%!-]+$/.test(pattern) &&
+          /^(?:~?[a-z][a-z0-9_-]*(?:=[a-z0-9_.:/,;+^|*?~@%!-]+)?)(?:,~?[a-z][a-z0-9_-]*(?:=[a-z0-9_.:/,;+^|*?~@%!-]+)?)*$/.test(modifier);
+        if (modifierRule) {
+          if (pattern.includes('../') || pattern.includes('..\\')) throw new Error('名单包含无效域名，请检查文件后重试');
+          if (!/^important(?:,important)*$/.test(modifier)) continue;
+        }
+      }
+      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f<>;`"'()\\]/.test(value) || value.includes('../') || value.includes('..\\') || value.includes('&&') || /^(?:\/|\.{1,2}[\\/]|[A-Za-z]:[\\/]|~[\\/])/.test(value) || /(?:^|[\s|])(?:\/|~[\\/])/.test(value)) throw new Error('名单包含无效域名，请检查文件后重试');
+      if (dollar >= 0) {
+        pattern = value.slice(0, dollar).trim();
+        const modifier = value.slice(dollar + 1).trim().toLowerCase();
+        // A personal list stores bare domains, so only $important (already
+        // implied by the personal priority band) can be represented. Skip
+        // other modifiers fail-closed instead of widening scoped rules.
+        if (!pattern || !/^important(?:,important)*$/.test(modifier)) continue;
+      }
+      if (pattern.startsWith('@@||') || pattern.startsWith('||')) {
+        const allow = pattern.startsWith('@@||');
+        const body = pattern.slice(allow ? 4 : 2);
+        if (!body.endsWith('^') || /[ \t]/.test(body)) continue;
+        const token = body.slice(0, -1);
+        if (!token || /[*/\\]/.test(token)) continue;
+        const domain = normalizeHost(token);
+        if (domain) result[allow ? 'whitelist' : 'blacklist'].push(domain);
+        continue;
+      }
+      if (pattern.startsWith('|') || pattern.includes('://')) continue;
+      const fields = pattern.split(/[ \t]+/).filter(Boolean);
+      if (fields.length > 1) {
+        if (!blockedHosts.has(fields[0])) continue;
+        for (const host of fields.slice(1)) {
+          if (host.startsWith('#')) continue;
+          const domain = normalizeHost(host);
+          if (domain) result[kind].push(domain);
+        }
+      } else if (fields.length === 1) {
+        const token = fields[0];
+        if (/[*/\\]/.test(token) || token.startsWith('@@')) continue;
+        const domain = normalizeHost(token.endsWith('^') ? token.slice(0, -1) : token);
+        if (domain) result[kind].push(domain);
+      }
     }
-  }
-  for (const kind of ['blacklist','whitelist']) {
-    result[kind] = result[kind].map(value => {
-      if (typeof value !== 'string') throw new Error('名单只能包含域名文本');
-      const domain = value.trim().toLowerCase().replace(/\.$/, '');
-      if (!validObservedDomain(domain)) throw new Error('名单包含无效域名，请检查文件后重试');
-      return domain;
-    });
-    result[kind] = [...new Set(result[kind])];
+    for (const kind of ['blacklist','whitelist']) result[kind] = [...new Set(result[kind])];
   }
   const allowed = new Set(result.whitelist);
   if (result.blacklist.some(domain => allowed.has(domain))) throw new Error('同一域名不能同时加入拦截和放行名单');
@@ -3698,12 +3760,13 @@ async function importPersonalLists(lists, message = '个人名单已合并保存
 async function importPersonalFile(file) {
   if (!file) return;
   if (file.size > 65536) throw new Error('文件不能超过 64 KB，请拆分后导入');
-  const parsed = parsePersonalImport(await file.text());
+  const target = $('#personal-import-target')?.value === 'allow' ? 'allow' : 'block';
+  const parsed = parsePersonalImport(await file.text(), target);
   await ensurePersonalListsReady();
   const preview = preparePersonalImport(parsed);
   const additions = preview.lists.blacklist.length + preview.lists.whitelist.length;
   if (!additions) throw new Error('没有新域名可导入；现有名单中的重复或冲突项已跳过');
-  confirm('确认导入个人名单？', `预览：新增拦截 ${preview.lists.blacklist.length} 个、放行 ${preview.lists.whitelist.length} 个；跳过现有名单重复或冲突项 ${preview.skipped} 个。无效域名会在预览前拒绝。`, '确认导入', async () => {
+  confirm('确认导入个人名单？', `预览：新增拦截 ${preview.lists.blacklist.length} 个、放行 ${preview.lists.whitelist.length} 个；跳过现有名单重复或冲突项 ${preview.skipped} 个。注释、无效主机和重复项会跳过；不安全或非法格式会在预览前拒绝。`, '确认导入', async () => {
     try { await importPersonalLists(preview.lists, `已导入 ${additions} 个个人规则`); }
     catch (error) { toast(error.message || '导入失败'); }
   });

@@ -129,6 +129,109 @@ test('invalid and excessive imports are rejected before executing any native com
   assert.equal(h.pending.length,0);
 });
 
+test('local file import accepts hosts, AdAway and bindhosts lines, skips invalid hosts and unsupported rules, and honors the target', () => {
+  const h = harness();
+  const text = [
+    '\uFEFF! adblock comment',
+    '# hosts comment',
+    '0.0.0.0 ads.example.com telemetry.example.com # inline',
+    '127.0.0.1\ttracker.example',
+    '::1 ipv6.example',
+    '192.168.1.10 router.example',
+    'localhost',
+    '0.0.0.0 localhost.localdomain bad_domain 127.0.0.1',
+    '||blocked.example^$important',
+    '@@||allowed.example^$important',
+    '||denyallow.example^$denyallow=ok.example',
+    '||dnstype.example^$dnstype=A',
+    '||unsupported.example^$domain=foo.example',
+    '||wild*.example^',
+    'example.com##.ad-banner',
+    '/^ads?[0-9]+\\.example$/',
+    '|https://url.example/ad',
+    'plain.example',
+    'ADS.EXAMPLE.COM',
+  ].join('\r\n');
+  const parsed = h.parsePersonalImport(text);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed)), {
+    blacklist: ['ads.example.com','telemetry.example.com','tracker.example','ipv6.example','blocked.example','plain.example'],
+    whitelist: ['allowed.example'],
+  });
+  const allowTarget = h.parsePersonalImport('0.0.0.0 target.example\nplain.example\n||forced-block.example^\n@@||forced-allow.example^', 'allow');
+  assert.deepEqual(JSON.parse(JSON.stringify(allowTarget)), {
+    blacklist: ['forced-block.example'],
+    whitelist: ['target.example','plain.example','forced-allow.example'],
+  });
+  const sections = h.parsePersonalImport('[拦截名单]\nsection-block.example\n[放行名单]\nsection-allow.example', 'allow');
+  assert.deepEqual(JSON.parse(JSON.stringify(sections)), { blacklist: ['section-block.example'], whitelist: ['section-allow.example'] });
+});
+
+test('local file import still rejects unsafe text, dangerous paths and malformed formats', () => {
+  const h = harness();
+  for (const text of [
+    'valid.example\nbad;command.example',
+    'valid.example\n$(touch /tmp/x)',
+    'valid.example\n`id`',
+    'valid.example\n../../etc/passwd',
+    'valid.example\n0.0.0.0 /etc/passwd',
+    'valid.example\n/etc/shadow',
+    'valid.example\nC:\\Windows\\System32',
+    'valid.example\n<img src=x>',
+    'valid.example\nbad && command',
+    'valid.example\n"quoted"',
+    '[拦截名单]\n',
+    '{"blacklist":["0.0.0.0 ads.example.com"]}',
+  ]) assert.throws(() => h.parsePersonalImport(text));
+  assert.equal(h.pending.length, 0);
+});
+
+test('local file import skips non-domain subscription rules fail-closed while keeping dangerous input rejected', () => {
+  const h = harness();
+  const parsed = h.parsePersonalImport([
+    '||foo.example.com^$dnsrewrite=NOERROR;A;1.2.3.4',
+    '@@||allowed.example^$dnsrewrite=NOERROR;A;1.2.3.4',
+    'www.example.com##.ad-banner',
+    '/ads/banner.js',
+    '/ads/pixel.gif?track=1',
+    '@@||allowed-important.example^$important',
+    '||kept.example^$important',
+    'plain.example',
+  ].join('\n'));
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed)), {
+    blacklist: ['kept.example', 'plain.example'],
+    whitelist: ['allowed-important.example'],
+  });
+  for (const text of [
+    'valid.example\nfoo$bar;rm',
+    'valid.example\n/ads/banner.js;rm',
+    'valid.example\n/ads/../secret.txt',
+    'valid.example\n/etc/ld.so.preload',
+    'valid.example\nvalid.example;echo$dnsrewrite=NOERROR;A;1.2.3.4',
+  ]) assert.throws(() => h.parsePersonalImport(text));
+  assert.equal(h.pending.length, 0);
+});
+
+test('personal file import sends hosts rules to the selected target and applies after confirmation', async () => {
+  const h = harness(), modal = { showModal() {} }, toast = {};
+  h.context.document.querySelector = s => s === '#modal' ? modal : s === '#toast' ? toast : s === '#personal-import-target' ? { value: 'allow' } : null;
+  h.context.setTimeout = () => 1;
+  vm.runInContext('listCacheTime.whitelist = listCacheTime.blacklist = Date.now(); render = () => {};', h.context);
+  await h.importPersonalFile({ size: 128, text: async () => '0.0.0.0 allowed.example # ok\n@@||ignored-allow.example^\n||blocked.example^\nlocalhost\n' });
+  assert.equal(h.pending.length, 0);
+  assert.match(modal.innerHTML, /新增拦截 1 个、放行 2 个/);
+  const importing = modal.callback();
+  assert.match(h.pending[0].command, /import-lists/);
+  const encoded = h.pending[0].command.match(/import-lists '([^']+)'/)[1];
+  assert.equal(Buffer.from(encoded, 'base64').toString(), 'B\tblocked.example\nW\tallowed.example\nW\tignored-allow.example\n');
+  h.pending.shift().resolve({ errno: 0, stdout: 'saved' }); await new Promise(setImmediate);
+  h.pending.shift().resolve({ errno: 0, stdout: 'blocked.example\n' }); await new Promise(setImmediate);
+  h.pending.shift().resolve({ errno: 0, stdout: 'allowed.example\nignored-allow.example\n' }); await new Promise(setImmediate);
+  assert.match(h.pending[0].command, /start \d+ --apply-personal$/);
+  h.pending.shift().resolve({ errno: 0, stdout: 'started' });
+  await importing;
+  assert.match(toast.textContent, /已导入 3 个个人规则/);
+});
+
 test('comment-only personal lists count as zero, with duplicates normalized',async()=>{
   const h=harness(); const read=h.loadList('blacklist');
   h.pending.shift().resolve({errno:0,stdout:'# historical seed\n\n ADS.Example \nads.example\n'});await read;
