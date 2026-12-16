@@ -441,6 +441,7 @@ test('the notice modal CSS is a compact centered M3 card with borderless text ac
 // ------------------------------------------------------- native shell ----
 
 const manifest = readFileSync(new URL('../app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+const networkSecurityConfig = readFileSync(new URL('../app/src/main/res/xml/network_security_config.xml', import.meta.url), 'utf8');
 const bridge = readFileSync(new URL('../app/src/main/kotlin/com/ccmra/adblockpro/web/KsuBridge.kt', import.meta.url), 'utf8');
 const shareHelper = readFileSync(new URL('../app/src/main/kotlin/com/ccmra/adblockpro/web/DiagnosticShare.kt', import.meta.url), 'utf8');
 const filePaths = readFileSync(new URL('../app/src/main/res/xml/file_paths.xml', import.meta.url), 'utf8');
@@ -452,9 +453,16 @@ const diagExport = readFileSync(new URL('../scripts/diag-export.sh', import.meta
 const feedbackSubmit = readFileSync(new URL('../scripts/feedback-submit.sh', import.meta.url), 'utf8');
 const defaultSettings = readFileSync(new URL('../settings.conf', import.meta.url), 'utf8');
 
-test('the companion app still has no INTERNET permission and shares through FileProvider', () => {
-  assert.ok(!manifest.includes('android.permission.INTERNET'), 'AndroidManifest.xml must never declare INTERNET');
-  assert.doesNotMatch(manifest, /<uses-permission[^>]*permission\.INTERNET/);
+test('the companion app limits INTERNET to loopback and shares through FileProvider', () => {
+  assert.match(manifest, /<uses-permission\s+android:name="android\.permission\.INTERNET"\s*\/>/);
+  assert.match(manifest, /<application\b[^>]*android:networkSecurityConfig="@xml\/network_security_config"/);
+  assert.match(networkSecurityConfig, /<base-config\s+cleartextTrafficPermitted="false"\s*\/>/);
+  assert.match(
+    networkSecurityConfig,
+    /<domain-config\s+cleartextTrafficPermitted="true">\s*<domain\s+includeSubdomains="false">127\.0\.0\.1<\/domain>\s*<\/domain-config>/,
+  );
+  const cleartextDomains = [...networkSecurityConfig.matchAll(/<domain\b[^>]*>([^<]*)<\/domain>/g)].map(match => match[1].trim());
+  assert.deepEqual(cleartextDomains, ['127.0.0.1'], 'only loopback may use cleartext');
   assert.match(manifest, /android:name="androidx\.core\.content\.FileProvider"/);
   assert.match(manifest, /android:authorities="com\.ccmra\.adblockpro\.fileprovider"/);
   assert.match(manifest, /android:exported="false"/);

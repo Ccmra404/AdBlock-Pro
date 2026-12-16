@@ -1,0 +1,286 @@
+package com.ccmra.adblockpro.data
+
+import com.sun.net.httpserver.HttpServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
+
+class AppControlClientTest {
+
+    data class RecordedRequest(
+        val method: String,
+        val path: String,
+        val authorization: String?,
+        val contentType: String?,
+        val body: String,
+    )
+
+    class TestServer(
+        private val responder: (RecordedRequest) -> Pair<Int, String>,
+    ) {
+        val requests = CopyOnWriteArrayList<RecordedRequest>()
+        private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+
+        init {
+            server.createContext("/") { exchange ->
+                try {
+                    val request = RecordedRequest(
+                        method = exchange.requestMethod,
+                        path = exchange.requestURI.toString(),
+                        authorization = exchange.requestHeaders.getFirst("Authorization"),
+                        contentType = exchange.requestHeaders.getFirst("Content-Type"),
+                        body = exchange.requestBody.use { String(it.readBytes(), Charsets.UTF_8) },
+                    )
+                    requests.add(request)
+                    val (status, payload) = responder(request)
+                    val bytes = payload.toByteArray(Charsets.UTF_8)
+                    exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                    exchange.sendResponseHeaders(status, bytes.size.toLong())
+                    exchange.responseBody.use { it.write(bytes) }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+        }
+
+        val port: Int get() = server.address.port
+
+        fun stop() {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `first request handshakes once and later requests reuse the cached session`() {
+        val server = TestServer { 200 to """{"status":"ok"}""" }
+        try {
+            val handshakes = mutableListOf<Pair<String, Long>>()
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { command, timeoutMs ->
+                    handshakes += command to timeoutMs
+                    ShellResult(
+                        true,
+                        """{"port":${server.port},"token":"token-one"}""",
+                        "",
+                    )
+                },
+            )
+
+            val first = client.request("GET", "/api/v1/status")
+            val second = client.request("GET", "/api/v1/stats")
+
+            assertTrue(first.ok)
+            assertTrue(second.ok)
+            assertEquals(200, first.statusCode)
+            assertEquals("""{"status":"ok"}""", first.body)
+            assertEquals(1, handshakes.size)
+            assertTrue(handshakes[0].first.endsWith("app-session.sh 10123"))
+            assertEquals(3_000L, handshakes[0].second)
+            assertEquals(2, server.requests.size)
+            assertEquals("Bearer token-one", server.requests[0].authorization)
+            assertEquals("Bearer token-one", server.requests[1].authorization)
+            assertEquals("/api/v1/status", server.requests[0].path)
+            assertEquals("/api/v1/stats", server.requests[1].path)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `post requests send the json body with the bearer token`() {
+        val server = TestServer { 200 to """{"ok":true}""" }
+        try {
+            val client = AppControlClient(
+                myUidProvider = { 10124 },
+                handshakeRunner = { _, _ ->
+                    ShellResult(true, """{"port":${server.port},"token":"post-token"}""", "")
+                },
+            )
+
+            val response = client.request("POST", "/api/v1/filtering", """{"enabled":true}""")
+
+            assertTrue(response.ok)
+            val request = server.requests.single()
+            assertEquals("POST", request.method)
+            assertEquals("/api/v1/filtering", request.path)
+            assertEquals("Bearer post-token", request.authorization)
+            assertEquals("application/json; charset=utf-8", request.contentType)
+            assertEquals("""{"enabled":true}""", request.body)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `401 clears the cached session re-handshakes and retries once`() {
+        val acceptedToken = AtomicReference<String>("old-token")
+        val server = TestServer { request ->
+            if (request.authorization == "Bearer ${acceptedToken.get()}") {
+                200 to """{"status":"ok"}"""
+            } else {
+                401 to """{"error":"authentication required"}"""
+            }
+        }
+        try {
+            var handshakes = 0
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    handshakes++
+                    val token = if (handshakes == 1) "old-token" else "new-token"
+                    ShellResult(true, """{"port":${server.port},"token":"$token"}""", "")
+                },
+            )
+
+            assertTrue(client.request("GET", "/api/v1/health").ok)
+            assertEquals(1, handshakes)
+
+            // Simulate abp-dns restarting with a fresh token: the cached one is now 401.
+            acceptedToken.set("new-token")
+            val result = client.request("GET", "/api/v1/status")
+
+            assertTrue(result.ok)
+            assertEquals(200, result.statusCode)
+            assertEquals(2, handshakes)
+            assertEquals(3, server.requests.size)
+            assertEquals("Bearer old-token", server.requests[0].authorization)
+            assertEquals("Bearer old-token", server.requests[1].authorization)
+            assertEquals("Bearer new-token", server.requests[2].authorization)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `connection failure clears the cache and retries against the new port`() {
+        val firstServer = TestServer { 200 to """{"status":"first"}""" }
+        val secondServer = TestServer { 200 to """{"status":"second"}""" }
+        try {
+            var handshakes = 0
+            val client = AppControlClient(
+                myUidProvider = { 10125 },
+                handshakeRunner = { _, _ ->
+                    handshakes++
+                    val port = if (handshakes == 1) firstServer.port else secondServer.port
+                    ShellResult(true, """{"port":$port,"token":"token-$handshakes"}""", "")
+                },
+            )
+
+            assertTrue(client.request("GET", "/api/v1/health").ok)
+            assertEquals(1, handshakes)
+
+            firstServer.stop()
+            val result = client.request("GET", "/api/v1/status")
+
+            assertTrue(result.ok)
+            assertEquals(200, result.statusCode)
+            assertEquals("""{"status":"second"}""", result.body)
+            assertEquals(2, handshakes)
+            assertEquals(1, secondServer.requests.size)
+            assertEquals("Bearer token-2", secondServer.requests.single().authorization)
+        } finally {
+            runCatching { firstServer.stop() }
+            runCatching { secondServer.stop() }
+        }
+    }
+
+    @Test
+    fun `non-whitelisted methods and paths are rejected locally`() {
+        val server = TestServer { 200 to """{"status":"ok"}""" }
+        try {
+            var handshakes = 0
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    handshakes++
+                    ShellResult(true, """{"port":${server.port},"token":"token"}""", "")
+                },
+            )
+
+            val rejected = listOf<Pair<String?, String?>>(
+                "GET" to "/control/status",
+                "GET" to "/api/v1/app/session",
+                "GET" to "/api/v1/status?x=1",
+                "GET" to "/api/v1/../api/v1/status",
+                "GET" to "/api/v1/status/../status",
+                "DELETE" to "/api/v1/status",
+                "PUT" to "/api/v1/filtering",
+                "POST" to "/api/v1/status",
+                "GET" to "/api/v1/filtering",
+                null to "/api/v1/status",
+                "GET" to null,
+            )
+
+            for ((method, path) in rejected) {
+                val response = client.request(method, path, null)
+                assertFalse("$method $path must be rejected", response.ok)
+                assertEquals(0, response.statusCode)
+                assertTrue(response.error.isNotBlank())
+                assertFalse(response.transportUnavailable)
+            }
+
+            assertEquals(0, handshakes)
+            assertTrue(server.requests.isEmpty())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `handshake failures map to transportUnavailable`() {
+        val responses = listOf(
+            ShellResult(false, "", "旧版模块没有 app-session.sh"),
+            ShellResult(true, "not json", ""),
+            ShellResult(true, """{"port":0,"token":"abc"}""", ""),
+            ShellResult(true, """{"port":70000,"token":"abc"}""", ""),
+            ShellResult(true, """{"port":8080,"token":""}""", ""),
+            ShellResult(true, """{"port":8080,"token":"${"a".repeat(257)}"}""", ""),
+            ShellResult(true, """{"port":"8080","token":"abc"}""", ""),
+            ShellResult(true, """{"port":8080}""", ""),
+            ShellResult(true, """{"port":8080,"token":"abc"} trailing""", ""),
+        )
+
+        for (handshake in responses) {
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ -> handshake },
+            )
+            val response = client.request("GET", "/api/v1/status")
+            assertFalse("handshake should fail: $handshake", response.ok)
+            assertEquals(0, response.statusCode)
+            assertTrue(response.transportUnavailable)
+            assertTrue(response.error.isNotBlank())
+        }
+    }
+
+    @Test
+    fun `persistent 403 after retry marks transportUnavailable so callers fall back to su`() {
+        val server = TestServer { 403 to """{"error":"caller uid is unavailable"}""" }
+        try {
+            var handshakes = 0
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    handshakes++
+                    ShellResult(true, """{"port":${server.port},"token":"token-$handshakes"}""", "")
+                },
+            )
+
+            val response = client.request("GET", "/api/v1/status")
+
+            assertFalse(response.ok)
+            assertEquals(403, response.statusCode)
+            assertTrue(response.transportUnavailable)
+            assertEquals(2, handshakes)
+            assertEquals(2, server.requests.size)
+        } finally {
+            server.stop()
+        }
+    }
+}

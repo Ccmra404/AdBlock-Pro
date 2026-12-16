@@ -9,19 +9,25 @@ import java.util.concurrent.TimeUnit
 /**
  * Every privileged read and write of the companion app.
  *
- * All work runs on [Dispatchers.IO] behind `su -c` with a hard timeout, so a
- * missing root grant, a missing module or a hung shell can only produce a
- * structured failure - never a crash and never a blocked caller.
+ * Core status, filtering and cache clear try the loopback Bearer client first
+ * (no `su` once its in-memory session is warm) and fall back to `su` + the
+ * Unix socket when the module has no app-session handshake. All work runs on
+ * [Dispatchers.IO] with a hard timeout, so a missing root grant, a missing
+ * module or a hung shell can only produce a structured failure - never a crash
+ * and never a blocked caller.
  */
-class RootModuleClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
+class RootModuleClient(
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val appControl: AppControlClient = AppControlClient.shared,
+) {
 
     suspend fun snapshot(): Snapshot = withContext(io) {
         val moduleResult = Shell.run(MODULE_STATUS_COMMAND, READ_TIMEOUT_MS)
-        val coreResult = Shell.run(CORE_STATUS_COMMAND, READ_TIMEOUT_MS)
         val module = moduleResult.stdout.takeIf { moduleResult.ok }?.let(ModuleStatusParser::parse)
-        val core = coreResult.stdout.takeIf { coreResult.ok }?.let(CoreStatusParser::parse)
+        val coreRead = readCoreStatus()
+        val core = coreRead.core
         val error = when {
-            module == null && core == null -> moduleResult.error.ifBlank { coreResult.error }
+            module == null && core == null -> moduleResult.error.ifBlank { coreRead.error }
             else -> ""
         }
         Snapshot(core = core, module = module, error = error.takeIf { it.isNotBlank() })
@@ -33,17 +39,27 @@ class RootModuleClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
         takeoverMessage(enabled),
     )
 
-    suspend fun setFiltering(enabled: Boolean): ActionResult = action(
-        TOGGLE_TIMEOUT_MS,
-        "$CURL $CURL_ARGS -X POST -H 'Content-Type: application/json' -d '{\"enabled\":$enabled}' $API/filtering",
-        if (enabled) "广告过滤已开启" else "广告过滤已关闭",
-    )
+    suspend fun setFiltering(enabled: Boolean): ActionResult {
+        val message = if (enabled) "广告过滤已开启" else "广告过滤已关闭"
+        return controlOrSu(
+            path = "/api/v1/filtering",
+            success = message,
+            body = """{"enabled":$enabled}""",
+        ) {
+            action(
+                TOGGLE_TIMEOUT_MS,
+                "$CURL $CURL_ARGS -X POST -H 'Content-Type: application/json' -d '{\"enabled\":$enabled}' $API/filtering",
+                message,
+            )
+        }
+    }
 
-    suspend fun clearDnsCache(): ActionResult = action(
-        SHORT_TIMEOUT_MS,
-        CACHE_CLEAR_COMMAND,
-        "DNS 缓存已清理",
-    )
+    suspend fun clearDnsCache(): ActionResult = controlOrSu(
+        path = "/api/v1/cache/clear",
+        success = "DNS 缓存已清理",
+    ) {
+        action(SHORT_TIMEOUT_MS, CACHE_CLEAR_COMMAND, "DNS 缓存已清理")
+    }
 
     suspend fun disablePrivateDns(): ActionResult = action(
         SHORT_TIMEOUT_MS,
@@ -97,14 +113,43 @@ class RootModuleClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
         return action(SHORTCUT_TIMEOUT_MS, takeoverCommand(!enabled), takeoverMessage(!enabled))
     }
 
-    suspend fun clearDnsCacheShortcut(): ActionResult =
+    suspend fun clearDnsCacheShortcut(): ActionResult = controlOrSu(
+        path = "/api/v1/cache/clear",
+        success = "DNS 缓存已清理",
+    ) {
         action(SHORTCUT_TIMEOUT_MS, CACHE_CLEAR_COMMAND, "DNS 缓存已清理")
+    }
 
     private fun takeoverCommand(enabled: Boolean): String =
         "$BINDHOSTS_SCRIPT --takeover ${if (enabled) "on" else "off"}"
 
     private fun takeoverMessage(enabled: Boolean): String =
         if (enabled) "DNS 接管已开启" else "DNS 接管已关闭"
+
+    private fun readCoreStatus(): CoreRead {
+        val response = appControl.request("GET", "/api/v1/status")
+        if (response.ok) return CoreRead(CoreStatusParser.parse(response.body), "")
+        if (!response.transportUnavailable) {
+            return CoreRead(null, response.error.ifBlank { UNAVAILABLE })
+        }
+        val result = Shell.run(CORE_STATUS_COMMAND, READ_TIMEOUT_MS)
+        val core = result.stdout.takeIf { result.ok }?.let(CoreStatusParser::parse)
+        return CoreRead(core, if (result.ok) "" else result.error)
+    }
+
+    private suspend fun controlOrSu(
+        path: String,
+        success: String,
+        body: String? = null,
+        fallback: suspend () -> ActionResult,
+    ): ActionResult {
+        val response = withContext(io) { appControl.request("POST", path, body) }
+        if (response.ok) return ActionResult(true, success)
+        if (!response.transportUnavailable) {
+            return ActionResult(false, response.error.ifBlank { UNAVAILABLE })
+        }
+        return fallback()
+    }
 
     private suspend fun action(timeoutMs: Long, command: String, success: String): ActionResult =
         withContext(io) {
@@ -113,8 +158,10 @@ class RootModuleClient(private val io: CoroutineDispatcher = Dispatchers.IO) {
         }
 }
 
+private data class CoreRead(val core: CoreStatus?, val error: String)
+
 /** Result of one `su -c` call: exit status plus trimmed-away-none output. */
-internal data class ShellResult(val ok: Boolean, val stdout: String, val error: String)
+data class ShellResult(val ok: Boolean, val stdout: String, val error: String)
 
 internal object Shell {
 
