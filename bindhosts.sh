@@ -158,7 +158,7 @@ observe_debug_diagnostics() {
     if [ -n "$CURL" ]; then
       if [ -n "${CONTROL_SOCK:-}" ] && [ -S "$CONTROL_SOCK" ]; then
         status=$("$CURL" --unix-socket "$CONTROL_SOCK" --noproxy '*' --silent --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' "http://localhost/control$route" 2>/dev/null) || status=unavailable
-      elif [ -r "$AUTH_FILE" ] && api_http_fallback_allowed 2>/dev/null; then
+      elif [ -r "$AUTH_FILE" ] && { ! command -v api_http_fallback_allowed >/dev/null 2>&1 || api_http_fallback_allowed 2>/dev/null; }; then
         status=$("$CURL" --noproxy '*' --basic --silent --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' --user "$(cat "$AUTH_FILE")" "$API$route" 2>/dev/null) || status=unavailable
       fi
       case "$status" in [0-9][0-9][0-9]) ;; *) status=unavailable ;; esac
