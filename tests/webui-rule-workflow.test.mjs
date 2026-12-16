@@ -335,13 +335,14 @@ test('observation failure shows its real cause rather than the generic worker-lo
 
 test('domain observation leads personal lists and stays out of the operation log page',()=>{
  const h=harness(), lists=h.personalRulesPage();
- assert(lists.indexOf('data-action="observe-open"')<lists.indexOf('class="personal-summary"'));
+ assert(lists.indexOf('id="domain-observation"')<lists.indexOf('class="personal-summary"'));
  assert(lists.indexOf('class="personal-summary"')<lists.indexOf('class="segmented"'));
  assert(lists.indexOf('class="segmented"')<lists.indexOf('data-action="shared-open"'));
  assert(lists.indexOf('data-list-results="blacklist"')<lists.indexOf('data-action="shared-open"'));
+ assert.equal((lists.match(/id="observe-app"/g)||[]).length,1);
+ h.state.observationOpen=false;
+ assert.match(h.personalRulesPage(),/data-action="observe-open"/);
  h.state.observationOpen=true;
- const opened=h.personalRulesPage();
- assert.equal((opened.match(/id="observe-app"/g)||[]).length,1);
  h.state.logs=['1000\tsuccess\t--observe\t10\tObservation completed'];
  const logs=h.logsPage();assert.match(logs,/域名观察/);assert.match(logs,/域名观察完成/);assert.doesNotMatch(logs,/Observation completed/);
  assert.doesNotMatch(logs,/id="observe-app"|id="observe-duration"|data-action="observe-start"/);
@@ -585,12 +586,11 @@ test('operation log page can copy recent detailed task output',async()=>{
 test('results start collapsed, preserve the user toggle across renders, and offer safe allow actions',async()=>{
  const h=harness();h.state.observation={id:'123',active:false,appLabel:'酷安'};
  h.state.observationDomains=[{domain:'ads.example',count:2,reason:'FilteredBlackList',filterId:123}];
- assert.match(h.personalRulesPage(),/data-action="observe-open"/,'observation starts as a compact entry');
+ assert.match(h.personalRulesPage(),/id="domain-observation"/,'observation card opens by default');
  assert.match(h.observationPanel(),/<details id="observe-results" class="observe-results" >/);
  assert.doesNotMatch(h.observationPanel(),/<details[^>]*\sopen(?:\s|>)/);
  assert.match(h.observationPanel(),/data-action="observe-allow"/);assert.doesNotMatch(h.observationRows(),/data-action="observe-add"/);
  await h.handlers.toggle({target:{matches:s=>s==='#observe-results',open:true}});
- h.state.observationOpen=true;
  assert.match(h.personalRulesPage(),/<details id="observe-results" class="observe-results" open>/);
  assert.equal(h.pending.length,0,'opening results does not run another native command');
  h.state.lists.whitelist=['ads.example'];assert.doesNotMatch(h.observationRows(),/data-action="observe-allow"/);
