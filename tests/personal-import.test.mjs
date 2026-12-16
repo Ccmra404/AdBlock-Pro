@@ -110,3 +110,21 @@ test('import-personal honors exported TXT sections and explicit markers over the
   assert.deepEqual(f.read('blacklist'), ['section-block.example', 'forced-block.example']);
   assert.deepEqual(f.read('whitelist'), ['section-allow.example', 'forced-allow.example']);
 });
+
+test('import-personal skips non-domain subscription rules fail-closed without rejecting the file', t => {
+  const f = fixture(t);
+  writeFileSync(path.join(f.state, 'blacklist.txt'), '');
+  writeFileSync(path.join(f.state, 'whitelist.txt'), '');
+  const input = [
+    '||foo.example.com^$dnsrewrite=NOERROR;A;1.2.3.4',
+    '@@||allowed.example^$dnsrewrite=NOERROR;A;1.2.3.4',
+    '/ads/banner.js',
+    '||kept.example^',
+    'plain.example',
+  ].join('\n');
+  const result = f.run('block', input);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /imported=2 skipped=3/);
+  assert.deepEqual(f.read('blacklist'), ['kept.example', 'plain.example']);
+  assert.deepEqual(f.read('whitelist'), []);
+});

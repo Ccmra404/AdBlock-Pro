@@ -185,6 +185,32 @@ test('local file import still rejects unsafe text, dangerous paths and malformed
   assert.equal(h.pending.length, 0);
 });
 
+test('local file import skips non-domain subscription rules fail-closed while keeping dangerous input rejected', () => {
+  const h = harness();
+  const parsed = h.parsePersonalImport([
+    '||foo.example.com^$dnsrewrite=NOERROR;A;1.2.3.4',
+    '@@||allowed.example^$dnsrewrite=NOERROR;A;1.2.3.4',
+    'www.example.com##.ad-banner',
+    '/ads/banner.js',
+    '/ads/pixel.gif?track=1',
+    '@@||allowed-important.example^$important',
+    '||kept.example^$important',
+    'plain.example',
+  ].join('\n'));
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed)), {
+    blacklist: ['kept.example', 'plain.example'],
+    whitelist: ['allowed-important.example'],
+  });
+  for (const text of [
+    'valid.example\nfoo$bar;rm',
+    'valid.example\n/ads/banner.js;rm',
+    'valid.example\n/ads/../secret.txt',
+    'valid.example\n/etc/ld.so.preload',
+    'valid.example\nvalid.example;echo$dnsrewrite=NOERROR;A;1.2.3.4',
+  ]) assert.throws(() => h.parsePersonalImport(text));
+  assert.equal(h.pending.length, 0);
+});
+
 test('personal file import sends hosts rules to the selected target and applies after confirmation', async () => {
   const h = harness(), modal = { showModal() {} }, toast = {};
   h.context.document.querySelector = s => s === '#modal' ? modal : s === '#toast' ? toast : s === '#personal-import-target' ? { value: 'allow' } : null;

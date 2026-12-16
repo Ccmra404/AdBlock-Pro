@@ -3625,9 +3625,29 @@ function parsePersonalImport(text, target = 'block') {
       if (!value) continue;
       if (/##|#@#|#\?#/.test(value)) continue;
       if (value.length > 2 && value.startsWith('/') && value.endsWith('/')) continue;
-      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f<>;`"'()\\]/.test(value) || value.includes('../') || value.includes('..\\') || value.includes('&&') || /^(?:\/|\.{1,2}[\\/]|[A-Za-z]:[\\/]|~[\\/])/.test(value) || /(?:^|[\s|])(?:\/|~[\\/])/.test(value)) throw new Error('名单包含无效域名，请检查文件后重试');
-      let pattern = value;
+      // EasyList/AdGuard URL path rules such as /ads/banner.js are not bare
+      // domains and cannot be represented in personal lists. Skip them
+      // fail-closed, while still rejecting absolute filesystem paths.
+      if (/^\/(?:[A-Za-z0-9._~%-]+\/)*[A-Za-z0-9._~%-]+\.[A-Za-z0-9]{1,10}(?:[?#][A-Za-z0-9._~%=+-]*)?$/.test(value) &&
+        !value.includes('..') && !value.includes('&&') &&
+        !/^\/(?:etc|proc|sys|dev|tmp|var|usr|bin|sbin|boot|root|home)\//.test(value)) continue;
       const dollar = value.indexOf('$');
+      let pattern = value;
+      if (dollar > 0) {
+        pattern = value.slice(0, dollar).trim();
+        const modifier = value.slice(dollar + 1).trim().toLowerCase();
+        // AdGuard/EasyList modifier rules are not bare domains. Their values
+        // may legitimately contain ';' (e.g. $dnsrewrite=NOERROR;A;1.2.3.4),
+        // so recognize safe filter syntax and skip unsupported modifiers
+        // fail-closed before the shell-safety check below.
+        const modifierRule = /^[A-Za-z0-9._:/=,+^|*?~@%!-]+$/.test(pattern) &&
+          /^(?:~?[a-z][a-z0-9_-]*(?:=[a-z0-9_.:/,;+^|*?~@%!-]+)?)(?:,~?[a-z][a-z0-9_-]*(?:=[a-z0-9_.:/,;+^|*?~@%!-]+)?)*$/.test(modifier);
+        if (modifierRule) {
+          if (pattern.includes('../') || pattern.includes('..\\')) throw new Error('名单包含无效域名，请检查文件后重试');
+          if (!/^important(?:,important)*$/.test(modifier)) continue;
+        }
+      }
+      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f<>;`"'()\\]/.test(value) || value.includes('../') || value.includes('..\\') || value.includes('&&') || /^(?:\/|\.{1,2}[\\/]|[A-Za-z]:[\\/]|~[\\/])/.test(value) || /(?:^|[\s|])(?:\/|~[\\/])/.test(value)) throw new Error('名单包含无效域名，请检查文件后重试');
       if (dollar >= 0) {
         pattern = value.slice(0, dollar).trim();
         const modifier = value.slice(dollar + 1).trim().toLowerCase();
