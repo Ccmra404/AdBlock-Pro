@@ -18,16 +18,14 @@ internal sealed interface StartupResult {
 }
 
 /**
- * Startup gate for [com.ccmra.adblockpro.MainActivity]: one independent root
- * request with a prompt-sized timeout, then a short module check and a short
- * read of the APK-bundled index asset.
+ * Startup gate for [com.ccmra.adblockpro.MainActivity]: a single `su` call
+ * verifies Root identity (`uid=0`) and checks that the module is installed and
+ * enabled, followed by reading the APK-bundled index asset.
  *
  * The first `su` call on a fresh install raises the Magisk / KernelSU prompt.
- * Waiting for it is the whole point of [ROOT_TIMEOUT_MS]: killing `su` early
- * cancels the prompt, which is why shell checks keep their own short timeout.
- * The root and module checks stay in place: the module must still be installed
- * and enabled, and the app still needs Root for the WebUI bridge. Only the
- * `index.html` read comes from the APK assets instead of the module's webroot.
+ * Combining the identity and module checks into one `su` invocation halves
+ * cold-start latency on already-granted devices while keeping [ROOT_TIMEOUT_MS]
+ * for interactive prompts.
  *
  * Run it inside `runInterruptible(Dispatchers.IO)` so a cancelled load kills the
  * blocking `su` child instead of leaving it waiting for the prompt.
@@ -41,13 +39,10 @@ internal class StartupPreflight(
 ) {
 
     fun run(): StartupResult {
-        val root = runCommand(ROOT_CHECK_COMMAND, ROOT_TIMEOUT_MS)
-        if (isCancelled(root)) return StartupResult.Cancelled
-        rootFailure(root)?.let { return StartupResult.Failure(it) }
-
-        val module = runCommand(MODULE_CHECK_COMMAND, SHORT_TIMEOUT_MS)
-        if (isCancelled(module)) return StartupResult.Cancelled
-        if (module.timedOut || module.code != 0) {
+        val result = runCommand(PREFLIGHT_COMMAND, ROOT_TIMEOUT_MS)
+        if (isCancelled(result)) return StartupResult.Cancelled
+        rootFailure(result)?.let { return StartupResult.Failure(it) }
+        if (!hasModuleMarker(result.stdout)) {
             return StartupResult.Failure(StartupFailure.MODULE_UNAVAILABLE)
         }
 
@@ -60,7 +55,7 @@ internal class StartupPreflight(
     }
 
     /**
-     * `su -c id` is answered as soon as the user taps Allow or Deny in the prompt.
+     * `su -c id ...` is answered as soon as the user taps Allow or Deny in the prompt.
      * A refusal is always [StartupFailure.ROOT_DENIED]; a slow prompt is not.
      */
     private fun rootFailure(result: ShellOutput): StartupFailure? = when {
@@ -82,6 +77,9 @@ internal class StartupPreflight(
     private fun isRootUid(stdout: ByteArray): Boolean =
         ROOT_UID_PATTERN.containsMatchIn(String(stdout, Charsets.UTF_8))
 
+    private fun hasModuleMarker(stdout: ByteArray): Boolean =
+        String(stdout, Charsets.UTF_8).lineSequence().any { it.trim() == MODULE_OK_MARKER }
+
     companion object {
         /**
          * Covers Magisk's 10 s default prompt and the 60 s maximum a user can
@@ -89,15 +87,12 @@ internal class StartupPreflight(
          */
         const val ROOT_TIMEOUT_MS = 65_000L
 
-        /** The module check, once the root grant is settled. */
-        const val SHORT_TIMEOUT_MS = 4_000L
-
-        private const val ROOT_CHECK_COMMAND = "id"
         private val ROOT_UID_PATTERN = Regex("""\buid=0\b""")
 
         private const val MODULE_DIR = "/data/adb/modules/bindhosts_personal"
+        internal const val MODULE_OK_MARKER = "__ABP_MODULE_OK__"
 
-        private const val MODULE_CHECK_COMMAND =
-            "[ -d $MODULE_DIR ] && [ ! -e $MODULE_DIR/disable ] && [ ! -e $MODULE_DIR/remove ]"
+        internal const val PREFLIGHT_COMMAND =
+            "id && if [ -d $MODULE_DIR ] && [ ! -e $MODULE_DIR/disable ] && [ ! -e $MODULE_DIR/remove ]; then echo $MODULE_OK_MARKER; fi"
     }
 }
