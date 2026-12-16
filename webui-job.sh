@@ -324,7 +324,7 @@ case "$1" in
  start)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|clear-app-cache|--set-httpdns) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-httpdns|clear-app-cache) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
@@ -351,7 +351,7 @@ case "$1" in
  worker)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|clear-app-cache|--set-httpdns) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-httpdns|clear-app-cache) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
@@ -378,7 +378,7 @@ case "$1" in
  execute)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|clear-app-cache|--set-httpdns) ;; *) exit 1 ;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-httpdns|clear-app-cache) ;; *) exit 1 ;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
