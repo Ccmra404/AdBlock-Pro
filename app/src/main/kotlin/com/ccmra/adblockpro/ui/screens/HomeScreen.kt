@@ -27,15 +27,18 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ccmra.adblockpro.data.ModuleStatus
@@ -146,8 +149,8 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "heading") {
             EditorialPageHeading("总览")
@@ -219,7 +222,7 @@ fun HomeScreen(
             DualSheenCard(
                 containerColor = heroTone.bg,
                 borderColor = heroTone.border,
-                insidePadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                insidePadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 watermarkTint = heroTone.watermark,
                 watermarkKind = heroTone.crest,
             ) {
@@ -263,67 +266,69 @@ fun HomeScreen(
                         }
                     } else {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(999.dp),
                             color = tokens.card.copy(alpha = 0.62f),
                             border = BorderStroke(1.dp, tokens.cardBorder),
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     text = "广告过滤",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = heroTone.fg,
                                 )
-                                DualSwitch(
-                                    checked = filteringOn,
-                                    onCheckedChange = onToggleFiltering,
-                                    enabled = canToggleFilter,
-                                )
+                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                    DualSwitch(
+                                        checked = filteringOn,
+                                        onCheckedChange = onToggleFiltering,
+                                        enabled = canToggleFilter,
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(10.dp))
 
                 if (showBlockedCounter) {
                     Row(
                         verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         AnimatedCounterText(
                             targetValue = blockedCount ?: 0L,
-                            style = MaterialTheme.typography.displayMedium.copy(
+                            style = MaterialTheme.typography.displaySmall.copy(
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = (-1.0).sp,
-                                lineHeight = 46.sp,
+                                letterSpacing = (-0.8).sp,
+                                lineHeight = 36.sp,
                             ),
                             color = heroTone.fg,
                         )
                         Text(
                             text = "本周已拦截广告",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = heroTone.fg.copy(alpha = 0.78f),
-                            modifier = Modifier.padding(bottom = 7.dp),
+                            modifier = Modifier.padding(bottom = 5.dp),
                         )
                     }
                 } else {
                     Text(
                         text = heroSummary.title,
-                        style = MaterialTheme.typography.headlineMedium.copy(
+                        style = MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp,
-                            lineHeight = 34.sp,
+                            letterSpacing = (-0.3).sp,
+                            lineHeight = 28.sp,
                         ),
                         color = heroTone.fg,
                     )
                 }
 
                 if (heroSummary.subtitle.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = heroSummary.subtitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -331,7 +336,7 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(9.dp))
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -543,7 +548,7 @@ private fun MetricTile(
     DualCard(
         modifier = modifier,
         shape = if (style == UiStyle.MATERIAL) m3HorizontalJoinedShape(isLeft = isLeft) else null,
-        insidePadding = PaddingValues(16.dp),
+        insidePadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -553,7 +558,7 @@ private fun MetricTile(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tokens.accent,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(15.dp),
             )
             Text(
                 text = title,
@@ -563,7 +568,7 @@ private fun MetricTile(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         if (numericTarget != null) {
             AnimatedCounterText(
                 targetValue = numericTarget,
