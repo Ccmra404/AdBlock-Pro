@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,11 +106,12 @@ fun RulesScreen(
     onRenameSubscription: (ActiveSubscription, String) -> Unit,
     onRemoveSubscription: (ActiveSubscription) -> Unit,
     onUpdateRules: () -> Unit,
-    onToggleAutoUpdate: (Boolean) -> Unit,
     onCheckDomain: (String) -> Unit,
     onQuickBlockDomain: (String) -> Unit,
     onQuickAllowDomain: (String) -> Unit,
     onRollbackHistory: (RuleHistoryEntry) -> Unit,
+    onCancelPendingAdd: (String) -> Unit,
+    onCleanupPendingRemove: (String) -> Unit,
     onOpenSharedRules: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -131,19 +133,20 @@ fun RulesScreen(
         }
     }
 
-    var addPanelOpen by remember { mutableStateOf(false) }
-    var addModeTab by remember { mutableIntStateOf(0) } // 0 = 推荐规则, 1 = 自定义 HTTPS
+    var addPanelOpen by rememberSaveable { mutableStateOf(false) }
+    var addModeTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 推荐规则, 1 = 自定义 HTTPS
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var activeTool by remember { mutableStateOf(RulesMoreTool.NONE) }
 
-    var customName by remember { mutableStateOf("") }
-    var customUrl by remember { mutableStateOf("") }
-    var checkInput by remember { mutableStateOf("") }
+    var customName by rememberSaveable { mutableStateOf("") }
+    var customUrl by rememberSaveable { mutableStateOf("") }
+    var checkInput by rememberSaveable { mutableStateOf("") }
 
     var renameTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
     var renameDraft by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
     var detailTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
+    var rollbackTarget by remember { mutableStateOf<RuleHistoryEntry?>(null) }
 
     LaunchedEffect(addPanelOpen, addModeTab) {
         if (addPanelOpen && addModeTab == 0) {
@@ -205,7 +208,11 @@ fun RulesScreen(
                 ) {
                     DualTonalButton(
                         text = if (addPanelOpen) "收起" else "+ 添加",
-                        onClick = { addPanelOpen = !addPanelOpen },
+                        onClick = {
+                            val next = !addPanelOpen
+                            addPanelOpen = next
+                            if (next) activeTool = RulesMoreTool.NONE
+                        },
                         enabled = !updatingRules,
                     )
                     DualPrimaryButton(
@@ -220,7 +227,6 @@ fun RulesScreen(
                             onClick = { moreMenuExpanded = true },
                             enabled = !updatingRules,
                         )
-                        val autoOn = module?.autoUpdate ?: true
                         DualPopupMenu(
                             expanded = moreMenuExpanded,
                             onDismiss = { moreMenuExpanded = false },
@@ -228,17 +234,18 @@ fun RulesScreen(
                                 DualMenuOption(
                                     label = "历史回滚",
                                     selected = activeTool == RulesMoreTool.HISTORY,
-                                    onClick = { activeTool = RulesMoreTool.HISTORY },
+                                    onClick = {
+                                        addPanelOpen = false
+                                        activeTool = if (activeTool == RulesMoreTool.HISTORY) RulesMoreTool.NONE else RulesMoreTool.HISTORY
+                                    },
                                 ),
                                 DualMenuOption(
                                     label = "域名检查",
                                     selected = activeTool == RulesMoreTool.DOMAIN_CHECK,
-                                    onClick = { activeTool = RulesMoreTool.DOMAIN_CHECK },
-                                ),
-                                DualMenuOption(
-                                    label = "自动更新：${if (autoOn) "已开启" else "已关闭"}",
-                                    selected = autoOn,
-                                    onClick = { onToggleAutoUpdate(!autoOn) },
+                                    onClick = {
+                                        addPanelOpen = false
+                                        activeTool = if (activeTool == RulesMoreTool.DOMAIN_CHECK) RulesMoreTool.NONE else RulesMoreTool.DOMAIN_CHECK
+                                    },
                                 ),
                             ),
                         )
@@ -419,7 +426,7 @@ fun RulesScreen(
                                 FilterPillButton(
                                     label = "恢复",
                                     selected = false,
-                                    onClick = { if (busyAction == null) onRollbackHistory(entry) },
+                                    onClick = { if (busyAction == null) rollbackTarget = entry },
                                 )
                             }
                             if (idx < history.lastIndex) DualDivider()
@@ -534,17 +541,88 @@ fun RulesScreen(
             }
         }
 
-        if (sourcesSnapshot.pendingAdds.isNotEmpty()) {
-            item(key = "pending_adds") {
+        if (!sourcesSnapshot.loadError.isNullOrBlank()) {
+            item(key = "sources_error") {
+                DualCard(
+                    containerColor = tokens.redContainer,
+                    insidePadding = PaddingValues(14.dp),
+                ) {
+                    Text(
+                        text = sourcesSnapshot.loadError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onRedContainer,
+                    )
+                }
+            }
+        }
+
+        val hasPendingChanges = sourcesSnapshot.pendingAdds.isNotEmpty() ||
+            sourcesSnapshot.pendingRemoves.isNotEmpty() ||
+            sourcesSnapshot.pendingReplaces.isNotEmpty()
+        if (hasPendingChanges) {
+            item(key = "pending_changes") {
                 DualCard(
                     containerColor = tokens.amberContainer,
                     insidePadding = PaddingValues(14.dp),
                 ) {
-                    Text(
-                        text = "有 ${sourcesSnapshot.pendingAdds.size} 个新增订阅待下载，点击上方「全部更新」后生效。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onAmberContainer,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "待生效订阅变更（点击「全部更新」可自动同步）",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.onAmberContainer,
+                        )
+                        sourcesSnapshot.pendingAdds.forEach { url ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "待下载：$url",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.onAmberContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilterPillButton(
+                                    label = "取消",
+                                    selected = false,
+                                    onClick = { if (busyAction == null && !updatingRules) onCancelPendingAdd(url) },
+                                )
+                            }
+                        }
+                        sourcesSnapshot.pendingRemoves.forEach { url ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "待清理：$url",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.onAmberContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilterPillButton(
+                                    label = "重试清理",
+                                    selected = false,
+                                    onClick = { if (busyAction == null && !updatingRules) onCleanupPendingRemove(url) },
+                                )
+                            }
+                        }
+                        sourcesSnapshot.pendingReplaces.forEach { (oldUrl, newUrl) ->
+                            Text(
+                                text = "待替换：$oldUrl → $newUrl",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onAmberContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -617,6 +695,20 @@ fun RulesScreen(
             },
         ) {
             Text("确定移除订阅「${sub.name}」吗？")
+        }
+    }
+
+    rollbackTarget?.let { entry ->
+        DualConfirmDialog(
+            title = "恢复历史规则快照？",
+            onDismiss = { rollbackTarget = null },
+            confirmText = "立即恢复",
+            onConfirm = {
+                rollbackTarget = null
+                onRollbackHistory(entry)
+            },
+        ) {
+            Text("将把规则恢复至快照 ${entry.id}（${numberFmt.format(entry.count)} 条规则）并重启本地 DNS 核心。")
         }
     }
 }

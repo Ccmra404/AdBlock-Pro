@@ -28,6 +28,7 @@ object CoreStatusParser {
             queriesTotal = integer(queries, "total") ?: 0L,
             queriesBlocked = integer(queries, "blocked") ?: 0L,
             avgDurationMs = number(queries, "avg_duration_ms") ?: 0.0,
+            queryLogEnabled = boolean(body, "querylog_enabled"),
         )
     }
 

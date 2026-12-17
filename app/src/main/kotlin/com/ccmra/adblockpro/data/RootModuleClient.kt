@@ -165,38 +165,62 @@ data class ShellResult(val ok: Boolean, val stdout: String, val error: String)
 
 internal object Shell {
 
-    private const val MAX_OUTPUT = 24_000
+    private const val DEFAULT_MAX_OUTPUT = 262_144
+    private const val MAX_STDERR = 16_384
 
     private val NO_ROOT = ShellResult(false, "", "未获得 Root 授权，或 su 不可用")
 
-    fun run(command: String, timeoutMs: Long): ShellResult {
+    fun run(
+        command: String,
+        timeoutMs: Long,
+        maxOutput: Int = DEFAULT_MAX_OUTPUT,
+        stdin: String? = null,
+    ): ShellResult {
         val process = try {
-            ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+            ProcessBuilder("su", "-c", command).start()
         } catch (_: IOException) {
             return NO_ROOT
         } catch (_: SecurityException) {
             return NO_ROOT
         }
 
-        // Drain the pipe on its own thread: a status dump can outgrow the pipe
-        // buffer and would otherwise deadlock the wait below.
-        val output = StringBuilder()
-        val reader = Thread {
-            try {
-                process.inputStream.bufferedReader().use { input ->
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (output.length < MAX_OUTPUT) output.appendRange(buffer, 0, read)
+        if (stdin != null) {
+            val writer = Thread {
+                try {
+                    process.outputStream.use { out ->
+                        out.write(stdin.toByteArray(Charsets.UTF_8))
+                        out.flush()
                     }
+                } catch (_: IOException) {
+                    // Process exited early; exit status decides.
                 }
+            }
+            writer.isDaemon = true
+            writer.start()
+        } else {
+            try {
+                process.outputStream.close()
             } catch (_: IOException) {
-                // Process killed or pipe closed; the exit status decides.
+                // Ignore.
             }
         }
-        reader.isDaemon = true
-        reader.start()
+
+        // Drain stdout and stderr on separate threads so stderr never corrupts
+        // stdout JSON and neither pipe can deadlock waitFor.
+        val stdoutBuf = StringBuilder()
+        val stderrBuf = StringBuilder()
+        val outReader = Thread {
+            drainStream(process.inputStream, stdoutBuf, maxOutput.coerceAtLeast(4_096))
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        val errReader = Thread {
+            drainStream(process.errorStream, stderrBuf, MAX_STDERR)
+        }.apply {
+            isDaemon = true
+            start()
+        }
 
         val finished = try {
             process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
@@ -207,16 +231,37 @@ internal object Shell {
             process.destroyForcibly()
             return ShellResult(false, "", "Root 命令超时（${timeoutMs} ms）")
         }
-        reader.join(200)
+        outReader.join(300)
+        errReader.join(300)
         val code = try {
             process.exitValue()
         } catch (_: IllegalThreadStateException) {
             -1
         }
-        val text = output.toString()
-        if (code == 0) return ShellResult(true, text, "")
-        val detail = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-        return ShellResult(false, text, detail?.takeIf { it.isNotEmpty() } ?: "Root 命令失败（退出码 $code）")
+        val stdoutText = stdoutBuf.toString()
+        if (code == 0) return ShellResult(true, stdoutText, "")
+        val stderrLine = stderrBuf.toString().lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+        val stdoutLine = stdoutText.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+        val detail = stderrLine?.takeIf { it.isNotEmpty() } ?: stdoutLine?.takeIf { it.isNotEmpty() }
+        return ShellResult(false, stdoutText, detail ?: "Root 命令失败（退出码 $code）")
+    }
+
+    private fun drainStream(stream: java.io.InputStream, target: StringBuilder, limit: Int) {
+        try {
+            stream.bufferedReader(Charsets.UTF_8).use { input ->
+                val buffer = CharArray(4096)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    val remaining = limit - target.length
+                    if (remaining > 0) {
+                        target.appendRange(buffer, 0, minOf(read, remaining))
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            // Process killed or pipe closed; exit status decides.
+        }
     }
 }
 
@@ -231,8 +276,8 @@ private const val UNAVAILABLE = "模块不可用"
 
 // `--status` plus the ipv6 settings the status output does not carry.
 private const val MODULE_STATUS_COMMAND =
-    "sh $BINDHOSTS_SCRIPT --status 2>/dev/null; " +
-        "grep -E '^(enable_ipv6_dns|block_ipv6_dns)=' /data/adb/adblockpro/settings.conf 2>/dev/null"
+    "sh $BINDHOSTS_SCRIPT --status 2>/dev/null || exit 1; " +
+        "grep -E '^(enable_ipv6_dns|block_ipv6_dns)=' /data/adb/adblockpro/settings.conf 2>/dev/null || true"
 
 private const val CORE_STATUS_COMMAND = "$CURL $CURL_ARGS $API/status"
 

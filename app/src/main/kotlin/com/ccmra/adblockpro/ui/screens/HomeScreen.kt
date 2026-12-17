@@ -66,6 +66,7 @@ import java.util.Locale
 @Composable
 fun HomeScreen(
     snapshot: Snapshot?,
+    overviewLoading: Boolean = false,
     busyAction: String?,
     isWide: Boolean,
     onRefresh: () -> Unit,
@@ -79,6 +80,7 @@ fun HomeScreen(
     val style = LocalUiStyle.current
     val core = snapshot?.core
     val module = snapshot?.module
+    val canToggleFilter = busyAction == null && (core != null || module != null)
     val filteringOn = core?.filteringEnabled ?: module?.filteringEnabled ?: true
     val activeRules = core?.rules?.takeIf { it > 0 } ?: module?.blockedRules ?: 0
     val blockedCount = core?.queriesBlocked ?: module?.statsQueriesBlocked
@@ -87,7 +89,7 @@ fun HomeScreen(
     val (memValue, memFoot) = formatMemoryView(core?.rssBytes ?: 0L, module)
     val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
 
-    val heroSummary = resolveHeroSummary(snapshot, filteringOn)
+    val heroSummary = resolveHeroSummary(snapshot, filteringOn, loading = overviewLoading)
     val heroTone = when (heroSummary.tone) {
         HeroStateTone.ACTIVE -> HeroTone(
             badge = heroSummary.badge,
@@ -256,7 +258,7 @@ fun HomeScreen(
                             DualSwitch(
                                 checked = filteringOn,
                                 onCheckedChange = onToggleFiltering,
-                                enabled = busyAction == null,
+                                enabled = canToggleFilter,
                             )
                         }
                     } else {
@@ -278,7 +280,7 @@ fun HomeScreen(
                                 DualSwitch(
                                     checked = filteringOn,
                                     onCheckedChange = onToggleFiltering,
-                                    enabled = busyAction == null,
+                                    enabled = canToggleFilter,
                                 )
                             }
                         }
@@ -660,12 +662,16 @@ data class HeroSummary(
  * 1:1 port of `webroot/app.js` `summaryText()` + `heroBadgeLabel()` covering all 16 module states
  * across the 5 Hero tones (`active`, `bypass`, `off`, `error`, `pending`).
  */
-fun resolveHeroSummary(snapshot: Snapshot?, filteringOn: Boolean): HeroSummary {
+fun resolveHeroSummary(snapshot: Snapshot?, filteringOn: Boolean, loading: Boolean = false): HeroSummary {
     if (snapshot?.error != null) {
         return HeroSummary("设备状态暂不可用", "请检查 Root 授权或核心服务状态。", HeroStateTone.ERROR, "状态异常")
     }
     val s = snapshot?.module
-        ?: return HeroSummary("正在读取设备状态", "", HeroStateTone.PENDING, "读取状态")
+        ?: return if (snapshot == null || loading) {
+            HeroSummary("正在读取设备状态", "", HeroStateTone.PENDING, "读取状态")
+        } else {
+            HeroSummary("模块状态暂不可用", "无法读取 bindhosts.sh 状态，请点刷新或检查环境诊断。", HeroStateTone.ERROR, "状态异常")
+        }
 
     fun badgeFor(tone: HeroStateTone): String {
         if (s.watchdogRebootRequired) return "需重启"

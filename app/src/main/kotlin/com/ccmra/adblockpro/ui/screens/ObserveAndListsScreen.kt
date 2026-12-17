@@ -59,7 +59,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +78,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.ccmra.adblockpro.data.AiAnalysisItem
 import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.ObservationDomain
@@ -135,13 +140,26 @@ fun ObserveAndListsScreen(
     observationRunning: Boolean,
     observationStatus: String,
     observationResults: List<ObservationDomain>,
+    observationTruncated: Boolean = false,
     observationError: String?,
+    aiRunning: Boolean = false,
+    aiStatus: String = "",
+    aiMode: String = "analyze",
+    aiResults: List<AiAnalysisItem> = emptyList(),
+    aiError: String? = null,
     blacklist: List<String>,
     whitelist: List<String>,
+    personalListsError: String? = null,
     sharedRules: List<String>,
+    sharedRulesError: String? = null,
+    openSharedRulesTrigger: Int = 0,
     busyAction: String?,
     onRefreshApps: () -> Unit,
     onStartTimedObservation: (pkg: String, durationSec: Int, sni: Boolean) -> Unit,
+    onRequestAiAnalysis: (domains: List<String>, falsePositive: Boolean) -> Unit,
+    onClearAiResults: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onBatchImportPersonal: (isBlock: Boolean, domains: List<String>) -> Unit,
     onSelectUid: (Int?) -> Unit,
     onRefreshQueryLog: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
@@ -154,32 +172,57 @@ fun ObserveAndListsScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
 
-    var observeMode by remember { mutableIntStateOf(0) } // 0 = 定时观察, 1 = 实时查询流
-    var listTab by remember { mutableIntStateOf(0) } // 0 = 拦截名单, 1 = 放行名单
-    var selectedObserveApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
-    var observeDurationIdx by remember { mutableIntStateOf(1) } // default 10s
-    var sniChecked by remember { mutableStateOf(false) }
+    var observeMode by rememberSaveable { mutableIntStateOf(0) } // 0 = 定时观察, 1 = 实时查询流
+    var listTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 拦截名单, 1 = 放行名单
+    var selectedObservePkg by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedObserveApp = remember(installedApps, selectedObservePkg) {
+        selectedObservePkg?.let { pkg -> installedApps.firstOrNull { it.packageName == pkg } }
+    }
+    var observeDurationIdx by rememberSaveable { mutableIntStateOf(1) } // default 10s
+    var sniChecked by rememberSaveable { mutableStateOf(false) }
     var showObserveAppPicker by remember { mutableStateOf(false) }
     var showLiveAppPicker by remember { mutableStateOf(false) }
 
-    var liveSearch by remember { mutableStateOf("") }
-    var liveVerdict by remember { mutableStateOf(VerdictFilter.ALL) }
-    var autoRefresh by remember { mutableStateOf(false) }
+    var selectedObservedDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedAiDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    var newDomain by remember { mutableStateOf("") }
-    var listSearch by remember { mutableStateOf("") }
-    var importExpanded by remember { mutableStateOf(false) }
-    var importTargetBlock by remember { mutableStateOf(true) }
-    var importText by remember { mutableStateOf("") }
+    var liveSearch by rememberSaveable { mutableStateOf("") }
+    var liveVerdict by remember { mutableStateOf(VerdictFilter.ALL) }
+    var autoRefresh by rememberSaveable { mutableStateOf(false) }
+
+    var newDomain by rememberSaveable { mutableStateOf("") }
+    var listSearch by rememberSaveable { mutableStateOf("") }
+    var importExpanded by rememberSaveable { mutableStateOf(false) }
+    var importTargetBlock by rememberSaveable { mutableStateOf(true) }
+    var importText by rememberSaveable { mutableStateOf("") }
     var showSharedDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(observeMode, autoRefresh, selectedUid) {
-        if (observeMode == 1 && autoRefresh) {
-            while (true) {
-                delay(3_000L)
-                onRefreshQueryLog()
+    LaunchedEffect(observationResults) {
+        val valid = observationResults.map { it.domain }.toSet()
+        selectedObservedDomains = selectedObservedDomains.intersect(valid)
+    }
+
+    LaunchedEffect(aiResults, aiMode) {
+        selectedAiDomains = emptySet()
+    }
+
+    LaunchedEffect(openSharedRulesTrigger) {
+        if (openSharedRulesTrigger > 0) {
+            onOpenSharedRules()
+            showSharedDialog = true
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner, observeMode, autoRefresh, selectedUid, queryLogEnabled) {
+        if (observeMode == 1 && autoRefresh && queryLogEnabled != false) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(3_000L)
+                    onRefreshQueryLog()
+                }
             }
         }
     }
@@ -445,7 +488,11 @@ fun ObserveAndListsScreen(
                             color = tokens.onCanvasSecondary,
                         )
                     }
-                    AnimatedVisibility(visible = privacyExpanded) {
+                    AnimatedVisibility(
+                        visible = privacyExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
                         Text(
                             text = "仅在点击开始后按所选应用与时长临时采集请求的域名，数据仅保留在本机，不会自动上传。",
                             style = MaterialTheme.typography.bodySmall,
@@ -463,28 +510,239 @@ fun ObserveAndListsScreen(
                         )
                     }
 
-                    if (observationResults.isNotEmpty() && !observationRunning) {
+                    val aiPanelVisible = aiRunning || aiResults.isNotEmpty() || !aiError.isNullOrBlank()
+                    if (aiPanelVisible && !observationRunning) {
                         Spacer(Modifier.height(12.dp))
+                        val reverse = aiMode == "false_positive"
+                        val selectableAi = aiResults.filter { it.isSelectable(reverse) }
+                        val chosenAi = selectedAiDomains.filter { d -> selectableAi.any { it.domain == d } }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = fieldBg,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (reverse) "AI 误杀排查结果" else "AI 域名分析结果",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = tokens.onCanvas,
+                                        )
+                                        Text(
+                                            text = if (aiRunning) aiStatus.ifBlank { "AI 分析中…" } else "共 ${aiResults.size} 项 · 结果仅供核对，不会自动修改名单",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tokens.onCanvasSecondary,
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilterPillButton(
+                                            label = "返回结果",
+                                            selected = false,
+                                            onClick = { if (!aiRunning) onClearAiResults() },
+                                        )
+                                        FilterPillButton(
+                                            label = "接口设置",
+                                            selected = false,
+                                            onClick = { if (!aiRunning) onOpenAiSettings() },
+                                        )
+                                    }
+                                }
+                                if (aiRunning) DualLinearProgress()
+                                if (!aiError.isNullOrBlank()) {
+                                    Text(text = aiError, style = MaterialTheme.typography.bodySmall, color = tokens.red)
+                                }
+                                if (aiResults.isNotEmpty() && !aiRunning) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "已选 ${chosenAi.size} 项",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = tokens.onCanvasSecondary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        FilterPillButton(
+                                            label = "全选可选项",
+                                            selected = false,
+                                            onClick = { selectedAiDomains = selectableAi.map { it.domain }.toSet() },
+                                        )
+                                        if (chosenAi.isNotEmpty()) {
+                                            FilterPillButton(
+                                                label = "清空",
+                                                selected = false,
+                                                onClick = { selectedAiDomains = emptySet() },
+                                            )
+                                        }
+                                    }
+                                    aiResults.forEachIndexed { idx, item ->
+                                        val canSelect = item.isSelectable(reverse)
+                                        val checked = item.domain in selectedAiDomains && canSelect
+                                        val (vLabel, vBg, vFg) = aiVerdictBadge(item.verdict, reverse, tokens)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(enabled = canSelect) {
+                                                    selectedAiDomains = if (checked) selectedAiDomains - item.domain else selectedAiDomains + item.domain
+                                                }
+                                                .padding(vertical = 6.dp),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            DualCheckbox(
+                                                checked = checked,
+                                                enabled = canSelect,
+                                                onCheckedChange = {
+                                                    selectedAiDomains = if (it) selectedAiDomains + item.domain else selectedAiDomains - item.domain
+                                                },
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = item.domain,
+                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = tokens.onCanvas,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    StatusPill(text = vLabel, containerColor = vBg, contentColor = vFg)
+                                                }
+                                                if (item.reason.isNotBlank()) {
+                                                    Spacer(Modifier.height(2.dp))
+                                                    Text(
+                                                        text = item.reason,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = tokens.onCanvasSecondary,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (idx < aiResults.lastIndex) DualDivider()
+                                    }
+                                    DualPrimaryButton(
+                                        text = if (reverse) "加入个人白名单（${chosenAi.size}）" else "加入个人拦截（${chosenAi.size}）",
+                                        enabled = chosenAi.isNotEmpty() && busyAction == null,
+                                        onClick = {
+                                            onBatchImportPersonal(!reverse, chosenAi)
+                                            selectedAiDomains = emptySet()
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                    } else if (observationResults.isNotEmpty() && !observationRunning) {
+                        Spacer(Modifier.height(12.dp))
+                        val visibleResults = observationResults.take(50)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = fieldBg,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "观察结果（共 ${observationResults.size} 个域名）",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = tokens.onCanvas,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "观察结果（共 ${observationResults.size} 个域名）",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = tokens.onCanvas,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (selectedObservedDomains.isNotEmpty()) {
+                                        Text(
+                                            text = "已选 ${selectedObservedDomains.size}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = tokens.accent,
+                                        )
+                                    }
+                                }
+                                if (observationTruncated) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "本次请求较多，结果已按上限截断，可缩短观察时长获取更精准域名。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.amber,
+                                    )
+                                }
                                 Spacer(Modifier.height(8.dp))
-                                observationResults.take(40).forEachIndexed { idx, item ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilterPillButton(
+                                        label = if (selectedObservedDomains.size == visibleResults.size) "取消全选" else "全选 (${visibleResults.size})",
+                                        selected = false,
+                                        onClick = {
+                                            selectedObservedDomains = if (selectedObservedDomains.size == visibleResults.size) {
+                                                emptySet()
+                                            } else {
+                                                visibleResults.map { it.domain }.toSet()
+                                            }
+                                        },
+                                    )
+                                    val hasBlockedTargets = visibleResults.any { it.isBlocked }
+                                    FilterPillButton(
+                                        label = "AI 分析 (${selectedObservedDomains.size})",
+                                        selected = selectedObservedDomains.isNotEmpty(),
+                                        enabled = selectedObservedDomains.isNotEmpty() && !aiRunning,
+                                        onClick = {
+                                            if (selectedObservedDomains.isNotEmpty() && !aiRunning) {
+                                                onRequestAiAnalysis(selectedObservedDomains.toList(), false)
+                                            }
+                                        },
+                                    )
+                                    FilterPillButton(
+                                        label = "误杀排查",
+                                        selected = false,
+                                        enabled = !aiRunning && (selectedObservedDomains.isNotEmpty() || hasBlockedTargets),
+                                        onClick = {
+                                            val targets = selectedObservedDomains.ifEmpty {
+                                                visibleResults.filter { it.isBlocked }.map { it.domain }.toSet()
+                                            }
+                                            if (targets.isNotEmpty() && !aiRunning) {
+                                                onRequestAiAnalysis(targets.toList(), true)
+                                            }
+                                        },
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                visibleResults.forEachIndexed { idx, item ->
+                                    val checked = item.domain in selectedObservedDomains
                                     TimedObservationRow(
                                         item = item,
+                                        selected = checked,
                                         busy = busyAction != null,
+                                        onToggleSelect = { next ->
+                                            selectedObservedDomains = if (next) {
+                                                if (selectedObservedDomains.size < 50) selectedObservedDomains + item.domain else selectedObservedDomains
+                                            } else {
+                                                selectedObservedDomains - item.domain
+                                            }
+                                        },
                                         onBlock = { onAddPersonalDomain(true, item.domain) },
                                         onAllow = { onAddPersonalDomain(false, item.domain) },
                                     )
-                                    if (idx < minOf(observationResults.size, 40) - 1) DualDivider()
+                                    if (idx < visibleResults.lastIndex) DualDivider()
                                 }
                             }
                         }
@@ -509,6 +767,21 @@ fun ObserveAndListsScreen(
                         onToggleQueryLogEnabled = onToggleQueryLogEnabled,
                         onQuickBlock = { onAddPersonalDomain(true, it) },
                         onQuickAllow = { onAddPersonalDomain(false, it) },
+                    )
+                }
+            }
+        }
+
+        if (!personalListsError.isNullOrBlank()) {
+            item(key = "personal_lists_error") {
+                DualCard(
+                    containerColor = tokens.redContainer,
+                    insidePadding = PaddingValues(14.dp),
+                ) {
+                    Text(
+                        text = personalListsError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onRedContainer,
                     )
                 }
             }
@@ -718,7 +991,7 @@ fun ObserveAndListsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             DualSegmentedTabs(
-                                tabs = listOf("导入到拦截黑名单", "导入到放行白名单"),
+                                tabs = listOf("导入到黑名单", "导入到白名单"),
                                 selectedIndex = if (importTargetBlock) 0 else 1,
                                 onSelected = { importTargetBlock = it == 0 },
                             )
@@ -768,7 +1041,7 @@ fun ObserveAndListsScreen(
             selectedPkg = selectedObserveApp?.packageName,
             onSelect = { app ->
                 showObserveAppPicker = false
-                selectedObserveApp = app
+                selectedObservePkg = app?.packageName
             },
             onDismiss = { showObserveAppPicker = false },
         )
@@ -791,6 +1064,7 @@ fun ObserveAndListsScreen(
     if (showSharedDialog) {
         SharedRulesDialog(
             rules = sharedRules,
+            error = sharedRulesError,
             busy = busyAction != null,
             onSync = onSyncSharedRules,
             onDismiss = { showSharedDialog = false },
@@ -798,10 +1072,32 @@ fun ObserveAndListsScreen(
     }
 }
 
+private fun aiVerdictBadge(
+    verdict: String,
+    reverse: Boolean,
+    tokens: com.ccmra.adblockpro.ui.theme.AppPaletteTokens,
+): Triple<String, androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> =
+    if (reverse) {
+        when (verdict) {
+            "false_positive" -> Triple("疑似误杀", tokens.amberContainer, tokens.onAmberContainer)
+            "likely_normal" -> Triple("可能正常", tokens.amberContainer, tokens.onAmberContainer)
+            "keep_blocked" -> Triple("仍应拦截", tokens.greenContainer, tokens.onGreenContainer)
+            else -> Triple("无法判断", tokens.cardHigh, tokens.onCanvasSecondary)
+        }
+    } else {
+        when (verdict) {
+            "ad" -> Triple("疑似广告/跟踪", tokens.amberContainer, tokens.onAmberContainer)
+            "essential" -> Triple("疑似正常服务", tokens.cardHigh, tokens.onCanvasSecondary)
+            else -> Triple("无法判断", tokens.cardHigh, tokens.onCanvasSecondary)
+        }
+    }
+
 @Composable
 private fun TimedObservationRow(
     item: ObservationDomain,
+    selected: Boolean,
     busy: Boolean,
+    onToggleSelect: (Boolean) -> Unit,
     onBlock: () -> Unit,
     onAllow: () -> Unit,
 ) {
@@ -815,7 +1111,13 @@ private fun TimedObservationRow(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            DualCheckbox(
+                checked = selected,
+                onCheckedChange = onToggleSelect,
+                enabled = !busy,
+            )
             Text(
                 text = item.domain,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -824,11 +1126,17 @@ private fun TimedObservationRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(8.dp))
+            if (item.source.equals("sni", ignoreCase = true)) {
+                StatusPill(
+                    text = "SNI",
+                    containerColor = tokens.accentContainer,
+                    contentColor = tokens.onAccentContainer,
+                )
+            }
             StatusPill(
                 text = if (item.isBlocked) "已拦截" else "未拦截",
-                containerColor = if (item.isBlocked) tokens.greenContainer else tokens.cardHigh,
-                contentColor = if (item.isBlocked) tokens.onGreenContainer else tokens.onCanvasSecondary,
+                containerColor = if (item.isBlocked) tokens.redContainer else tokens.cardHigh,
+                contentColor = if (item.isBlocked) tokens.onRedContainer else tokens.onCanvasSecondary,
             )
         }
         Spacer(Modifier.height(3.dp))
@@ -967,7 +1275,12 @@ private fun LiveStreamSection(
             trailingIcon = if (search.isNotEmpty()) {
                 {
                     IconButton(onClick = { onSearchChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "清除",
+                            tint = tokens.onCanvasSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             } else {
@@ -1128,7 +1441,7 @@ private fun LiveQueryCompactRow(
 }
 
 @Composable
-private fun AppIconAvatar(
+internal fun AppIconAvatar(
     packageName: String,
     label: String,
     size: Dp = 38.dp,
@@ -1203,7 +1516,7 @@ private fun AppPickerDialog(
     val filtered = remember(apps, query, showSystem) {
         val q = query.trim().lowercase()
         apps.filter { app ->
-            (showSystem || !app.isSystem) &&
+            (if (showSystem) app.isSystem else !app.isSystem) &&
                 (q.isEmpty() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q))
         }
     }
@@ -1228,7 +1541,12 @@ private fun AppPickerDialog(
             trailingIcon = if (query.isNotEmpty()) {
                 {
                     IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "清除",
+                            tint = tokens.onCanvasSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             } else {
@@ -1237,7 +1555,7 @@ private fun AppPickerDialog(
         )
 
         DualSegmentedTabs(
-            tabs = listOf("用户应用", "包含系统应用"),
+            tabs = listOf("用户应用", "系统应用"),
             selectedIndex = if (showSystem) 1 else 0,
             onSelected = { showSystem = it == 1 },
         )
@@ -1345,6 +1663,7 @@ private fun AppPickerDialog(
 @Composable
 private fun SharedRulesDialog(
     rules: List<String>,
+    error: String?,
     busy: Boolean,
     onSync: () -> Unit,
     onDismiss: () -> Unit,
@@ -1359,10 +1678,11 @@ private fun SharedRulesDialog(
     DualConfirmDialog(
         title = "共享抓包规则库（${rules.size} 条）",
         onDismiss = onDismiss,
-        confirmText = "同步并应用",
+        confirmText = if (busy) "同步中…" else "同步并应用",
         onConfirm = onSync,
         dismissText = "关闭",
         confirmEnabled = !busy,
+        dismissable = !busy,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -1370,6 +1690,13 @@ private fun SharedRulesDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.onCanvasSecondary,
             )
+            if (!error.isNullOrBlank()) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.red,
+                )
+            }
             DualTextField(value = search, onValueChange = { search = it }, placeholder = "搜索共享域名")
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
                 items(filtered.take(100), key = { it }) { d ->
