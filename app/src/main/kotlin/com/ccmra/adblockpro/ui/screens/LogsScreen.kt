@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
@@ -36,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,10 +78,13 @@ private val LOG_FILTERS = listOf("all" to "全部", "running" to "进行中", "f
 fun LogsScreen(
     logs: List<OperationLogEntry>,
     loading: Boolean,
+    logsError: String? = null,
+    busyAction: String? = null,
     selectedDetailTitle: String?,
     selectedDetailBody: String?,
     onRefresh: () -> Unit,
     onCopyAllLogs: () -> Unit,
+    onExportLogs: () -> Unit,
     onOpenDetail: (OperationLogEntry) -> Unit,
     onDismissDetail: () -> Unit,
     onClearLogs: () -> Unit,
@@ -88,8 +93,8 @@ fun LogsScreen(
 ) {
     val tokens = LocalAppTokens.current
     val clipboard = LocalClipboardManager.current
-    var search by remember { mutableStateOf("") }
-    var filterIdx by remember { mutableIntStateOf(0) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var filterIdx by rememberSaveable { mutableIntStateOf(0) }
     var confirmClear by remember { mutableStateOf(false) }
 
     val filterKey = LOG_FILTERS[filterIdx].first
@@ -137,7 +142,12 @@ fun LogsScreen(
                     trailingIcon = if (search.isNotEmpty()) {
                         {
                             IconButton(onClick = { search = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "清除",
+                                    tint = tokens.onCanvasSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     } else {
@@ -168,15 +178,33 @@ fun LogsScreen(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = onCopyAllLogs, enabled = logs.isNotEmpty(), modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = onCopyAllLogs, enabled = logs.isNotEmpty() && busyAction == null, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = "复制日志", tint = tokens.onCanvas, modifier = Modifier.size(19.dp))
                     }
-                    IconButton(onClick = { confirmClear = true }, enabled = logs.isNotEmpty() && !loading, modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = onExportLogs, enabled = logs.isNotEmpty() && busyAction == null, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Download, contentDescription = "导出日志", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = { confirmClear = true }, enabled = logs.isNotEmpty() && !loading && busyAction == null, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "清空日志", tint = tokens.red, modifier = Modifier.size(20.dp))
                     }
+                }
+            }
+        }
+
+        if (!logsError.isNullOrBlank()) {
+            item(key = "logs_error") {
+                DualCard(
+                    containerColor = tokens.redContainer,
+                    insidePadding = PaddingValues(14.dp),
+                ) {
+                    Text(
+                        text = logsError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onRedContainer,
+                    )
                 }
             }
         }

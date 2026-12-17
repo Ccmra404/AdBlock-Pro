@@ -132,8 +132,12 @@ class AppDataParsersTest {
     fun parsesSettingsSubpagePayloadsAndEncoders() {
         assertEquals(listOf("Home-5G", "Office_WiFi"), AppDataParsers.parseTrustedWifiList("\"Home-5G\", Office_WiFi, Home-5G"))
 
-        val excluded = AppDataParsers.parseAppFilterExcluded("excluded\tcom.example.a\nexcluded\tcom.example.b\nignored\tbad\n")
-        assertEquals(setOf("com.example.a", "com.example.b"), excluded)
+        val excluded = AppDataParsers.parseAppFilterExcluded(
+            "excluded\t0:com.example.a\nexcluded\t10:com.work.app\nexcluded\tcom.bare.invalid\nignored\tbad\n",
+        )
+        assertEquals(setOf("0:com.example.a", "10:com.work.app"), excluded)
+        assertEquals("0:com.example.a", AppDataParsers.appFilterKey(10234, "com.example.a"))
+        assertEquals("10:com.work.app", AppDataParsers.appFilterKey(1010234, "com.work.app"))
 
         val rev = "a".repeat(64)
         val dnsJson = """{"editable":true,"backup_available":false,"revision":"$rev","config":{"upstream_dns":["223.5.5.5","119.29.29.29"],"bootstrap_dns":["223.5.5.5"],"fallback_dns":[],"upstream_mode":"parallel"}}"""
@@ -153,14 +157,20 @@ class AppDataParsersTest {
         assertTrue(testRows[0].ok)
         assertFalse(testRows[1].ok)
 
-        val ai = AppDataParsers.parseAiConfig("""{"configured":true,"endpoint":"https://api.deepseek.com/chat/completions","model":"deepseek-chat","has_key":true}""")
+        val ai = AppDataParsers.parseAiConfig("""{"configured":true,"endpoint":"https://api.deepseek.com/chat/completions","model":"","has_key":true}""")
         assertNotNull(ai)
         assertTrue(ai!!.configured)
-        assertEquals("deepseek-chat", ai.model)
+        assertEquals("deepseek-flash", ai.model)
 
         val (normUrl, normErr) = AppDataParsers.normalizeAiEndpoint("https://api.deepseek.com")
         assertEquals("https://api.deepseek.com/chat/completions", normUrl)
         assertEquals(null, normErr)
+        val (lanUrl, lanErr) = AppDataParsers.normalizeAiEndpoint("http://192.168.1.20:11434/v1")
+        assertEquals("http://192.168.1.20:11434/v1/chat/completions", lanUrl)
+        assertEquals(null, lanErr)
+        val (pubIpUrl, pubIpErr) = AppDataParsers.normalizeAiEndpoint("http://1.1.1.1/v1")
+        assertEquals(null, pubIpUrl)
+        assertNotNull(pubIpErr)
         val (badUrl, badErr) = AppDataParsers.normalizeAiEndpoint("http://api.example.com/v1")
         assertEquals(null, badUrl)
         assertNotNull(badErr)
@@ -173,5 +183,73 @@ class AppDataParsersTest {
         assertTrue(AppDataParsers.isValidBackupFilename("AdBlock-Pro-config-20261217-194500.tar.gz"))
         assertTrue(AppDataParsers.isValidBackupFilename("AdBlock-Pro-config-20261217-194500-42.tar.gz"))
         assertFalse(AppDataParsers.isValidBackupFilename("../evil.tar.gz"))
+    }
+
+    @Test
+    fun parsesMultiPageJsonObservationSnapshotAndMetadata() {
+        val page1 = """{"data":[{"time":"2026-12-17T10:00:05Z","question":{"name":"ad.gdt.qq.com.","type":"A"},"reason":"FilteredBlackList","rule":"||gdt.qq.com^","source":"dns"},{"time":"2026-12-17T09:59:00Z","question":{"name":"old.example.com","type":"A"},"reason":"NotFilteredNotFound","source":"dns"}]}"""
+        val page2 = """{"data":[{"time":"2026-12-17T10:00:08Z","question":{"name":"ad.gdt.qq.com","type":"HTTPS"},"reason":"NotFilteredNotFound","source":"sni"},{"time":"2026-12-17T10:00:09Z","question":{"name":"api.example.com","type":"A"},"reason":"NotFilteredNotFound","source":"dns"}]}"""
+        val raw = "$page1\n__ABP_PAGE__\n$page2\n__ABP_META__truncated=1\n"
+        val startMs = java.time.Instant.parse("2026-12-17T10:00:00Z").toEpochMilli()
+
+        val result = AppDataParsers.parseObservationSnapshot(raw, startMs)
+        assertEquals(null, result.error)
+        assertTrue(result.truncated)
+        assertEquals(2, result.domains.size)
+        assertEquals("ad.gdt.qq.com", result.domains[0].domain)
+        assertEquals(2, result.domains[0].count)
+        assertTrue(result.domains[0].isBlocked)
+        assertEquals("sni", result.domains[0].source)
+        assertEquals("api.example.com", result.domains[1].domain)
+    }
+
+    @Test
+    fun parsesSharedRulesAndUpdateCheckAndRuleSourcesPendingReplace() {
+        val sharedRaw = "revision=20261217\nupdated_at=1797500000\ndomain\tads.example.com\ndomain\tbad line\ndomain\ttracker.test.cn\n"
+        assertEquals(listOf("ads.example.com", "tracker.test.cn"), AppDataParsers.parseSharedRules(sharedRaw))
+
+        val updateNew = AppDataParsers.parseUpdateCheck(
+            "v0.15.2\t67\n{\"version\":\"v0.15.3\",\"versionCode\":68,\"zipUrl\":\"https://github.com/Ccmra404/AdBlock-Pro/releases/download/v0.15.3/AdBlock-Pro.zip\",\"changelog\":\"https://github.com/Ccmra404/AdBlock-Pro/releases/tag/v0.15.3\"}",
+        )
+        assertTrue(updateNew.ok)
+        assertTrue(updateNew.hasUpdate)
+        assertEquals("v0.15.3", updateNew.remoteVersion)
+        assertEquals(68, updateNew.remoteCode)
+
+        val updateSame = AppDataParsers.parseUpdateCheck("v0.15.2\t67\n{\"version\":\"v0.15.2\",\"versionCode\":67}")
+        assertTrue(updateSame.ok)
+        assertTrue(updateSame.upToDate)
+
+        val sources = AppDataParsers.parseRuleSources(
+            "mode\tbalanced\npending_add\thttps://a.example/1.txt\npending_remove\thttps://b.example/2.txt\npending_replace\thttps://old.example/x.txt\thttps://new.example/y.txt\n",
+        )
+        assertEquals(listOf("https://a.example/1.txt"), sources.pendingAdds)
+        assertEquals(listOf("https://b.example/2.txt"), sources.pendingRemoves)
+        assertEquals(listOf("https://old.example/x.txt" to "https://new.example/y.txt"), sources.pendingReplaces)
+    }
+
+    @Test
+    fun parsesAiPollAndCoreStatusQueryLogEnabled() {
+        val startJson = AppDataParsers.encodeAiStartJson(
+            domains = listOf("ads.example.com", "login.example.com"),
+            endpoint = "https://api.deepseek.com/chat/completions",
+            model = "deepseek-flash",
+            falsePositive = true,
+        )
+        assertTrue(startJson.contains("\"mode\":\"false_positive\""))
+
+        val pollOk = AppDataParsers.parseAiPoll(
+            raw = """{"status":"success","mode":"false_positive","results":[{"domain":"ads.example.com","verdict":"keep_blocked","reason":"广告上报"},{"domain":"login.example.com","verdict":"false_positive","reason":"登录接口"}]}""",
+            expectedDomains = listOf("ads.example.com", "login.example.com"),
+            falsePositive = true,
+        )
+        assertEquals("success", pollOk.status)
+        assertEquals(2, pollOk.results.size)
+        assertFalse(pollOk.results[0].isSelectable(falsePositiveMode = true))
+        assertTrue(pollOk.results[1].isSelectable(falsePositiveMode = true))
+
+        val core = CoreStatusParser.parse("""{"display_name":"AdBlockPro DNS","version":"0.1.0","rules":100,"cache_entries":5,"rss_bytes":1024,"filtering_enabled":true,"querylog_enabled":false,"queries":{"total":10,"blocked":2,"avg_duration_ms":0.2}}""")
+        assertNotNull(core)
+        assertEquals(false, core!!.queryLogEnabled)
     }
 }

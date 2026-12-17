@@ -16,6 +16,11 @@ object AppDataParsers {
     private val DOMAIN_PATTERN = Regex(
         "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
     )
+    private val APP_FILTER_KEY_PATTERN = Regex(
+        "^(0|[1-9][0-9]{0,4}):[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$",
+    )
+    private val OBSERVE_META_TAIL = Regex("\\r?\\n__ABP_META__truncated=(0|1)\\s*$")
+    private val OBSERVE_PAGE_SEP = Regex("\\r?\\n__ABP_PAGE__\\r?\\n")
 
     private val SDK_SIGNATURES: List<Pair<String, List<String>>> = listOf(
         "字节穿山甲/巨量" to listOf("pangolin-sdk-toutiao.com", "pangolin-sdk-toutiao-b.com", "pglstatp-toutiao.com", "pglstatp-toutiao-b.com"),
@@ -54,6 +59,7 @@ object AppDataParsers {
         val items = ArrayList<RuleSource>()
         val pendingAdds = ArrayList<String>()
         val pendingRemoves = ArrayList<String>()
+        val pendingReplaces = ArrayList<Pair<String, String>>()
         for (line in raw.lineSequence()) {
             val trimmed = line.trimEnd('\r')
             if (trimmed.isBlank()) continue
@@ -79,6 +85,13 @@ object AppDataParsers {
                 }
                 "pending_add" -> cols.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let(pendingAdds::add)
                 "pending_remove" -> cols.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let(pendingRemoves::add)
+                "pending_replace" -> {
+                    val oldUrl = cols.getOrNull(1)?.trim().orEmpty()
+                    val newUrl = cols.getOrNull(2)?.trim().orEmpty()
+                    if (oldUrl.isNotEmpty() && newUrl.isNotEmpty()) {
+                        pendingReplaces.add(oldUrl to newUrl)
+                    }
+                }
             }
         }
         return RuleSourcesSnapshot(
@@ -86,6 +99,7 @@ object AppDataParsers {
             sources = items,
             pendingAdds = pendingAdds,
             pendingRemoves = pendingRemoves,
+            pendingReplaces = pendingReplaces,
         )
     }
 
@@ -204,13 +218,92 @@ object AppDataParsers {
         )
     }
 
-    /** Parses `webui-job.sh observe-result <id>` TSV lines (`domain\tcount\t...\treason\tfilter_id\trule\tsource`). */
-    fun parseObservationResult(raw: String): List<ObservationDomain> {
+    /**
+     * Parses `webui-job.sh observe-result <id>`:
+     * - Primary format: `\n__ABP_PAGE__\n`-delimited JSON pages (`{"data":[...]}` or `[...]`)
+     *   optionally ending with `\n__ABP_META__truncated=0|1`.
+     * - Fallback format: legacy TSV lines (`domain\tcount\t...\treason\tfilter_id\trule\tsource`).
+     */
+    fun parseObservationSnapshot(raw: String, startedAtMs: Long = 0L): ObservationResult {
+        var snapshot = raw
+        var truncated = false
+        val metaMatch = OBSERVE_META_TAIL.find(snapshot)
+        if (metaMatch != null) {
+            truncated = metaMatch.groupValues[1] == "1"
+            snapshot = snapshot.substring(0, metaMatch.range.first)
+        }
+        val trimmed = snapshot.trim()
+        if (trimmed.isEmpty()) return ObservationResult(domains = emptyList(), truncated = truncated)
+
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            val pages = OBSERVE_PAGE_SEP.split(trimmed).filter { it.isNotBlank() }
+            val entries = ArrayList<QueryLogEntry>()
+            for (rawPage in pages) {
+                val p = rawPage.trim()
+                val normalizedJson = if (p.startsWith("[")) "{\"data\":$p}" else p
+                val payload = QueryLogParser.parsePayload(normalizedJson)
+                    ?: return ObservationResult(error = "观察结果格式无效，请重试读取")
+                entries.addAll(payload.entries)
+            }
+
+            class Acc(
+                val domain: String,
+                var count: Int = 0,
+                var latestMs: Long = 0L,
+                var reason: String = "",
+                var filterId: String = "",
+                var ruleText: String = "",
+                var source: String = "",
+            )
+
+            val byDomain = LinkedHashMap<String, Acc>()
+            for (entry in entries) {
+                val entryMs = parseIsoEpochMs(entry.time)
+                if (startedAtMs > 0L) {
+                    if (entryMs == null || entryMs < startedAtMs) continue
+                }
+                val domain = normalizeDomain(entry.domain)
+                if (!isValidDomain(domain)) continue
+                val acc = byDomain.getOrPut(domain) { Acc(domain) }
+                acc.count += 1
+                if (entryMs != null && entryMs > acc.latestMs) acc.latestMs = entryMs
+                val src = entry.source.lowercase()
+                if (src == "sni" || (src == "dns" && acc.source.isEmpty())) {
+                    acc.source = src
+                }
+                if (entry.reason.startsWith("Filtered", ignoreCase = true)) {
+                    acc.reason = entry.reason
+                } else if (acc.reason.isEmpty()) {
+                    acc.reason = entry.reason
+                }
+                if (entry.blocked && acc.filterId.isEmpty()) {
+                    acc.filterId = "1"
+                }
+                if (entry.rule.isNotBlank() && acc.ruleText.isEmpty()) {
+                    acc.ruleText = entry.rule.take(300)
+                }
+            }
+            val list = byDomain.values
+                .sortedWith(compareByDescending<Acc> { it.count }.thenByDescending { it.latestMs })
+                .map { acc ->
+                    ObservationDomain(
+                        domain = acc.domain,
+                        count = acc.count,
+                        reason = acc.reason,
+                        filterId = acc.filterId,
+                        ruleText = acc.ruleText,
+                        source = acc.source,
+                    )
+                }
+            return ObservationResult(domains = list, truncated = truncated)
+        }
+
+        // Legacy TSV fallback
         val byDomain = LinkedHashMap<String, ObservationDomain>()
-        for (line in raw.lineSequence()) {
-            val trimmed = line.trimEnd('\r')
-            if (trimmed.isBlank() || trimmed.startsWith("#")) continue
-            val cols = trimmed.split('\t')
+        for (line in snapshot.lineSequence()) {
+            val lineTrimmed = line.trimEnd('\r')
+            if (lineTrimmed.isBlank() || lineTrimmed.startsWith("#")) continue
+            val cols = lineTrimmed.split('\t')
             if (cols.isEmpty()) continue
             val domain = normalizeDomain(cols[0])
             if (domain == "domain" || !isValidDomain(domain)) continue
@@ -231,7 +324,27 @@ object AppDataParsers {
                 )
             }
         }
-        return byDomain.values.sortedByDescending { it.count }
+        return ObservationResult(
+            domains = byDomain.values.sortedByDescending { it.count },
+            truncated = truncated,
+        )
+    }
+
+    fun parseObservationResult(raw: String, startedAtMs: Long = 0L): List<ObservationDomain> =
+        parseObservationSnapshot(raw, startedAtMs).domains
+
+    private fun parseIsoEpochMs(raw: String): Long? {
+        val t = raw.trim()
+        if (t.isEmpty()) return null
+        return try {
+            java.time.OffsetDateTime.parse(t).toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            try {
+                java.time.Instant.parse(t).toEpochMilli()
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 
     fun parseDomainList(raw: String): List<String> = raw.lineSequence()
@@ -239,6 +352,86 @@ object AppDataParsers {
         .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("!") }
         .distinct()
         .toList()
+
+    /** Parses `scripts/rule-store.sh show` output, stripping metadata & `domain\t` prefix. */
+    fun parseSharedRules(raw: String): List<String> = raw.lineSequence()
+        .map { it.trimEnd('\r') }
+        .filter { it.startsWith("domain\t") }
+        .map { normalizeDomain(it.substring("domain\t".length)) }
+        .filter { isValidDomain(it) }
+        .distinct()
+        .toList()
+
+    /** Parses `webui-config.sh check-update` output (`<curVer>\t<curCode>\n{...update.json}`). */
+    fun parseUpdateCheck(raw: String): UpdateCheckResult {
+        val lines = raw.trim().lines()
+        if (lines.isEmpty()) {
+            return UpdateCheckResult(ok = false, summary = "远端版本信息格式无效", raw = raw)
+        }
+        val headerCols = lines.first().split('\t')
+        val currentVersion = headerCols.getOrNull(0)?.trim().orEmpty().ifBlank { "unknown" }
+        val currentCode = headerCols.getOrNull(1)?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 0
+        val jsonBody = lines.drop(1).joinToString("\n").trim()
+        if (!jsonBody.startsWith("{")) {
+            return UpdateCheckResult(ok = false, summary = "远端版本信息格式无效", raw = raw)
+        }
+        val remoteVersion = jsonString(jsonBody, "version").trim()
+        val remoteCode = jsonLong(jsonBody, "versionCode")?.toInt()?.takeIf { it > 0 } ?: 0
+        if (remoteVersion.isEmpty() || remoteCode <= 0) {
+            return UpdateCheckResult(ok = false, summary = "远端版本信息格式无效", raw = raw)
+        }
+        val downloadUrl = jsonString(jsonBody, "zipUrl").trim()
+        val changelogUrl = jsonString(jsonBody, "changelog").trim()
+        return when {
+            currentCode <= 0 -> UpdateCheckResult(
+                ok = true,
+                summary = "远端最新版本 $remoteVersion（无法确认本地版本编号）",
+                raw = raw,
+                currentVersion = currentVersion,
+                currentCode = 0,
+                remoteVersion = remoteVersion,
+                remoteCode = remoteCode,
+                downloadUrl = downloadUrl,
+                changelogUrl = changelogUrl,
+            )
+            remoteCode > currentCode -> UpdateCheckResult(
+                ok = true,
+                summary = "发现新版本 $remoteVersion（当前 $currentVersion）",
+                raw = raw,
+                currentVersion = currentVersion,
+                currentCode = currentCode,
+                remoteVersion = remoteVersion,
+                remoteCode = remoteCode,
+                hasUpdate = true,
+                downloadUrl = downloadUrl,
+                changelogUrl = changelogUrl,
+            )
+            remoteCode < currentCode -> UpdateCheckResult(
+                ok = true,
+                summary = "当前本地版本较新（本地 $currentVersion · 远端 $remoteVersion）",
+                raw = raw,
+                currentVersion = currentVersion,
+                currentCode = currentCode,
+                remoteVersion = remoteVersion,
+                remoteCode = remoteCode,
+                localNewer = true,
+                downloadUrl = downloadUrl,
+                changelogUrl = changelogUrl,
+            )
+            else -> UpdateCheckResult(
+                ok = true,
+                summary = "当前已是最新版本 $currentVersion",
+                raw = raw,
+                currentVersion = currentVersion,
+                currentCode = currentCode,
+                remoteVersion = remoteVersion,
+                remoteCode = remoteCode,
+                upToDate = true,
+                downloadUrl = downloadUrl,
+                changelogUrl = changelogUrl,
+            )
+        }
+    }
 
     fun parseOperationLogs(raw: String): List<OperationLogEntry> {
         val out = ArrayList<OperationLogEntry>()
@@ -399,6 +592,12 @@ object AppDataParsers {
         return seen.toList()
     }
 
+    fun appFilterKey(uid: Int, packageName: String): String =
+        "${(uid / 100000).coerceAtLeast(0)}:$packageName"
+
+    fun isValidAppFilterKey(key: String): Boolean =
+        key.length <= 265 && APP_FILTER_KEY_PATTERN.matches(key)
+
     fun parseAppFilterExcluded(raw: String): Set<String> {
         val out = LinkedHashSet<String>()
         for (line in raw.lineSequence()) {
@@ -406,9 +605,9 @@ object AppDataParsers {
             if (trimmed.isBlank()) continue
             val cols = trimmed.split('\t')
             if (cols.size == 2 && cols[0] == "excluded") {
-                val pkg = cols[1].trim()
-                if (pkg.isNotEmpty() && Regex("^[A-Za-z0-9._-]+$").matches(pkg)) {
-                    out.add(pkg)
+                val key = cols[1].trim()
+                if (isValidAppFilterKey(key)) {
+                    out.add(key)
                 }
             }
         }
@@ -474,7 +673,7 @@ object AppDataParsers {
         if (src.isEmpty() || !src.startsWith("{")) return null
         val configured = jsonBool(src, "configured") ?: false
         val endpoint = jsonString(src, "endpoint").ifBlank { "https://api.deepseek.com/chat/completions" }
-        val model = jsonString(src, "model").ifBlank { "deepseek-chat" }
+        val model = jsonString(src, "model").ifBlank { "deepseek-flash" }
         val hasKey = jsonBool(src, "has_key") ?: configured
         return AiConfigState(
             configured = configured,
@@ -495,11 +694,15 @@ object AppDataParsers {
             return null to "请填写不含账号或参数的接口地址"
         }
         if (lower.startsWith("http://")) {
-            val hostPort = trimmed.removePrefix("http://").substringBefore('/')
-            val host = hostPort.substringBefore(':')
+            val hostPort = trimmed.removePrefix("http://").removePrefix("HTTP://").substringBefore('/')
+            val host = if (hostPort.startsWith("[")) {
+                hostPort.substringBefore(']') + "]"
+            } else {
+                hostPort.substringBefore(':')
+            }
             val isLocal = host.equals("localhost", ignoreCase = true) ||
-                Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+$").matches(host) ||
-                host.startsWith("[")
+                host.equals("[::1]", ignoreCase = true) ||
+                isPrivateIpv4(host)
             if (!isLocal) return null to "HTTP 仅可用于 localhost 或局域网 IP，公网请使用 HTTPS"
         }
         var url = trimmed.trimEnd('/')
@@ -507,6 +710,20 @@ object AppDataParsers {
             url += "/chat/completions"
         }
         return url to null
+    }
+
+    private fun isPrivateIpv4(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        val a = octets[0]
+        val b = octets[1]
+        return a == 127 ||
+            a == 10 ||
+            (a == 192 && b == 168) ||
+            (a == 172 && b in 16..31) ||
+            (a == 100 && b in 64..127)
     }
 
     fun encodeAiConfigJson(endpoint: String, model: String, key: String): String = buildString {
@@ -517,6 +734,76 @@ object AppDataParsers {
         append(",\"key\":")
         appendJsonString(key)
         append('}')
+    }
+
+    fun encodeAiStartJson(
+        domains: List<String>,
+        endpoint: String,
+        model: String,
+        falsePositive: Boolean,
+    ): String = buildString {
+        append("{\"domains\":")
+        appendJsonStringArray(domains)
+        append(",\"endpoint\":")
+        appendJsonString(endpoint)
+        append(",\"model\":")
+        appendJsonString(model)
+        if (falsePositive) {
+            append(",\"mode\":\"false_positive\"")
+        }
+        append('}')
+    }
+
+    fun parseAiPoll(
+        raw: String,
+        expectedDomains: List<String>,
+        falsePositive: Boolean,
+    ): AiPollState {
+        val src = raw.trim()
+        if (src.isEmpty() || !src.startsWith("{")) {
+            return AiPollState(status = "failed", error = "AI 组件返回格式无效，请升级模块")
+        }
+        val status = jsonString(src, "status")
+        val modeRaw = jsonString(src, "mode")
+        val mode = if (modeRaw == "false_positive") "false_positive" else if (falsePositive) "false_positive" else "analyze"
+        val isReverse = mode == "false_positive"
+        return when (status) {
+            "queued", "running" -> AiPollState(status = status, mode = mode)
+            "failed" -> AiPollState(
+                status = "failed",
+                mode = mode,
+                error = jsonString(src, "error").ifBlank { "AI 分析失败，未修改名单" },
+            )
+            "success" -> {
+                val allowedVerdicts = if (isReverse) {
+                    setOf("false_positive", "likely_normal", "keep_blocked", "unknown")
+                } else {
+                    setOf("ad", "essential", "unknown")
+                }
+                val expectedSet = expectedDomains.map { normalizeDomain(it) }.toSet()
+                val objs = extractArrayObjects(src, "results")
+                val parsed = ArrayList<AiAnalysisItem>()
+                val seen = HashSet<String>()
+                for (obj in objs) {
+                    val domain = normalizeDomain(jsonString(obj, "domain"))
+                    val verdict = jsonString(obj, "verdict")
+                    val reason = jsonString(obj, "reason")
+                    if (domain !in expectedSet ||
+                        !seen.add(domain) ||
+                        verdict !in allowedVerdicts ||
+                        reason.length > 240
+                    ) {
+                        return AiPollState(status = "failed", mode = mode, error = "AI 结果与候选不匹配，未修改名单")
+                    }
+                    parsed.add(AiAnalysisItem(domain = domain, verdict = verdict, reason = reason))
+                }
+                if (parsed.size != expectedSet.size) {
+                    return AiPollState(status = "failed", mode = mode, error = "AI 结果与候选不匹配，未修改名单")
+                }
+                AiPollState(status = "success", mode = mode, results = parsed)
+            }
+            else -> AiPollState(status = "failed", mode = mode, error = "AI 任务状态无效")
+        }
     }
 
     fun parseFeedbackReply(raw: String): FeedbackReply? {

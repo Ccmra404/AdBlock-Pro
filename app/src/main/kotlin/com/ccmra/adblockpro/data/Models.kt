@@ -11,6 +11,7 @@ data class CoreStatus(
     val queriesTotal: Long,
     val queriesBlocked: Long,
     val avgDurationMs: Double,
+    val queryLogEnabled: Boolean? = null,
 ) {
     val blockRate: Double
         get() = if (queriesTotal <= 0L) 0.0 else queriesBlocked.toDouble() / queriesTotal.toDouble()
@@ -227,6 +228,8 @@ data class RuleSourcesSnapshot(
     val sources: List<RuleSource> = emptyList(),
     val pendingAdds: List<String> = emptyList(),
     val pendingRemoves: List<String> = emptyList(),
+    val pendingReplaces: List<Pair<String, String>> = emptyList(),
+    val loadError: String? = null,
 )
 
 /** One entry from `webui-job.sh recent`. */
@@ -259,6 +262,15 @@ data class UpdateCheckResult(
     val ok: Boolean,
     val summary: String,
     val raw: String = "",
+    val currentVersion: String = "",
+    val currentCode: Int = 0,
+    val remoteVersion: String = "",
+    val remoteCode: Int = 0,
+    val hasUpdate: Boolean = false,
+    val upToDate: Boolean = false,
+    val localNewer: Boolean = false,
+    val downloadUrl: String = "",
+    val changelogUrl: String = "",
 )
 
 /** Result of `bindhosts.sh --check-domain <domain>`. */
@@ -314,7 +326,7 @@ data class DnsTestRow(
 data class AiConfigState(
     val configured: Boolean = false,
     val endpoint: String = "https://api.deepseek.com/chat/completions",
-    val model: String = "deepseek-chat",
+    val model: String = "deepseek-flash",
     val hasKey: Boolean = false,
 )
 
@@ -324,4 +336,29 @@ data class FeedbackReply(
     val id: String = "",
     val path: String = "",
     val message: String = "",
+)
+
+/** Parsed result of a timed observation job (`webui-job.sh observe-result <id>`). */
+data class ObservationResult(
+    val domains: List<ObservationDomain> = emptyList(),
+    val truncated: Boolean = false,
+    val error: String? = null,
+)
+
+/** Single domain verdict returned by `webui-job.sh ai-poll <id>`. */
+data class AiAnalysisItem(
+    val domain: String,
+    val verdict: String,
+    val reason: String,
+) {
+    fun isSelectable(falsePositiveMode: Boolean): Boolean =
+        if (falsePositiveMode) verdict != "keep_blocked" else verdict != "essential"
+}
+
+/** Polling response from `webui-job.sh ai-poll <id>`. */
+data class AiPollState(
+    val status: String, // queued | running | success | failed
+    val mode: String = "analyze",
+    val results: List<AiAnalysisItem> = emptyList(),
+    val error: String = "",
 )

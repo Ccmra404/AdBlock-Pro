@@ -52,6 +52,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -64,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -110,6 +113,8 @@ import top.yukonga.miuix.kmp.extra.SuperBottomSheet as MiuixSuperBottomSheet
 import top.yukonga.miuix.kmp.extra.SuperDialog as MiuixSuperDialog
 import top.yukonga.miuix.kmp.extra.SuperDropdown as MiuixSuperDropdown
 import top.yukonga.miuix.kmp.extra.SuperSwitch as MiuixSuperSwitch
+
+val LocalModalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState?> { null }
 
 /**
  * Tactile spring press scale matching the WebUI's `--motion-spring` active feedback.
@@ -222,30 +227,30 @@ fun PulsingStatusDot(
     active: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val infinite = rememberInfiniteTransition(label = "pulse")
-    val haloScale by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = if (active) 2.1f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "haloScale",
-    )
-    val haloAlpha by infinite.animateFloat(
-        initialValue = if (active) 0.34f else 0f,
-        targetValue = if (active) 0.08f else 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "haloAlpha",
-    )
     Box(
         modifier = modifier.size(14.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (active) {
+            val infinite = rememberInfiniteTransition(label = "pulse")
+            val haloScale by infinite.animateFloat(
+                initialValue = 1f,
+                targetValue = 2.1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "haloScale",
+            )
+            val haloAlpha by infinite.animateFloat(
+                initialValue = 0.34f,
+                targetValue = 0.08f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "haloAlpha",
+            )
             Box(
                 modifier = Modifier
                     .size(7.dp)
@@ -1064,8 +1069,10 @@ fun DualTonalButton(
             enabled = enabled,
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = tokens.card,
+                containerColor = tokens.cardHigh,
                 contentColor = tokens.onCanvas,
+                disabledContainerColor = tokens.cardHigh.copy(alpha = 0.5f),
+                disabledContentColor = tokens.onCanvasSecondary.copy(alpha = 0.5f),
             ),
         ) {
             Text(text = text, fontWeight = FontWeight.SemiBold)
@@ -1402,17 +1409,19 @@ fun DualConfirmDialog(
     onConfirm: () -> Unit,
     dismissText: String? = "取消",
     confirmEnabled: Boolean = true,
+    dismissable: Boolean = true,
     body: @Composable () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
     if (LocalUiStyle.current == UiStyle.MIUIX) {
+        // Parent controls mount/unmount; never mutate show=false on non-dismissing actions
+        // (Miuix SuperDialog cleans up automatically in DisposableEffect.onDispose on unmount).
         val show = remember { mutableStateOf(true) }
         MiuixSuperDialog(
             title = title,
             show = show,
             onDismissRequest = {
-                show.value = false
-                onDismiss()
+                if (dismissable) onDismiss()
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1424,20 +1433,15 @@ fun DualConfirmDialog(
                     if (!dismissText.isNullOrBlank()) {
                         MiuixTextButton(
                             text = dismissText,
-                            onClick = {
-                                show.value = false
-                                onDismiss()
-                            },
+                            onClick = { if (dismissable) onDismiss() },
+                            enabled = dismissable,
                             modifier = Modifier.weight(1f),
                             cornerRadius = 14.dp,
                         )
                     }
                     MiuixTextButton(
                         text = confirmText,
-                        onClick = {
-                            show.value = false
-                            onConfirm()
-                        },
+                        onClick = onConfirm,
                         enabled = confirmEnabled,
                         colors = MiuixButtonDefaults.textButtonColorsPrimary(),
                         modifier = Modifier.weight(1f),
@@ -1448,20 +1452,31 @@ fun DualConfirmDialog(
         }
     } else {
         AlertDialog(
-            onDismissRequest = onDismiss,
+            onDismissRequest = { if (dismissable) onDismiss() },
+            properties = DialogProperties(
+                dismissOnBackPress = dismissable,
+                dismissOnClickOutside = dismissable,
+            ),
             shape = RoundedCornerShape(24.dp),
             containerColor = tokens.card,
             title = { Text(text = title, fontWeight = FontWeight.SemiBold, color = tokens.onCanvas) },
             text = body,
             confirmButton = {
                 TextButton(onClick = onConfirm, enabled = confirmEnabled) {
-                    Text(confirmText, fontWeight = FontWeight.SemiBold, color = tokens.accent)
+                    Text(
+                        text = confirmText,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (confirmEnabled) tokens.accent else tokens.onCanvasSecondary.copy(alpha = 0.45f),
+                    )
                 }
             },
             dismissButton = dismissText?.let { label ->
                 {
-                    TextButton(onClick = onDismiss) {
-                        Text(label, color = tokens.onCanvasSecondary)
+                    TextButton(onClick = { if (dismissable) onDismiss() }, enabled = dismissable) {
+                        Text(
+                            text = label,
+                            color = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.45f),
+                        )
                     }
                 }
             },
@@ -1472,17 +1487,19 @@ fun DualConfirmDialog(
 /**
  * Dual-style rich modal sheet/dialog for pickers & multi-control secondary pages:
  * - **澎湃 Miuix**: Authentic native HyperOS slide-up `SuperBottomSheet` with drag handle & native header.
- * - **Material 3**: Sleek centered `24dp` rounded M3 `Dialog` with `1dp` outline.
+ * - **Material 3**: Sleek centered `24dp` rounded M3 `Dialog` with `1dp` outline and inline Snackbar overlay.
  */
 @Composable
 fun DualSheetModal(
     title: String,
     subtitle: String? = null,
     onDismiss: () -> Unit,
+    dismissable: Boolean = true,
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val modalSnackbar = LocalModalSnackbarHostState.current
     if (LocalUiStyle.current == UiStyle.MIUIX) {
         val show = remember { mutableStateOf(true) }
         MiuixSuperBottomSheet(
@@ -1491,21 +1508,18 @@ fun DualSheetModal(
             backgroundColor = tokens.canvas,
             rightAction = {
                 IconButton(
-                    onClick = {
-                        show.value = false
-                        onDismiss()
-                    },
+                    onClick = { if (dismissable) onDismiss() },
+                    enabled = dismissable,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "关闭",
-                        tint = tokens.onCanvasSecondary,
+                        tint = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
                     )
                 }
             },
             onDismissRequest = {
-                show.value = false
-                onDismiss()
+                if (dismissable) onDismiss()
             },
         ) {
             Column(
@@ -1529,52 +1543,73 @@ fun DualSheetModal(
         }
     } else {
         Dialog(
-            onDismissRequest = onDismiss,
-            properties = DialogProperties(usePlatformDefaultWidth = false),
+            onDismissRequest = { if (dismissable) onDismiss() },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                dismissOnBackPress = dismissable,
+                dismissOnClickOutside = dismissable,
+            ),
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .heightIn(max = 620.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = tokens.canvas,
-                border = BorderStroke(1.dp, tokens.cardBorder),
-                shadowElevation = 8.dp,
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .heightIn(max = 620.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = tokens.canvas,
+                    border = BorderStroke(1.dp, tokens.cardBorder),
+                    shadowElevation = 8.dp,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = tokens.onCanvas,
-                            )
-                            if (!subtitle.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.onCanvasSecondary,
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = tokens.onCanvas,
+                                )
+                                if (!subtitle.isNullOrBlank()) {
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.onCanvasSecondary,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { if (dismissable) onDismiss() },
+                                enabled = dismissable,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "关闭",
+                                    tint = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
                                 )
                             }
                         }
-                        IconButton(onClick = onDismiss) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "关闭",
-                                tint = tokens.onCanvasSecondary,
-                            )
+                        content()
+                        if (footer != null) {
+                            footer()
                         }
                     }
-                    content()
-                    if (footer != null) {
-                        footer()
+                }
+                if (modalSnackbar != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                    ) {
+                        SnackbarHost(modalSnackbar)
                     }
                 }
             }

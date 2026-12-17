@@ -2,6 +2,7 @@ package com.ccmra.adblockpro.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -54,11 +56,16 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ccmra.adblockpro.data.ActionResult
+import com.ccmra.adblockpro.data.AiAnalysisItem
+import com.ccmra.adblockpro.data.AiConfigState
 import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.AppRepository
 import com.ccmra.adblockpro.data.DnsPolicyInfo
@@ -104,13 +113,17 @@ import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
+import com.ccmra.adblockpro.ui.theme.LocalModalSnackbarHostState
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.PulsingStatusDot
+import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.springClickable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.NavigationBar as MiuixNavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationItem as MiuixNavigationItem
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
 
 @Composable
 fun AdBlockProApp(
@@ -118,20 +131,30 @@ fun AdBlockProApp(
     prefs: UiPreferencesState,
     statusNotificationEnabled: Boolean,
     privateDnsOverrideMode: String?,
+    foregroundTick: Int = 0,
     onUpdatePrefs: (UiPreferencesState) -> Unit,
     onToggleStatusNotification: (Boolean) -> Unit,
+    onRefreshPrivateDns: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val saveableStateHolder = rememberSaveableStateHolder()
     val tokens = LocalAppTokens.current
     val uiStyle = LocalUiStyle.current
+    val latestPrivateDnsOverride by rememberUpdatedState(privateDnsOverrideMode)
 
-    var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var snapshot by remember { mutableStateOf<Snapshot?>(null) }
     var overviewLoading by remember { mutableStateOf(true) }
     var busyAction by remember { mutableStateOf<String?>(null) }
+
+    // Cancellable single-flight jobs for race-free refreshes
+    val overviewJob = remember { mutableStateOf<Job?>(null) }
+    val queryLogJob = remember { mutableStateOf<Job?>(null) }
+    val logDetailJob = remember { mutableStateOf<Job?>(null) }
+    val catalogJob = remember { mutableStateOf<Job?>(null) }
 
     // Rules & Online Catalog
     var sourcesSnapshot by remember { mutableStateOf(RuleSourcesSnapshot()) }
@@ -144,19 +167,29 @@ fun AdBlockProApp(
     var domainCheckResult by remember { mutableStateOf<DomainCheckResult?>(null) }
     var domainCheckLoading by remember { mutableStateOf(false) }
 
-    // Lists & Domain Observation
+    // Lists & Domain Observation + AI Analysis
     var queryLogResult by remember { mutableStateOf<QueryLogResult?>(null) }
     var queryLogEnabled by remember { mutableStateOf<Boolean?>(null) }
     var queryLoading by remember { mutableStateOf(false) }
-    var selectedUid by remember { mutableStateOf<Int?>(null) }
+    var selectedUid by rememberSaveable { mutableStateOf<Int?>(null) }
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var observationRunning by remember { mutableStateOf(false) }
     var observationStatus by remember { mutableStateOf("") }
     var observationResults by remember { mutableStateOf<List<ObservationDomain>>(emptyList()) }
+    var observationTruncated by remember { mutableStateOf(false) }
     var observationError by remember { mutableStateOf<String?>(null) }
+    var aiRunning by remember { mutableStateOf(false) }
+    var aiStatus by remember { mutableStateOf("") }
+    var aiMode by remember { mutableStateOf("analyze") }
+    var aiResults by remember { mutableStateOf<List<AiAnalysisItem>>(emptyList()) }
+    var aiError by remember { mutableStateOf<String?>(null) }
+    var pendingAiConfirm by remember { mutableStateOf<Triple<List<String>, Boolean, AiConfigState>?>(null) }
     var blacklist by remember { mutableStateOf<List<String>>(emptyList()) }
     var whitelist by remember { mutableStateOf<List<String>>(emptyList()) }
+    var personalListsError by remember { mutableStateOf<String?>(null) }
     var sharedRules by remember { mutableStateOf<List<String>>(emptyList()) }
+    var sharedRulesError by remember { mutableStateOf<String?>(null) }
+    var openSharedRulesTrigger by remember { mutableIntStateOf(0) }
 
     // Settings
     var dnsPolicy by remember { mutableStateOf<DnsPolicyInfo?>(null) }
@@ -166,15 +199,28 @@ fun AdBlockProApp(
     // Logs
     var logs by remember { mutableStateOf<List<OperationLogEntry>>(emptyList()) }
     var logsLoading by remember { mutableStateOf(false) }
+    var logsError by remember { mutableStateOf<String?>(null) }
     var logDetailTitle by remember { mutableStateOf<String?>(null) }
     var logDetailBody by remember { mutableStateOf<String?>(null) }
 
     // Notices, Diagnostics & Update Check
     var notices by remember { mutableStateOf<List<NoticeItem>>(emptyList()) }
+    var noticesError by remember { mutableStateOf<String?>(null) }
     var showNoticesDialog by remember { mutableStateOf(false) }
     var diagnoseRunning by remember { mutableStateOf(false) }
     var diagnoseOutput by remember { mutableStateOf<String?>(null) }
     var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+
+    BackHandler(
+        enabled = currentTab != MainTab.HOME &&
+            activeWebTool == null &&
+            !showNoticesDialog &&
+            diagnoseOutput == null &&
+            updateCheckResult == null &&
+            pendingAiConfirm == null,
+    ) {
+        currentTab = MainTab.HOME
+    }
 
     fun showMessage(msg: String) {
         scope.launch {
@@ -193,15 +239,20 @@ fun AdBlockProApp(
     }
 
     fun refreshOverview() {
-        scope.launch {
+        overviewJob.value?.cancel()
+        overviewJob.value = scope.launch {
             overviewLoading = true
-            val loaded = repository.loadSnapshot()
-            snapshot = if (!privateDnsOverrideMode.isNullOrBlank() && loaded.module != null) {
-                loaded.copy(module = loaded.module.copy(privateDnsMode = privateDnsOverrideMode))
-            } else {
-                loaded
+            try {
+                val loaded = repository.loadSnapshot()
+                val overrideMode = latestPrivateDnsOverride
+                snapshot = if (!overrideMode.isNullOrBlank() && loaded.module != null) {
+                    loaded.copy(module = loaded.module.copy(privateDnsMode = overrideMode))
+                } else {
+                    loaded
+                }
+            } finally {
+                overviewLoading = false
             }
-            overviewLoading = false
         }
     }
 
@@ -212,54 +263,93 @@ fun AdBlockProApp(
     }
 
     fun loadCatalog(forceRefresh: Boolean, silent: Boolean = false) {
-        scope.launch {
+        catalogJob.value?.cancel()
+        catalogJob.value = scope.launch {
             val prevRev = catalog?.revision ?: 0L
             if (!silent) {
                 catalogLoading = true
                 catalogError = null
             }
-            val (loaded, err) = repository.loadRuleCatalog(refresh = forceRefresh)
-            if (loaded != null) {
-                catalog = loaded
-                catalogError = null
-                if (forceRefresh) {
-                    catalogAutoRefreshed = true
-                    if (!silent) {
-                        showMessage(
-                            if (prevRev > 0L && loaded.revision > prevRev) "推荐目录已更新至修订 ${loaded.revision}"
-                            else "推荐目录已是最新（修订 ${loaded.revision}）",
-                        )
+            try {
+                val (loaded, err) = repository.loadRuleCatalog(refresh = forceRefresh)
+                if (loaded != null) {
+                    catalog = loaded
+                    catalogError = null
+                    if (forceRefresh) {
+                        catalogAutoRefreshed = true
+                        if (!silent) {
+                            showMessage(
+                                if (prevRev > 0L && loaded.revision > prevRev) "推荐目录已更新至修订 ${loaded.revision}"
+                                else "推荐目录已是最新（修订 ${loaded.revision}）",
+                            )
+                        }
                     }
+                } else if (!silent && err != null) {
+                    catalogError = err
                 }
-            } else if (!silent && err != null) {
-                catalogError = err
+            } finally {
+                if (!silent) catalogLoading = false
             }
-            if (!silent) catalogLoading = false
+        }
+    }
+
+    fun openCatalogSequential() {
+        if (catalogLoading) return
+        catalogJob.value?.cancel()
+        catalogJob.value = scope.launch {
+            if (catalog == null) {
+                catalogLoading = true
+                catalogError = null
+                try {
+                    val (loaded, err) = repository.loadRuleCatalog(refresh = false)
+                    if (loaded != null) catalog = loaded else catalogError = err
+                } finally {
+                    catalogLoading = false
+                }
+            }
+            if (!catalogAutoRefreshed) {
+                val (refreshed, _) = repository.loadRuleCatalog(refresh = true)
+                if (refreshed != null) {
+                    catalog = refreshed
+                    catalogError = null
+                    catalogAutoRefreshed = true
+                }
+            }
         }
     }
 
     fun refreshQueryLog(uid: Int? = selectedUid) {
-        scope.launch {
+        queryLogJob.value?.cancel()
+        queryLogJob.value = scope.launch {
             queryLoading = true
-            queryLogEnabled = repository.loadQueryLogEnabled()
-            queryLogResult = repository.loadQueryLog(uid = uid, limit = 200)
-            queryLoading = false
+            try {
+                queryLogEnabled = repository.loadQueryLogEnabled()
+                queryLogResult = repository.loadQueryLog(uid = uid, limit = 200)
+            } finally {
+                queryLoading = false
+            }
         }
     }
 
     fun refreshPersonalLists() {
         scope.launch {
-            val (b, w) = repository.loadPersonalLists()
+            val (b, w, err) = repository.loadPersonalLists()
             blacklist = b
             whitelist = w
+            personalListsError = err
         }
     }
 
     fun refreshLogs() {
         scope.launch {
             logsLoading = true
-            logs = repository.loadOperationLogs()
-            logsLoading = false
+            try {
+                val (loaded, err) = repository.loadOperationLogs()
+                logs = loaded
+                logsError = err
+            } finally {
+                logsLoading = false
+            }
         }
     }
 
@@ -267,13 +357,19 @@ fun AdBlockProApp(
         label: String,
         afterRefreshRules: Boolean = false,
         afterRefreshLists: Boolean = false,
+        onAfterSuccess: (() -> Unit)? = null,
         block: suspend () -> ActionResult,
     ) {
+        if (busyAction != null) return
         scope.launch {
             busyAction = label
-            val res = block()
-            busyAction = null
+            val res = try {
+                block()
+            } finally {
+                busyAction = null
+            }
             showMessage(res.message)
+            if (res.ok) onAfterSuccess?.invoke()
             refreshOverview()
             if (afterRefreshRules) refreshRules()
             if (afterRefreshLists) refreshPersonalLists()
@@ -281,19 +377,26 @@ fun AdBlockProApp(
     }
 
     fun startDiagnose() {
+        if (diagnoseRunning || busyAction != null) return
         diagnoseOutput = "正在执行环境诊断…"
         diagnoseRunning = true
         scope.launch {
-            val res = repository.runDiagnoseWithProgress { log -> diagnoseOutput = log }
-            diagnoseRunning = false
+            val res = try {
+                repository.runDiagnoseWithProgress { log -> diagnoseOutput = log }
+            } finally {
+                diagnoseRunning = false
+            }
             if (!res.ok) showMessage(res.message)
             refreshOverview()
         }
     }
 
     LaunchedEffect(Unit) {
-        refreshOverview()
-        launch { notices = repository.loadNotices(forceRefresh = false) }
+        launch {
+            val (list, err) = repository.loadNotices(forceRefresh = false)
+            notices = list
+            noticesError = err
+        }
         launch { installedApps = repository.loadInstalledApps(context) }
     }
 
@@ -305,7 +408,7 @@ fun AdBlockProApp(
         }
     }
 
-    LaunchedEffect(currentTab) {
+    LaunchedEffect(currentTab, foregroundTick) {
         when (currentTab) {
             MainTab.HOME -> refreshOverview()
             MainTab.RULES -> {
@@ -321,17 +424,22 @@ fun AdBlockProApp(
         }
     }
 
-    val topBar: @Composable () -> Unit = {
+    val topBar: @Composable (Boolean) -> Unit = { applyStatusBarPadding ->
         val isDark = LocalIsDarkTheme.current
         val filteringOn = snapshot?.core?.filteringEnabled ?: snapshot?.module?.filteringEnabled ?: true
-        val heroTone = resolveHeroSummary(snapshot, filteringOn).tone
+        val heroTone = resolveHeroSummary(snapshot, filteringOn, loading = overviewLoading).tone
         AppTopBar(
             statusTone = heroTone,
             unreadNotices = notices.size,
             isDark = isDark,
+            applyStatusBarPadding = applyStatusBarPadding,
             onOpenNotices = {
                 showNoticesDialog = true
-                scope.launch { notices = repository.loadNotices(forceRefresh = true) }
+                scope.launch {
+                    val (list, err) = repository.loadNotices(forceRefresh = true)
+                    if (err == null) notices = list
+                    noticesError = err
+                }
             },
             onQuickToggleStyle = {
                 val next = if (prefs.style == UiStyle.MIUIX) UiStyle.MATERIAL else UiStyle.MIUIX
@@ -358,261 +466,359 @@ fun AdBlockProApp(
             },
             label = "tabTransition",
         ) { targetTab ->
-            when (targetTab) {
-                MainTab.HOME -> HomeScreen(
-                    snapshot = snapshot,
-                    busyAction = busyAction,
-                    isWide = isWide,
-                    onRefresh = ::refreshOverview,
-                    onToggleFiltering = { enabled ->
-                        runAction("filtering") { repository.setFiltering(enabled) }
-                    },
-                    onDisablePrivateDns = {
-                        runAction("private_dns") { repository.disablePrivateDns() }
-                    },
-                    onRunDiagnose = ::startDiagnose,
-                    onNavigateTab = { currentTab = it },
-                    modifier = Modifier.fillMaxSize(),
-                )
-                MainTab.RULES -> RulesScreen(
-                    snapshot = snapshot,
-                    sourcesSnapshot = sourcesSnapshot,
-                    catalog = catalog,
-                    catalogLoading = catalogLoading,
-                    catalogError = catalogError,
-                    updatingRules = updatingRules,
-                    updateProgressLog = updateProgressLog,
-                    domainCheckResult = domainCheckResult,
-                    domainCheckLoading = domainCheckLoading,
-                    busyAction = busyAction,
-                    onOpenCatalog = {
-                        if (catalog == null && !catalogLoading) loadCatalog(forceRefresh = false)
-                        if (!catalogAutoRefreshed) loadCatalog(forceRefresh = true, silent = true)
-                    },
-                    onRefreshCatalog = { loadCatalog(forceRefresh = true, silent = false) },
-                    onAddCustomSource = { url, name ->
-                        runAction("add_source", afterRefreshRules = true) { repository.addCustomSource(url, name) }
-                    },
-                    onToggleSubscription = { sub, enabled ->
-                        runAction("sub_toggle", afterRefreshRules = true) { repository.toggleSubscription(sub, enabled) }
-                    },
-                    onRenameSubscription = { sub, newName ->
-                        runAction("sub_rename", afterRefreshRules = true) { repository.renameSubscription(sub, newName) }
-                    },
-                    onRemoveSubscription = { sub ->
-                        runAction("sub_remove", afterRefreshRules = true) { repository.removeSubscription(sub) }
-                    },
-                    onUpdateRules = {
-                        if (updatingRules) return@RulesScreen
-                        updatingRules = true
-                        updateProgressLog = "正在拉取并校验规则订阅…"
-                        scope.launch {
-                            val res = repository.updateRulesWithProgress { log -> updateProgressLog = log }
-                            updatingRules = false
-                            showMessage(res.message)
-                            refreshOverview()
-                            refreshRules()
-                        }
-                    },
-                    onToggleAutoUpdate = { enabled ->
-                        runAction("auto_update") { repository.setSimpleConfig("auto-update", enabled, "每日更新规则") }
-                    },
-                    onCheckDomain = { domain ->
-                        scope.launch {
-                            domainCheckLoading = true
-                            domainCheckResult = repository.checkDomain(domain)
-                            domainCheckLoading = false
-                        }
-                    },
-                    onQuickBlockDomain = { domain ->
-                        runAction("quick_block", afterRefreshLists = true) {
-                            repository.addPersonalDomain(isBlock = true, rawDomain = domain, applyNow = true)
-                        }
-                    },
-                    onQuickAllowDomain = { domain ->
-                        runAction("quick_allow", afterRefreshLists = true) {
-                            repository.addPersonalDomain(isBlock = false, rawDomain = domain, applyNow = true)
-                        }
-                    },
-                    onRollbackHistory = { entry ->
-                        runAction("rollback", afterRefreshRules = true) { repository.rollbackHistory(entry.id) }
-                    },
-                    onOpenSharedRules = { currentTab = MainTab.LISTS },
-                    onShowMessage = ::showMessage,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                MainTab.LISTS -> ObserveAndListsScreen(
-                    sniSupported = snapshot?.module?.sniSupported == true,
-                    queryLogResult = queryLogResult,
-                    queryLogEnabled = queryLogEnabled,
-                    queryLoading = queryLoading,
-                    selectedUid = selectedUid,
-                    installedApps = installedApps,
-                    observationRunning = observationRunning,
-                    observationStatus = observationStatus,
-                    observationResults = observationResults,
-                    observationError = observationError,
-                    blacklist = blacklist,
-                    whitelist = whitelist,
-                    sharedRules = sharedRules,
-                    busyAction = busyAction,
-                    onRefreshApps = {
-                        scope.launch {
-                            installedApps = repository.loadInstalledApps(context)
-                            showMessage("已刷新应用列表（${installedApps.size} 个）")
-                        }
-                    },
-                    onStartTimedObservation = { pkg, durationSec, sni ->
-                        if (observationRunning) return@ObserveAndListsScreen
-                        observationRunning = true
-                        observationError = null
-                        observationStatus = "正在准备 $durationSec 秒域名观察并打开目标应用…"
-                        scope.launch {
-                            val (domains, err) = repository.runObservationJob(
-                                durationSec = durationSec,
-                                packageName = pkg,
-                                sniEnabled = sni,
-                                onStatus = { observationStatus = it },
-                            )
-                            observationRunning = false
-                            observationResults = domains
-                            observationError = err
-                            if (err == null) showMessage("观察完成，记录到 ${domains.size} 个域名")
-                        }
-                    },
-                    onSelectUid = { uid ->
-                        selectedUid = uid
-                        refreshQueryLog(uid)
-                    },
-                    onRefreshQueryLog = { refreshQueryLog(selectedUid) },
-                    onToggleQueryLogEnabled = { enabled ->
-                        scope.launch {
-                            busyAction = "querylog_toggle"
-                            val res = repository.setQueryLogEnabled(enabled)
-                            busyAction = null
-                            showMessage(res.message)
-                            refreshQueryLog(selectedUid)
-                        }
-                    },
-                    onAddPersonalDomain = { isBlock, domain ->
-                        runAction("personal_add", afterRefreshLists = true) {
-                            repository.addPersonalDomain(isBlock, domain, applyNow = true)
-                        }
-                    },
-                    onRemovePersonalDomain = { isBlock, domain ->
-                        runAction("personal_rm", afterRefreshLists = true) {
-                            repository.removePersonalDomain(isBlock, domain, applyNow = true)
-                        }
-                    },
-                    onImportPersonalText = { targetBlock, text ->
-                        runAction("import_personal", afterRefreshLists = true) {
-                            repository.importPersonalText(targetBlock, text)
-                        }
-                    },
-                    onExportPersonalRules = {
-                        runAction("export_personal") { repository.exportPersonalRules() }
-                    },
-                    onOpenSharedRules = {
-                        scope.launch { sharedRules = repository.loadSharedRules() }
-                    },
-                    onSyncSharedRules = {
-                        runAction("sync_shared") {
-                            val res = repository.syncSharedRules()
-                            if (res.ok) sharedRules = repository.loadSharedRules()
-                            res
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-                MainTab.SETTINGS -> SettingsScreen(
-                    snapshot = snapshot,
-                    prefs = prefs,
-                    statusNotificationEnabled = statusNotificationEnabled,
-                    dnsPolicy = dnsPolicy,
-                    dnsPolicyLoading = dnsPolicyLoading,
-                    busyAction = busyAction,
-                    onChangeStyle = { style ->
-                        onUpdatePrefs(prefs.copy(style = style))
-                        showMessage("已切换为「${style.label}」风格")
-                    },
-                    onChangeThemeMode = { mode -> onUpdatePrefs(prefs.copy(themeMode = mode)) },
-                    onChangeAccent = { accent -> onUpdatePrefs(prefs.copy(accent = accent)) },
-                    onChangeFontScale = { scale -> onUpdatePrefs(prefs.copy(fontScale = scale)) },
-                    onToggleTakeover = { enabled -> runAction("takeover") { repository.setTakeover(enabled) } },
-                    onToggleVpnCompat = { enabled ->
-                        runAction("vpn") { repository.setSimpleConfig("vpn-compat", enabled, "VPN/TUN 自动兼容") }
-                    },
-                    onToggleAutostart = { enabled ->
-                        runAction("autostart") { repository.setSimpleConfig("autostart", enabled, "开机启动 DNS 核心") }
-                    },
-                    onToggleAutoUpdate = { enabled ->
-                        runAction("auto_update") { repository.setSimpleConfig("auto-update", enabled, "每日更新规则") }
-                    },
-                    onToggleStatusNotification = onToggleStatusNotification,
-                    onOpenDnsPolicy = {
-                        scope.launch {
-                            dnsPolicyLoading = true
-                            dnsPolicy = repository.loadDnsPolicy(snapshot?.module?.httpdnsBlocked ?: false)
-                            dnsPolicyLoading = false
-                        }
-                    },
-                    onSaveDnsPolicy = { updated ->
-                        val prevHttpDns = snapshot?.module?.httpdnsBlocked ?: false
-                        runAction("dns_policy") { repository.saveDnsPolicy(updated, prevHttpDns) }
-                    },
-                    onRunDiagnose = ::startDiagnose,
-                    onRestartCore = { runAction("restart") { repository.restartCore() } },
-                    onEmergencyDisableTakeover = { runAction("emergency_off") { repository.setTakeover(false) } },
-                    onCheckUpdate = {
-                        scope.launch {
-                            busyAction = "check_update"
-                            val res = repository.checkModuleUpdate()
-                            busyAction = null
-                            updateCheckResult = res
-                        }
-                    },
-                    onOpenExternalUrl = ::openExternalUrl,
-                    onOpenWebTool = { section -> activeWebTool = section },
-                    modifier = Modifier.fillMaxSize(),
-                )
-                MainTab.LOGS -> LogsScreen(
-                    logs = logs,
-                    loading = logsLoading,
-                    selectedDetailTitle = logDetailTitle,
-                    selectedDetailBody = logDetailBody,
-                    onRefresh = ::refreshLogs,
-                    onCopyAllLogs = {
-                        scope.launch {
-                            val full = repository.loadRecentFullLogsText()
-                            if (full.isNotEmpty()) {
-                                clipboard.setText(AnnotatedString(full))
-                                showMessage("已复制最近 20 条操作日志")
-                            } else {
-                                showMessage("暂无可复制的日志")
+            saveableStateHolder.SaveableStateProvider(targetTab) {
+                when (targetTab) {
+                    MainTab.HOME -> HomeScreen(
+                        snapshot = snapshot,
+                        overviewLoading = overviewLoading,
+                        busyAction = busyAction,
+                        isWide = isWide,
+                        onRefresh = ::refreshOverview,
+                        onToggleFiltering = { enabled ->
+                            runAction("filtering") { repository.setFiltering(enabled) }
+                        },
+                        onDisablePrivateDns = {
+                            runAction("private_dns", onAfterSuccess = onRefreshPrivateDns) {
+                                repository.disablePrivateDns()
                             }
-                        }
-                    },
-                    onOpenDetail = { entry ->
-                        logDetailTitle = AppDataParsers.humanActionTitle(entry.action, entry.argument)
-                        logDetailBody = "正在读取日志输出…"
-                        scope.launch {
-                            logDetailBody = repository.loadOperationLogDetail(entry.id)
-                        }
-                    },
-                    onDismissDetail = {
-                        logDetailTitle = null
-                        logDetailBody = null
-                    },
-                    onClearLogs = {
-                        scope.launch {
-                            val res = repository.clearOperationLogs()
-                            showMessage(res.message)
-                            refreshLogs()
-                        }
-                    },
-                    onShowMessage = ::showMessage,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                        },
+                        onRunDiagnose = ::startDiagnose,
+                        onNavigateTab = { currentTab = it },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    MainTab.RULES -> RulesScreen(
+                        snapshot = snapshot,
+                        sourcesSnapshot = sourcesSnapshot,
+                        catalog = catalog,
+                        catalogLoading = catalogLoading,
+                        catalogError = catalogError,
+                        updatingRules = updatingRules,
+                        updateProgressLog = updateProgressLog,
+                        domainCheckResult = domainCheckResult,
+                        domainCheckLoading = domainCheckLoading,
+                        busyAction = busyAction,
+                        onOpenCatalog = ::openCatalogSequential,
+                        onRefreshCatalog = { loadCatalog(forceRefresh = true, silent = false) },
+                        onAddCustomSource = { url, name ->
+                            runAction("add_source", afterRefreshRules = true) { repository.addCustomSource(url, name) }
+                        },
+                        onToggleSubscription = { sub, enabled ->
+                            runAction("sub_toggle", afterRefreshRules = true) { repository.toggleSubscription(sub, enabled) }
+                        },
+                        onRenameSubscription = { sub, newName ->
+                            runAction("sub_rename", afterRefreshRules = true) { repository.renameSubscription(sub, newName) }
+                        },
+                        onRemoveSubscription = { sub ->
+                            runAction("sub_remove", afterRefreshRules = true) { repository.removeSubscription(sub) }
+                        },
+                        onUpdateRules = {
+                            if (updatingRules || busyAction != null) return@RulesScreen
+                            updatingRules = true
+                            updateProgressLog = "正在拉取并校验规则订阅…"
+                            scope.launch {
+                                val res = try {
+                                    repository.updateRulesWithProgress { log -> updateProgressLog = log }
+                                } finally {
+                                    updatingRules = false
+                                }
+                                showMessage(res.message)
+                                refreshOverview()
+                                refreshRules()
+                            }
+                        },
+                        onToggleAutoUpdate = { enabled ->
+                            runAction("auto_update") { repository.setSimpleConfig("auto-update", enabled, "每日更新规则") }
+                        },
+                        onCheckDomain = { domain ->
+                            if (domainCheckLoading) return@RulesScreen
+                            scope.launch {
+                                domainCheckLoading = true
+                                try {
+                                    domainCheckResult = repository.checkDomain(domain)
+                                } finally {
+                                    domainCheckLoading = false
+                                }
+                            }
+                        },
+                        onQuickBlockDomain = { domain ->
+                            runAction(
+                                label = "quick_block",
+                                afterRefreshLists = true,
+                                onAfterSuccess = {
+                                    scope.launch { domainCheckResult = repository.checkDomain(domain) }
+                                },
+                            ) {
+                                repository.addPersonalDomain(isBlock = true, rawDomain = domain, applyNow = true)
+                            }
+                        },
+                        onQuickAllowDomain = { domain ->
+                            runAction(
+                                label = "quick_allow",
+                                afterRefreshLists = true,
+                                onAfterSuccess = {
+                                    scope.launch { domainCheckResult = repository.checkDomain(domain) }
+                                },
+                            ) {
+                                repository.addPersonalDomain(isBlock = false, rawDomain = domain, applyNow = true)
+                            }
+                        },
+                        onRollbackHistory = { entry ->
+                            runAction("rollback", afterRefreshRules = true) { repository.rollbackHistory(entry.id) }
+                        },
+                        onCancelPendingAdd = { url ->
+                            runAction("cancel_pending_add", afterRefreshRules = true) { repository.cancelPendingAdd(url) }
+                        },
+                        onCleanupPendingRemove = { url ->
+                            runAction("cleanup_pending_rm", afterRefreshRules = true) { repository.cleanupPendingRemove(url) }
+                        },
+                        onOpenSharedRules = {
+                            currentTab = MainTab.LISTS
+                            openSharedRulesTrigger++
+                        },
+                        onShowMessage = ::showMessage,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    MainTab.LISTS -> ObserveAndListsScreen(
+                        sniSupported = snapshot?.module?.sniSupported == true,
+                        queryLogResult = queryLogResult,
+                        queryLogEnabled = queryLogEnabled,
+                        queryLoading = queryLoading,
+                        selectedUid = selectedUid,
+                        installedApps = installedApps,
+                        observationRunning = observationRunning,
+                        observationStatus = observationStatus,
+                        observationResults = observationResults,
+                        observationTruncated = observationTruncated,
+                        observationError = observationError,
+                        aiRunning = aiRunning,
+                        aiStatus = aiStatus,
+                        aiMode = aiMode,
+                        aiResults = aiResults,
+                        aiError = aiError,
+                        blacklist = blacklist,
+                        whitelist = whitelist,
+                        personalListsError = personalListsError,
+                        sharedRules = sharedRules,
+                        sharedRulesError = sharedRulesError,
+                        openSharedRulesTrigger = openSharedRulesTrigger,
+                        busyAction = busyAction,
+                        onRefreshApps = {
+                            scope.launch {
+                                installedApps = repository.loadInstalledApps(context)
+                                showMessage("已刷新应用列表（${installedApps.size} 个）")
+                            }
+                        },
+                        onStartTimedObservation = { pkg, durationSec, sni ->
+                            if (observationRunning || busyAction != null) return@ObserveAndListsScreen
+                            observationRunning = true
+                            observationError = null
+                            observationTruncated = false
+                            aiResults = emptyList()
+                            aiError = null
+                            observationStatus = "正在准备 $durationSec 秒域名观察并打开目标应用…"
+                            scope.launch {
+                                val res = try {
+                                    repository.runObservationJob(
+                                        durationSec = durationSec,
+                                        packageName = pkg,
+                                        sniEnabled = sni,
+                                        onStatus = { observationStatus = it },
+                                    )
+                                } finally {
+                                    observationRunning = false
+                                }
+                                observationResults = res.domains
+                                observationTruncated = res.truncated
+                                observationError = res.error
+                                if (res.error == null) showMessage("观察完成，记录到 ${res.domains.size} 个域名")
+                            }
+                        },
+                        onRequestAiAnalysis = { domains, falsePositive ->
+                            if (aiRunning || busyAction != null) return@ObserveAndListsScreen
+                            scope.launch {
+                                val (cfg, err) = repository.loadAiConfig()
+                                if (err != null) {
+                                    showMessage(err)
+                                    return@launch
+                                }
+                                if (cfg == null || !cfg.configured) {
+                                    activeWebTool = WebToolSection.AI_SETTINGS
+                                    showMessage("请先保存 AI 接口配置，再返回名单页分析")
+                                    return@launch
+                                }
+                                pendingAiConfirm = Triple(domains.take(50), falsePositive, cfg)
+                            }
+                        },
+                        onClearAiResults = {
+                            aiResults = emptyList()
+                            aiError = null
+                        },
+                        onOpenAiSettings = { activeWebTool = WebToolSection.AI_SETTINGS },
+                        onBatchImportPersonal = { isBlock, domains ->
+                            runAction("ai_import", afterRefreshLists = true) {
+                                repository.importPersonalText(isBlock, domains.joinToString("\n"))
+                            }
+                        },
+                        onSelectUid = { uid ->
+                            selectedUid = uid
+                            refreshQueryLog(uid)
+                        },
+                        onRefreshQueryLog = { refreshQueryLog(selectedUid) },
+                        onToggleQueryLogEnabled = { enabled ->
+                            if (busyAction != null) return@ObserveAndListsScreen
+                            scope.launch {
+                                busyAction = "querylog_toggle"
+                                val res = try {
+                                    repository.setQueryLogEnabled(enabled)
+                                } finally {
+                                    busyAction = null
+                                }
+                                showMessage(res.message)
+                                refreshQueryLog(selectedUid)
+                            }
+                        },
+                        onAddPersonalDomain = { isBlock, domain ->
+                            runAction("personal_add", afterRefreshLists = true) {
+                                repository.addPersonalDomain(isBlock, domain, applyNow = true)
+                            }
+                        },
+                        onRemovePersonalDomain = { isBlock, domain ->
+                            runAction("personal_rm", afterRefreshLists = true) {
+                                repository.removePersonalDomain(isBlock, domain, applyNow = true)
+                            }
+                        },
+                        onImportPersonalText = { targetBlock, text ->
+                            runAction("import_personal", afterRefreshLists = true) {
+                                repository.importPersonalText(targetBlock, text)
+                            }
+                        },
+                        onExportPersonalRules = {
+                            runAction("export_personal") { repository.exportPersonalRules() }
+                        },
+                        onOpenSharedRules = {
+                            scope.launch {
+                                val (list, err) = repository.loadSharedRules()
+                                sharedRules = list
+                                sharedRulesError = err
+                            }
+                        },
+                        onSyncSharedRules = {
+                            runAction("sync_shared") {
+                                val res = repository.syncSharedRules()
+                                if (res.ok) {
+                                    val (list, err) = repository.loadSharedRules()
+                                    sharedRules = list
+                                    sharedRulesError = err
+                                }
+                                res
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    MainTab.SETTINGS -> SettingsScreen(
+                        snapshot = snapshot,
+                        prefs = prefs,
+                        statusNotificationEnabled = statusNotificationEnabled,
+                        dnsPolicy = dnsPolicy,
+                        dnsPolicyLoading = dnsPolicyLoading,
+                        busyAction = busyAction,
+                        onChangeStyle = { style ->
+                            onUpdatePrefs(prefs.copy(style = style))
+                            showMessage("已切换为「${style.label}」风格")
+                        },
+                        onChangeThemeMode = { mode -> onUpdatePrefs(prefs.copy(themeMode = mode)) },
+                        onChangeAccent = { accent -> onUpdatePrefs(prefs.copy(accent = accent)) },
+                        onChangeFontScale = { scale -> onUpdatePrefs(prefs.copy(fontScale = scale)) },
+                        onToggleTakeover = { enabled -> runAction("takeover") { repository.setTakeover(enabled) } },
+                        onToggleVpnCompat = { enabled ->
+                            runAction("vpn") { repository.setSimpleConfig("vpn-compat", enabled, "VPN/TUN 自动兼容") }
+                        },
+                        onToggleAutostart = { enabled ->
+                            runAction("autostart") { repository.setSimpleConfig("autostart", enabled, "开机启动 DNS 核心") }
+                        },
+                        onToggleAutoUpdate = { enabled ->
+                            runAction("auto_update") { repository.setSimpleConfig("auto-update", enabled, "每日更新规则") }
+                        },
+                        onToggleStatusNotification = onToggleStatusNotification,
+                        onOpenDnsPolicy = {
+                            scope.launch {
+                                dnsPolicyLoading = true
+                                try {
+                                    dnsPolicy = repository.loadDnsPolicy(snapshot?.module?.httpdnsBlocked ?: false)
+                                } finally {
+                                    dnsPolicyLoading = false
+                                }
+                            }
+                        },
+                        onSaveDnsPolicy = { updated ->
+                            val prevHttpDns = snapshot?.module?.httpdnsBlocked ?: false
+                            runAction("dns_policy") { repository.saveDnsPolicy(updated, prevHttpDns) }
+                        },
+                        onRunDiagnose = ::startDiagnose,
+                        onRestartCore = { runAction("restart") { repository.restartCore() } },
+                        onEmergencyDisableTakeover = { runAction("emergency_off") { repository.setTakeover(false) } },
+                        onCheckUpdate = {
+                            if (busyAction != null) return@SettingsScreen
+                            scope.launch {
+                                busyAction = "check_update"
+                                val res = try {
+                                    repository.checkModuleUpdate()
+                                } finally {
+                                    busyAction = null
+                                }
+                                updateCheckResult = res
+                            }
+                        },
+                        onOpenExternalUrl = ::openExternalUrl,
+                        onOpenWebTool = { section -> activeWebTool = section },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    MainTab.LOGS -> LogsScreen(
+                        logs = logs,
+                        loading = logsLoading,
+                        logsError = logsError,
+                        busyAction = busyAction,
+                        selectedDetailTitle = logDetailTitle,
+                        selectedDetailBody = logDetailBody,
+                        onRefresh = ::refreshLogs,
+                        onCopyAllLogs = {
+                            scope.launch {
+                                val full = repository.loadRecentFullLogsText()
+                                if (full.isNotEmpty()) {
+                                    clipboard.setText(AnnotatedString(full))
+                                    showMessage("已复制最近 20 条操作日志")
+                                } else {
+                                    showMessage("暂无可复制的日志")
+                                }
+                            }
+                        },
+                        onExportLogs = {
+                            runAction("export_logs") { repository.exportOperationLogs() }
+                        },
+                        onOpenDetail = { entry ->
+                            logDetailJob.value?.cancel()
+                            logDetailTitle = AppDataParsers.humanActionTitle(entry.action, entry.argument)
+                            logDetailBody = "正在读取日志输出…"
+                            logDetailJob.value = scope.launch {
+                                logDetailBody = repository.loadOperationLogDetail(entry.id)
+                            }
+                        },
+                        onDismissDetail = {
+                            logDetailJob.value?.cancel()
+                            logDetailTitle = null
+                            logDetailBody = null
+                        },
+                        onClearLogs = {
+                            runAction("clear_logs") {
+                                val res = repository.clearOperationLogs()
+                                refreshLogs()
+                                res
+                            }
+                        },
+                        onShowMessage = ::showMessage,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }
@@ -623,7 +829,13 @@ fun AdBlockProApp(
         if (showNoticesDialog) {
             NoticesDialog(
                 notices = notices,
-                onDismissNotice = { id -> scope.launch { notices = repository.dismissNotice(id) } },
+                error = noticesError,
+                onDismissNotice = { id ->
+                    scope.launch {
+                        val (list, err) = repository.dismissNotice(id)
+                        if (err == null) notices = list else showMessage(err)
+                    }
+                },
                 onOpenUrl = ::openExternalUrl,
                 onClose = { showNoticesDialog = false },
             )
@@ -637,6 +849,7 @@ fun AdBlockProApp(
                 onConfirm = { if (!diagnoseRunning) diagnoseOutput = null },
                 dismissText = null,
                 confirmEnabled = !diagnoseRunning,
+                dismissable = !diagnoseRunning,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (diagnoseRunning) {
@@ -665,23 +878,113 @@ fun AdBlockProApp(
             }
         }
 
-        updateCheckResult?.let { result ->
+        pendingAiConfirm?.let { (domains, falsePositive, cfg) ->
             DualConfirmDialog(
-                title = "更新检查结果",
-                onDismiss = { updateCheckResult = null },
-                confirmText = "知道了",
-                onConfirm = { updateCheckResult = null },
-                dismissText = null,
+                title = if (falsePositive) "发送域名给 AI 误杀排查？" else "发送域名给 AI？",
+                onDismiss = { pendingAiConfirm = null },
+                confirmText = if (falsePositive) "确认并排查" else "确认并分析",
+                onConfirm = {
+                    pendingAiConfirm = null
+                    if (aiRunning) return@DualConfirmDialog
+                    aiRunning = true
+                    aiMode = if (falsePositive) "false_positive" else "analyze"
+                    aiStatus = if (falsePositive) "正在提交误杀排查任务…" else "正在提交 AI 分析任务…"
+                    aiResults = emptyList()
+                    aiError = null
+                    scope.launch {
+                        val poll = try {
+                            repository.startAndPollAiAnalysis(
+                                domains = domains,
+                                endpoint = cfg.endpoint,
+                                model = cfg.model,
+                                falsePositive = falsePositive,
+                                onStatus = { aiStatus = it },
+                            )
+                        } finally {
+                            aiRunning = false
+                        }
+                        aiMode = poll.mode
+                        if (poll.status == "success") {
+                            aiResults = poll.results
+                            aiError = null
+                            showMessage("AI 分析完成，共 ${poll.results.size} 条结果")
+                        } else {
+                            aiError = poll.error.ifBlank { "AI 分析失败，未修改名单" }
+                        }
+                    }
+                },
             ) {
                 Text(
-                    text = result.raw.ifBlank { result.summary },
+                    text = if (falsePositive) {
+                        "将 ${domains.size} 个所选域名发送到 ${cfg.endpoint}（模型 ${cfg.model}），按可能被误杀/正常服务方向复核。服务商会收到这些域名，可能产生 API 费用。不会发送应用名、IP 或完整日志，也不会自动修改名单。"
+                    } else {
+                        "将 ${domains.size} 个所选域名发送到 ${cfg.endpoint}（模型 ${cfg.model}）。服务商会收到这些域名，可能产生 API 费用。不会发送完整日志，也不会自动修改名单。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = tokens.onCanvas,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 300.dp)
-                        .verticalScroll(rememberScrollState()),
+                    color = tokens.onCanvasSecondary,
                 )
+            }
+        }
+
+        updateCheckResult?.let { result ->
+            val downloadTarget = result.downloadUrl.takeIf { it.startsWith("https://") }
+                ?: "https://github.com/Ccmra404/AdBlock-Pro/releases/latest"
+            DualConfirmDialog(
+                title = "模块更新检查",
+                onDismiss = { updateCheckResult = null },
+                confirmText = if (result.hasUpdate) "前往下载" else "知道了",
+                onConfirm = {
+                    val shouldOpen = result.hasUpdate
+                    updateCheckResult = null
+                    if (shouldOpen) openExternalUrl(downloadTarget)
+                },
+                dismissText = if (result.hasUpdate) "稍后再说" else null,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusPill(
+                        text = when {
+                            !result.ok -> "检查失败"
+                            result.hasUpdate -> "发现新版本"
+                            result.upToDate -> "已是最新"
+                            result.localNewer -> "本地版本较新"
+                            else -> "已读取远端版本"
+                        },
+                        containerColor = when {
+                            !result.ok -> tokens.redContainer
+                            result.hasUpdate -> tokens.amberContainer
+                            else -> tokens.greenContainer
+                        },
+                        contentColor = when {
+                            !result.ok -> tokens.onRedContainer
+                            result.hasUpdate -> tokens.onAmberContainer
+                            else -> tokens.onGreenContainer
+                        },
+                    )
+                    Text(
+                        text = result.summary,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.onCanvas,
+                    )
+                    if (result.ok && result.remoteVersion.isNotBlank()) {
+                        Text(
+                            text = buildString {
+                                append("当前版本：${result.currentVersion}")
+                                if (result.currentCode > 0) append("（${result.currentCode}）")
+                                append("\n远端版本：${result.remoteVersion}")
+                                if (result.remoteCode > 0) append("（${result.remoteCode}）")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
+                    if (result.changelogUrl.startsWith("https://")) {
+                        DualTonalButton(
+                            text = "查看更新日志",
+                            onClick = { openExternalUrl(result.changelogUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
         }
 
@@ -737,121 +1040,133 @@ fun AdBlockProApp(
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(tokens.canvas),
-    ) {
-        val isWide = maxWidth >= 600.dp
-        if (isWide) {
-            val wideContent: @Composable (PaddingValues) -> Unit = { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    NavigationRail(
-                        containerColor = tokens.navBar,
-                        modifier = Modifier.fillMaxHeight(),
-                    ) {
-                        Spacer(Modifier.height(12.dp))
-                        MainTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label, maxLines = 1) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = tokens.onAccentContainer,
-                                    selectedTextColor = tokens.onCanvas,
-                                    indicatorColor = tokens.accentContainer,
-                                    unselectedIconColor = tokens.onCanvasSecondary,
-                                    unselectedTextColor = tokens.onCanvasSecondary,
-                                ),
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(modifier = Modifier.fillMaxWidth().widthIn(max = 960.dp)) { topBar() }
-                        renderTabContent(Modifier.weight(1f).fillMaxWidth().widthIn(max = 960.dp), true)
-                    }
-                }
-                renderTopLevelDialogs()
+    val miuixPopupHostWithSnackbar: @Composable () -> Unit = {
+        Box(modifier = Modifier.fillMaxSize()) {
+            MiuixPopupUtils.MiuixPopupHost()
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                SnackbarHost(snackbarHostState)
             }
-            if (uiStyle == UiStyle.MIUIX) {
-                MiuixScaffold(containerColor = tokens.canvas) { innerPadding ->
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        wideContent(innerPadding)
-                        Box(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
-                            SnackbarHost(snackbarHostState)
+        }
+    }
+
+    CompositionLocalProvider(LocalModalSnackbarHostState provides snackbarHostState) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tokens.canvas),
+        ) {
+            val isWide = maxWidth >= 600.dp
+            if (isWide) {
+                val wideContent: @Composable (PaddingValues) -> Unit = { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    ) {
+                        NavigationRail(
+                            containerColor = tokens.navBar,
+                            modifier = Modifier.fillMaxHeight(),
+                        ) {
+                            Spacer(Modifier.height(12.dp))
+                            MainTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label, maxLines = 1) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = tokens.onAccentContainer,
+                                        selectedTextColor = tokens.onCanvas,
+                                        indicatorColor = tokens.accentContainer,
+                                        unselectedIconColor = tokens.onCanvasSecondary,
+                                        unselectedTextColor = tokens.onCanvasSecondary,
+                                    ),
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth().widthIn(max = 960.dp)) { topBar(false) }
+                            renderTabContent(Modifier.weight(1f).fillMaxWidth().widthIn(max = 960.dp), true)
                         }
                     }
+                    renderTopLevelDialogs()
+                }
+                if (uiStyle == UiStyle.MIUIX) {
+                    MiuixScaffold(
+                        containerColor = tokens.canvas,
+                        popupHost = miuixPopupHostWithSnackbar,
+                    ) { innerPadding ->
+                        wideContent(innerPadding)
+                    }
+                } else {
+                    Scaffold(
+                        containerColor = tokens.canvas,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        content = wideContent,
+                    )
+                }
+            } else if (uiStyle == UiStyle.MIUIX) {
+                val navItems = remember {
+                    MainTab.entries.map { MiuixNavigationItem(label = it.label, icon = it.icon) }
+                }
+                MiuixScaffold(
+                    containerColor = tokens.canvas,
+                    topBar = { topBar(true) },
+                    popupHost = miuixPopupHostWithSnackbar,
+                    bottomBar = {
+                        MiuixNavigationBar(
+                            items = navItems,
+                            selected = MainTab.entries.indexOf(currentTab),
+                            onClick = { idx -> MainTab.entries.getOrNull(idx)?.let { currentTab = it } },
+                            color = tokens.navBar,
+                        )
+                    },
+                ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        renderTabContent(Modifier.fillMaxSize(), false)
+                    }
+                    renderTopLevelDialogs()
                 }
             } else {
                 Scaffold(
                     containerColor = tokens.canvas,
+                    topBar = { topBar(true) },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
-                    content = wideContent,
-                )
-            }
-        } else if (uiStyle == UiStyle.MIUIX) {
-            val navItems = remember {
-                MainTab.entries.map { MiuixNavigationItem(label = it.label, icon = it.icon) }
-            }
-            MiuixScaffold(
-                containerColor = tokens.canvas,
-                topBar = topBar,
-                bottomBar = {
-                    MiuixNavigationBar(
-                        items = navItems,
-                        selected = MainTab.entries.indexOf(currentTab),
-                        onClick = { idx -> MainTab.entries.getOrNull(idx)?.let { currentTab = it } },
-                        color = tokens.navBar,
-                    )
-                },
-            ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    renderTabContent(Modifier.fillMaxSize(), false)
-                    Box(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
-                        SnackbarHost(snackbarHostState)
-                    }
-                }
-                renderTopLevelDialogs()
-            }
-        } else {
-            Scaffold(
-                containerColor = tokens.canvas,
-                topBar = topBar,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                bottomBar = {
-                    NavigationBar(containerColor = tokens.navBar, tonalElevation = 0.dp) {
-                        MainTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = tokens.onAccentContainer,
-                                    selectedTextColor = tokens.onCanvas,
-                                    indicatorColor = tokens.accentContainer,
-                                    unselectedIconColor = tokens.onCanvasSecondary,
-                                    unselectedTextColor = tokens.onCanvasSecondary,
-                                ),
-                            )
+                    bottomBar = {
+                        NavigationBar(containerColor = tokens.navBar, tonalElevation = 0.dp) {
+                            MainTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = tokens.onAccentContainer,
+                                        selectedTextColor = tokens.onCanvas,
+                                        indicatorColor = tokens.accentContainer,
+                                        unselectedIconColor = tokens.onCanvasSecondary,
+                                        unselectedTextColor = tokens.onCanvasSecondary,
+                                    ),
+                                )
+                            }
                         }
-                    }
-                },
-            ) { innerPadding ->
-                renderTabContent(Modifier.fillMaxSize().padding(innerPadding), false)
-                renderTopLevelDialogs()
+                    },
+                ) { innerPadding ->
+                    renderTabContent(Modifier.fillMaxSize().padding(innerPadding), false)
+                    renderTopLevelDialogs()
+                }
             }
         }
     }
@@ -862,6 +1177,7 @@ private fun AppTopBar(
     statusTone: HeroStateTone,
     unreadNotices: Int,
     isDark: Boolean,
+    applyStatusBarPadding: Boolean = true,
     onOpenNotices: () -> Unit,
     onQuickToggleStyle: () -> Unit,
     onQuickToggleTheme: () -> Unit,
@@ -871,7 +1187,7 @@ private fun AppTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(tokens.canvas)
-            .statusBarsPadding()
+            .let { if (applyStatusBarPadding) it.statusBarsPadding() else it }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -992,6 +1308,7 @@ private fun TopBarCircleAction(
 @Composable
 private fun NoticesDialog(
     notices: List<NoticeItem>,
+    error: String? = null,
     onDismissNotice: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onClose: () -> Unit,
@@ -1002,6 +1319,13 @@ private fun NoticesDialog(
         subtitle = if (notices.isEmpty()) "当前暂无新的维护公告" else "共 ${notices.size} 条公告",
         onDismiss = onClose,
     ) {
+        if (!error.isNullOrBlank()) {
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.red,
+            )
+        }
         if (notices.isEmpty()) {
             Text(
                 text = "当前暂无新的维护公告。",

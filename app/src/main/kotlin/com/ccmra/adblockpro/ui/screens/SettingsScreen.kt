@@ -101,6 +101,7 @@ fun SettingsScreen(
     val tokens = LocalAppTokens.current
     val module = snapshot?.module
     val idle = busyAction == null
+    val moduleIdle = idle && module != null
 
     var showPolicyDialog by remember { mutableStateOf(false) }
     var confirmEmergency by remember { mutableStateOf(false) }
@@ -126,7 +127,7 @@ fun SettingsScreen(
                             checked = module?.takeoverOn ?: false,
                             onCheckedChange = onToggleTakeover,
                             icon = Icons.Rounded.Dns,
-                            enabled = idle,
+                            enabled = moduleIdle,
                         )
                     },
                     {
@@ -136,7 +137,7 @@ fun SettingsScreen(
                             checked = module?.vpnCompat == "on",
                             onCheckedChange = onToggleVpnCompat,
                             icon = Icons.Rounded.Shield,
-                            enabled = idle,
+                            enabled = moduleIdle,
                         )
                     },
                     {
@@ -153,7 +154,7 @@ fun SettingsScreen(
                             checked = module?.autostart ?: true,
                             onCheckedChange = onToggleAutostart,
                             icon = Icons.Rounded.PowerSettingsNew,
-                            enabled = idle,
+                            enabled = moduleIdle,
                         )
                     },
                     {
@@ -163,7 +164,7 @@ fun SettingsScreen(
                             checked = module?.autoUpdate ?: true,
                             onCheckedChange = onToggleAutoUpdate,
                             icon = Icons.Rounded.Refresh,
-                            enabled = idle,
+                            enabled = moduleIdle,
                         )
                     },
                     {
@@ -420,9 +421,10 @@ fun SettingsScreen(
 
     if (showPolicyDialog) {
         DnsPolicyDialog(
-            initial = dnsPolicy ?: DnsPolicyInfo(available = true, blockHttpDns = module?.httpdnsBlocked ?: false),
+            initial = dnsPolicy ?: DnsPolicyInfo(available = false, blockHttpDns = module?.httpdnsBlocked ?: false),
             loading = dnsPolicyLoading,
             saving = !idle,
+            onRetry = onOpenDnsPolicy,
             onSave = { updated ->
                 showPolicyDialog = false
                 onSaveDnsPolicy(updated)
@@ -451,16 +453,20 @@ private fun DnsPolicyDialog(
     initial: DnsPolicyInfo,
     loading: Boolean,
     saving: Boolean,
+    onRetry: () -> Unit,
     onSave: (DnsPolicyInfo) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val tokens = LocalAppTokens.current
     var draft by remember(initial) { mutableStateOf(initial) }
     val modeIdx = BLOCK_MODES.indexOfFirst { it.first == draft.blockMode }.coerceAtLeast(0)
+    val canSave = !loading && !saving && initial.available
 
     DualSheetModal(
         title = "拦截与缓存策略",
         subtitle = "调整响应模式、乐观缓存与加密 DNS 拦截策略",
         onDismiss = onDismiss,
+        dismissable = !saving,
         footer = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -469,19 +475,38 @@ private fun DnsPolicyDialog(
                 DualTonalButton(
                     text = "取消",
                     onClick = onDismiss,
+                    enabled = !saving,
                     modifier = Modifier.weight(1f),
                 )
                 DualPrimaryButton(
                     text = if (saving) "保存中…" else "保存并生效",
                     onClick = { onSave(draft) },
-                    enabled = !loading && !saving,
+                    enabled = canSave,
                     modifier = Modifier.weight(1f),
                 )
             }
         },
     ) {
         if (loading) {
-            Text("正在读取当前 DNS 引擎策略…", style = MaterialTheme.typography.bodySmall)
+            Text("正在读取当前 DNS 引擎策略…", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+        } else if (!initial.available) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DualCard(
+                    containerColor = tokens.redContainer,
+                    insidePadding = PaddingValues(14.dp),
+                ) {
+                    Text(
+                        text = "当前无法读取 DNS 引擎策略，请确认模块与 DNS 核心运行正常后重试，避免误覆盖现有配置。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onRedContainer,
+                    )
+                }
+                DualTonalButton(
+                    text = "重新读取",
+                    onClick = onRetry,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         } else {
             Column(
                 modifier = Modifier

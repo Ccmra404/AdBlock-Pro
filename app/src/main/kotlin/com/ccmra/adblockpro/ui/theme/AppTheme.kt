@@ -3,6 +3,7 @@ package com.ccmra.adblockpro.ui.theme
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme as m3DarkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -20,9 +21,7 @@ import com.ccmra.adblockpro.ui.AccentPalette
 import com.ccmra.adblockpro.ui.ThemeMode
 import com.ccmra.adblockpro.ui.UiPreferencesState
 import com.ccmra.adblockpro.ui.UiStyle
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColorScheme
 
@@ -79,36 +78,20 @@ fun AdBlockProTheme(
         fontScale = baseDensity.fontScale * prefs.fontScale.multiplier,
     )
 
-    val themedContent: @Composable () -> Unit = {
-        CompositionLocalProvider(
-            LocalDensity provides scaledDensity,
-            LocalUiStyle provides prefs.style,
-            LocalIsDarkTheme provides isDark,
-            LocalAppTokens provides tokens,
-            content = content,
-        )
-    }
+    val miuixColors = buildMiuixColorScheme(prefs.accent, isDark, m3Scheme)
 
+    // Single unconditional composition path: switching style, theme, or accent never
+    // unmounts/recreates the app tree, preserving current tab, drafts, snackbars & active jobs.
     MaterialTheme(colorScheme = m3Scheme) {
-        if (prefs.style == UiStyle.MIUIX) {
-            if (prefs.accent == AccentPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val mode = if (isDark) ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight
-                MiuixTheme(
-                    controller = ThemeController(
-                        colorSchemeMode = mode,
-                        keyColor = m3Scheme.primary,
-                        isDark = isDark,
-                    ),
-                    content = themedContent,
-                )
-            } else {
-                MiuixTheme(
-                    colors = buildMiuixColorScheme(prefs.accent, isDark),
-                    content = themedContent,
-                )
-            }
-        } else {
-            themedContent()
+        MiuixTheme(colors = miuixColors) {
+            CompositionLocalProvider(
+                LocalDensity provides scaledDensity,
+                LocalUiStyle provides prefs.style,
+                LocalIsDarkTheme provides isDark,
+                LocalAppTokens provides tokens,
+                LocalContentColor provides tokens.onCanvas,
+                content = content,
+            )
         }
     }
 }
@@ -258,9 +241,84 @@ private fun buildMaterial3ColorScheme(
     }
 }
 
-private fun buildMiuixColorScheme(accent: AccentPalette, isDark: Boolean) = if (isDark) {
+private fun buildMiuixColorScheme(
+    accent: AccentPalette,
+    isDark: Boolean,
+    m3Scheme: ColorScheme,
+) = if (accent == AccentPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (isDark) {
+        miuixDarkColorScheme(
+            primary = m3Scheme.primary,
+            onPrimary = m3Scheme.onPrimary,
+            primaryVariant = m3Scheme.primaryContainer,
+            onPrimaryVariant = m3Scheme.onPrimaryContainer,
+            disabledPrimary = Color(0xFF2C2C30),
+            disabledOnPrimary = Color(0xFF6E717A),
+            disabledPrimaryButton = Color(0xFF2C2C30),
+            disabledOnPrimaryButton = Color(0xFF6E717A),
+            background = Color(0xFF000000),
+            surface = Color(0xFF000000),
+            surfaceContainer = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF26262A),
+        )
+    } else {
+        miuixLightColorScheme(
+            primary = m3Scheme.primary,
+            onPrimary = m3Scheme.onPrimary,
+            primaryVariant = m3Scheme.primaryContainer,
+            onPrimaryVariant = m3Scheme.onPrimaryContainer,
+            disabledPrimary = Color(0xFFE0E2E6),
+            disabledOnPrimary = Color(0xFF8C9099),
+            disabledPrimaryButton = Color(0xFFE0E2E6),
+            disabledOnPrimaryButton = Color(0xFF8C9099),
+            background = Color(0xFFF3F4F6),
+            surface = Color(0xFFF3F4F6),
+            surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFEBECEF),
+        )
+    }
+} else if (isDark) {
     when (accent) {
-        AccentPalette.MONO -> miuixDarkColorScheme(
+        AccentPalette.BLUE -> miuixDarkColorScheme(
+            primary = Color(0xFF277AF7),
+            onPrimary = Color.White,
+            primaryVariant = Color(0xFF3482FF),
+            disabledPrimary = Color(0xFF242B36),
+            disabledOnPrimary = Color(0xFF6B778C),
+            disabledPrimaryButton = Color(0xFF242B36),
+            disabledOnPrimaryButton = Color(0xFF6B778C),
+            background = Color(0xFF000000),
+            surface = Color(0xFF000000),
+            surfaceContainer = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF26262A),
+        )
+        AccentPalette.PURPLE -> miuixDarkColorScheme(
+            primary = Color(0xFF7B5CE6),
+            onPrimary = Color.White,
+            primaryVariant = Color(0xFF6A49D9),
+            disabledPrimary = Color(0xFF2A2636),
+            disabledOnPrimary = Color(0xFF78728C),
+            disabledPrimaryButton = Color(0xFF2A2636),
+            disabledOnPrimaryButton = Color(0xFF78728C),
+            background = Color(0xFF000000),
+            surface = Color(0xFF000000),
+            surfaceContainer = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF26262A),
+        )
+        AccentPalette.GREEN -> miuixDarkColorScheme(
+            primary = Color(0xFF1F8A52),
+            onPrimary = Color.White,
+            primaryVariant = Color(0xFF1A7344),
+            disabledPrimary = Color(0xFF232E28),
+            disabledOnPrimary = Color(0xFF6C8074),
+            disabledPrimaryButton = Color(0xFF232E28),
+            disabledOnPrimaryButton = Color(0xFF6C8074),
+            background = Color(0xFF000000),
+            surface = Color(0xFF000000),
+            surfaceContainer = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF26262A),
+        )
+        else -> miuixDarkColorScheme(
             primary = Color(0xFFE8EAED),
             onPrimary = Color(0xFF121214),
             primaryVariant = Color(0xFFDADCE0),
@@ -274,49 +332,17 @@ private fun buildMiuixColorScheme(accent: AccentPalette, isDark: Boolean) = if (
             surfaceContainer = Color(0xFF1C1C1E),
             surfaceContainerHigh = Color(0xFF26262A),
         )
-        AccentPalette.PURPLE -> miuixDarkColorScheme(
-            primary = Color(0xFFA78BFA),
-            onPrimary = Color.White,
-            primaryVariant = Color(0xFF8B5CF6),
-            background = Color(0xFF000000),
-            surface = Color(0xFF000000),
-            surfaceContainer = Color(0xFF1C1C1E),
-            surfaceContainerHigh = Color(0xFF26262A),
-        )
-        AccentPalette.GREEN -> miuixDarkColorScheme(
-            primary = Color(0xFF34C77B),
-            onPrimary = Color.White,
-            primaryVariant = Color(0xFF2F8F57),
-            background = Color(0xFF000000),
-            surface = Color(0xFF000000),
-            surfaceContainer = Color(0xFF1C1C1E),
-            surfaceContainerHigh = Color(0xFF26262A),
-        )
-        else -> miuixDarkColorScheme(
-            primary = Color(0xFF277AF7),
-            onPrimary = Color.White,
-            primaryVariant = Color(0xFF3482FF),
-            disabledPrimary = Color(0xFF242B36),
-            disabledOnPrimary = Color(0xFF6B778C),
-            disabledPrimaryButton = Color(0xFF242B36),
-            disabledOnPrimaryButton = Color(0xFF6B778C),
-            background = Color(0xFF000000),
-            surface = Color(0xFF000000),
-            surfaceContainer = Color(0xFF1C1C1E),
-            surfaceContainerHigh = Color(0xFF26262A),
-        )
     }
 } else {
     when (accent) {
-        AccentPalette.MONO -> miuixLightColorScheme(
-            primary = Color(0xFF1C1D20),
+        AccentPalette.BLUE -> miuixLightColorScheme(
+            primary = Color(0xFF3482FF),
             onPrimary = Color.White,
-            primaryVariant = Color(0xFF2F3136),
-            onPrimaryVariant = Color(0xFFE4E6EB),
-            disabledPrimary = Color(0xFFE0E2E6),
-            disabledOnPrimary = Color(0xFF8C9099),
-            disabledPrimaryButton = Color(0xFFE0E2E6),
-            disabledOnPrimaryButton = Color(0xFF8C9099),
+            primaryVariant = Color(0xFF277AF7),
+            disabledPrimary = Color(0xFFDCE6F7),
+            disabledOnPrimary = Color(0xFF8CA4C8),
+            disabledPrimaryButton = Color(0xFFDCE6F7),
+            disabledOnPrimaryButton = Color(0xFF8CA4C8),
             background = Color(0xFFF3F4F6),
             surface = Color(0xFFF3F4F6),
             surfaceContainer = Color.White,
@@ -341,13 +367,14 @@ private fun buildMiuixColorScheme(accent: AccentPalette, isDark: Boolean) = if (
             surfaceContainerHigh = Color(0xFFEBECEF),
         )
         else -> miuixLightColorScheme(
-            primary = Color(0xFF3482FF),
+            primary = Color(0xFF1C1D20),
             onPrimary = Color.White,
-            primaryVariant = Color(0xFF277AF7),
-            disabledPrimary = Color(0xFFDCE6F7),
-            disabledOnPrimary = Color(0xFF8CA4C8),
-            disabledPrimaryButton = Color(0xFFDCE6F7),
-            disabledOnPrimaryButton = Color(0xFF8CA4C8),
+            primaryVariant = Color(0xFF2F3136),
+            onPrimaryVariant = Color(0xFFE4E6EB),
+            disabledPrimary = Color(0xFFE0E2E6),
+            disabledOnPrimary = Color(0xFF8C9099),
+            disabledPrimaryButton = Color(0xFFE0E2E6),
+            disabledOnPrimaryButton = Color(0xFF8C9099),
             background = Color(0xFFF3F4F6),
             surface = Color(0xFFF3F4F6),
             surfaceContainer = Color.White,
@@ -468,12 +495,12 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
     }
     val accentColor = when (accent) {
         AccentPalette.BLUE -> if (miuix) Color(0xFF3482FF) else Color(0xFF5DA0FF)
-        AccentPalette.PURPLE -> Color(0xFFC3B1FF)
-        AccentPalette.GREEN -> Color(0xFF6ED398)
+        AccentPalette.PURPLE -> if (miuix) Color(0xFF7B5CE6) else Color(0xFFC3B1FF)
+        AccentPalette.GREEN -> if (miuix) Color(0xFF1F8A52) else Color(0xFF6ED398)
         else -> Color(0xFFE8EAED)
     }
     val onAccent = when (accent) {
-        AccentPalette.MONO -> Color(0xFF121316)
+        AccentPalette.MONO, AccentPalette.DYNAMIC -> Color(0xFF121316)
         else -> if (miuix) Color.White else Color(0xFF091426)
     }
     val accentContainer = when (accent) {

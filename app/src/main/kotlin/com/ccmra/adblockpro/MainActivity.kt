@@ -31,6 +31,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
     private var uiPrefs by mutableStateOf(UiPreferencesState())
     private var statusNotificationEnabled by mutableStateOf(false)
     private var privateDnsMode by mutableStateOf<String?>(null)
+    private var foregroundTick by mutableIntStateOf(0)
 
     private val statusNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -110,7 +112,8 @@ class MainActivity : ComponentActivity() {
         webAssets = BundledWebAssets(assets)
         preflight = StartupPreflight(readAsset = webAssets::read)
         uiPrefs = UiPreferencesStore.read(this)
-        statusNotificationEnabled = StatusNotificationManager.isEnabled(this)
+        statusNotificationEnabled = StatusNotificationManager.isEnabled(this) &&
+            StatusNotificationManager.hasPermission(this)
 
         setContent {
             AdBlockProTheme(prefs = uiPrefs) {
@@ -161,11 +164,16 @@ class MainActivity : ComponentActivity() {
                         prefs = uiPrefs,
                         statusNotificationEnabled = statusNotificationEnabled,
                         privateDnsOverrideMode = privateDnsMode,
+                        foregroundTick = foregroundTick,
                         onUpdatePrefs = { updated ->
                             uiPrefs = updated
                             UiPreferencesStore.write(this, updated)
                         },
                         onToggleStatusNotification = ::handleStatusNotificationToggle,
+                        onRefreshPrivateDns = {
+                            privateDnsMode = null
+                            updatePrivateDns(currentLinkProperties())
+                        },
                     )
                 }
             }
@@ -178,8 +186,12 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         registerPrivateDnsWatch()
         updatePrivateDns(currentLinkProperties())
-        statusNotificationEnabled = StatusNotificationManager.isEnabled(this)
+        statusNotificationEnabled = StatusNotificationManager.isEnabled(this) &&
+            StatusNotificationManager.hasPermission(this)
         StatusNotificationManager.refresh(this)
+        if (launchState == LaunchState.Ready) {
+            foregroundTick++
+        }
     }
 
     override fun onStop() {
@@ -289,9 +301,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updatePrivateDns(linkProperties: LinkProperties?) {
+        if (linkProperties == null) {
+            runOnUiThread { privateDnsMode = null }
+            return
+        }
         val active = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            linkProperties?.isPrivateDnsActive == true
-        val server = if (active) linkProperties?.privateDnsServerName.orEmpty() else ""
+            linkProperties.isPrivateDnsActive
+        val server = if (active) linkProperties.privateDnsServerName.orEmpty() else ""
         val mode = when {
             !active -> "off"
             server.isNotEmpty() -> server

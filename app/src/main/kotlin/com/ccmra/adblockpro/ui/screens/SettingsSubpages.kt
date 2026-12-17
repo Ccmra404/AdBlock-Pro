@@ -1,6 +1,14 @@
 package com.ccmra.adblockpro.ui.screens
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.core.content.FileProvider
+import com.ccmra.adblockpro.web.DiagnosticShare
+import com.ccmra.adblockpro.web.RootShell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -102,7 +111,7 @@ private val UPSTREAM_MODES = listOf(
 private data class AiProviderPreset(val label: String, val endpoint: String, val model: String)
 
 private val AI_PRESETS = listOf(
-    AiProviderPreset("DeepSeek", "https://api.deepseek.com/chat/completions", "deepseek-chat"),
+    AiProviderPreset("DeepSeek", "https://api.deepseek.com/chat/completions", "deepseek-flash"),
     AiProviderPreset("硅基流动", "https://api.siliconflow.cn/v1/chat/completions", "deepseek-ai/DeepSeek-V3"),
     AiProviderPreset("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "deepseek/deepseek-chat"),
     AiProviderPreset("OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
@@ -136,24 +145,31 @@ fun TrustedWifiModal(
     fun reload() {
         scope.launch {
             loading = true
-            state = repository.loadTrustedWifi(withCurrent = true)
-            loading = false
+            try {
+                state = repository.loadTrustedWifi(withCurrent = true)
+            } finally {
+                loading = false
+            }
         }
     }
 
     LaunchedEffect(Unit) { reload() }
 
     fun saveList(next: List<String>, okMsg: String) {
+        if (busy) return
         scope.launch {
             busy = true
-            val res = repository.saveTrustedWifi(next, okMsg)
-            busy = false
-            onShowMessage(res.message)
-            if (res.ok) {
-                state = state.copy(ssids = AppDataParsers.parseTrustedWifiList(next.joinToString(",")), error = "")
-                input = ""
-            } else {
-                state = state.copy(error = res.message)
+            try {
+                val res = repository.saveTrustedWifi(next, okMsg)
+                onShowMessage(res.message)
+                if (res.ok) {
+                    state = state.copy(ssids = AppDataParsers.parseTrustedWifiList(next.joinToString(",")), error = "")
+                    input = ""
+                } else {
+                    state = state.copy(error = res.message)
+                }
+            } finally {
+                busy = false
             }
         }
     }
@@ -175,6 +191,7 @@ fun TrustedWifiModal(
         title = "信任 Wi-Fi",
         subtitle = "连接信任的 Wi-Fi 时自动暂停 DNS 接管，断开后恢复",
         onDismiss = onDismiss,
+        dismissable = !busy,
     ) {
         Column(
             modifier = Modifier
@@ -337,26 +354,68 @@ fun AppFilterModal(
         scope.launch {
             loading = true
             error = null
-            val (set, err) = repository.loadAppFilterExcluded()
-            excluded = set
-            error = err
-            loading = false
+            try {
+                val (set, err) = repository.loadAppFilterExcluded()
+                excluded = set
+                error = err
+            } finally {
+                loading = false
+            }
         }
     }
 
     LaunchedEffect(Unit) { reload() }
 
-    val filteredApps = remember(installedApps, excluded, search, filterTab) {
-        val q = search.trim().lowercase()
-        installedApps.filter { app ->
-            val tabOk = when (filterTab) {
-                1 -> app.packageName in excluded
-                2 -> true
-                else -> !app.isSystem
+    data class FilterRow(
+        val key: String,
+        val packageName: String,
+        val label: String,
+        val isSystem: Boolean,
+        val userId: Int,
+        val unlisted: Boolean = false,
+    )
+
+    val allRows = remember(installedApps, excluded) {
+        val byKey = LinkedHashMap<String, FilterRow>()
+        for (app in installedApps) {
+            val userId = (app.uid / 100000).coerceAtLeast(0)
+            val key = AppDataParsers.appFilterKey(app.uid, app.packageName)
+            byKey[key] = FilterRow(
+                key = key,
+                packageName = app.packageName,
+                label = app.label,
+                isSystem = app.isSystem,
+                userId = userId,
+            )
+        }
+        for (key in excluded) {
+            if (key !in byKey) {
+                val userId = key.substringBefore(':').toIntOrNull() ?: 0
+                val pkg = key.substringAfter(':', key)
+                byKey[key] = FilterRow(
+                    key = key,
+                    packageName = pkg,
+                    label = if (userId > 0) "$pkg（用户 $userId）" else pkg,
+                    isSystem = false,
+                    userId = userId,
+                    unlisted = true,
+                )
             }
-            tabOk && (q.isEmpty() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q))
+        }
+        byKey.values.toList()
+    }
+
+    val filteredApps = remember(allRows, excluded, search, filterTab) {
+        val q = search.trim().lowercase()
+        allRows.filter { row ->
+            val tabOk = when (filterTab) {
+                1 -> row.key in excluded
+                2 -> true
+                else -> !row.isSystem || row.key in excluded
+            }
+            tabOk && (q.isEmpty() || row.label.lowercase().contains(q) || row.packageName.lowercase().contains(q) || row.key.lowercase().contains(q))
         }.sortedWith(
-            compareByDescending<InstalledAppInfo> { it.packageName in excluded }
+            compareByDescending<FilterRow> { it.key in excluded }
                 .thenBy { it.isSystem }
                 .thenBy { it.label.lowercase() },
         )
@@ -366,31 +425,9 @@ fun AppFilterModal(
         title = "选择应用",
         subtitle = if (excluded.isEmpty()) "默认接管全部应用 · 开关控制是否过滤" else "已排除 ${excluded.size} 个应用 · 修改立即生效",
         onDismiss = onDismiss,
+        dismissable = !tproxyBusy && busyPkg == null,
     ) {
-        if (loading) DualLinearProgress()
-
-        if (module?.tproxySupported == true) {
-            DualCard {
-                DualSwitchRow(
-                    title = "分应用 TPROXY 接管",
-                    summary = "内核支持 TPROXY，关闭单个应用时更精准隔离 DNS",
-                    checked = tproxyOn,
-                    enabled = !tproxyBusy,
-                    onCheckedChange = { checked ->
-                        scope.launch {
-                            tproxyBusy = true
-                            val res = repository.setPerAppTproxy(checked)
-                            tproxyBusy = false
-                            if (res.ok) {
-                                tproxyOn = checked
-                                onModuleChanged()
-                            }
-                            onShowMessage(res.message)
-                        }
-                    },
-                )
-            }
-        }
+        if (loading || tproxyBusy) DualLinearProgress()
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -407,7 +444,12 @@ fun AppFilterModal(
                 trailingIcon = if (search.isNotEmpty()) {
                     {
                         IconButton(onClick = { search = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "清除",
+                                tint = tokens.onCanvasSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 } else {
@@ -438,9 +480,37 @@ fun AppFilterModal(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 350.dp),
+                .heightIn(max = 360.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (module?.tproxySupported == true) {
+                item(key = "tproxy_card") {
+                    DualCard {
+                        DualSwitchRow(
+                            title = "分应用 TPROXY 接管",
+                            summary = "内核支持 TPROXY，关闭单个应用时更精准隔离 DNS",
+                            checked = tproxyOn,
+                            enabled = !tproxyBusy && busyPkg == null,
+                            onCheckedChange = { checked ->
+                                if (tproxyBusy) return@DualSwitchRow
+                                scope.launch {
+                                    tproxyBusy = true
+                                    try {
+                                        val res = repository.setPerAppTproxy(checked)
+                                        if (res.ok) {
+                                            tproxyOn = checked
+                                            onModuleChanged()
+                                        }
+                                        onShowMessage(res.message)
+                                    } finally {
+                                        tproxyBusy = false
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
             if (filteredApps.isEmpty()) {
                 item(key = "empty") {
                     DualCard(insidePadding = PaddingValues(16.dp)) {
@@ -452,9 +522,9 @@ fun AppFilterModal(
                     }
                 }
             } else {
-                items(filteredApps, key = { it.packageName }) { app ->
-                    val isFiltered = app.packageName !in excluded
-                    val rowBusy = busyPkg == app.packageName
+                items(filteredApps, key = { it.key }) { row ->
+                    val isFiltered = row.key !in excluded
+                    val rowBusy = busyPkg == row.key
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -468,17 +538,21 @@ fun AppFilterModal(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            AppIconAvatar(packageName = app.packageName, label = app.label, size = 36.dp)
+                            AppIconAvatar(packageName = row.packageName, label = row.label, size = 36.dp)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = app.label,
+                                    text = row.label,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = tokens.onCanvas,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (isFiltered) app.packageName else "已排除 · ${app.packageName}",
+                                    text = buildString {
+                                        if (!isFiltered) append("已排除 · ")
+                                        if (row.userId > 0) append("用户 ${row.userId} · ")
+                                        append(row.packageName)
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (isFiltered) tokens.onCanvasSecondary else tokens.amber,
                                     maxLines = 1,
@@ -487,17 +561,21 @@ fun AppFilterModal(
                             }
                             DualSwitch(
                                 checked = isFiltered,
-                                enabled = !loading && !rowBusy && busyPkg == null,
+                                enabled = !loading && !rowBusy && busyPkg == null && !tproxyBusy,
                                 onCheckedChange = { nextFiltered ->
+                                    if (busyPkg != null) return@DualSwitch
                                     scope.launch {
-                                        busyPkg = app.packageName
-                                        val res = repository.setAppFilter(app.packageName, nextFiltered)
-                                        busyPkg = null
-                                        if (res.ok) {
-                                            excluded = if (nextFiltered) excluded - app.packageName else excluded + app.packageName
-                                            onModuleChanged()
+                                        busyPkg = row.key
+                                        try {
+                                            val res = repository.setAppFilter(row.key, nextFiltered)
+                                            if (res.ok) {
+                                                excluded = if (nextFiltered) excluded - row.key else excluded + row.key
+                                                onModuleChanged()
+                                            }
+                                            onShowMessage(res.message)
+                                        } finally {
+                                            busyPkg = null
                                         }
-                                        onShowMessage(res.message)
                                     }
                                 },
                             )
@@ -558,11 +636,14 @@ fun DnsUpstreamModal(
             loading = true
             error = null
             testResults = emptyList()
-            val (loaded, err) = repository.loadDnsUpstreamInfo()
-            info = loaded
-            error = err
-            if (loaded != null) applyConfig(loaded.config)
-            loading = false
+            try {
+                val (loaded, err) = repository.loadDnsUpstreamInfo()
+                info = loaded
+                error = err
+                if (loaded != null) applyConfig(loaded.config)
+            } finally {
+                loading = false
+            }
         }
     }
 
@@ -574,38 +655,105 @@ fun DnsUpstreamModal(
         title = "DNS 上游设置",
         subtitle = "修改本地核心上游解析 · 不影响系统私人 DNS 或 VPN",
         onDismiss = onDismiss,
+        dismissable = !busy,
         footer = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DualTonalButton(
-                    text = "测试草稿",
-                    enabled = editable,
-                    onClick = {
-                        val rev = info?.revision ?: return@DualTonalButton
-                        scope.launch {
-                            busy = true
-                            error = null
-                            message = null
-                            testResults = emptyList()
-                            val (rows, err) = repository.testDnsUpstream(buildDraft(), rev)
-                            busy = false
-                            testResults = rows
-                            error = err
-                            if (err == null && rows.isNotEmpty()) {
-                                message = if (rows.all { it.ok }) "测试查询全部通过；尚未写入配置。" else "存在测试失败的地址，请调整后重试。"
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (confirmSave) {
+                    InlineConfirmCard(
+                        title = "测试并保存 DNS 设置？",
+                        body = "会在设备当前网络测试所填地址，通过后保存并保留上次配置的私有恢复点。",
+                        confirmText = "确认测试并保存",
+                        busy = busy,
+                        onCancel = { confirmSave = false },
+                        onConfirm = {
+                            confirmSave = false
+                            val rev = info?.revision ?: return@InlineConfirmCard
+                            scope.launch {
+                                busy = true
+                                error = null
+                                try {
+                                    val res = repository.saveDnsUpstream(buildDraft(), rev)
+                                    onShowMessage(res.message)
+                                    if (res.ok) {
+                                        onModuleChanged()
+                                        reload()
+                                    } else {
+                                        error = res.message
+                                    }
+                                } finally {
+                                    busy = false
+                                }
                             }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                DualPrimaryButton(
-                    text = if (busy) "处理中…" else "测试并保存",
-                    enabled = editable,
-                    onClick = { confirmSave = true },
-                    modifier = Modifier.weight(1f),
-                )
+                        },
+                    )
+                } else if (confirmRestore) {
+                    InlineConfirmCard(
+                        title = "恢复上次 DNS 配置？",
+                        body = "只恢复 DNS 上游字段，不影响个人名单和订阅。",
+                        confirmText = "确认恢复",
+                        busy = busy,
+                        onCancel = { confirmRestore = false },
+                        onConfirm = {
+                            confirmRestore = false
+                            val rev = info?.revision ?: return@InlineConfirmCard
+                            scope.launch {
+                                busy = true
+                                error = null
+                                try {
+                                    val res = repository.restoreDnsUpstream(rev)
+                                    onShowMessage(res.message)
+                                    if (res.ok) {
+                                        onModuleChanged()
+                                        reload()
+                                    } else {
+                                        error = res.message
+                                    }
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DualTonalButton(
+                            text = "测试草稿",
+                            enabled = editable,
+                            onClick = {
+                                val rev = info?.revision ?: return@DualTonalButton
+                                scope.launch {
+                                    busy = true
+                                    error = null
+                                    message = null
+                                    testResults = emptyList()
+                                    try {
+                                        val (rows, err) = repository.testDnsUpstream(buildDraft(), rev)
+                                        testResults = rows
+                                        error = err
+                                        if (err == null && rows.isNotEmpty()) {
+                                            message = if (rows.all { it.ok }) "测试查询全部通过；尚未写入配置。" else "存在测试失败的地址，请调整后重试。"
+                                        }
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        DualPrimaryButton(
+                            text = if (busy) "处理中…" else "测试并保存",
+                            enabled = editable,
+                            onClick = {
+                                confirmRestore = false
+                                confirmSave = true
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         },
     ) {
@@ -760,69 +908,18 @@ fun DnsUpstreamModal(
                         onClick = {
                             scope.launch {
                                 busy = true
-                                val res = repository.clearDnsCache()
-                                busy = false
-                                onShowMessage(res.message)
-                                if (res.ok) onModuleChanged()
+                                try {
+                                    val res = repository.clearDnsCache()
+                                    onShowMessage(res.message)
+                                    if (res.ok) onModuleChanged()
+                                } finally {
+                                    busy = false
+                                }
                             }
                         },
                     )
                 }
             }
-        }
-    }
-
-    if (confirmSave) {
-        DualConfirmDialog(
-            title = "测试并保存 DNS 设置？",
-            onDismiss = { confirmSave = false },
-            confirmText = "测试并保存",
-            onConfirm = {
-                confirmSave = false
-                val rev = info?.revision ?: return@DualConfirmDialog
-                scope.launch {
-                    busy = true
-                    error = null
-                    val res = repository.saveDnsUpstream(buildDraft(), rev)
-                    busy = false
-                    onShowMessage(res.message)
-                    if (res.ok) {
-                        onModuleChanged()
-                        reload()
-                    } else {
-                        error = res.message
-                    }
-                }
-            },
-        ) {
-            Text("会在设备当前网络测试所填地址，通过后保存并保留上次配置的私有恢复点。")
-        }
-    }
-
-    if (confirmRestore) {
-        DualConfirmDialog(
-            title = "恢复上次 DNS 配置？",
-            onDismiss = { confirmRestore = false },
-            confirmText = "恢复配置",
-            onConfirm = {
-                confirmRestore = false
-                val rev = info?.revision ?: return@DualConfirmDialog
-                scope.launch {
-                    busy = true
-                    error = null
-                    val res = repository.restoreDnsUpstream(rev)
-                    busy = false
-                    onShowMessage(res.message)
-                    if (res.ok) {
-                        onModuleChanged()
-                        reload()
-                    } else {
-                        error = res.message
-                    }
-                }
-            },
-        ) {
-            Text("恢复上次保存前的 DNS 上游设置，只恢复 DNS 字段，不影响个人名单和订阅。")
         }
     }
 }
@@ -851,9 +948,12 @@ fun BackupRestoreModal(
     fun reloadBackups() {
         scope.launch {
             loading = true
-            backups = repository.listBackupFiles()
-            if (filename.isBlank() && backups.isNotEmpty()) filename = backups.first()
-            loading = false
+            try {
+                backups = repository.listBackupFiles()
+                if (filename.isBlank() && backups.isNotEmpty()) filename = backups.first()
+            } finally {
+                loading = false
+            }
         }
     }
 
@@ -863,6 +963,64 @@ fun BackupRestoreModal(
         title = "备份与恢复",
         subtitle = "导出、恢复配置备份或恢复默认设置",
         onDismiss = onDismiss,
+        dismissable = !busy,
+        footer = if (confirmRestoreFile != null || confirmReset) {
+            {
+                if (confirmRestoreFile != null) {
+                    val file = confirmRestoreFile!!
+                    InlineConfirmCard(
+                        title = "恢复完整备份？",
+                        body = "将使用「$file」覆盖当前配置与个人名单，并重启本地 DNS 核心。",
+                        confirmText = "立即恢复",
+                        busy = busy,
+                        onCancel = { confirmRestoreFile = null },
+                        onConfirm = {
+                            confirmRestoreFile = null
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val res = repository.restoreBackup(file)
+                                    onShowMessage(res.message)
+                                    if (res.ok) {
+                                        onModuleChanged()
+                                        onDismiss()
+                                    }
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    InlineConfirmCard(
+                        title = "恢复默认设置？",
+                        body = "将清空所有个人名单、订阅、AI 密钥、日志与历史快照并恢复默认接管设置。此操作不可撤销。",
+                        confirmText = "确认清空并恢复",
+                        busy = busy,
+                        danger = true,
+                        onCancel = { confirmReset = false },
+                        onConfirm = {
+                            confirmReset = false
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val res = repository.factoryReset()
+                                    onShowMessage(res.message)
+                                    if (res.ok) {
+                                        onModuleChanged()
+                                        onDismiss()
+                                    }
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        } else {
+            null
+        },
     ) {
         Column(
             modifier = Modifier
@@ -884,10 +1042,13 @@ fun BackupRestoreModal(
                             onClick = {
                                 scope.launch {
                                     busy = true
-                                    val res = repository.exportBackup()
-                                    busy = false
-                                    onShowMessage(res.message)
-                                    if (res.ok) reloadBackups()
+                                    try {
+                                        val res = repository.exportBackup()
+                                        onShowMessage(res.message)
+                                        if (res.ok) reloadBackups()
+                                    } finally {
+                                        busy = false
+                                    }
                                 }
                             },
                         )
@@ -899,7 +1060,10 @@ fun BackupRestoreModal(
                             icon = Icons.Rounded.RestartAlt,
                             danger = true,
                             enabled = !busy,
-                            onClick = { confirmReset = true },
+                            onClick = {
+                                confirmRestoreFile = null
+                                confirmReset = true
+                            },
                         )
                     },
                 ),
@@ -968,52 +1132,6 @@ fun BackupRestoreModal(
             )
         }
     }
-
-    confirmRestoreFile?.let { file ->
-        DualConfirmDialog(
-            title = "恢复完整备份？",
-            onDismiss = { confirmRestoreFile = null },
-            confirmText = "立即恢复",
-            onConfirm = {
-                confirmRestoreFile = null
-                scope.launch {
-                    busy = true
-                    val res = repository.restoreBackup(file)
-                    busy = false
-                    onShowMessage(res.message)
-                    if (res.ok) {
-                        onModuleChanged()
-                        onDismiss()
-                    }
-                }
-            },
-        ) {
-            Text("将使用「$file」覆盖当前配置与个人名单，并重启本地 DNS 核心。")
-        }
-    }
-
-    if (confirmReset) {
-        DualConfirmDialog(
-            title = "恢复默认设置？",
-            onDismiss = { confirmReset = false },
-            confirmText = "确认清空并恢复",
-            onConfirm = {
-                confirmReset = false
-                scope.launch {
-                    busy = true
-                    val res = repository.factoryReset()
-                    busy = false
-                    onShowMessage(res.message)
-                    if (res.ok) {
-                        onModuleChanged()
-                        onDismiss()
-                    }
-                }
-            },
-        ) {
-            Text("将清空所有个人名单、订阅、AI 密钥、日志与历史快照并恢复默认接管设置。此操作不可撤销。")
-        }
-    }
 }
 
 // =========================================================================
@@ -1035,7 +1153,7 @@ fun AiSettingsModal(
     var error by remember { mutableStateOf<String?>(null) }
 
     var endpoint by remember { mutableStateOf("https://api.deepseek.com/chat/completions") }
-    var model by remember { mutableStateOf("deepseek-chat") }
+    var model by remember { mutableStateOf("deepseek-flash") }
     var apiKey by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -1043,14 +1161,17 @@ fun AiSettingsModal(
         scope.launch {
             loading = true
             error = null
-            val (loaded, err) = repository.loadAiConfig()
-            config = loaded
-            error = err
-            if (loaded != null) {
-                endpoint = loaded.endpoint
-                model = loaded.model
+            try {
+                val (loaded, err) = repository.loadAiConfig()
+                config = loaded
+                error = err
+                if (loaded != null) {
+                    endpoint = loaded.endpoint
+                    model = loaded.model
+                }
+            } finally {
+                loading = false
             }
-            loading = false
         }
     }
 
@@ -1060,40 +1181,71 @@ fun AiSettingsModal(
         title = "AI 域名分析",
         subtitle = "配置 DeepSeek 或 OpenAI 兼容接口（密钥仅存本机，不回显）",
         onDismiss = onDismiss,
+        dismissable = !busy,
         footer = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (config?.configured == true) {
-                    DualTonalButton(
-                        text = "删除配置",
-                        enabled = !busy && !loading,
-                        onClick = { confirmClear = true },
-                    )
-                }
-                DualPrimaryButton(
-                    text = if (busy) "保存中…" else "保存配置",
-                    enabled = !busy && !loading && endpoint.isNotBlank() && model.isNotBlank(),
-                    onClick = {
+            if (confirmClear) {
+                InlineConfirmCard(
+                    title = "删除 AI 配置？",
+                    body = "删除本机保存的接口密钥与配置，不影响 DNS 或个人规则。",
+                    confirmText = "确认删除",
+                    busy = busy,
+                    danger = true,
+                    onCancel = { confirmClear = false },
+                    onConfirm = {
+                        confirmClear = false
                         scope.launch {
                             busy = true
-                            error = null
-                            val (saved, err) = repository.saveAiConfig(endpoint, model, apiKey)
-                            busy = false
-                            if (saved != null) {
-                                config = saved
-                                endpoint = saved.endpoint
-                                model = saved.model
-                                apiKey = ""
-                                onShowMessage("AI 接口配置已保存")
-                            } else {
-                                error = err ?: "保存失败"
+                            try {
+                                val res = repository.clearAiConfig()
+                                onShowMessage(res.message)
+                                if (res.ok) {
+                                    apiKey = ""
+                                    reload()
+                                }
+                            } finally {
+                                busy = false
                             }
                         }
                     },
-                    modifier = Modifier.weight(1f),
                 )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (config?.configured == true) {
+                        DualTonalButton(
+                            text = "删除配置",
+                            enabled = !busy && !loading,
+                            onClick = { confirmClear = true },
+                        )
+                    }
+                    DualPrimaryButton(
+                        text = if (busy) "保存中…" else "保存配置",
+                        enabled = !busy && !loading && endpoint.isNotBlank() && model.isNotBlank(),
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                error = null
+                                try {
+                                    val (saved, err) = repository.saveAiConfig(endpoint, model, apiKey)
+                                    if (saved != null) {
+                                        config = saved
+                                        endpoint = saved.endpoint
+                                        model = saved.model
+                                        apiKey = ""
+                                        onShowMessage("AI 接口配置已保存")
+                                    } else {
+                                        error = err ?: "保存失败"
+                                    }
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         },
     ) {
@@ -1185,29 +1337,6 @@ fun AiSettingsModal(
             )
         }
     }
-
-    if (confirmClear) {
-        DualConfirmDialog(
-            title = "删除 AI 配置？",
-            onDismiss = { confirmClear = false },
-            confirmText = "删除配置",
-            onConfirm = {
-                confirmClear = false
-                scope.launch {
-                    busy = true
-                    val res = repository.clearAiConfig()
-                    busy = false
-                    onShowMessage(res.message)
-                    if (res.ok) {
-                        apiKey = ""
-                        reload()
-                    }
-                }
-            },
-        ) {
-            Text("删除本机保存的接口密钥与配置，不影响 DNS 或个人规则。")
-        }
-    }
 }
 
 // =========================================================================
@@ -1222,6 +1351,7 @@ fun FeedbackModal(
     onDismiss: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
@@ -1233,19 +1363,28 @@ fun FeedbackModal(
     var previewOpen by remember { mutableStateOf(false) }
     var previewBusy by remember { mutableStateOf(false) }
     var previewText by remember { mutableStateOf("") }
+    var previewError by remember { mutableStateOf<String?>(null) }
 
     var submitting by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var receiptId by remember { mutableStateOf<String?>(null) }
     var exportPath by remember { mutableStateOf<String?>(null) }
 
-    val descValid = description.trim().length >= 6
+    val cleanDesc = description.trim()
+    val descValid = cleanDesc.length >= 6 && cleanDesc.toByteArray(Charsets.UTF_8).size >= 6
+
+    fun invalidatePreview() {
+        previewText = ""
+        previewError = null
+    }
 
     DualSheetModal(
         title = "问题反馈",
         subtitle = "直接提交给开发者，无需登录 GitHub",
         onDismiss = onDismiss,
+        dismissable = !submitting && !exporting && !sharing,
         footer = if (receiptId == null) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1257,17 +1396,20 @@ fun FeedbackModal(
                                 submitting = true
                                 error = null
                                 exportPath = null
-                                val reply = repository.submitFeedback(kind, description, contact, includeDiag)
-                                submitting = false
-                                if (reply.ok && reply.id.isNotBlank()) {
-                                    receiptId = reply.id
-                                    description = ""
-                                    contact = ""
-                                    previewText = ""
-                                    previewOpen = false
-                                    onShowMessage("反馈已提交：${reply.id}")
-                                } else {
-                                    error = reply.message.ifBlank { "网络不可用或超时，可切换网络或导出诊断包" }
+                                try {
+                                    val reply = repository.submitFeedback(kind, description, contact, includeDiag)
+                                    if (reply.ok && reply.id.isNotBlank()) {
+                                        receiptId = reply.id
+                                        description = ""
+                                        contact = ""
+                                        invalidatePreview()
+                                        previewOpen = false
+                                        onShowMessage("反馈已提交：${reply.id}")
+                                    } else {
+                                        error = reply.message.ifBlank { "网络不可用或超时，可切换网络或导出诊断包" }
+                                    }
+                                } finally {
+                                    submitting = false
                                 }
                             }
                         },
@@ -1280,13 +1422,16 @@ fun FeedbackModal(
                             scope.launch {
                                 exporting = true
                                 error = null
-                                val reply = repository.exportFeedbackBundle(kind, description, contact, includeDiag)
-                                exporting = false
-                                if (reply.ok && reply.path.isNotBlank()) {
-                                    exportPath = reply.path
-                                    onShowMessage("诊断包已导出：${reply.path}")
-                                } else {
-                                    error = reply.message.ifBlank { "导出诊断包失败" }
+                                try {
+                                    val reply = repository.exportFeedbackBundle(kind, description, contact, includeDiag)
+                                    if (reply.ok && reply.path.isNotBlank()) {
+                                        exportPath = reply.path
+                                        onShowMessage("诊断包已导出：${reply.path}")
+                                    } else {
+                                        error = reply.message.ifBlank { "导出诊断包失败" }
+                                    }
+                                } finally {
+                                    exporting = false
                                 }
                             }
                         },
@@ -1365,7 +1510,26 @@ fun FeedbackModal(
                     NoticeBanner(text = "提交失败（内容已保留）：${error!!}", isError = true)
                 }
                 if (!exportPath.isNullOrBlank()) {
-                    NoticeBanner(text = "诊断包已导出：$exportPath", isError = false)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NoticeBanner(text = "诊断包已导出：$exportPath", isError = false)
+                        DualTonalButton(
+                            text = if (sharing) "正在准备分享…" else "分享诊断包",
+                            enabled = !sharing,
+                            onClick = {
+                                val path = exportPath ?: return@DualTonalButton
+                                scope.launch {
+                                    sharing = true
+                                    try {
+                                        val ok = shareDiagnosticArchive(context, path)
+                                        if (!ok) onShowMessage("无法调起系统分享，请在 Download/AdBlock Pro 查看文件")
+                                    } finally {
+                                        sharing = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 Text("反馈类型", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
@@ -1379,7 +1543,7 @@ fun FeedbackModal(
                             selected = kind == id,
                             onClick = {
                                 kind = id
-                                previewText = ""
+                                invalidatePreview()
                             },
                         )
                     }
@@ -1402,7 +1566,7 @@ fun FeedbackModal(
                     onValueChange = {
                         if (it.length <= 2000) {
                             description = it
-                            previewText = ""
+                            invalidatePreview()
                         }
                     },
                     placeholder = "如：打开 XX App 仍有开屏广告，或开启某功能后某应用异常",
@@ -1415,7 +1579,12 @@ fun FeedbackModal(
                 Text("联系方式（选填 · 仅开发者可见）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
                 DualTextField(
                     value = contact,
-                    onValueChange = { if (it.length <= 120) contact = it },
+                    onValueChange = {
+                        if (it.length <= 120) {
+                            contact = it
+                            invalidatePreview()
+                        }
+                    },
                     placeholder = "酷安 ID / 邮箱，方便回访",
                     enabled = !submitting,
                 )
@@ -1428,7 +1597,7 @@ fun FeedbackModal(
                         enabled = !submitting,
                         onCheckedChange = {
                             includeDiag = it
-                            previewText = ""
+                            invalidatePreview()
                         },
                     )
                     DualDivider()
@@ -1440,9 +1609,17 @@ fun FeedbackModal(
                                 if (previewOpen && descValid && previewText.isBlank() && !previewBusy) {
                                     scope.launch {
                                         previewBusy = true
-                                        val (txt, err) = repository.previewFeedback(kind, description, contact, includeDiag)
-                                        previewBusy = false
-                                        previewText = err ?: txt
+                                        previewError = null
+                                        try {
+                                            val (txt, err) = repository.previewFeedback(kind, description, contact, includeDiag)
+                                            if (err != null) {
+                                                previewError = err
+                                            } else {
+                                                previewText = txt
+                                            }
+                                        } finally {
+                                            previewBusy = false
+                                        }
                                     }
                                 }
                             }
@@ -1467,6 +1644,7 @@ fun FeedbackModal(
                             text = when {
                                 !descValid -> "请先填写至少 6 个字的描述再生成预览。"
                                 previewBusy -> "正在本机生成脱敏预览…"
+                                !previewError.isNullOrBlank() -> previewError!!
                                 previewText.isNotBlank() -> previewText
                                 else -> "展开后由本机生成，不上传原始日志。"
                             },
@@ -1475,7 +1653,7 @@ fun FeedbackModal(
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
                             ),
-                            color = tokens.onCanvasSecondary,
+                            color = if (!previewError.isNullOrBlank()) tokens.red else tokens.onCanvasSecondary,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(tokens.cardHigh)
@@ -1484,6 +1662,83 @@ fun FeedbackModal(
                     }
                 }
             }
+        }
+    }
+}
+
+private suspend fun shareDiagnosticArchive(context: Context, path: String): Boolean = withContext(Dispatchers.IO) {
+    val name = DiagnosticShare.archiveName(path) ?: return@withContext false
+    val source = File(DiagnosticShare.EXPORT_DIR, name)
+    val copy = RootShell.run("cat ${RootShell.quote(source.path)}", 10_000L)
+    if (copy.code != 0 || copy.stdout.isEmpty()) return@withContext false
+    if (!DiagnosticShare.hasArchiveMagic(name, copy.stdout)) return@withContext false
+    val targetDir = File(context.cacheDir, "diag")
+    val target = File(targetDir, name)
+    try {
+        targetDir.mkdirs()
+        targetDir.listFiles()?.forEach { existing -> if (existing.name != name) existing.delete() }
+        target.writeBytes(copy.stdout)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = DiagnosticShare.mimeType(name)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, "分享诊断包")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        withContext(Dispatchers.Main) {
+            context.startActivity(chooser)
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+@Composable
+private fun InlineConfirmCard(
+    title: String,
+    body: String,
+    confirmText: String,
+    busy: Boolean,
+    danger: Boolean = false,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    DualCard(
+        containerColor = if (danger) tokens.redContainer else tokens.amberContainer,
+        insidePadding = PaddingValues(12.dp),
+    ) {
+        val fg = if (danger) tokens.onRedContainer else tokens.onAmberContainer
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = fg,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodySmall,
+            color = fg.copy(alpha = 0.9f),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DualTonalButton(
+                text = "取消",
+                enabled = !busy,
+                onClick = onCancel,
+                modifier = Modifier.weight(1f),
+            )
+            DualPrimaryButton(
+                text = confirmText,
+                enabled = !busy,
+                onClick = onConfirm,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
