@@ -53,6 +53,8 @@ import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.OperationLogEntry
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
+import com.ccmra.adblockpro.ui.theme.DualLinearProgress
+import com.ccmra.adblockpro.ui.theme.DualLoadingCard
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
@@ -211,20 +213,27 @@ fun LogsScreen(
 
         if (groupedByDay.isEmpty()) {
             item(key = "logs_empty") {
-                DualCard(insidePadding = PaddingValues(24.dp)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = if (loading) "正在读取日志…" else if (logs.isEmpty()) "暂无操作记录" else "没有符合条件的日志",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = tokens.onCanvas,
-                        )
+                if (loading) {
+                    DualLoadingCard(message = "正在读取运行日志…", skeletonLines = 3)
+                } else {
+                    DualCard(insidePadding = PaddingValues(24.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = if (logs.isEmpty()) "暂无操作记录" else "没有符合条件的日志",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = tokens.onCanvas,
+                            )
+                        }
                     }
                 }
             }
         } else {
+            if (loading) {
+                item(key = "logs_refreshing") { DualLinearProgress() }
+            }
             groupedByDay.forEach { (day, entries) ->
                 item(key = "day_$day") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

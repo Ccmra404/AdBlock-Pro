@@ -59,6 +59,7 @@ import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualLinearProgress
+import com.ccmra.adblockpro.ui.theme.DualLoadingCard
 import com.ccmra.adblockpro.ui.theme.DualMenuOption
 import com.ccmra.adblockpro.ui.theme.DualPopupMenu
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
@@ -330,12 +331,20 @@ fun RulesScreen(
 
                         Spacer(Modifier.height(10.dp))
                         if (sortedCatalogItems.isEmpty()) {
-                            Text(
-                                text = if (catalogLoading) "正在读取推荐规则…" else "暂无可用推荐规则，可点上方「刷新目录」重试。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.onCanvasSecondary,
-                                modifier = Modifier.padding(vertical = 12.dp),
-                            )
+                            if (catalogLoading) {
+                                DualLoadingCard(
+                                    message = "正在加载在线推荐规则目录…",
+                                    subtitle = "首次拉取在线清单可能需要 1–3 秒",
+                                    skeletonLines = 2,
+                                )
+                            } else {
+                                Text(
+                                    text = "暂无可用推荐规则，可点上方「刷新目录」重试。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.onCanvasSecondary,
+                                    modifier = Modifier.padding(vertical = 12.dp),
+                                )
+                            }
                         } else {
                             sortedCatalogItems.forEachIndexed { idx, item ->
                                 val alreadyAdded = item.url in knownUrls

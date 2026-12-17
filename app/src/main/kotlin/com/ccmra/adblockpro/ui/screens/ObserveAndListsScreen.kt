@@ -92,6 +92,7 @@ import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualIconWell
 import com.ccmra.adblockpro.ui.theme.DualLinearProgress
+import com.ccmra.adblockpro.ui.theme.DualLoadingCard
 import com.ccmra.adblockpro.ui.theme.DualMenuOption
 import com.ccmra.adblockpro.ui.theme.DualPopupMenu
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
@@ -1347,13 +1348,17 @@ private fun LiveStreamSection(
                 }
             }
             filtered.isEmpty() -> {
-                Surface(shape = RoundedCornerShape(14.dp), color = innerSurfaceBg, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = if (loading) "正在读取实时 DNS 记录…" else "暂无匹配的查询记录，切到目标应用触发网络请求后点刷新即可。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                if (loading) {
+                    DualLoadingCard(message = "正在读取实时 DNS 记录…", skeletonLines = 2)
+                } else {
+                    Surface(shape = RoundedCornerShape(14.dp), color = innerSurfaceBg, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "暂无匹配的查询记录，切到目标应用触发网络请求后点刷新即可。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
                 }
             }
             else -> {

@@ -92,6 +92,7 @@ class AppDataParsersTest {
             per_app_tproxy=on
             per_app_dns_mode=tproxy
             block_httpdns=on
+            ipv6_dns_mode=redirect
             sni_supported=1
             history=20261216215306-15453:15453,20261215215246-15089:15089
         """.trimIndent()
@@ -101,8 +102,17 @@ class AppDataParsersTest {
         assertTrue(status.dnsRedirect)
         assertTrue(status.sniSupported)
         assertTrue(status.httpdnsBlocked)
+        assertTrue(status.ipv6DnsEnabled)
+        assertFalse(status.ipv6DnsBlocked)
+        assertEquals("redirect", status.ipv6DnsMode)
         assertEquals(2, status.history.size)
         assertEquals("20261216215306-15453", status.history[0].id)
+
+        val blockStatus = ModuleStatusParser.parse("enable_ipv6_dns=true\nblock_ipv6_dns=true")
+        assertEquals("block", blockStatus.ipv6DnsMode)
+        val policy = AppDataParsers.parseDnsPolicy("available=1\nblock_mode=ip\noptimistic_cache=on\nblock_doh_canary=on\nblock_dot_853=off", httpdnsBlocked = true, ipv6DnsMode = "redirect")
+        assertEquals("redirect", policy.ipv6DnsMode)
+        assertTrue(policy.blockHttpDns)
     }
 
     @Test

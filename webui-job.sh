@@ -92,6 +92,7 @@ case "$1" in
    add-whitelist|add-blacklist|remove-whitelist|remove-blacklist) echo "$3" | "$BB" grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || exit 1 ;;
    per-app-tproxy|auto-update|autostart|vpn-compat|notice) case "$3" in on|off) ;; *) exit 1;; esac ;;
    httpdns) case "$3" in on|off) ;; *) exit 1;; esac ;;
+   ipv6-dns) case "$3" in off|redirect|block) ;; *) exit 1;; esac ;;
    set-mode) case "$3" in light|balanced|strict) ;; *) exit 1;; esac ;;
    set-source) case "$4" in on|off) ;; *) exit 1;; esac; case "$5" in ''|light|balanced|strict) ;; *[!0-9]*) exit 1;; esac; [ ${#5} -le 20 ] || exit 1; case "$3" in shared) ;; https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac ;;
    subscription-set)
@@ -212,7 +213,7 @@ case "$1" in
   code=$?
   printf '%s\n' "$result"
   case "$2" in
-   add-whitelist|add-blacklist|remove-whitelist|remove-blacklist|import-lists|import-personal|export-rules|auto-update|autostart|vpn-compat|notice|per-app-tproxy|set-mode|set-source|add-source|remove-source|rename-source|edit-source|app-filter-set|httpdns) loggable=1 ;;
+   add-whitelist|add-blacklist|remove-whitelist|remove-blacklist|import-lists|import-personal|export-rules|auto-update|autostart|vpn-compat|notice|per-app-tproxy|set-mode|set-source|add-source|remove-source|rename-source|edit-source|app-filter-set|httpdns|ipv6-dns) loggable=1 ;;
    *) loggable=0 ;;
   esac
   case "$event_id" in ''|*[!0-9]*) loggable=0 ;; esac
@@ -324,11 +325,12 @@ case "$1" in
  start)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-httpdns|clear-app-cache) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-ipv6-dns|--set-httpdns|clear-app-cache) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
   case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  if [ "$3" = --set-ipv6-dns ]; then case "$4" in off|redirect|block) ;; *) exit 1;; esac; fi
   if [ "$3" = --observe ]; then case "$4" in 5|10|15|30|60|90) ;; *) exit 1;; esac; fi
   if [ "$3" = --rollback-history ]; then echo "$4" | "$BB" grep -Eq '^[0-9]{14}-[0-9]+$' || exit 1; fi
   if [ "$3" = clear-app-cache ]; then case "$4" in android|com.android.systemui) exit 1;; esac; [ ${#4} -le 200 ] && printf '%s\n' "$4" | "$BB" grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || exit 1; fi
@@ -351,11 +353,12 @@ case "$1" in
  worker)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-httpdns|clear-app-cache) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-ipv6-dns|--set-httpdns|clear-app-cache) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
   case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  if [ "$3" = --set-ipv6-dns ]; then case "$4" in off|redirect|block) ;; *) exit 1;; esac; fi
   if [ "$3" = --observe ]; then case "$4" in 5|10|15|30|60|90) ;; *) exit 1;; esac; fi
   # Serialize privileged mutations from multiple WebUI sessions.
   if prepare_worker_cgroup; then
@@ -378,11 +381,12 @@ case "$1" in
  execute)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-httpdns|clear-app-cache) ;; *) exit 1 ;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-ipv6-dns|--set-httpdns|clear-app-cache) ;; *) exit 1 ;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
   case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  if [ "$3" = --set-ipv6-dns ]; then case "$4" in off|redirect|block) ;; *) exit 1;; esac; fi
   if [ "$3" = clear-app-cache ]; then case "$4" in android|com.android.systemui) exit 1;; esac; [ ${#4} -le 200 ] && printf '%s\n' "$4" | "$BB" grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || exit 1; fi
   if [ "$3" = --observe ]; then
     exec /system/bin/sh "$MODDIR/bindhosts.sh" "$3" "$4" "$2" "${5:-}"

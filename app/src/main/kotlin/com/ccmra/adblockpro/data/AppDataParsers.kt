@@ -169,13 +169,16 @@ object AppDataParsers {
     }
 
     /** Parses `bindhosts.sh --dns-policy-info` output. */
-    fun parseDnsPolicy(raw: String, httpdnsBlocked: Boolean = false): DnsPolicyInfo {
+    fun parseDnsPolicy(raw: String, httpdnsBlocked: Boolean = false, ipv6DnsMode: String = "off"): DnsPolicyInfo {
         val map = LinkedHashMap<String, String>()
         for (line in raw.lineSequence()) {
             val t = line.trim()
             val eq = t.indexOf('=')
             if (eq > 0) map[t.substring(0, eq).trim()] = t.substring(eq + 1).trim()
         }
+        val normalizedV6 = map["ipv6_dns_mode"]?.takeIf { it in setOf("off", "redirect", "block") }
+            ?: ipv6DnsMode.takeIf { it in setOf("off", "redirect", "block") }
+            ?: "off"
         return DnsPolicyInfo(
             available = map["available"] == "1",
             blockMode = map["block_mode"]?.takeIf { it in setOf("ip", "nxdomain", "refused") } ?: "ip",
@@ -183,6 +186,7 @@ object AppDataParsers {
             blockDohCanary = map["block_doh_canary"] == "on",
             blockDot853 = map["block_dot_853"] == "on",
             blockHttpDns = httpdnsBlocked || map["block_httpdns"] == "on",
+            ipv6DnsMode = normalizedV6,
         )
     }
 

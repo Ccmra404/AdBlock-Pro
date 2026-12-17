@@ -89,6 +89,7 @@ import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualIconWell
 import com.ccmra.adblockpro.ui.theme.DualLinearProgress
+import com.ccmra.adblockpro.ui.theme.DualLoadingCard
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualSheetModal
@@ -262,12 +263,16 @@ fun TrustedWifiModal(
             }
 
             if (state.ssids.isEmpty()) {
-                DualCard(insidePadding = PaddingValues(16.dp)) {
-                    Text(
-                        text = if (loading) "正在读取信任 Wi-Fi…" else "尚未添加信任 Wi-Fi。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                    )
+                if (loading) {
+                    DualLoadingCard(message = "正在读取信任 Wi-Fi…", skeletonLines = 2)
+                } else {
+                    DualCard(insidePadding = PaddingValues(16.dp)) {
+                        Text(
+                            text = "尚未添加信任 Wi-Fi。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
                 }
             } else {
                 DualGroupedSection(
@@ -512,12 +517,20 @@ fun AppFilterModal(
             }
             if (filteredApps.isEmpty()) {
                 item(key = "empty") {
-                    DualCard(insidePadding = PaddingValues(16.dp)) {
-                        Text(
-                            text = if (loading) "正在读取应用过滤列表…" else "暂无匹配应用",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onCanvasSecondary,
+                    if (loading) {
+                        DualLoadingCard(
+                            message = "正在扫描本机应用与排除名单…",
+                            subtitle = "加载完成后可按用户应用 / 系统应用筛选",
+                            skeletonLines = 3,
                         )
+                    } else {
+                        DualCard(insidePadding = PaddingValues(16.dp)) {
+                            Text(
+                                text = "暂无匹配应用",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
                     }
                 }
             } else {
@@ -776,13 +789,11 @@ fun DnsUpstreamModal(
             }
 
             if (loading && info == null) {
-                DualCard(insidePadding = PaddingValues(16.dp)) {
-                    Text(
-                        text = "正在读取当前 DNS 上游配置…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                    )
-                }
+                DualLoadingCard(
+                    message = "正在读取当前 DNS 上游配置…",
+                    subtitle = "加载完成后自动填充上游与引导节点",
+                    skeletonLines = 3,
+                )
             } else {
                 // Quick presets
                 Row(
@@ -1121,7 +1132,10 @@ fun BackupRestoreModal(
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.onCanvasSecondary,
                 )
-                if (backups.isNotEmpty()) {
+                if (loading && backups.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    DualLoadingCard(message = "正在扫描配置备份文件…", skeletonLines = 2)
+                } else if (backups.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         backups.take(6).forEach { file ->
@@ -1298,26 +1312,30 @@ fun AiSettingsModal(
         ) {
             if (loading || busy) DualLinearProgress()
 
-            DualCard(insidePadding = PaddingValues(14.dp)) {
-                val cfg = config
-                if (cfg?.configured == true) {
-                    Text(
-                        text = "当前配置已保存",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.green,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "接口：${cfg.endpoint}\n模型：${cfg.model}\nAPI 密钥：${if (cfg.hasKey) "已保存（不回显）" else "未设置"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                    )
-                } else {
-                    Text(
-                        text = if (loading) "正在读取 AI 接口状态…" else "尚未配置 AI 接口，可先点下方预设快速填入。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                    )
+            val cfg = config
+            if (loading && cfg == null) {
+                DualLoadingCard(message = "正在读取 AI 接口状态…", skeletonLines = 1)
+            } else {
+                DualCard(insidePadding = PaddingValues(14.dp)) {
+                    if (cfg?.configured == true) {
+                        Text(
+                            text = "当前配置已保存",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.green,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "接口：${cfg.endpoint}\n模型：${cfg.model}\nAPI 密钥：${if (cfg.hasKey) "已保存（不回显）" else "未设置"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    } else {
+                        Text(
+                            text = "尚未配置 AI 接口，可先点下方预设快速填入。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
                 }
             }
 

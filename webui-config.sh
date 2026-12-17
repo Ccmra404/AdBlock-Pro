@@ -393,6 +393,10 @@ case "$1" in
     case "$2" in on|off) ;; *) echo '[!] Expected on or off.' >&2; exit 1 ;; esac
     "$BB" sh "$MODDIR/bindhosts.sh" --set-httpdns "$2" || exit 1
     ;;
+  ipv6-dns)
+    case "$2" in off|redirect|block) ;; *) echo '[!] Expected off, redirect, or block.' >&2; exit 1 ;; esac
+    "$BB" sh "$MODDIR/bindhosts.sh" --set-ipv6-dns "$2" || exit 1
+    ;;
   set-mode)
     case "$2" in light|balanced|strict) ;; *) echo '[!] Invalid blocking profile.' >&2; exit 1 ;; esac
     printf '%s\n' "$2" > "$DIR/blocking-mode.tmp" && mv "$DIR/blocking-mode.tmp" "$DIR/blocking-mode" || exit 1

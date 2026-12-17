@@ -120,6 +120,13 @@ object ModuleStatusParser {
             "vpn_compat_state" -> status.copy(vpnCompatState = value)
             "private_dns_mode" -> status.copy(privateDnsMode = value)
             "enable_ipv6_dns" -> status.copy(ipv6DnsEnabled = value == "true" || value == "on")
+            "block_ipv6_dns" -> status.copy(ipv6DnsBlocked = value == "true" || value == "on")
+            "ipv6_dns_mode" -> when (value) {
+                "redirect" -> status.copy(ipv6DnsEnabled = true, ipv6DnsBlocked = false)
+                "block" -> status.copy(ipv6DnsEnabled = true, ipv6DnsBlocked = true)
+                "off" -> status.copy(ipv6DnsEnabled = false, ipv6DnsBlocked = false)
+                else -> status
+            }
             "auto_update" -> status.copy(autoUpdate = value != "off" && value != "false" && value != "0")
             "autostart" -> status.copy(autostart = value != "off" && value != "false" && value != "0")
             "notice_enabled" -> status.copy(noticeEnabled = value != "off" && value != "false" && value != "0")
