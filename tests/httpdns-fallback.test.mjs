@@ -31,6 +31,16 @@ const EXPECTED_HTTPDNS_IPS = [
   '119.29.29.98',
   '119.29.29.99',
   '180.76.76.200',
+  '180.184.1.1',
+  '180.184.2.2',
+];
+
+const EXPECTED_HTTPDNS_IPV6 = [
+  '2400:3200::1',
+  '2400:3200:baba::1',
+  '2402:4e00::',
+  '2402:4e00:1::',
+  '2400:da00::6666',
 ];
 
 const iptablesMock = [
@@ -211,6 +221,8 @@ test('iptables.sh does not install ADGUARD_BLOCK_HTTPDNS when block_httpdns=off'
   const state = f.read();
   assert.deepEqual(state['filter:OUTPUT'], []);
   assert.equal(state['filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
+  assert.deepEqual(state['ip6:filter:OUTPUT'], []);
+  assert.equal(state['ip6:filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
   assert.equal(state['nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS').length, 1);
 });
 
@@ -221,7 +233,7 @@ test('iptables.sh installs ADGUARD_BLOCK_HTTPDNS only on TCP 80/443 and UDP 443,
   assert.equal(res.status, 0, res.stderr);
   const state = f.read();
   assert.deepEqual(state['filter:OUTPUT'], ['-j ADGUARD_BLOCK_HTTPDNS']);
-  assert.deepEqual(state['ip6:filter:OUTPUT'], [], 'IPv6 filter table remains untouched');
+  assert.deepEqual(state['ip6:filter:OUTPUT'], ['-j ADGUARD_BLOCK_HTTPDNS']);
   const chain = state['filter:ADGUARD_BLOCK_HTTPDNS'];
   assert.ok(Array.isArray(chain));
   assert.equal(chain[0], '-m owner --uid-owner root --gid-owner net_raw -j RETURN');
@@ -242,22 +254,47 @@ test('iptables.sh installs ADGUARD_BLOCK_HTTPDNS only on TCP 80/443 and UDP 443,
     );
   }
 
+  const chain6 = state['ip6:filter:ADGUARD_BLOCK_HTTPDNS'];
+  assert.ok(Array.isArray(chain6));
+  assert.equal(chain6[0], '-m owner --uid-owner root --gid-owner net_raw -j RETURN');
+  assert.equal(chain6[1], '-m owner --uid-owner 10123 -j RETURN');
+  for (const ip of EXPECTED_HTTPDNS_IPV6) {
+    assert.ok(
+      chain6.includes(`-d ${ip} -p tcp --dport 80 -j REJECT --reject-with tcp-reset`),
+      `missing IPv6 TCP 80 tcp-reset for ${ip}`,
+    );
+    assert.ok(
+      chain6.includes(`-d ${ip} -p tcp --dport 443 -j REJECT --reject-with tcp-reset`),
+      `missing IPv6 TCP 443 tcp-reset for ${ip}`,
+    );
+    assert.ok(
+      chain6.includes(`-d ${ip} -p udp --dport 443 -j REJECT --reject-with icmp6-port-unreachable`),
+      `missing IPv6 UDP 443 icmp6-port-unreachable for ${ip}`,
+    );
+  }
+
   // Never touch port 53; every REJECT rule targets only port 80 or 443.
   assert.equal(chain.some(rule => /--dport 53\b/.test(rule)), false);
+  assert.equal(chain6.some(rule => /--dport 53\b/.test(rule)), false);
   const rejectRules = chain.filter(rule => rule.includes('-j REJECT'));
   assert.equal(rejectRules.length, EXPECTED_HTTPDNS_IPS.length * 3);
-  for (const rule of rejectRules) {
+  const rejectRules6 = chain6.filter(rule => rule.includes('-j REJECT'));
+  assert.equal(rejectRules6.length, EXPECTED_HTTPDNS_IPV6.length * 3);
+  for (const rule of [...rejectRules, ...rejectRules6]) {
     assert.match(rule, /--dport (80|443)\b/);
   }
 
   // Repeated enable stays idempotent without duplicating OUTPUT jumps.
   assert.equal(f.run('enable', { TEST_BLOCK_HTTPDNS: 'on', TEST_APP_UIDS: '10123\n' }).status, 0);
   assert.deepEqual(f.read()['filter:OUTPUT'], ['-j ADGUARD_BLOCK_HTTPDNS']);
+  assert.deepEqual(f.read()['ip6:filter:OUTPUT'], ['-j ADGUARD_BLOCK_HTTPDNS']);
 
-  // disable cleans up jump and chain completely.
+  // disable cleans up jump and chain completely across both IPv4 and IPv6.
   assert.equal(f.run('disable').status, 0);
   assert.deepEqual(f.read()['filter:OUTPUT'], []);
   assert.equal(f.read()['filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
+  assert.deepEqual(f.read()['ip6:filter:OUTPUT'], []);
+  assert.equal(f.read()['ip6:filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
 });
 
 for (const vpnMode of ['vpn', 'netproxy_tun', 'netproxy_ebpf']) {
@@ -269,6 +306,8 @@ for (const vpnMode of ['vpn', 'netproxy_tun', 'netproxy_ebpf']) {
     assert.equal(f.run('enable', { TEST_BLOCK_HTTPDNS: 'on' }).status, 0);
     assert.deepEqual(f.read()['filter:OUTPUT'], []);
     assert.equal(f.read()['filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
+    assert.deepEqual(f.read()['ip6:filter:OUTPUT'], []);
+    assert.equal(f.read()['ip6:filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
   });
 }
 
@@ -279,6 +318,8 @@ test('iptables.sh rolls back only ADGUARD_BLOCK_HTTPDNS on rule failure and keep
   const state = f.read();
   assert.deepEqual(state['filter:OUTPUT'], []);
   assert.equal(state['filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
+  assert.deepEqual(state['ip6:filter:OUTPUT'], []);
+  assert.equal(state['ip6:filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
   assert.equal(state['nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS').length, 1);
 });
 

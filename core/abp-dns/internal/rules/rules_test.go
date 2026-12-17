@@ -532,3 +532,49 @@ func TestDenyAllowModifier(t *testing.T) {
 		assertNoMatch(t, e, "ok.example.com")
 	})
 }
+
+func TestCompactRawFidelityAndOverflowChaining(t *testing.T) {
+	e := New()
+	loadLines(t, e, "listA", false,
+		"plain.example",
+		"||adblock.example^",
+		"@@||allow.example^",
+		"||imp.example^$important",
+		"0.0.0.0 zero.example",
+		"127.0.0.1 loop.example",
+		"||MiXeD.Example^",
+		"||typed.example^$dnstype=A",
+		"||exotic.example^$dnstype=CAA",
+	)
+	loadLines(t, e, "listB", false,
+		"||typed.example^$dnstype=AAAA",
+		"||adblock.example^", // second list on same domain -> overflow chain, listA still wins
+	)
+
+	cases := []struct {
+		domain   string
+		qtype    uint16
+		wantV    Verdict
+		wantRule string
+		wantList string
+	}{
+		{"plain.example", dns.TypeA, VerdictBlock, "plain.example", "listA"},
+		{"sub.adblock.example", dns.TypeA, VerdictBlock, "||adblock.example^", "listA"},
+		{"allow.example", dns.TypeA, VerdictAllow, "@@||allow.example^", "listA"},
+		{"imp.example", dns.TypeA, VerdictBlock, "||imp.example^$important", "listA"},
+		{"zero.example", dns.TypeA, VerdictBlock, "0.0.0.0 zero.example", "listA"},
+		{"loop.example", dns.TypeA, VerdictBlock, "127.0.0.1 loop.example", "listA"},
+		{"mixed.example", dns.TypeA, VerdictBlock, "||MiXeD.Example^", "listA"},
+		{"typed.example", dns.TypeA, VerdictBlock, "||typed.example^$dnstype=A", "listA"},
+		{"typed.example", dns.TypeAAAA, VerdictBlock, "||typed.example^$dnstype=AAAA", "listB"},
+		{"typed.example", dns.TypeTXT, VerdictNone, "", ""},
+		{"exotic.example", dns.TypeCAA, VerdictBlock, "||exotic.example^$dnstype=CAA", "listA"},
+		{"exotic.example", dns.TypeA, VerdictNone, "", ""},
+	}
+	for _, tc := range cases {
+		got := e.Match(tc.domain, tc.qtype)
+		if got.Verdict != tc.wantV || got.Rule != tc.wantRule || got.ListID != tc.wantList {
+			t.Fatalf("Match(%q, %d) = %+v, want verdict=%v rule=%q list=%q", tc.domain, tc.qtype, got, tc.wantV, tc.wantRule, tc.wantList)
+		}
+	}
+}

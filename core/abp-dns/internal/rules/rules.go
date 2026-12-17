@@ -28,6 +28,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/miekg/dns"
 )
@@ -94,86 +95,415 @@ const (
 	matchWildcard
 )
 
-type rule struct {
+// rawKind encodes canonical rule text forms so 99%+ of rules do not need to
+// store a separate copy of the original raw line alongside their map key.
+type rawKind uint8
+
+const (
+	rawPlain            rawKind = iota // "<pattern>"
+	rawAdBlock                         // "||<pattern>^"
+	rawAdBlockAllow                    // "@@||<pattern>^"
+	rawAdBlockImportant                // "||<pattern>^$important"
+	rawHosts0                          // "0.0.0.0 <pattern>"
+	rawHosts127                        // "127.0.0.1 <pattern>"
+	rawCustom                          // stored verbatim in entry.raw
+)
+
+// Inline uint32 layout stored directly in bucket exact/suffix maps (zero pointers):
+//   - bit 31:     0 = inline rule, 1 = index into bucket.overflow
+//   - bits 0..15: interned listID index (uint16)
+//   - bits 16..18: rawKind (0..5)
+//   - bit 19:     allow flag
+const (
+	overflowBit      uint32 = 1 << 31
+	inlineRawShift          = 16
+	inlineRawMask    uint32 = 0x7 << inlineRawShift
+	inlineAllowBit   uint32 = 1 << 19
+	maxInlineListIdx        = 0xffff
+)
+
+func packInline(listIdx uint16, rk rawKind, allow bool) uint32 {
+	v := uint32(listIdx) | (uint32(rk) << inlineRawShift)
+	if allow {
+		v |= inlineAllowBit
+	}
+	return v
+}
+
+func unpackInline(v uint32) (listIdx uint16, rk rawKind, allow bool) {
+	return uint16(v & 0xffff), rawKind((v & inlineRawMask) >> inlineRawShift), (v & inlineAllowBit) != 0
+}
+
+type typeFilter struct {
+	neg   bool
+	mask  uint16
+	extra []uint16
+}
+
+func (f typeFilter) empty() bool {
+	return f.mask == 0 && len(f.extra) == 0
+}
+
+func qtypeBit(qtype uint16) uint16 {
+	switch qtype {
+	case dns.TypeA:
+		return 1 << 0
+	case dns.TypeAAAA:
+		return 1 << 1
+	case dns.TypeHTTPS:
+		return 1 << 2
+	case dns.TypeSVCB:
+		return 1 << 3
+	case dns.TypeCNAME:
+		return 1 << 4
+	case dns.TypeTXT:
+		return 1 << 5
+	case dns.TypePTR:
+		return 1 << 6
+	case dns.TypeMX:
+		return 1 << 7
+	case dns.TypeSRV:
+		return 1 << 8
+	case dns.TypeNS:
+		return 1 << 9
+	case dns.TypeSOA:
+		return 1 << 10
+	case dns.TypeANY:
+		return 1 << 11
+	default:
+		return 0
+	}
+}
+
+func (f typeFilter) matches(qtype uint16) bool {
+	if qtype == 0 || f.empty() {
+		return true
+	}
+	hit := false
+	if bit := qtypeBit(qtype); bit != 0 {
+		hit = (f.mask & bit) != 0
+	} else {
+		for _, t := range f.extra {
+			if t == qtype {
+				hit = true
+				break
+			}
+		}
+	}
+	if f.neg {
+		return !hit
+	}
+	return hit
+}
+
+// overflowEntry stores rules that carry modifiers ($dnstype/$denyallow),
+// non-canonical raw text, or share a domain key with another rule in the same
+// priority bucket. Entries live in a flat slice linked by next (-1 = end).
+type overflowEntry struct {
 	raw       string
-	listID    string
-	pattern   string
-	kind      matchKind
-	wildParts []string
-	personal  bool
+	listIdx   uint16
+	rk        rawKind
 	allow     bool
-	important bool
-	prio      priority
-	include   map[uint16]struct{}
-	exclude   map[uint16]struct{}
+	tf        typeFilter
+	denyAllow []string
+	next      int32
+}
+
+type wildcardRule struct {
+	raw       string
+	pattern   string
+	listIdx   uint16
+	rk        rawKind
+	allow     bool
+	tf        typeFilter
+	wildParts []string
 	denyAllow []string
 }
 
+// stringArena packs immutable normalized domain/rule strings into 64 KiB slabs
+// so loading 100k+ rules produces ~50 heap slabs instead of 200k+ tiny string
+// objects for the Go GC to track.
+const arenaSlabSize = 64 * 1024
+
+type stringArena struct {
+	slabs [][]byte
+	cur   []byte
+}
+
+func (a *stringArena) intern(s string) string {
+	if s == "" {
+		return ""
+	}
+	n := len(s)
+	if n > arenaSlabSize/4 {
+		return strings.Clone(s)
+	}
+	if cap(a.cur)-len(a.cur) < n {
+		a.cur = make([]byte, 0, arenaSlabSize)
+		a.slabs = append(a.slabs, a.cur)
+	}
+	start := len(a.cur)
+	a.cur = append(a.cur, s...)
+	return unsafe.String(&a.cur[start], n)
+}
+
 type bucket struct {
-	exact     map[string][]*rule
-	suffix    map[string][]*rule
-	wildcards []*rule
+	exact     map[string]uint32
+	suffix    map[string]uint32
+	overflow  []overflowEntry
+	wildcards []wildcardRule
+	count     int
 }
 
-func newBucket() *bucket {
-	return &bucket{
-		exact:  make(map[string][]*rule),
-		suffix: make(map[string][]*rule),
+func (b *bucket) addDomain(arena *stringArena, target *map[string]uint32, pattern string, listIdx uint16, rk rawKind, raw string, allow bool, tf typeFilter, denyAllow []string) {
+	b.count++
+	m := *target
+	if m == nil {
+		m = make(map[string]uint32)
+		*target = m
 	}
-}
 
-func (b *bucket) add(r *rule) {
-	switch r.kind {
-	case matchExact:
-		b.exact[r.pattern] = append(b.exact[r.pattern], r)
-	case matchSuffix:
-		b.suffix[r.pattern] = append(b.suffix[r.pattern], r)
-	default:
-		b.wildcards = append(b.wildcards, r)
+	canInline := tf.empty() && len(denyAllow) == 0 && rk != rawCustom
+	cur, exists := m[pattern]
+	if !exists {
+		key := arena.intern(pattern)
+		if canInline {
+			m[key] = packInline(listIdx, rk, allow)
+			return
+		}
+		idx := b.appendOverflow(arena, listIdx, rk, raw, allow, tf, denyAllow)
+		m[key] = overflowBit | uint32(idx)
+		return
 	}
+
+	// Duplicate identical inline rule in the same bucket: keep compact inline
+	// representation without promoting to overflow.
+	if cur&overflowBit == 0 && canInline && cur == packInline(listIdx, rk, allow) {
+		return
+	}
+
+	newIdx := b.appendOverflow(arena, listIdx, rk, raw, allow, tf, denyAllow)
+	if cur&overflowBit == 0 {
+		oldList, oldRK, oldAllow := unpackInline(cur)
+		headIdx := int32(len(b.overflow))
+		b.overflow = append(b.overflow, overflowEntry{
+			listIdx: oldList,
+			rk:      oldRK,
+			allow:   oldAllow,
+			next:    int32(newIdx),
+		})
+		m[pattern] = overflowBit | uint32(headIdx)
+		return
+	}
+
+	tail := int32(cur &^ overflowBit)
+	for b.overflow[tail].next >= 0 {
+		tail = b.overflow[tail].next
+	}
+	b.overflow[tail].next = int32(newIdx)
 }
 
-func (b *bucket) match(name string, qtype uint16, out []*rule) []*rule {
-	for _, r := range b.exact[name] {
-		if r.matchesType(qtype) && !r.isDeniedAllow(name) {
-			out = append(out, r)
+func (b *bucket) appendOverflow(arena *stringArena, listIdx uint16, rk rawKind, raw string, allow bool, tf typeFilter, denyAllow []string) int {
+	var storedRaw string
+	if rk == rawCustom {
+		storedRaw = arena.intern(raw)
+	}
+	var storedDA []string
+	if len(denyAllow) > 0 {
+		storedDA = make([]string, len(denyAllow))
+		for i, d := range denyAllow {
+			storedDA[i] = arena.intern(d)
 		}
 	}
-	for d := name; ; {
-		for _, r := range b.suffix[d] {
-			if r.matchesType(qtype) && !r.isDeniedAllow(name) {
-				out = append(out, r)
+	idx := len(b.overflow)
+	b.overflow = append(b.overflow, overflowEntry{
+		raw:       storedRaw,
+		listIdx:   listIdx,
+		rk:        rk,
+		allow:     allow,
+		tf:        tf,
+		denyAllow: storedDA,
+		next:      -1,
+	})
+	return idx
+}
+
+func (b *bucket) addWildcard(arena *stringArena, pattern string, listIdx uint16, rk rawKind, raw string, allow bool, tf typeFilter, denyAllow []string) {
+	b.count++
+	internedPat := arena.intern(pattern)
+	var storedRaw string
+	if rk == rawCustom {
+		storedRaw = arena.intern(raw)
+	}
+	var storedDA []string
+	if len(denyAllow) > 0 {
+		storedDA = make([]string, len(denyAllow))
+		for i, d := range denyAllow {
+			storedDA[i] = arena.intern(d)
+		}
+	}
+	b.wildcards = append(b.wildcards, wildcardRule{
+		raw:       storedRaw,
+		pattern:   internedPat,
+		listIdx:   listIdx,
+		rk:        rk,
+		allow:     allow,
+		tf:        tf,
+		wildParts: splitGlob(internedPat),
+		denyAllow: storedDA,
+	})
+}
+
+func (b *bucket) matchValue(e *Engine, name, pattern string, v uint32, qtype uint16) (Result, bool) {
+	if v&overflowBit == 0 {
+		listIdx, rk, allow := unpackInline(v)
+		return e.makeResult(allow, listIdx, rk, "", pattern), true
+	}
+	for idx := int32(v &^ overflowBit); idx >= 0; {
+		ent := &b.overflow[idx]
+		if ent.tf.matches(qtype) && !isDeniedAllow(ent.denyAllow, name) {
+			return e.makeResult(ent.allow, ent.listIdx, ent.rk, ent.raw, pattern), true
+		}
+		idx = ent.next
+	}
+	return Result{}, false
+}
+
+// match finds the winning rule in this priority band. Every priority band is
+// homogeneous (all allow or all block by computePriority), so the first match
+// in precedence order (exact > longest suffix > wildcard) wins immediately.
+func (b *bucket) match(e *Engine, name string, qtype uint16) (Result, bool) {
+	if b.count == 0 {
+		return Result{}, false
+	}
+	if len(b.exact) > 0 {
+		if v, ok := b.exact[name]; ok {
+			if res, hit := b.matchValue(e, name, name, v, qtype); hit {
+				return res, true
 			}
 		}
-		i := strings.IndexByte(d, '.')
-		if i < 0 {
-			break
-		}
-		d = d[i+1:]
 	}
-	for _, r := range b.wildcards {
-		if r.matchesType(qtype) && globMatchParts(r.wildParts, name) && !r.isDeniedAllow(name) {
-			out = append(out, r)
+	if len(b.suffix) > 0 {
+		for d := name; ; {
+			if v, ok := b.suffix[d]; ok {
+				if res, hit := b.matchValue(e, name, d, v, qtype); hit {
+					return res, true
+				}
+			}
+			i := strings.IndexByte(d, '.')
+			if i < 0 {
+				break
+			}
+			d = d[i+1:]
 		}
 	}
-	return out
+	for i := range b.wildcards {
+		w := &b.wildcards[i]
+		if w.tf.matches(qtype) && globMatchParts(w.wildParts, name) && !isDeniedAllow(w.denyAllow, name) {
+			return e.makeResult(w.allow, w.listIdx, w.rk, w.raw, w.pattern), true
+		}
+	}
+	return Result{}, false
 }
 
 // Engine is a concurrency-safe rule set. It is safe for concurrent Match
 // calls and for loads that happen while queries are being matched.
 type Engine struct {
 	mu      sync.RWMutex
-	buckets [numPriorities]*bucket
+	buckets [numPriorities]bucket
+	listIDs []string
+	listMap map[string]uint16
+	arena   stringArena
 	rules   int
 }
 
 // New returns an empty engine.
 func New() *Engine {
-	e := &Engine{}
-	for i := range e.buckets {
-		e.buckets[i] = newBucket()
+	return &Engine{
+		listMap: make(map[string]uint16),
 	}
-	return e
+}
+
+func (e *Engine) internListLocked(listID string) uint16 {
+	if idx, ok := e.listMap[listID]; ok {
+		return idx
+	}
+	if len(e.listIDs) >= maxInlineListIdx {
+		// Unreachable in practice; clamp safely rather than overflowing uint16.
+		return uint16(len(e.listIDs) - 1)
+	}
+	idx := uint16(len(e.listIDs))
+	cloned := strings.Clone(listID)
+	e.listIDs = append(e.listIDs, cloned)
+	e.listMap[cloned] = idx
+	return idx
+}
+
+func (e *Engine) makeResult(allow bool, listIdx uint16, rk rawKind, raw, pattern string) Result {
+	v := VerdictBlock
+	if allow {
+		v = VerdictAllow
+	}
+	var listID string
+	if int(listIdx) < len(e.listIDs) {
+		listID = e.listIDs[listIdx]
+	}
+	return Result{
+		Verdict: v,
+		Rule:    reconstructRaw(rk, raw, pattern),
+		ListID:  listID,
+		Matched: pattern,
+	}
+}
+
+func reconstructRaw(rk rawKind, raw, pattern string) string {
+	switch rk {
+	case rawPlain:
+		return pattern
+	case rawAdBlock:
+		return "||" + pattern + "^"
+	case rawAdBlockAllow:
+		return "@@||" + pattern + "^"
+	case rawAdBlockImportant:
+		return "||" + pattern + "^$important"
+	case rawHosts0:
+		return "0.0.0.0 " + pattern
+	case rawHosts127:
+		return "127.0.0.1 " + pattern
+	default:
+		return raw
+	}
+}
+
+func classifyRaw(raw, pattern string) rawKind {
+	n := len(pattern)
+	switch len(raw) {
+	case n:
+		if raw == pattern {
+			return rawPlain
+		}
+	case n + 3:
+		if strings.HasPrefix(raw, "||") && strings.HasSuffix(raw, "^") && raw[2:2+n] == pattern {
+			return rawAdBlock
+		}
+	case n + 5:
+		if strings.HasPrefix(raw, "@@||") && strings.HasSuffix(raw, "^") && raw[4:4+n] == pattern {
+			return rawAdBlockAllow
+		}
+	case n + 8:
+		if strings.HasPrefix(raw, "0.0.0.0 ") && raw[8:] == pattern {
+			return rawHosts0
+		}
+	case n + 10:
+		if strings.HasPrefix(raw, "127.0.0.1 ") && raw[10:] == pattern {
+			return rawHosts127
+		}
+	case n + 13:
+		if strings.HasPrefix(raw, "||") && strings.HasSuffix(raw, "^$important") && raw[2:2+n] == pattern {
+			return rawAdBlockImportant
+		}
+	}
+	return rawCustom
 }
 
 // Len reports the number of parsed rules in the engine.
@@ -193,9 +523,10 @@ func (e *Engine) Clear() {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for i := range e.buckets {
-		e.buckets[i] = newBucket()
-	}
+	e.buckets = [numPriorities]bucket{}
+	e.listIDs = nil
+	e.listMap = make(map[string]uint16)
+	e.arena = stringArena{}
 	e.rules = 0
 }
 
@@ -212,18 +543,39 @@ func (e *Engine) LoadList(listID string, personal bool, r io.Reader) (LoadStats,
 
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+
+	e.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			e.mu.Unlock()
+		}
+	}()
+	listIdx := e.internListLocked(listID)
+
 	first := true
 	for sc.Scan() {
-		line := sc.Text()
+		rawBytes := sc.Bytes()
 		stats.Lines++
+		// Safe zero-alloc string view valid only for this iteration: every
+		// retained pattern/raw/denyAllow is copied into e.arena before return.
+		line := unsafe.String(unsafe.SliceData(rawBytes), len(rawBytes))
 		if first {
 			line = strings.TrimPrefix(line, "\ufeff")
 			first = false
 		}
-		if e.AddRule(listID, personal, line) {
+		if e.addLineLocked(listIdx, personal, line) {
 			stats.Added++
 		} else {
 			stats.Skipped++
+		}
+		// Periodically yield the write lock so concurrent Match calls stay
+		// responsive while loading large lists.
+		if stats.Lines&1023 == 0 {
+			e.mu.Unlock()
+			locked = false
+			e.mu.Lock()
+			locked = true
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -238,17 +590,10 @@ func (e *Engine) AddRule(listID string, personal bool, line string) bool {
 	if e == nil {
 		return false
 	}
-	parsed := parseLine(listID, personal, line)
-	if len(parsed) == 0 {
-		return false
-	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, r := range parsed {
-		e.buckets[r.prio-1].add(r)
-		e.rules++
-	}
-	return true
+	listIdx := e.internListLocked(listID)
+	return e.addLineLocked(listIdx, personal, line)
 }
 
 // Match looks up domain (case insensitive, trailing dot tolerated) for the
@@ -266,61 +611,15 @@ func (e *Engine) Match(domain string, qtype uint16) Result {
 	defer e.mu.RUnlock()
 
 	for p := numPriorities - 1; p >= 0; p-- {
-		b := e.buckets[p]
-		if b == nil {
-			continue
+		if res, hit := e.buckets[p].match(e, name, qtype); hit {
+			return res
 		}
-		matched := b.match(name, qtype, nil)
-		if len(matched) == 0 {
-			continue
-		}
-		// Within one priority band an allow rule wins over a block rule.
-		var block, allow *rule
-		for _, r := range matched {
-			if r.allow {
-				if allow == nil {
-					allow = r
-				}
-			} else if block == nil {
-				block = r
-			}
-		}
-		winner := block
-		if allow != nil {
-			winner = allow
-		}
-		return resultFrom(winner)
 	}
 	return Result{}
 }
 
-func resultFrom(r *rule) Result {
-	if r == nil {
-		return Result{}
-	}
-	v := VerdictBlock
-	if r.allow {
-		v = VerdictAllow
-	}
-	return Result{Verdict: v, Rule: r.raw, ListID: r.listID, Matched: r.pattern}
-}
-
-func (r *rule) matchesType(qtype uint16) bool {
-	if qtype == 0 {
-		return true
-	}
-	if _, ok := r.exclude[qtype]; ok {
-		return false
-	}
-	if len(r.include) == 0 {
-		return true
-	}
-	_, ok := r.include[qtype]
-	return ok
-}
-
-func (r *rule) isDeniedAllow(name string) bool {
-	for _, d := range r.denyAllow {
+func isDeniedAllow(denyAllow []string, name string) bool {
+	for _, d := range denyAllow {
 		if name == d || (len(name) > len(d) && name[len(name)-len(d)-1] == '.' && strings.HasSuffix(name, d)) {
 			return true
 		}
@@ -328,63 +627,62 @@ func (r *rule) isDeniedAllow(name string) bool {
 	return false
 }
 
-func (r *rule) computePriority() priority {
+func computePriority(personal, allow, important bool) priority {
 	switch {
-	case r.personal && r.allow:
+	case personal && allow:
 		return prioPersonalAllow
-	case r.personal && r.important:
+	case personal && important:
 		return prioPersonalImportant
-	case r.personal:
+	case personal:
 		return prioPersonalBlock
-	case r.allow:
+	case allow:
 		return prioSubAllow
-	case r.important:
+	case important:
 		return prioSubImportant
 	default:
 		return prioSubBlock
 	}
 }
 
-func newRule(listID string, personal bool, raw, pattern string, kind matchKind, allow, important bool) *rule {
-	r := &rule{
-		raw:       raw,
-		listID:    listID,
-		pattern:   pattern,
-		kind:      kind,
-		personal:  personal,
-		allow:     allow,
-		important: important,
+func (e *Engine) insertRuleLocked(listIdx uint16, personal bool, raw, pattern string, kind matchKind, allow, important bool, tf typeFilter, denyAllow []string) {
+	prio := computePriority(personal, allow, important)
+	b := &e.buckets[prio-1]
+	rk := classifyRaw(raw, pattern)
+	switch kind {
+	case matchExact:
+		b.addDomain(&e.arena, &b.exact, pattern, listIdx, rk, raw, allow, tf, denyAllow)
+	case matchSuffix:
+		b.addDomain(&e.arena, &b.suffix, pattern, listIdx, rk, raw, allow, tf, denyAllow)
+	default:
+		b.addWildcard(&e.arena, pattern, listIdx, rk, raw, allow, tf, denyAllow)
 	}
-	if kind == matchWildcard {
-		r.wildParts = splitGlob(pattern)
-	}
-	r.prio = r.computePriority()
-	return r
+	e.rules++
 }
 
-// parseLine turns one input line into zero or more rules.
-func parseLine(listID string, personal bool, line string) []*rule {
+// addLineLocked parses one input line and inserts zero or more rules directly
+// into e under e.mu.Lock().
+func (e *Engine) addLineLocked(listIdx uint16, personal bool, line string) bool {
 	line = strings.TrimSpace(line)
 	if line == "" {
-		return nil
+		return false
 	}
 	line = strings.TrimPrefix(line, "\ufeff")
 	if strings.HasPrefix(line, "!") || strings.HasPrefix(line, "#") {
-		return nil
+		return false
 	}
 	// Cosmetic / element-hiding rules are not applicable to DNS filtering.
 	if strings.Contains(line, "##") || strings.Contains(line, "#@#") || strings.Contains(line, "#?#") {
-		return nil
+		return false
 	}
 	// Regex rules are not supported.
 	if len(line) > 2 && strings.HasPrefix(line, "/") && strings.HasSuffix(line, "/") {
-		return nil
+		return false
 	}
 	// Strip inline comments used by hosts files.
 	if i := strings.Index(line, " #"); i >= 0 {
 		line = strings.TrimSpace(line[:i])
 		if line == "" {
-			return nil
+			return false
 		}
 	}
 
@@ -392,10 +690,10 @@ func parseLine(listID string, personal bool, line string) []*rule {
 	// reporting in Result.Rule.
 	raw := line
 
-	// AdBlock modifiers ($important, $dnstype=...). hasModifiers tracks
-	// whether a "$" was present at all: "||example.com^$" has modifiers
-	// (an empty list) and must be rejected, while "||example.com^" has
-	// none and is a plain rule.
+	// AdBlock modifiers ($important, $dnstype=..., $denyallow=...).
+	// hasModifiers tracks whether a "$" was present at all: "||example.com^$"
+	// has modifiers (an empty list) and must be rejected, while "||example.com^"
+	// has none and is a plain rule.
 	var mods string
 	hasModifiers := false
 	if i := strings.IndexByte(line, '$'); i >= 0 {
@@ -403,49 +701,15 @@ func parseLine(listID string, personal bool, line string) []*rule {
 		mods = line[i+1:]
 		line = strings.TrimSpace(line[:i])
 		if line == "" {
-			return nil
+			return false
 		}
 	}
 
-	fields := strings.Fields(line)
-	if len(fields) >= 2 {
-		// Hosts line: "<ip> <domain> [<domain> ...]".
-		if ip := net.ParseIP(fields[0]); ip != nil {
-			if !isBlockIP(ip) {
-				return nil
-			}
-			var out []*rule
-			for _, host := range fields[1:] {
-				if host == "" || strings.HasPrefix(host, "#") || net.ParseIP(host) != nil {
-					continue
-				}
-				if skipHostName(host) {
-					continue
-				}
-				pattern := normalizeDomain(host)
-				if pattern == "" || strings.ContainsAny(pattern, " \t/\\") {
-					continue
-				}
-				kind := matchExact
-				if strings.Contains(pattern, "*") {
-					kind = matchWildcard
-				}
-				r := buildRule(listID, personal, raw, pattern, kind, false, mods, hasModifiers)
-				if r == nil {
-					// Unsupported/invalid modifier: skip the whole line.
-					return nil
-				}
-				out = append(out, r)
-			}
-			return out
-		}
-		// Anything with spaces that is not a hosts entry is unsupported.
-		return nil
+	// Hosts lines contain whitespace separating "<ip> <domain> [<domain> ...]".
+	// Fast-path skip strings.Fields for the 90%+ of lines with no whitespace.
+	if strings.IndexAny(line, " \t\r\n") >= 0 {
+		return e.addHostsLineLocked(listIdx, personal, raw, line, mods, hasModifiers)
 	}
-	if len(fields) == 0 {
-		return nil
-	}
-	line = fields[0]
 
 	allow := false
 	if strings.HasPrefix(line, "@@") {
@@ -453,18 +717,66 @@ func parseLine(listID string, personal bool, line string) []*rule {
 		line = line[2:]
 	}
 	if line == "" {
-		return nil
+		return false
 	}
 
 	pattern, kind := parsePattern(line)
 	if pattern == "" {
-		return nil
+		return false
 	}
-	r := buildRule(listID, personal, raw, pattern, kind, allow, mods, hasModifiers)
-	if r == nil {
-		return nil
+	important := false
+	var tf typeFilter
+	var denyAllow []string
+	if hasModifiers {
+		var ok bool
+		tf, denyAllow, ok = parseModifiers(mods, &important)
+		if !ok {
+			return false
+		}
 	}
-	return []*rule{r}
+	e.insertRuleLocked(listIdx, personal, raw, pattern, kind, allow, important, tf, denyAllow)
+	return true
+}
+
+func (e *Engine) addHostsLineLocked(listIdx uint16, personal bool, raw, line, mods string, hasModifiers bool) bool {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return false
+	}
+	ip := net.ParseIP(fields[0])
+	if ip == nil || !isBlockIP(ip) {
+		return false
+	}
+	important := false
+	var tf typeFilter
+	var denyAllow []string
+	if hasModifiers {
+		var ok bool
+		tf, denyAllow, ok = parseModifiers(mods, &important)
+		if !ok {
+			return false
+		}
+	}
+	added := false
+	for _, host := range fields[1:] {
+		if host == "" || strings.HasPrefix(host, "#") || net.ParseIP(host) != nil {
+			continue
+		}
+		if skipHostName(host) {
+			continue
+		}
+		pattern := normalizeDomain(host)
+		if pattern == "" || strings.ContainsAny(pattern, " \t/\\") {
+			continue
+		}
+		kind := matchExact
+		if strings.Contains(pattern, "*") {
+			kind = matchWildcard
+		}
+		e.insertRuleLocked(listIdx, personal, raw, pattern, kind, false, important, tf, denyAllow)
+		added = true
+	}
+	return added
 }
 
 // parsePattern normalizes an AdBlock/hosts domain token into a pattern and
@@ -503,26 +815,6 @@ func parsePattern(token string) (string, matchKind) {
 	return pattern, matchSuffix
 }
 
-// buildRule returns nil when the rule carries an unsupported or invalid
-// modifier; callers must then drop the rule instead of applying it unscoped.
-func buildRule(listID string, personal bool, raw, pattern string, kind matchKind, allow bool, mods string, hasModifiers bool) *rule {
-	important := false
-	var include, exclude map[uint16]struct{}
-	var denyAllow []string
-	if hasModifiers {
-		var ok bool
-		include, exclude, denyAllow, ok = parseModifiers(mods, &important)
-		if !ok {
-			return nil
-		}
-	}
-	r := newRule(listID, personal, raw, pattern, kind, allow, important)
-	r.include = include
-	r.exclude = exclude
-	r.denyAllow = denyAllow
-	return r
-}
-
 // parseModifiers parses the part after "$". It reports ok = false for an
 // empty modifier list, for modifiers abp-dns does not implement, and for any
 // invalid $dnstype= or $denyallow= value. The AdGuard DNS spec also defines
@@ -530,16 +822,23 @@ func buildRule(listID string, personal bool, raw, pattern string, kind matchKind
 // syntax an unsupported modifier skips the entire rule rather than widening
 // its scope, so a page-scoped exception like
 // "@@.doubleclick.net^$domain=mcstatic.com" must never become a global allow.
-func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint16]struct{}, []string, bool) {
+func parseModifiers(mods string, important *bool) (typeFilter, []string, bool) {
 	if mods == "" {
-		return nil, nil, nil, false
+		return typeFilter{}, nil, false
 	}
-	var include, exclude map[uint16]struct{}
+	var incMask, excMask uint16
+	var incExtra, excExtra []uint16
+	var hasInc, hasExc bool
 	var denyAllow []string
-	for _, mod := range strings.Split(mods, ",") {
+
+	rest := mods
+	for {
+		var mod string
+		var more bool
+		mod, rest, more = strings.Cut(rest, ",")
 		mod = strings.TrimSpace(mod)
 		if mod == "" {
-			return nil, nil, nil, false
+			return typeFilter{}, nil, false
 		}
 		lower := strings.ToLower(mod)
 		switch {
@@ -547,11 +846,16 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 			*important = true
 		case strings.HasPrefix(lower, "dnstype="):
 			spec := mod[len("dnstype="):]
-			count := 0
-			for _, part := range strings.Split(spec, "|") {
+			if spec == "" {
+				return typeFilter{}, nil, false
+			}
+			for {
+				var part string
+				var moreSpec bool
+				part, spec, moreSpec = strings.Cut(spec, "|")
 				part = strings.TrimSpace(part)
 				if part == "" {
-					return nil, nil, nil, false
+					return typeFilter{}, nil, false
 				}
 				neg := strings.HasPrefix(part, "~")
 				if neg {
@@ -561,49 +865,77 @@ func parseModifiers(mods string, important *bool) (map[uint16]struct{}, map[uint
 				if !ok {
 					// An unknown DNS type would otherwise leave the type
 					// filter empty and match every query type.
-					return nil, nil, nil, false
+					return typeFilter{}, nil, false
 				}
+				bit := qtypeBit(rrtype)
 				if neg {
-					if exclude == nil {
-						exclude = make(map[uint16]struct{})
+					hasExc = true
+					if bit != 0 {
+						excMask |= bit
+					} else {
+						excExtra = appendUniqueUint16(excExtra, rrtype)
 					}
-					exclude[rrtype] = struct{}{}
 				} else {
-					if include == nil {
-						include = make(map[uint16]struct{})
+					hasInc = true
+					if bit != 0 {
+						incMask |= bit
+					} else {
+						incExtra = appendUniqueUint16(incExtra, rrtype)
 					}
-					include[rrtype] = struct{}{}
 				}
-				count++
-			}
-			if count == 0 {
-				return nil, nil, nil, false
+				if !moreSpec {
+					break
+				}
 			}
 		case strings.HasPrefix(lower, "denyallow="):
 			// Reject duplicate $denyallow= modifiers fail-closed so parsing
 			// never diverges from AdGuard DNS strict modifier handling.
 			if len(denyAllow) > 0 {
-				return nil, nil, nil, false
+				return typeFilter{}, nil, false
 			}
 			spec := mod[len("denyallow="):]
 			if spec == "" {
-				return nil, nil, nil, false
+				return typeFilter{}, nil, false
 			}
-			for _, part := range strings.Split(spec, "|") {
+			for {
+				var part string
+				var moreSpec bool
+				part, spec, moreSpec = strings.Cut(spec, "|")
 				d, ok := parseDenyAllowDomain(part)
 				if !ok {
-					return nil, nil, nil, false
+					return typeFilter{}, nil, false
 				}
 				denyAllow = append(denyAllow, d)
+				if !moreSpec {
+					break
+				}
 			}
 		default:
-			return nil, nil, nil, false
+			return typeFilter{}, nil, false
+		}
+		if !more {
+			break
 		}
 	}
-	if len(include) > 0 && len(exclude) > 0 {
-		return nil, nil, nil, false
+	if hasInc && hasExc {
+		return typeFilter{}, nil, false
 	}
-	return include, exclude, denyAllow, true
+	if hasExc {
+		return typeFilter{neg: true, mask: excMask, extra: excExtra}, denyAllow, true
+	}
+	if hasInc {
+		return typeFilter{neg: false, mask: incMask, extra: incExtra}, denyAllow, true
+	}
+	return typeFilter{}, denyAllow, true
+}
+
+func appendUniqueUint16(s []uint16, v uint16) []uint16 {
+	for _, x := range s {
+		if x == v {
+			return s
+		}
+	}
+	return append(s, v)
 }
 
 // parseDenyAllowDomain validates and normalizes a single $denyallow= entry.
@@ -616,8 +948,12 @@ func parseDenyAllowDomain(raw string) (string, bool) {
 	if d == "" || len(d) > 253 || net.ParseIP(d) != nil {
 		return "", false
 	}
-	labels := strings.Split(d, ".")
-	for _, label := range labels {
+	rest := d
+	var last string
+	for {
+		var label string
+		var more bool
+		label, rest, more = strings.Cut(rest, ".")
 		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", false
 		}
@@ -627,8 +963,11 @@ func parseDenyAllowDomain(raw string) (string, bool) {
 				return "", false
 			}
 		}
+		last = label
+		if !more {
+			break
+		}
 	}
-	last := labels[len(labels)-1]
 	allDigits := true
 	for i := 0; i < len(last); i++ {
 		if last[i] < '0' || last[i] > '9' {

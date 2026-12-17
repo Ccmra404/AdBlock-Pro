@@ -666,9 +666,12 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 				resp = upstreamResp
 				break
 			}
-			if target := blockedCNAME(engine, upstreamResp, q); target != "" && !nat64Probe {
+			if target, cnameRes := blockedCNAME(engine, upstreamResp, q); target != "" && !nat64Probe {
 				event.Blocked = true
 				event.CNAME = target
+				event.Verdict = cnameRes.Verdict
+				event.Rule = cnameRes.Rule
+				event.ListID = cnameRes.ListID
 				resp = s.blockedResponse(req, q)
 			} else {
 				resp = upstreamResp
@@ -729,44 +732,65 @@ func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
 	return m
 }
 
-// blockedCNAME walks the CNAME chain in resp starting at the query name and
-// returns the first blocked target, if any.
-func blockedCNAME(engine *rules.Engine, resp *dns.Msg, q dns.Question) string {
-	if engine == nil || resp == nil {
-		return ""
+// blockedCNAME walks CNAME and RFC 9460 HTTPS/SVCB alias/target chains in resp
+// starting at the query name and returns the first blocked target and winning
+// rule result, if any. An explicit allow verdict on an intermediate hop stops
+// traversal along that branch.
+func blockedCNAME(engine *rules.Engine, resp *dns.Msg, q dns.Question) (string, rules.Result) {
+	if engine == nil || resp == nil || len(resp.Answer) == 0 {
+		return "", rules.Result{}
 	}
-	chain := make(map[string]string)
+	var chain map[string][]string
 	for _, rr := range resp.Answer {
-		cname, ok := rr.(*dns.CNAME)
-		if !ok {
+		var rawFrom, rawTo string
+		switch r := rr.(type) {
+		case *dns.CNAME:
+			rawFrom, rawTo = r.Hdr.Name, r.Target
+		case *dns.HTTPS:
+			rawFrom, rawTo = r.Hdr.Name, r.Target
+		case *dns.SVCB:
+			rawFrom, rawTo = r.Hdr.Name, r.Target
+		default:
 			continue
 		}
-		from := strings.ToLower(strings.TrimSuffix(cname.Hdr.Name, "."))
-		to := strings.ToLower(strings.TrimSuffix(cname.Target, "."))
-		if from != "" && to != "" {
-			chain[from] = to
+		from := strings.ToLower(strings.TrimSuffix(rawFrom, "."))
+		to := strings.ToLower(strings.TrimSuffix(rawTo, "."))
+		if from == "" || to == "" || from == to {
+			continue
 		}
+		if chain == nil {
+			chain = make(map[string][]string, 2)
+		}
+		chain[from] = append(chain[from], to)
 	}
 	if len(chain) == 0 {
-		return ""
+		return "", rules.Result{}
 	}
 
-	seen := make(map[string]struct{})
-	current := strings.ToLower(strings.TrimSuffix(q.Name, "."))
-	for {
-		next, ok := chain[current]
-		if !ok {
-			return ""
+	start := strings.ToLower(strings.TrimSuffix(q.Name, "."))
+	seen := map[string]struct{}{start: {}}
+	queue := []string{start}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, next := range chain[current] {
+			if _, dup := seen[next]; dup {
+				continue
+			}
+			seen[next] = struct{}{}
+			res := engine.Match(next, q.Qtype)
+			switch res.Verdict {
+			case rules.VerdictBlock:
+				return next, res
+			case rules.VerdictAllow:
+				// Explicit allow on an intermediate hop bypasses deeper targets
+				// on this branch, matching top-level allow behavior.
+				continue
+			}
+			queue = append(queue, next)
 		}
-		if _, dup := seen[next]; dup {
-			return ""
-		}
-		seen[next] = struct{}{}
-		if res := engine.Match(next, q.Qtype); res.Verdict == rules.VerdictBlock {
-			return next
-		}
-		current = next
 	}
+	return "", rules.Result{}
 }
 
 func portIsZero(addr string) bool {

@@ -16,9 +16,10 @@ STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 PROC_DIR=${ABP_PROC_DIR:-/proc}
 BLOCK_DOT_CHAIN=ADGUARD_BLOCK_DOT
 BLOCK_HTTPDNS_CHAIN=ADGUARD_BLOCK_HTTPDNS
-# Known domestic HTTPDNS endpoints (Alibaba, Tencent DNSPod, Baidu).
+# Known domestic HTTPDNS endpoints (Alibaba, Tencent DNSPod, Baidu, Volcengine).
 # Only TCP 80/443 and UDP 443 are rejected so SDKs fall back to port-53 DNS.
-HTTPDNS_IPV4_LIST='203.107.1.1 203.107.1.33 203.107.1.34 203.107.1.97 119.29.29.29 119.29.29.98 119.29.29.99 180.76.76.200'
+HTTPDNS_IPV4_LIST='203.107.1.1 203.107.1.33 203.107.1.34 203.107.1.97 119.29.29.29 119.29.29.98 119.29.29.99 180.76.76.200 180.184.1.1 180.184.2.2'
+HTTPDNS_IPV6_LIST='2400:3200::1 2400:3200:baba::1 2402:4e00:: 2402:4e00:1:: 2400:da00::6666'
 # Removed before release; retained only so an earlier test build is cleaned up.
 HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 # Per-app TPROXY is an experimental opt-in; any missing kernel/tool piece
@@ -598,36 +599,53 @@ disable_block_dot() {
 # Optional HTTPDNS fast fallback: reject TCP 80/443 and UDP 443 to known
 # domestic HTTPDNS endpoints (never port 53, never the resolver itself) so app
 # SDKs immediately fall back to system DNS (abp-dns).
-enable_block_httpdns() {
-  local ip
-  remove_chain_jumps "$iptables_w" filter "$BLOCK_HTTPDNS_CHAIN" || return 1
-  if $iptables_w -t filter -L "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1; then
-    $iptables_w -t filter -F "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1 || return 1
+enable_block_httpdns_chain() {
+  local command=$1 udp_reject=$2 ip_list=$3 ip
+  remove_chain_jumps "$command" filter "$BLOCK_HTTPDNS_CHAIN" || return 1
+  if $command -t filter -L "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1; then
+    $command -t filter -F "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1 || return 1
   else
-    $iptables_w -t filter -N "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1 || return 1
+    $command -t filter -N "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1 || return 1
   fi
-  if ! $iptables_w -t filter -A "$BLOCK_HTTPDNS_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
-     ! add_app_exclusions "$iptables_w" filter "$BLOCK_HTTPDNS_CHAIN"; then
-    disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+  if ! $command -t filter -A "$BLOCK_HTTPDNS_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
+     ! add_app_exclusions "$command" filter "$BLOCK_HTTPDNS_CHAIN"; then
+    disable_iptables_chain "$command" "$BLOCK_HTTPDNS_CHAIN" filter
     return 1
   fi
-  for ip in $HTTPDNS_IPV4_LIST; do
-    if ! $iptables_w -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p tcp --dport 80 -j REJECT --reject-with tcp-reset ||
-       ! $iptables_w -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p tcp --dport 443 -j REJECT --reject-with tcp-reset ||
-       ! $iptables_w -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable; then
-      disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+  for ip in $ip_list; do
+    if ! $command -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p tcp --dport 80 -j REJECT --reject-with tcp-reset ||
+       ! $command -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p tcp --dport 443 -j REJECT --reject-with tcp-reset ||
+       ! $command -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p udp --dport 443 -j REJECT --reject-with "$udp_reject"; then
+      disable_iptables_chain "$command" "$BLOCK_HTTPDNS_CHAIN" filter
       return 1
     fi
   done
-  if ! $iptables_w -t filter -I OUTPUT -j "$BLOCK_HTTPDNS_CHAIN"; then
-    disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+  if ! $command -t filter -I OUTPUT -j "$BLOCK_HTTPDNS_CHAIN"; then
+    disable_iptables_chain "$command" "$BLOCK_HTTPDNS_CHAIN" filter
+    return 1
+  fi
+  return 0
+}
+
+enable_block_httpdns() {
+  enable_block_httpdns_chain "$iptables_w" icmp-port-unreachable "$HTTPDNS_IPV4_LIST" || return 1
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_filter_support
+  case "$?" in 1) return 0 ;; esac
+  if ! enable_block_httpdns_chain "$ip6tables_w" icmp6-port-unreachable "$HTTPDNS_IPV6_LIST"; then
+    disable_iptables_chain "$ip6tables_w" "$BLOCK_HTTPDNS_CHAIN" filter >/dev/null 2>&1
+    disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter >/dev/null 2>&1
     return 1
   fi
   return 0
 }
 
 disable_block_httpdns() {
-  disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+  disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter || return 1
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_filter_support
+  case "$?" in 1) return 0 ;; esac
+  disable_iptables_chain "$ip6tables_w" "$BLOCK_HTTPDNS_CHAIN" filter
 }
 
 # The hotspot filter was removed before release. Keep only a one-way cleanup so
