@@ -81,6 +81,7 @@ fun SettingsScreen(
     dnsPolicy: DnsPolicyInfo?,
     dnsPolicyLoading: Boolean,
     busyAction: String?,
+    availableRemoteVersion: String = "",
     onChangeStyle: (UiStyle) -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
     onChangeAccent: (AccentPalette) -> Unit,
@@ -379,11 +380,17 @@ fun SettingsScreen(
                         )
                     },
                     {
+                        val hasNew = availableRemoteVersion.isNotBlank() &&
+                            availableRemoteVersion != module?.moduleVersion
                         DualArrowRow(
                             title = "检查模块更新",
-                            summary = "当前版本 ${module?.moduleVersion?.ifBlank { "已安装" } ?: "读取中"}",
-                            trailingText = "检查",
-                            trailingColor = tokens.accent,
+                            summary = if (hasNew) {
+                                "发现新版本 $availableRemoteVersion · 当前 ${module?.moduleVersion?.ifBlank { "已安装" } ?: "已安装"}"
+                            } else {
+                                "当前版本 ${module?.moduleVersion?.ifBlank { "已安装" } ?: "读取中"}"
+                            },
+                            trailingText = if (hasNew) "有新版 ●" else "检查",
+                            trailingColor = if (hasNew) tokens.red else tokens.accent,
                             icon = Icons.Rounded.SystemUpdate,
                             enabled = idle,
                             onClick = onCheckUpdate,

@@ -67,6 +67,10 @@ test('Settings expose block mode, optimistic cache and the collapsible DoH bypas
   assert.match(settings, /data-toggle="policy-canary"/);
   assert.match(settings, /阻断 DoT（853）/);
   assert.match(settings, /拦截 DoH Canary/);
+  assert.match(settings, /data-toggle="httpdns"/);
+  assert.match(settings, /HTTPDNS 快速降级/);
+  assert.match(settings, /data-ipv6-mode/);
+  assert.match(settings, /IPv6 DNS 双栈接管/);
   assert.match(settings, /<div id="dns-policy-panel"><section class="panel settings-subpage dns-policy-page">/);
 });
 

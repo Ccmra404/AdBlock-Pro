@@ -210,6 +210,17 @@ fun AdBlockProApp(
     var diagnoseRunning by remember { mutableStateOf(false) }
     var diagnoseOutput by remember { mutableStateOf<String?>(null) }
     var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var availableRemoteVersion by remember { mutableStateOf(UiPreferencesStore.readCachedRemoteVersion(context)) }
+
+    LaunchedEffect(Unit) {
+        if (!UiPreferencesStore.shouldCheckModuleUpdate(context)) return@LaunchedEffect
+        val res = runCatching { repository.checkModuleUpdate() }.getOrNull() ?: return@LaunchedEffect
+        if (res.ok) {
+            val ver = if (res.hasUpdate) res.remoteVersion else ""
+            availableRemoteVersion = ver
+            UiPreferencesStore.writeUpdateCheckCache(context, ver)
+        }
+    }
 
     BackHandler(
         enabled = currentTab != MainTab.HOME &&
@@ -719,6 +730,7 @@ fun AdBlockProApp(
                         dnsPolicy = dnsPolicy,
                         dnsPolicyLoading = dnsPolicyLoading,
                         busyAction = busyAction,
+                        availableRemoteVersion = availableRemoteVersion,
                         onChangeStyle = { style ->
                             onUpdatePrefs(prefs.copy(style = style))
                             showMessage("已切换为「${style.label}」风格")
@@ -766,6 +778,11 @@ fun AdBlockProApp(
                                     repository.checkModuleUpdate()
                                 } finally {
                                     busyAction = null
+                                }
+                                if (res.ok) {
+                                    val ver = if (res.hasUpdate) res.remoteVersion else ""
+                                    availableRemoteVersion = ver
+                                    UiPreferencesStore.writeUpdateCheckCache(context, ver)
                                 }
                                 updateCheckResult = res
                             }
