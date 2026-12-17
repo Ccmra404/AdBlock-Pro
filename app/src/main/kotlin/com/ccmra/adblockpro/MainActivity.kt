@@ -1,49 +1,59 @@
 package com.ccmra.adblockpro
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.content.res.ColorStateList
-import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.view.ViewCompat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
+import com.ccmra.adblockpro.data.AppRepository
 import com.ccmra.adblockpro.notify.StatusNotificationManager
+import com.ccmra.adblockpro.ui.AdBlockProApp
+import com.ccmra.adblockpro.ui.UiPreferencesState
+import com.ccmra.adblockpro.ui.UiPreferencesStore
+import com.ccmra.adblockpro.ui.theme.AdBlockProTheme
+import com.ccmra.adblockpro.ui.theme.DualCard
+import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
+import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
 import com.ccmra.adblockpro.web.BundledWebAssets
-import com.ccmra.adblockpro.web.KsuBridge
-import com.ccmra.adblockpro.web.PackageNames
-import com.ccmra.adblockpro.web.RootShell
 import com.ccmra.adblockpro.web.StartupFailure
 import com.ccmra.adblockpro.web.StartupPreflight
 import com.ccmra.adblockpro.web.StartupResult
-import com.ccmra.adblockpro.web.WebAssetPath
 import com.ccmra.adblockpro.widget.AdBlockWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -54,46 +64,42 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import org.json.JSONObject
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+
+private sealed interface LaunchState {
+    data object SilentBoot : LaunchState
+    data object WaitingForRoot : LaunchState
+    data object Ready : LaunchState
+    data class Failed(val reason: StartupFailure) : LaunchState
+}
 
 /**
- * The app's only activity: an edge-to-edge WebView hosting the WebUI bundled
- * in the APK's `assets/` (the repository `webroot/`) from a virtual
- * `https://adblockpro.local` origin, so ES modules load without `file://` CORS
- * errors. Every request is answered from the bundled assets through
- * [BundledWebAssets]; nothing goes to the network. Root access is still
- * required by [StartupPreflight] and the `window.ksu` bridge. It is exported
- * solely to carry the LAUNCHER intent filter and never reads incoming intents.
+ * Native Jetpack Compose entry activity supporting dual themes
+ * (HyperOS Miuix + Android Native Material 3) and full-size responsive layouts.
  */
 class MainActivity : ComponentActivity() {
 
-    private lateinit var webView: WebView
-    private lateinit var emptyState: View
-    private lateinit var emptyTitle: TextView
-    private lateinit var emptyMessage: TextView
-    private lateinit var emptyRetry: Button
-    private lateinit var emptyProgress: ProgressBar
+    private lateinit var webAssets: BundledWebAssets
+    private lateinit var preflight: StartupPreflight
+    private val repository = AppRepository()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     private var loadJob: Job? = null
     private var waitingJob: Job? = null
     private var loadGeneration = 0
-    private lateinit var webAssets: BundledWebAssets
-    private lateinit var preflight: StartupPreflight
-    private var bridge: KsuBridge? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var lastPrivateDnsPayload: String? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    // The card's runtime prompt is opt-in and event-driven, so it is registered
-    // up front and launched only when the WebUI asks for the card.
+    private var launchState by mutableStateOf<LaunchState>(LaunchState.SilentBoot)
+    private var uiPrefs by mutableStateOf(UiPreferencesState())
+    private var statusNotificationEnabled by mutableStateOf(false)
+    private var privateDnsMode by mutableStateOf<String?>(null)
+
     private val statusNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
                 enableStatusNotification()
             } else {
                 StatusNotificationManager.cancel(this)
-                publishStatusNotification(false)
+                statusNotificationEnabled = false
             }
         }
 
@@ -101,52 +107,84 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(getColor(R.color.app_background))
-        }
         webAssets = BundledWebAssets(assets)
         preflight = StartupPreflight(readAsset = webAssets::read)
-        webView = createWebView()
-        emptyState = createEmptyState()
-        root.addView(webView, matchParent())
-        root.addView(emptyState, matchParent())
-        setContentView(root)
+        uiPrefs = UiPreferencesStore.read(this)
+        statusNotificationEnabled = StatusNotificationManager.isEnabled(this)
 
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
-            )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
+        setContent {
+            AdBlockProTheme(prefs = uiPrefs) {
+                val isDark = LocalIsDarkTheme.current
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !isDark
+                        isAppearanceLightNavigationBars = !isDark
+                    }
+                }
+
+                when (val state = launchState) {
+                    LaunchState.SilentBoot -> Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(LocalAppTokens.current.canvas),
+                    )
+                    LaunchState.WaitingForRoot -> StartupStatusCard(
+                        title = getString(R.string.startup_waiting_title),
+                        message = getString(R.string.startup_waiting_message),
+                        loading = true,
+                        actionLabel = null,
+                        onAction = {},
+                    )
+                    is LaunchState.Failed -> {
+                        val (msgRes, actRes) = when (state.reason) {
+                            StartupFailure.ROOT_TIMEOUT ->
+                                R.string.startup_root_timeout_message to R.string.startup_root_timeout_action
+                            StartupFailure.ROOT_DENIED ->
+                                R.string.startup_root_denied_message to R.string.startup_root_denied_action
+                            StartupFailure.MODULE_UNAVAILABLE ->
+                                R.string.startup_module_unavailable_message to R.string.startup_module_unavailable_action
+                            StartupFailure.MODULE_PENDING_REBOOT ->
+                                R.string.startup_module_pending_reboot_message to R.string.startup_module_pending_reboot_action
+                            StartupFailure.ASSET_LOAD_FAILED ->
+                                R.string.startup_asset_load_failed_message to R.string.startup_asset_load_failed_action
+                        }
+                        StartupStatusCard(
+                            title = getString(R.string.empty_title),
+                            message = getString(msgRes),
+                            loading = false,
+                            actionLabel = getString(actRes),
+                            onAction = { startPreflight(showWaitingImmediately = true) },
+                        )
+                    }
+                    LaunchState.Ready -> AdBlockProApp(
+                        repository = repository,
+                        webAssets = webAssets,
+                        prefs = uiPrefs,
+                        statusNotificationEnabled = statusNotificationEnabled,
+                        privateDnsOverrideMode = privateDnsMode,
+                        onUpdatePrefs = { updated ->
+                            uiPrefs = updated
+                            UiPreferencesStore.write(this, updated)
+                        },
+                        onToggleStatusNotification = ::handleStatusNotificationToggle,
+                    )
+                }
+            }
         }
 
-        // The WebUI and both bars share the system light/dark setting, so the
-        // status and navigation bars never show a mismatched block.
-        val nightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        WindowCompat.getInsetsController(window, root).apply {
-            isAppearanceLightStatusBars = !nightMode
-            isAppearanceLightNavigationBars = !nightMode
-        }
-
-        load(showWaitingImmediately = false)
+        startPreflight(showWaitingImmediately = false)
     }
 
     override fun onStart() {
         super.onStart()
-        // Re-arm on every foreground entry: the page may have reloaded while away.
-        lastPrivateDnsPayload = null
         registerPrivateDnsWatch()
-        // The optional card follows the app open, and costs no root call when off.
+        updatePrivateDns(currentLinkProperties())
+        statusNotificationEnabled = StatusNotificationManager.isEnabled(this)
         StatusNotificationManager.refresh(this)
     }
 
     override fun onStop() {
         unregisterPrivateDnsWatch()
-        // WebUI actions (takeover, cache, filtering) have no callback, so resync
-        // the widget and card once the page goes away instead of polling.
         AdBlockWidgetProvider.requestRefresh(this)
         StatusNotificationManager.refresh(this)
         super.onStop()
@@ -154,17 +192,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         scope.cancel()
-        bridge?.close()
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        webView.destroy()
         super.onDestroy()
     }
 
-    /**
-     * Called by [KsuBridge] on the UI thread when the WebUI enables the status
-     * card and Android 13+ still needs POST_NOTIFICATIONS. Granting enables the
-     * card immediately; denying leaves it off.
-     */
+    /** Kept public for both native Settings and the Advanced WebView modal's KsuBridge. */
     fun requestStatusNotificationPermission() {
         if (StatusNotificationManager.hasPermission(this)) {
             enableStatusNotification()
@@ -173,45 +204,69 @@ class MainActivity : ComponentActivity() {
         statusNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    private fun handleStatusNotificationToggle(enabled: Boolean) {
+        if (!enabled) {
+            StatusNotificationManager.cancel(this)
+            statusNotificationEnabled = false
+            return
+        }
+        requestStatusNotificationPermission()
+    }
+
     private fun enableStatusNotification() {
         StatusNotificationManager.setEnabled(this, true)
         StatusNotificationManager.refresh(this)
-        publishStatusNotification(true)
+        statusNotificationEnabled = true
     }
 
-    /** The permission dialog answers later; keep the WebUI switch in step. */
-    private fun publishStatusNotification(enabled: Boolean) {
-        if (!::webView.isInitialized || isDestroyed) return
-        webView.post {
-            webView.evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('abp:status-notification', {detail: {enabled: $enabled}}))",
-                null,
-            )
+    private fun startPreflight(showWaitingImmediately: Boolean) {
+        loadJob?.cancel()
+        waitingJob?.cancel()
+        val generation = ++loadGeneration
+        if (showWaitingImmediately) {
+            launchState = LaunchState.WaitingForRoot
+        } else {
+            launchState = LaunchState.SilentBoot
+            waitingJob = scope.launch {
+                delay(WAITING_CARD_DELAY_MS)
+                if (generation == loadGeneration && launchState == LaunchState.SilentBoot) {
+                    launchState = LaunchState.WaitingForRoot
+                }
+            }
+        }
+        loadJob = scope.launch {
+            val result = try {
+                runInterruptible(Dispatchers.IO) { preflight.run() }
+            } catch (_: CancellationException) {
+                return@launch
+            }
+            if (generation != loadGeneration) return@launch
+            waitingJob?.cancel()
+            launchState = when (result) {
+                is StartupResult.Ready -> LaunchState.Ready
+                is StartupResult.Failure -> LaunchState.Failed(result.reason)
+                StartupResult.Cancelled -> launchState
+            }
         }
     }
 
-    /**
-     * Foreground-only, permission-free view of the system Private DNS setting.
-     * The callback is removed in `onStop`, so nothing watches the network in the
-     * background; `onPageFinished` re-reads it once for a freshly loaded page.
-     */
     private fun registerPrivateDnsWatch() {
         if (networkCallback != null) return
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                publishPrivateDns(linkProperties)
+                updatePrivateDns(linkProperties)
             }
 
             override fun onLost(network: Network) {
-                publishPrivateDns(null)
+                updatePrivateDns(null)
             }
         }
         try {
             manager.registerDefaultNetworkCallback(callback)
             networkCallback = callback
         } catch (_: Exception) {
-            // No default network yet; the page-finished refresh still reports it.
+            // No default network yet.
         }
     }
 
@@ -221,7 +276,7 @@ class MainActivity : ComponentActivity() {
         try {
             getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
         } catch (_: Exception) {
-            // Already gone or the manager is unavailable during teardown.
+            // Already gone.
         }
     }
 
@@ -234,340 +289,89 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun publishPrivateDns(linkProperties: LinkProperties?, force: Boolean = false) {
-        if (!::webView.isInitialized || isDestroyed) return
+    private fun updatePrivateDns(linkProperties: LinkProperties?) {
         val active = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             linkProperties?.isPrivateDnsActive == true
         val server = if (active) linkProperties?.privateDnsServerName.orEmpty() else ""
         val mode = when {
             !active -> "off"
-            server.isNotEmpty() -> "hostname"
+            server.isNotEmpty() -> server
             else -> "opportunistic"
         }
-        val payload = JSONObject()
-            .put("active", active)
-            .put("mode", mode)
-            .put("server", server)
-            .toString()
-        if (!force && payload == lastPrivateDnsPayload) return
-        lastPrivateDnsPayload = payload
-        webView.post {
-            webView.evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('abp:private-dns', {detail: JSON.parse(${JSONObject.quote(payload)})}))",
-                null,
-            )
-        }
+        runOnUiThread { privateDnsMode = mode }
     }
-
-    /**
-     * Runs the startup preflight off the UI thread and shows either the WebUI or
-     * the failure card for the exact state. A retry cancels the previous load,
-     * which interrupts and kills its blocking `su` child, and the generation
-     * token keeps a superseded coroutine from touching the UI.
-     */
-    private fun load(showWaitingImmediately: Boolean = false) {
-        loadJob?.cancel()
-        waitingJob?.cancel()
-        val generation = ++loadGeneration
-        if (showWaitingImmediately) {
-            showWaiting()
-        } else {
-            webView.visibility = View.GONE
-            emptyState.visibility = View.GONE
-            // Delay showing the "waiting for Root" card so already-granted cold
-            // starts go straight into the WebUI without a brief flash.
-            waitingJob = scope.launch {
-                delay(WAITING_CARD_DELAY_MS)
-                if (generation == loadGeneration) showWaiting()
-            }
-        }
-        loadJob = scope.launch {
-            val result = try {
-                runInterruptible(Dispatchers.IO) { preflight.run() }
-            } catch (_: CancellationException) {
-                // Superseded or destroyed; the newer load owns the card.
-                return@launch
-            }
-            if (generation != loadGeneration) return@launch
-            waitingJob?.cancel()
-            when (result) {
-                is StartupResult.Ready -> showWebUi(result.html)
-                is StartupResult.Failure -> showFailure(result.reason)
-                StartupResult.Cancelled -> Unit
-            }
-        }
-    }
-
-    /**
-     * The first `su` call raises the Magisk / KernelSU prompt, so the card stays
-     * visible with a spinner instead of a blank screen while the user decides.
-     */
-    private fun showWaiting() {
-        webView.visibility = View.GONE
-        emptyState.visibility = View.VISIBLE
-        emptyTitle.text = getString(R.string.startup_waiting_title)
-        emptyMessage.text = getString(R.string.startup_waiting_message)
-        emptyProgress.visibility = View.VISIBLE
-        emptyRetry.visibility = View.INVISIBLE
-        emptyRetry.isEnabled = false
-    }
-
-    private fun showFailure(failure: StartupFailure) {
-        val (message, action) = when (failure) {
-            StartupFailure.ROOT_TIMEOUT ->
-                R.string.startup_root_timeout_message to R.string.startup_root_timeout_action
-            StartupFailure.ROOT_DENIED ->
-                R.string.startup_root_denied_message to R.string.startup_root_denied_action
-            StartupFailure.MODULE_UNAVAILABLE ->
-                R.string.startup_module_unavailable_message to R.string.startup_module_unavailable_action
-            StartupFailure.MODULE_PENDING_REBOOT ->
-                R.string.startup_module_pending_reboot_message to R.string.startup_module_pending_reboot_action
-            StartupFailure.ASSET_LOAD_FAILED ->
-                R.string.startup_asset_load_failed_message to R.string.startup_asset_load_failed_action
-        }
-        webView.visibility = View.GONE
-        emptyState.visibility = View.VISIBLE
-        emptyTitle.text = getString(R.string.empty_title)
-        emptyMessage.text = getString(message)
-        emptyProgress.visibility = View.GONE
-        emptyRetry.text = getString(action)
-        emptyRetry.visibility = View.VISIBLE
-        emptyRetry.isEnabled = true
-    }
-
-    private fun showWebUi(html: ByteArray) {
-        emptyState.visibility = View.GONE
-        webView.visibility = View.VISIBLE
-        webView.loadDataWithBaseURL(
-            "${WebAssetPath.ORIGIN}/",
-            String(html, Charsets.UTF_8),
-            "text/html",
-            "UTF-8",
-            null,
-        )
-    }
-
-    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
-    private fun createWebView(): WebView = WebView(this).apply {
-        setBackgroundColor(Color.TRANSPARENT)
-        settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            allowFileAccess = false
-            allowContentAccess = false
-            setSupportZoom(false)
-            builtInZoomControls = false
-            mediaPlaybackRequiresUserGesture = true
-        }
-        bridge = KsuBridge(this).also { addJavascriptInterface(it, "ksu") }
-        webViewClient = object : WebViewClient() {
-
-            override fun shouldInterceptRequest(
-                view: WebView,
-                request: WebResourceRequest,
-            ): WebResourceResponse? {
-                if (request.url.scheme == "data") return null
-                appIconResponse(request.url)?.let { return it }
-                val path = WebAssetPath.normalize(request.url.toString()) ?: return refused()
-                val bytes = webAssets.read(path) ?: return refused()
-                return WebResourceResponse(
-                    WebAssetPath.mimeType(path),
-                    null,
-                    200,
-                    "OK",
-                    mapOf("Cache-Control" to "no-store"),
-                    ByteArrayInputStream(bytes),
-                )
-            }
-
-            override fun onPageFinished(view: WebView, url: String) {
-                publishPrivateDns(currentLinkProperties(), force = true)
-            }
-
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val url = request.url.toString()
-                if (WebAssetPath.normalize(url) != null) return false
-                RootShell.openExternal(url)
-                return true
-            }
-
-            override fun onReceivedError(
-                view: WebView,
-                request: WebResourceRequest,
-                error: WebResourceError,
-            ) {
-                if (request.isForMainFrame) showFailure(StartupFailure.ASSET_LOAD_FAILED)
-            }
-        }
-    }
-
-    private fun createEmptyState(): View {
-        val d = resources.displayMetrics.density
-        fun dp(v: Int) = (v * d).toInt()
-        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val bgColor = getColor(R.color.app_background)
-        val cardColor = Color.parseColor(if (night) "#17171A" else "#FFFFFF")
-        val borderColor = Color.parseColor(if (night) "#1FFFFFFF" else "#0F000000")
-        val badgeColor = Color.parseColor(if (night) "#242429" else "#F0F1F4")
-        val titleColor = Color.parseColor(if (night) "#F5F5F7" else "#111113")
-        val bodyColor = Color.parseColor(if (night) "#A1A1AA" else "#5F6368")
-        val btnBg = Color.parseColor(if (night) "#F5F5F7" else "#111113")
-        val btnText = Color.parseColor(if (night) "#111113" else "#FFFFFF")
-
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(32), dp(28), dp(28))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 24f * d
-                setColor(cardColor)
-                setStroke(dp(1).coerceAtLeast(1), borderColor)
-            }
-
-            addView(FrameLayout(context).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(badgeColor)
-                }
-                addView(ImageView(context).apply {
-                    setImageResource(R.drawable.ic_tile)
-                    imageTintList = ColorStateList.valueOf(titleColor)
-                    val iconSize = dp(28)
-                    layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
-                })
-                layoutParams = LinearLayout.LayoutParams(dp(60), dp(60)).apply {
-                    bottomMargin = dp(20)
-                }
-            })
-
-            emptyTitle = TextView(context).apply {
-                text = getString(R.string.startup_waiting_title)
-                textSize = 19f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(titleColor)
-                gravity = Gravity.CENTER
-            }
-            addView(emptyTitle)
-
-            emptyMessage = TextView(context).apply {
-                text = getString(R.string.startup_waiting_message)
-                textSize = 14f
-                setTextColor(bodyColor)
-                setLineSpacing(0f, 1.45f)
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    topMargin = dp(10)
-                    bottomMargin = dp(24)
-                }
-            }
-            addView(emptyMessage)
-
-            // Only the waiting state shows the spinner; the button takes its
-            // place for the four failure states.
-            emptyProgress = ProgressBar(
-                context,
-                null,
-                android.R.attr.progressBarStyleSmall,
-            ).apply {
-                indeterminateTintList = ColorStateList.valueOf(bodyColor)
-                visibility = View.GONE
-                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
-                    bottomMargin = dp(20)
-                }
-            }
-            addView(emptyProgress)
-
-            emptyRetry = Button(context).apply {
-                text = getString(R.string.empty_retry)
-                textSize = 15f
-                isAllCaps = false
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(btnText)
-                stateListAnimator = null
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 24f * d
-                    setColor(btnBg)
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(48),
-                )
-                setOnClickListener { load(showWaitingImmediately = true) }
-            }
-            addView(emptyRetry)
-        }
-
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            setBackgroundColor(bgColor)
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-            addView(card, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ))
-        }
-    }
-
-    /**
-     * `/app-icon/<pkg>.png` for the standalone app's app lists. The package name
-     * must pass the same validation as the bridge, and any lookup or render
-     * failure is a plain 404 so a broken icon never breaks the page.
-     */
-    private fun appIconResponse(url: Uri): WebResourceResponse? {
-        if (url.scheme != "https" || url.host != "adblockpro.local") return null
-        val path = url.path ?: return null
-        if (!path.startsWith(APP_ICON_PREFIX) || !path.endsWith(APP_ICON_SUFFIX)) return null
-        val packageName = path.removePrefix(APP_ICON_PREFIX).removeSuffix(APP_ICON_SUFFIX)
-        if (!PackageNames.isValid(packageName)) return refused()
-        val bytes = renderAppIcon(packageName) ?: return refused()
-        return WebResourceResponse(
-            "image/png",
-            null,
-            200,
-            "OK",
-            mapOf("Cache-Control" to "max-age=3600"),
-            ByteArrayInputStream(bytes),
-        )
-    }
-
-    private fun renderAppIcon(packageName: String): ByteArray? = try {
-        val icon = packageManager.getApplicationIcon(packageName)
-        val bitmap = Bitmap.createBitmap(ICON_SIZE_PX, ICON_SIZE_PX, Bitmap.Config.ARGB_8888)
-        icon.setBounds(0, 0, ICON_SIZE_PX, ICON_SIZE_PX)
-        icon.draw(Canvas(bitmap))
-        ByteArrayOutputStream().use { output ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-            bitmap.recycle()
-            output.toByteArray()
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    private fun refused() = WebResourceResponse(
-        "text/plain",
-        "utf-8",
-        404,
-        "Not Found",
-        emptyMap(),
-        ByteArrayInputStream(ByteArray(0)),
-    )
-
-    private fun matchParent() = FrameLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.MATCH_PARENT,
-    )
 }
 
-private const val APP_ICON_PREFIX = "/app-icon/"
-private const val APP_ICON_SUFFIX = ".png"
-private const val ICON_SIZE_PX = 96
+@Composable
+private fun StartupStatusCard(
+    title: String,
+    message: String,
+    loading: Boolean,
+    actionLabel: String?,
+    onAction: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.canvas)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        DualCard(
+            modifier = Modifier.widthIn(max = 420.dp),
+            insidePadding = PaddingValues(28.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(CircleShape)
+                        .background(tokens.iconWell),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_tile),
+                        contentDescription = null,
+                        tint = tokens.onCanvas,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.onCanvas,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.onCanvasSecondary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(22.dp))
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp),
+                        strokeWidth = 2.5.dp,
+                        color = tokens.accent,
+                    )
+                } else if (!actionLabel.isNullOrBlank()) {
+                    DualPrimaryButton(
+                        text = actionLabel,
+                        onClick = onAction,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
 private const val WAITING_CARD_DELAY_MS = 400L

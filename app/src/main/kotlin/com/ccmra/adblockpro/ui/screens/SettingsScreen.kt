@@ -1,0 +1,541 @@
+package com.ccmra.adblockpro.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Feedback
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.ccmra.adblockpro.data.DnsPolicyInfo
+import com.ccmra.adblockpro.data.Snapshot
+import com.ccmra.adblockpro.ui.AccentPalette
+import com.ccmra.adblockpro.ui.FontScaleOption
+import com.ccmra.adblockpro.ui.ThemeMode
+import com.ccmra.adblockpro.ui.UiPreferencesState
+import com.ccmra.adblockpro.ui.UiStyle
+import com.ccmra.adblockpro.ui.WebToolSection
+import com.ccmra.adblockpro.ui.theme.DualArrowRow
+import com.ccmra.adblockpro.ui.theme.DualCard
+import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
+import com.ccmra.adblockpro.ui.theme.DualDropdownRow
+import com.ccmra.adblockpro.ui.theme.DualGroupedSection
+import com.ccmra.adblockpro.ui.theme.DualSectionTitle
+import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
+import com.ccmra.adblockpro.ui.theme.DualSheetModal
+import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
+import com.ccmra.adblockpro.ui.theme.DualSwitchRow
+import com.ccmra.adblockpro.ui.theme.DualTonalButton
+import com.ccmra.adblockpro.ui.theme.DualTonalButton
+import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
+import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+
+private val BLOCK_MODES = listOf("ip" to "0.0.0.0", "nxdomain" to "NXDOMAIN", "refused" to "REFUSED")
+
+@Composable
+fun SettingsScreen(
+    snapshot: Snapshot?,
+    prefs: UiPreferencesState,
+    statusNotificationEnabled: Boolean,
+    dnsPolicy: DnsPolicyInfo?,
+    dnsPolicyLoading: Boolean,
+    busyAction: String?,
+    onChangeStyle: (UiStyle) -> Unit,
+    onChangeThemeMode: (ThemeMode) -> Unit,
+    onChangeAccent: (AccentPalette) -> Unit,
+    onChangeFontScale: (FontScaleOption) -> Unit,
+    onToggleTakeover: (Boolean) -> Unit,
+    onToggleVpnCompat: (Boolean) -> Unit,
+    onToggleAutostart: (Boolean) -> Unit,
+    onToggleAutoUpdate: (Boolean) -> Unit,
+    onToggleStatusNotification: (Boolean) -> Unit,
+    onOpenDnsPolicy: () -> Unit,
+    onSaveDnsPolicy: (DnsPolicyInfo) -> Unit,
+    onRunDiagnose: () -> Unit,
+    onRestartCore: () -> Unit,
+    onEmergencyDisableTakeover: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onOpenWebTool: (WebToolSection) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalAppTokens.current
+    val module = snapshot?.module
+    val idle = busyAction == null
+
+    var showPolicyDialog by remember { mutableStateOf(false) }
+    var confirmEmergency by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "settings_heading") {
+            EditorialPageHeading("设置")
+        }
+
+        // 1. 运行与接管
+        item(key = "sec_runtime") {
+            DualSectionTitle("运行与接管")
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualSwitchRow(
+                            title = "DNS 接管",
+                            summary = "让模块处理系统 DNS 请求",
+                            checked = module?.takeoverOn ?: false,
+                            onCheckedChange = onToggleTakeover,
+                            icon = Icons.Rounded.Dns,
+                            enabled = idle,
+                        )
+                    },
+                    {
+                        DualSwitchRow(
+                            title = "VPN/TUN 自动兼容",
+                            summary = "检测到 VPN、NetProxy TUN 或非 Direct 模式时暂停接管",
+                            checked = module?.vpnCompat == "on",
+                            onCheckedChange = onToggleVpnCompat,
+                            icon = Icons.Rounded.Shield,
+                            enabled = idle,
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "信任 Wi-Fi",
+                            summary = "连接信任的 Wi-Fi 时自动暂停接管",
+                            icon = Icons.Rounded.Wifi,
+                            onClick = { onOpenWebTool(WebToolSection.TRUSTED_WIFI) },
+                        )
+                    },
+                    {
+                        DualSwitchRow(
+                            title = "开机启动 DNS 核心",
+                            checked = module?.autostart ?: true,
+                            onCheckedChange = onToggleAutostart,
+                            icon = Icons.Rounded.PowerSettingsNew,
+                            enabled = idle,
+                        )
+                    },
+                    {
+                        DualSwitchRow(
+                            title = "每日更新规则",
+                            summary = "下载已启用的规则，失败时重试",
+                            checked = module?.autoUpdate ?: true,
+                            onCheckedChange = onToggleAutoUpdate,
+                            icon = Icons.Rounded.Refresh,
+                            enabled = idle,
+                        )
+                    },
+                    {
+                        DualSwitchRow(
+                            title = "通知栏状态卡片",
+                            summary = "可选，事件驱动零后台耗电",
+                            checked = statusNotificationEnabled,
+                            onCheckedChange = onToggleStatusNotification,
+                            icon = Icons.Rounded.NotificationsActive,
+                        )
+                    },
+                ),
+            )
+            Spacer(Modifier.height(8.dp))
+            DualCard(
+                containerColor = tokens.amberContainer,
+                borderColor = tokens.amber.copy(alpha = 0.2f),
+                insidePadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = tokens.onAmberContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "关闭 VPN/TUN 自动兼容可能影响代理联网。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onAmberContainer,
+                    )
+                }
+            }
+        }
+
+        // 2. DNS 与分流
+        item(key = "sec_dns") {
+            DualSectionTitle("DNS 与分流")
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "选择应用",
+                            summary = if (module?.perAppTproxy == true) "分应用 TPROXY 接管已开启 · 管理排除列表" else "选择需要过滤或排除的应用",
+                            icon = Icons.Rounded.Apps,
+                            onClick = { onOpenWebTool(WebToolSection.APP_FILTER) },
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "DNS 上游设置",
+                            summary = "设置上游、备用、引导 DNS 与清理缓存",
+                            icon = Icons.Rounded.Dns,
+                            onClick = { onOpenWebTool(WebToolSection.DNS_UPSTREAM) },
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "拦截与缓存策略",
+                            summary = buildString {
+                                append("响应模式 · 乐观缓存 · DoH/DoT 853")
+                                if (module?.httpdnsBlocked == true) append(" · HTTPDNS 降级已开")
+                            },
+                            icon = Icons.Rounded.Security,
+                            onClick = {
+                                onOpenDnsPolicy()
+                                showPolicyDialog = true
+                            },
+                        )
+                    },
+                ),
+            )
+        }
+
+        // 3. 外观与个性化
+        item(key = "sec_appearance") {
+            DualSectionTitle("外观与个性化")
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualDropdownRow(
+                            title = "界面风格",
+                            summary = prefs.style.subtitle,
+                            items = UiStyle.entries.map { it.label },
+                            selectedIndex = UiStyle.entries.indexOf(prefs.style),
+                            icon = Icons.Rounded.Style,
+                            onSelected = { idx -> UiStyle.entries.getOrNull(idx)?.let(onChangeStyle) },
+                        )
+                    },
+                    {
+                        DualDropdownRow(
+                            title = "外观模式",
+                            summary = "浅色、深色或跟随系统",
+                            items = ThemeMode.entries.map { it.label },
+                            selectedIndex = ThemeMode.entries.indexOf(prefs.themeMode),
+                            icon = Icons.Rounded.DarkMode,
+                            onSelected = { idx -> ThemeMode.entries.getOrNull(idx)?.let(onChangeThemeMode) },
+                        )
+                    },
+                    {
+                        DualDropdownRow(
+                            title = "主题色",
+                            summary = "自定义界面强调色",
+                            items = AccentPalette.entries.map { it.label },
+                            selectedIndex = AccentPalette.entries.indexOf(prefs.accent),
+                            icon = Icons.Rounded.Palette,
+                            onSelected = { idx -> AccentPalette.entries.getOrNull(idx)?.let(onChangeAccent) },
+                        )
+                    },
+                    {
+                        DualDropdownRow(
+                            title = "字号大小",
+                            summary = "调整界面文字显示尺寸",
+                            items = FontScaleOption.entries.map { it.label },
+                            selectedIndex = FontScaleOption.entries.indexOf(prefs.fontScale),
+                            icon = Icons.Rounded.FormatSize,
+                            onSelected = { idx -> FontScaleOption.entries.getOrNull(idx)?.let(onChangeFontScale) },
+                        )
+                    },
+                ),
+            )
+        }
+
+        // 4. 诊断与反馈
+        item(key = "sec_diag") {
+            DualSectionTitle("诊断与反馈")
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "运行诊断",
+                            summary = "检查 DNS 服务和当前接管",
+                            icon = Icons.Rounded.HealthAndSafety,
+                            enabled = idle,
+                            onClick = onRunDiagnose,
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "问题反馈",
+                            summary = "反馈漏拦、误杀或断网问题，自动附带脱敏日志",
+                            icon = Icons.Rounded.Feedback,
+                            onClick = { onOpenWebTool(WebToolSection.FEEDBACK) },
+                        )
+                    },
+                ),
+            )
+        }
+
+        // 5. 维护与工具
+        item(key = "sec_maintenance") {
+            DualSectionTitle("维护与工具")
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "备份与恢复",
+                            summary = "导出、恢复与恢复默认设置",
+                            icon = Icons.Rounded.Backup,
+                            onClick = { onOpenWebTool(WebToolSection.BACKUP) },
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "AI 域名分析",
+                            summary = "DeepSeek 或自定义兼容接口",
+                            icon = Icons.Rounded.AutoAwesome,
+                            onClick = { onOpenWebTool(WebToolSection.AI_SETTINGS) },
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "重启 DNS 核心",
+                            summary = "重新启动本机过滤服务",
+                            icon = Icons.Rounded.RestartAlt,
+                            enabled = idle,
+                            onClick = onRestartCore,
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "紧急解除接管",
+                            summary = "让系统 DNS 恢复原有路径",
+                            icon = Icons.Rounded.PowerSettingsNew,
+                            danger = true,
+                            enabled = idle,
+                            onClick = { confirmEmergency = true },
+                        )
+                    },
+                ),
+            )
+        }
+
+        // 6. 关于
+        item(key = "sec_about") {
+            DualSectionTitle("关于")
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "AdBlock Pro 项目",
+                            summary = "作者 Ccmra404 · ${module?.moduleVersion?.ifBlank { "GitHub 仓库" } ?: "GitHub 仓库"}",
+                            icon = Icons.Rounded.Info,
+                            onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
+                        )
+                    },
+                    {
+                        DualArrowRow(
+                            title = "检查模块更新",
+                            summary = "当前版本 ${module?.moduleVersion?.ifBlank { "已安装" } ?: "读取中"}",
+                            trailingText = "检查",
+                            trailingColor = tokens.accent,
+                            icon = Icons.Rounded.SystemUpdate,
+                            enabled = idle,
+                            onClick = onCheckUpdate,
+                        )
+                    },
+                ),
+            )
+            Spacer(Modifier.height(10.dp))
+            DualCard(insidePadding = PaddingValues(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Star, contentDescription = null, tint = tokens.amber, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "喜欢这个项目？",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.onCanvas,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "如果 AdBlock Pro 对你有帮助，欢迎在 GitHub 点亮一颗 Star，或支持项目持续维护。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DualTonalButton(
+                        text = "去 GitHub 点个 Star",
+                        onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    DualTonalButton(
+                        text = "支持维护",
+                        onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro#%E6%94%AF%E6%8C%81%E9%A1%B9%E7%9B%AE") },
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    if (showPolicyDialog) {
+        DnsPolicyDialog(
+            initial = dnsPolicy ?: DnsPolicyInfo(available = true, blockHttpDns = module?.httpdnsBlocked ?: false),
+            loading = dnsPolicyLoading,
+            saving = !idle,
+            onSave = { updated ->
+                showPolicyDialog = false
+                onSaveDnsPolicy(updated)
+            },
+            onDismiss = { showPolicyDialog = false },
+        )
+    }
+
+    if (confirmEmergency) {
+        DualConfirmDialog(
+            title = "紧急解除 DNS 接管",
+            onDismiss = { confirmEmergency = false },
+            confirmText = "立即解除",
+            onConfirm = {
+                confirmEmergency = false
+                onEmergencyDisableTakeover()
+            },
+        ) {
+            Text("将立即撤销系统 DNS 重定向规则，让系统恢复原有解析路径。需要时可在设置中重新开启。")
+        }
+    }
+}
+
+@Composable
+private fun DnsPolicyDialog(
+    initial: DnsPolicyInfo,
+    loading: Boolean,
+    saving: Boolean,
+    onSave: (DnsPolicyInfo) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var draft by remember(initial) { mutableStateOf(initial) }
+    val modeIdx = BLOCK_MODES.indexOfFirst { it.first == draft.blockMode }.coerceAtLeast(0)
+
+    DualSheetModal(
+        title = "拦截与缓存策略",
+        subtitle = "调整响应模式、乐观缓存与加密 DNS 拦截策略",
+        onDismiss = onDismiss,
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DualTonalButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                DualPrimaryButton(
+                    text = if (saving) "保存中…" else "保存并生效",
+                    onClick = { onSave(draft) },
+                    enabled = !loading && !saving,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        },
+    ) {
+        if (loading) {
+            Text("正在读取当前 DNS 引擎策略…", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("拦截返回模式", style = MaterialTheme.typography.labelMedium)
+                DualSegmentedTabs(
+                    tabs = BLOCK_MODES.map { it.second },
+                    selectedIndex = modeIdx,
+                    onSelected = { idx ->
+                        BLOCK_MODES.getOrNull(idx)?.first?.let { m -> draft = draft.copy(blockMode = m) }
+                    },
+                )
+                DualGroupedSection(
+                    items = listOf(
+                        {
+                            DualSwitchRow(
+                                title = "乐观缓存",
+                                summary = "命中过期缓存时先返回再异步刷新，降低解析延迟",
+                                checked = draft.optimisticCache,
+                                onCheckedChange = { draft = draft.copy(optimisticCache = it) },
+                            )
+                        },
+                        {
+                            DualSwitchRow(
+                                title = "拦截 DoH Canary / DDR",
+                                summary = "阻止浏览器与应用探测并自动升级到内置 DoH",
+                                checked = draft.blockDohCanary,
+                                onCheckedChange = { draft = draft.copy(blockDohCanary = it) },
+                            )
+                        },
+                        {
+                            DualSwitchRow(
+                                title = "阻断 DoT 853 端口",
+                                summary = "防止应用绕过本地 DNS 直连外部 853 端口",
+                                checked = draft.blockDot853,
+                                onCheckedChange = { draft = draft.copy(blockDot853 = it) },
+                            )
+                        },
+                        {
+                            DualSwitchRow(
+                                title = "HTTPDNS 快速降级",
+                                summary = "阻断主流阿里/腾讯/百度 HTTPDNS，回退至标准 DNS",
+                                checked = draft.blockHttpDns,
+                                onCheckedChange = { draft = draft.copy(blockHttpDns = it) },
+                            )
+                        },
+                    ),
+                )
+            }
+        }
+    }
+}

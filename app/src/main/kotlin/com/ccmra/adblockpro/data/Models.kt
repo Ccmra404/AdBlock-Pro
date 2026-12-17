@@ -19,7 +19,75 @@ data class CoreStatus(
         get() = rssBytes / (1024.0 * 1024.0)
 }
 
-/** Subset of `bindhosts.sh --status` the companion app shows and toggles. */
+/** One active subscription reported by `dns_filter_json` in `bindhosts.sh --status`. */
+data class ActiveSubscription(
+    val id: Long,
+    val name: String,
+    val url: String,
+    val sourceUrl: String,
+    val listType: String, // "block" | "allow"
+    val enabled: Boolean,
+    val rulesCount: Int?,
+    val lastUpdated: String,
+    val status: String,
+    val isLocalMirror: Boolean,
+) {
+    val rawAddress: String get() = sourceUrl.ifBlank { url }
+}
+
+/** One rule history snapshot (`id:count`) from `history=` in `bindhosts.sh --status`. */
+data class RuleHistoryEntry(
+    val id: String,
+    val count: Int,
+)
+
+/** One online recommendation item from `webui-job.sh config rule-catalog`. */
+data class CatalogItem(
+    val id: String,
+    val name: String,
+    val category: String,
+    val description: String,
+    val url: String,
+    val special: String = "",
+    val companionNote: String = "",
+    val overlapNote: String = "",
+    val brands: List<String> = emptyList(),
+) {
+    val isShared: Boolean get() = special == "shared" || url == "shared"
+}
+
+/** Parsed online catalog payload from `rule-catalog` / `rule-catalog refresh`. */
+data class RuleCatalog(
+    val revision: Long = 0L,
+    val items: List<CatalogItem> = emptyList(),
+)
+
+/** DNS engine policy (`bindhosts.sh --dns-policy-info` / `--dns-policy`). */
+data class DnsPolicyInfo(
+    val available: Boolean = false,
+    val blockMode: String = "ip", // ip | nxdomain | refused
+    val optimisticCache: Boolean = true,
+    val blockDohCanary: Boolean = true,
+    val blockDot853: Boolean = false,
+    val blockHttpDns: Boolean = false,
+)
+
+/** Aggregated domain entry from `webui-job.sh observe-result <id>`. */
+data class ObservationDomain(
+    val domain: String,
+    val count: Int,
+    val reason: String,
+    val filterId: String,
+    val ruleText: String,
+    val source: String,
+) {
+    val isBlocked: Boolean
+        get() = reason != "FilteredSafeSearch" &&
+            (reason.startsWith("Filtered", ignoreCase = true) ||
+                ((filterId.toLongOrNull() ?: 0L) > 0L && !reason.startsWith("NotFiltered", ignoreCase = true)))
+}
+
+/** Subset of `bindhosts.sh --status` + `settings.conf` shown and controlled by the app. */
 data class ModuleStatus(
     val moduleVersion: String = "",
     val coreVersion: String = "",
@@ -29,10 +97,49 @@ data class ModuleStatus(
     val vpnCompatState: String = "",
     val privateDnsMode: String = "",
     val ipv6DnsEnabled: Boolean = false,
+    val blockedRules: Int = 0,
+    val blockingMode: String = "balanced",
+    val filteringEnabled: Boolean? = null,
+    val autoUpdate: Boolean = false,
+    val autostart: Boolean = false,
+    val noticeEnabled: Boolean = true,
+    val perAppTproxy: Boolean = false,
+    val perAppDnsMode: String = "",
+    val tproxySupported: Boolean = false,
+    val sniSupported: Boolean = false,
+    val dnsRedirect: Boolean = false,
+    val dnsRedirectRaw: String = "",
+    val dnsCoreRunning: String = "",
+    val dnsListener: String = "",
+    val watchdogRunning: String = "",
+    val httpdnsBlocked: Boolean = false,
+    val dot853Blocked: Boolean = false,
+    val lastUpdateEpoch: Long = 0L,
+    val dnsRssKb: Long = 0L,
+    val dnsPssKb: Long = 0L,
+    val dnsMemSource: String = "",
+    val dnsMemSampledAt: Long = 0L,
+    val dnsCacheEntries: Int = 0,
+    val dnsHealth: String = "",
+    val deviceBrand: String = "",
+    val subscriptions: List<ActiveSubscription> = emptyList(),
+    val history: List<RuleHistoryEntry> = emptyList(),
+    val statsQueriesTotal: Long? = null,
+    val statsQueriesBlocked: Long? = null,
+    val statsAvgMs: Double? = null,
 ) {
     val takeoverOn: Boolean get() = takeover == "on"
 
-    /** A system Private DNS specifier sends queries past the module. */
+    val watchdogRebootRequired: Boolean
+        get() = dnsHealth == "vpn_resume_wait" && watchdogRunning == "0"
+
+    val coreRunning: Boolean
+        get() = when (dnsCoreRunning) {
+            "1" -> true
+            "0" -> false
+            else -> state in setOf("active", "degraded", "bypassed")
+        }
+
     val privateDnsConflict: Boolean
         get() = privateDnsMode.isNotEmpty() && privateDnsMode != "off" && privateDnsMode != "unknown"
 
@@ -58,6 +165,29 @@ data class ModuleStatus(
 
     val ipv6Label: String
         get() = if (ipv6DnsEnabled) "IPv6 DNS 接管已启用" else "仅接管 IPv4 DNS，IPv6 未接管"
+
+    val takeoverModeSubtitle: String
+        get() = when {
+            dnsHealth in setOf("vpn_paused", "vpn_state_unknown", "vpn_resume_wait") || !takeoverOn -> "已暂停"
+            dnsHealth == "takeover_state_unknown" -> "接管状态未知"
+            dnsRedirect && (perAppTproxy || perAppDnsMode == "tproxy") -> "分应用 TPROXY 接管中"
+            dnsRedirect -> "全局 IPv4 重定向"
+            else -> "尚未接管"
+        }
+
+    val takeoverStatusTag: String
+        get() = when {
+            dnsRedirect -> "重定向已应用"
+            dnsHealth == "vpn_paused" -> if (vpnCompatState.startsWith("netproxy_")) "NetProxy 下暂停" else "VPN 下暂停"
+            dnsHealth == "vpn_state_unknown" -> "状态未知，已旁路"
+            dnsHealth == "vpn_resume_wait" -> if (watchdogRebootRequired) "需重启" else "等待恢复"
+            dnsHealth == "vpn_compat_error" -> "自动旁路状态异常"
+            dnsRedirectRaw == "0" && takeover == "off" -> "主动关闭"
+            dnsRedirectRaw == "0" -> "重定向未应用"
+            dnsRedirectRaw == "unknown" -> "重定向状态未知"
+            !takeoverOn -> "主动关闭"
+            else -> "未生效"
+        }
 }
 
 /** One read of everything the overview needs. Nulls mean "not readable now". */
@@ -65,6 +195,7 @@ data class Snapshot(
     val core: CoreStatus?,
     val module: ModuleStatus?,
     val error: String?,
+    val loopbackConnected: Boolean = false,
 )
 
 /** One compact read for the home-screen widget and the quiet status card. */
@@ -75,3 +206,76 @@ data class WidgetStatus(
 
 /** Outcome of one control action, already reduced to a user-facing message. */
 data class ActionResult(val ok: Boolean, val message: String)
+
+/** One rule subscription source from `webui-config.sh list-sources`. */
+data class RuleSource(
+    val id: String,
+    val name: String,
+    val url: String,
+    val enabled: Boolean,
+    val kind: String,
+    val removable: Boolean,
+    val rulesCount: Int? = null,
+) {
+    val isCustom: Boolean get() = id == "custom"
+    val isShared: Boolean get() = url == "shared" || id == "shared"
+}
+
+/** Parsed payload of `webui-config.sh list-sources`. */
+data class RuleSourcesSnapshot(
+    val mode: String = "balanced",
+    val sources: List<RuleSource> = emptyList(),
+    val pendingAdds: List<String> = emptyList(),
+    val pendingRemoves: List<String> = emptyList(),
+)
+
+/** One entry from `webui-job.sh recent`. */
+data class OperationLogEntry(
+    val id: String,
+    val status: String,
+    val action: String,
+    val argument: String,
+    val summary: String,
+) {
+    val isSuccess: Boolean get() = status == "success"
+    val isFailure: Boolean get() = status == "failure"
+    val isRunning: Boolean get() = status == "running"
+}
+
+/** One maintenance notice from `scripts/notice.sh list`. */
+data class NoticeItem(
+    val id: String,
+    val type: String,
+    val title: String,
+    val body: String,
+    val url: String,
+    val priority: String,
+) {
+    val isHighPriority: Boolean get() = priority == "high"
+}
+
+/** Result of `webui-config.sh check-update`. */
+data class UpdateCheckResult(
+    val ok: Boolean,
+    val summary: String,
+    val raw: String = "",
+)
+
+/** Result of `bindhosts.sh --check-domain <domain>`. */
+data class DomainCheckResult(
+    val domain: String,
+    val ok: Boolean,
+    val verdictTitle: String,
+    val detail: String,
+    val matchedRule: String = "",
+    val isBlocked: Boolean = false,
+    val isNotFound: Boolean = false,
+)
+
+/** Installed Android app info used by the Domain Observation & Live Query pickers. */
+data class InstalledAppInfo(
+    val uid: Int,
+    val packageName: String,
+    val label: String,
+    val isSystem: Boolean,
+)
