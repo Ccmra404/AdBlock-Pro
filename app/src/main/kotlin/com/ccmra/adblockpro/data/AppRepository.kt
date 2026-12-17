@@ -418,6 +418,221 @@ class AppRepository(
         else ActionResult(false, AppDataParsers.friendlyError(res.error))
     }
 
+    // ---- Native Deep Settings Subpages (Zero-WebView) ----
+
+    suspend fun loadTrustedWifi(withCurrent: Boolean = true): TrustedWifiState = withContext(io) {
+        val listRes = Shell.run("sh $BINDHOSTS_SCRIPT --get-trusted-wifi", 4_000L)
+        if (!listRes.ok) {
+            return@withContext TrustedWifiState(
+                loaded = false,
+                error = AppDataParsers.friendlyError(listRes.error.ifBlank { "无法读取信任 Wi-Fi 列表" }),
+            )
+        }
+        val list = AppDataParsers.parseTrustedWifiList(listRes.stdout)
+        val current = if (withCurrent) {
+            val curRes = Shell.run("sh $BINDHOSTS_SCRIPT --current-wifi-ssid", 3_500L)
+            if (curRes.ok) curRes.stdout.trim().take(64) else ""
+        } else {
+            ""
+        }
+        TrustedWifiState(currentSsid = current, ssids = list, loaded = true)
+    }
+
+    suspend fun saveTrustedWifi(ssids: List<String>, successMsg: String): ActionResult = withContext(io) {
+        val cleaned = AppDataParsers.parseTrustedWifiList(ssids.joinToString(","))
+        val res = Shell.run(
+            "sh $BINDHOSTS_SCRIPT --set-trusted-wifi ${RootShell.quote(cleaned.joinToString(","))}",
+            6_000L,
+        )
+        if (res.ok) ActionResult(true, successMsg)
+        else ActionResult(false, AppDataParsers.friendlyError(res.error.ifBlank { "保存信任 Wi-Fi 失败" }))
+    }
+
+    suspend fun loadAppFilterExcluded(): Pair<Set<String>, String?> = withContext(io) {
+        val res = Shell.run("sh $WEBUI_JOB config app-filter-list", 4_000L)
+        if (!res.ok) {
+            return@withContext emptySet<String>() to AppDataParsers.friendlyError(res.error.ifBlank { "无法读取应用过滤列表" })
+        }
+        AppDataParsers.parseAppFilterExcluded(res.stdout) to null
+    }
+
+    suspend fun setAppFilter(packageName: String, filtered: Boolean): ActionResult = withContext(io) {
+        val eventId = System.currentTimeMillis().toString()
+        val mode = if (filtered) "on" else "off"
+        val res = Shell.run(
+            "sh $WEBUI_JOB config app-filter-set ${RootShell.quote(packageName)} $mode $eventId",
+            8_000L,
+        )
+        if (res.ok) {
+            ActionResult(true, if (filtered) "已纳入 DNS 过滤" else "已排除该应用")
+        } else {
+            ActionResult(false, AppDataParsers.friendlyError(res.error))
+        }
+    }
+
+    suspend fun setPerAppTproxy(enabled: Boolean): ActionResult =
+        setSimpleConfig("per-app-tproxy", enabled, "分应用 TPROXY 接管")
+
+    suspend fun loadDnsUpstreamInfo(): Pair<DnsUpstreamInfo?, String?> = withContext(io) {
+        val res = Shell.run("sh $WEBUI_JOB dns-info", 5_000L)
+        if (!res.ok) {
+            return@withContext null to AppDataParsers.friendlyError(res.error.ifBlank { "无法读取 DNS 上游设置" })
+        }
+        val parsed = AppDataParsers.parseDnsUpstreamInfo(res.stdout)
+        if (parsed == null) null to "DNS 设置返回格式无效，请升级模块后重试" else parsed to null
+    }
+
+    suspend fun testDnsUpstream(config: DnsUpstreamConfig, revision: String): Pair<List<DnsTestRow>, String?> =
+        withContext(io) {
+            if (config.upstreamDns.isEmpty()) return@withContext emptyList<DnsTestRow>() to "至少填写一个上游 DNS"
+            val json = AppDataParsers.encodeDnsSaveJson(config, revision)
+            val b64 = Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            if (b64.length > 24_000) return@withContext emptyList<DnsTestRow>() to "DNS 设置过长，请精简地址"
+            val res = Shell.run("sh $WEBUI_JOB dns-test ${RootShell.quote(b64)}", 25_000L)
+            if (!res.ok) {
+                return@withContext emptyList<DnsTestRow>() to AppDataParsers.friendlyError(res.error.ifBlank { "DNS 测试未完成" })
+            }
+            val rows = AppDataParsers.parseDnsTestResults(res.stdout)
+            if (rows.isEmpty()) emptyList<DnsTestRow>() to "DNS 测试结果格式无效" else rows to null
+        }
+
+    suspend fun saveDnsUpstream(config: DnsUpstreamConfig, revision: String): ActionResult {
+        if (config.upstreamDns.isEmpty()) return ActionResult(false, "至少填写一个上游 DNS")
+        val json = AppDataParsers.encodeDnsSaveJson(config, revision)
+        val b64 = Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        if (b64.length > 24_000) return ActionResult(false, "DNS 设置过长，请精简地址")
+        return runJobSync("--dns-save", b64, "上游 DNS 设置已测试并保存", 35_000L)
+    }
+
+    suspend fun restoreDnsUpstream(revision: String): ActionResult {
+        val json = AppDataParsers.encodeDnsRestoreJson(revision)
+        val b64 = Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        return runJobSync("--dns-restore", b64, "已恢复上次 DNS 上游配置", 25_000L)
+    }
+
+    suspend fun listBackupFiles(): List<String> = withContext(io) {
+        val res = Shell.run(
+            "ls -1t '/sdcard/Download/AdBlock Pro'/AdBlock-Pro-config-*.tar.gz 2>/dev/null | head -n 20",
+            3_000L,
+        )
+        if (!res.ok) return@withContext emptyList()
+        res.stdout.lineSequence()
+            .map { it.trim().substringAfterLast('/') }
+            .filter { AppDataParsers.isValidBackupFilename(it) }
+            .distinct()
+            .toList()
+    }
+
+    suspend fun exportBackup(): ActionResult =
+        runJobSync("--backup-export", "", "完整备份已导出至 Download/AdBlock Pro", 30_000L)
+
+    suspend fun restoreBackup(filename: String): ActionResult {
+        val clean = filename.trim()
+        if (!AppDataParsers.isValidBackupFilename(clean)) {
+            return ActionResult(false, "文件名格式无效，需为 AdBlock-Pro-config-YYYYMMDD-HHMMSS.tar.gz")
+        }
+        return runJobSync("--backup-restore", clean, "已恢复所选备份并重启核心", 40_000L)
+    }
+
+    suspend fun factoryReset(): ActionResult =
+        runJobSync("--factory-reset", "", "已恢复默认设置", 40_000L)
+
+    suspend fun loadAiConfig(): Pair<AiConfigState?, String?> = withContext(io) {
+        val res = Shell.run("sh $WEBUI_JOB ai-status", 4_000L)
+        if (!res.ok) return@withContext null to AppDataParsers.friendlyError(res.error.ifBlank { "无法读取 AI 接口配置" })
+        val parsed = AppDataParsers.parseAiConfig(res.stdout)
+        if (parsed == null) null to "AI 组件返回格式无效" else parsed to null
+    }
+
+    suspend fun saveAiConfig(rawEndpoint: String, rawModel: String, rawKey: String): Pair<AiConfigState?, String?> =
+        withContext(io) {
+            val (endpoint, err) = AppDataParsers.normalizeAiEndpoint(rawEndpoint)
+            if (endpoint == null) return@withContext null to (err ?: "接口地址无效")
+            val model = rawModel.trim()
+            if (model.isEmpty()) return@withContext null to "请填写模型名称"
+            val json = AppDataParsers.encodeAiConfigJson(endpoint, model, rawKey.trim())
+            val b64 = Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val res = Shell.run("sh $WEBUI_JOB ai-config ${RootShell.quote(b64)}", 8_000L)
+            if (!res.ok) return@withContext null to AppDataParsers.friendlyError(res.error.ifBlank { "保存 AI 配置失败" })
+            val parsed = AppDataParsers.parseAiConfig(res.stdout)
+            if (parsed == null) null to "保存成功但返回格式异常" else parsed to null
+        }
+
+    suspend fun clearAiConfig(): ActionResult = withContext(io) {
+        val res = Shell.run("sh $WEBUI_JOB ai-clear", 6_000L)
+        if (res.ok) ActionResult(true, "已删除本机 AI 密钥与配置")
+        else ActionResult(false, AppDataParsers.friendlyError(res.error))
+    }
+
+    suspend fun previewFeedback(
+        kind: String,
+        description: String,
+        contact: String,
+        includeDiag: Boolean,
+    ): Pair<String, String?> = withContext(io) {
+        val cmd = buildFeedbackCmd("preview", kind, description, contact, includeDiag)
+        val res = Shell.run(cmd, 15_000L)
+        val out = res.stdout.trim()
+        if (!res.ok || out.isEmpty()) {
+            val reply = AppDataParsers.parseFeedbackReply(out)
+            return@withContext "" to (reply?.message?.ifBlank { null } ?: AppDataParsers.friendlyError(res.error.ifBlank { "脱敏预览生成失败" }))
+        }
+        out.take(65_536) to null
+    }
+
+    suspend fun submitFeedback(
+        kind: String,
+        description: String,
+        contact: String,
+        includeDiag: Boolean,
+    ): FeedbackReply = withContext(io) {
+        val cmd = buildFeedbackCmd("submit", kind, description, contact, includeDiag)
+        val res = Shell.run(cmd, 25_000L)
+        val reply = AppDataParsers.parseFeedbackReply(res.stdout)
+        if (res.ok && reply != null && reply.ok && Regex("^FB-[A-Za-z0-9-]{1,40}$").matches(reply.id)) {
+            reply
+        } else {
+            FeedbackReply(
+                ok = false,
+                message = reply?.message?.ifBlank { null }
+                    ?: AppDataParsers.friendlyError(res.error.ifBlank { res.stdout.trim().take(240) }),
+            )
+        }
+    }
+
+    suspend fun exportFeedbackBundle(
+        kind: String,
+        description: String,
+        contact: String,
+        includeDiag: Boolean,
+    ): FeedbackReply = withContext(io) {
+        val cmd = buildFeedbackCmd("export", kind, description, contact, includeDiag)
+        val res = Shell.run(cmd, 20_000L)
+        val reply = AppDataParsers.parseFeedbackReply(res.stdout)
+        if (res.ok && reply != null && reply.ok && reply.path.isNotBlank()) {
+            reply
+        } else {
+            FeedbackReply(
+                ok = false,
+                message = reply?.message?.ifBlank { null } ?: AppDataParsers.friendlyError(res.error.ifBlank { "导出诊断包失败" }),
+            )
+        }
+    }
+
+    private fun buildFeedbackCmd(
+        mode: String,
+        kind: String,
+        description: String,
+        contact: String,
+        includeDiag: Boolean,
+    ): String {
+        val descB64 = Base64.encodeToString(description.trim().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val contactB64 = Base64.encodeToString(contact.trim().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val diagFlag = if (includeDiag) "1" else "0"
+        return "sh $BINDHOSTS_SCRIPT --feedback $mode --kind ${RootShell.quote(kind)} " +
+            "--description ${RootShell.quote(descB64)} --contact ${RootShell.quote(contactB64)} --diag $diagFlag"
+    }
+
     suspend fun loadInstalledApps(context: Context): List<InstalledAppInfo> = withContext(io) {
         try {
             val pm = context.packageManager

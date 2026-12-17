@@ -158,7 +158,6 @@ class MainActivity : ComponentActivity() {
                     }
                     LaunchState.Ready -> AdBlockProApp(
                         repository = repository,
-                        webAssets = webAssets,
                         prefs = uiPrefs,
                         statusNotificationEnabled = statusNotificationEnabled,
                         privateDnsOverrideMode = privateDnsMode,

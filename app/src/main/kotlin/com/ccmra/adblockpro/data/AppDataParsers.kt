@@ -379,6 +379,188 @@ object AppDataParsers {
         }
     }
 
+    // ---- Settings Subpages Parsers & Encoders ----
+
+    fun parseTrustedWifiList(raw: String): List<String> {
+        val seen = LinkedHashSet<String>()
+        for (part in raw.split(',', '\r', '\n')) {
+            val trimmed = part.trim()
+            val cleaned = if (trimmed.length >= 2 &&
+                ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith('\'') && trimmed.endsWith('\'')))
+            ) {
+                trimmed.substring(1, trimmed.length - 1)
+            } else {
+                trimmed
+            }
+            if (cleaned.isEmpty() || cleaned.length > 64 || cleaned.any { it.code < 32 }) continue
+            seen.add(cleaned)
+            if (seen.size >= 32) break
+        }
+        return seen.toList()
+    }
+
+    fun parseAppFilterExcluded(raw: String): Set<String> {
+        val out = LinkedHashSet<String>()
+        for (line in raw.lineSequence()) {
+            val trimmed = line.trimEnd('\r')
+            if (trimmed.isBlank()) continue
+            val cols = trimmed.split('\t')
+            if (cols.size == 2 && cols[0] == "excluded") {
+                val pkg = cols[1].trim()
+                if (pkg.isNotEmpty() && Regex("^[A-Za-z0-9._-]+$").matches(pkg)) {
+                    out.add(pkg)
+                }
+            }
+        }
+        return out
+    }
+
+    fun parseDnsUpstreamInfo(raw: String): DnsUpstreamInfo? {
+        val src = raw.trim()
+        if (src.isEmpty() || !src.startsWith("{")) return null
+        val rev = jsonString(src, "revision")
+        if (!Regex("^[a-f0-9]{64}$").matches(rev)) return null
+        val editable = jsonBool(src, "editable") ?: return null
+        val backupAvailable = jsonBool(src, "backup_available") ?: return null
+        val upstreamMode = jsonString(src, "upstream_mode").ifBlank { "load_balance" }
+        val config = DnsUpstreamConfig(
+            upstreamDns = extractStringArray(src, "upstream_dns"),
+            bootstrapDns = extractStringArray(src, "bootstrap_dns"),
+            fallbackDns = extractStringArray(src, "fallback_dns"),
+            upstreamMode = upstreamMode,
+        )
+        return DnsUpstreamInfo(
+            editable = editable,
+            backupAvailable = backupAvailable,
+            revision = rev,
+            config = config,
+        )
+    }
+
+    fun parseDnsTestResults(raw: String): List<DnsTestRow> {
+        val src = raw.trim()
+        val start = src.indexOf('[')
+        if (start < 0) return emptyList()
+        return extractTopLevelObjects(src, start + 1).mapNotNull { obj ->
+            val server = jsonString(obj, "server")
+            val ok = jsonBool(obj, "ok")
+            if (server.isBlank() || ok == null) null else DnsTestRow(server = server, ok = ok)
+        }
+    }
+
+    fun encodeDnsSaveJson(config: DnsUpstreamConfig, revision: String): String = buildString {
+        append("{\"config\":{")
+        append("\"upstream_dns\":")
+        appendJsonStringArray(config.upstreamDns)
+        append(",\"bootstrap_dns\":")
+        appendJsonStringArray(config.bootstrapDns)
+        append(",\"fallback_dns\":")
+        appendJsonStringArray(config.fallbackDns)
+        append(",\"upstream_mode\":")
+        appendJsonString(config.upstreamMode)
+        append("},\"revision\":")
+        appendJsonString(revision)
+        append('}')
+    }
+
+    fun encodeDnsRestoreJson(revision: String): String = buildString {
+        append("{\"revision\":")
+        appendJsonString(revision)
+        append('}')
+    }
+
+    fun parseAiConfig(raw: String): AiConfigState? {
+        val src = raw.trim()
+        if (src.isEmpty() || !src.startsWith("{")) return null
+        val configured = jsonBool(src, "configured") ?: false
+        val endpoint = jsonString(src, "endpoint").ifBlank { "https://api.deepseek.com/chat/completions" }
+        val model = jsonString(src, "model").ifBlank { "deepseek-chat" }
+        val hasKey = jsonBool(src, "has_key") ?: configured
+        return AiConfigState(
+            configured = configured,
+            endpoint = endpoint,
+            model = model,
+            hasKey = hasKey,
+        )
+    }
+
+    fun normalizeAiEndpoint(raw: String): Pair<String?, String?> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null to "请填写接口地址"
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            return null to "接口地址必须以 https:// 或 http:// 开头"
+        }
+        if ('?' in trimmed || '#' in trimmed || '@' in trimmed.substringAfter("://").substringBefore('/')) {
+            return null to "请填写不含账号或参数的接口地址"
+        }
+        if (lower.startsWith("http://")) {
+            val hostPort = trimmed.removePrefix("http://").substringBefore('/')
+            val host = hostPort.substringBefore(':')
+            val isLocal = host.equals("localhost", ignoreCase = true) ||
+                Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+$").matches(host) ||
+                host.startsWith("[")
+            if (!isLocal) return null to "HTTP 仅可用于 localhost 或局域网 IP，公网请使用 HTTPS"
+        }
+        var url = trimmed.trimEnd('/')
+        if (!url.endsWith("/chat/completions")) {
+            url += "/chat/completions"
+        }
+        return url to null
+    }
+
+    fun encodeAiConfigJson(endpoint: String, model: String, key: String): String = buildString {
+        append("{\"endpoint\":")
+        appendJsonString(endpoint)
+        append(",\"model\":")
+        appendJsonString(model)
+        append(",\"key\":")
+        appendJsonString(key)
+        append('}')
+    }
+
+    fun parseFeedbackReply(raw: String): FeedbackReply? {
+        val line = raw.trim().lineSequence().map { it.trim() }.lastOrNull { it.startsWith("{") } ?: return null
+        val ok = jsonBool(line, "ok") ?: false
+        return FeedbackReply(
+            ok = ok,
+            id = jsonString(line, "id"),
+            path = jsonString(line, "path"),
+            message = jsonString(line, "message"),
+        )
+    }
+
+    fun isValidBackupFilename(name: String): Boolean =
+        Regex("^AdBlock-Pro-config-\\d{8}-\\d{6}(?:-\\d{1,10})?\\.tar\\.gz$").matches(name.trim())
+
+    private fun StringBuilder.appendJsonString(value: String) {
+        append('"')
+        for (c in value) {
+            when (c) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (c.code < 32) {
+                    append("\\u%04x".format(c.code))
+                } else {
+                    append(c)
+                }
+            }
+        }
+        append('"')
+    }
+
+    private fun StringBuilder.appendJsonStringArray(items: List<String>) {
+        append('[')
+        items.forEachIndexed { idx, s ->
+            if (idx > 0) append(',')
+            appendJsonString(s)
+        }
+        append(']')
+    }
+
     private fun extractArrayObjects(src: String, fieldName: String): List<String> {
         val key = "\"$fieldName\""
         val keyIdx = src.indexOf(key)

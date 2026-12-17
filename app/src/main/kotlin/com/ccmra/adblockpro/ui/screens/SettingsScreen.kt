@@ -66,7 +66,6 @@ import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSwitchRow
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
-import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 

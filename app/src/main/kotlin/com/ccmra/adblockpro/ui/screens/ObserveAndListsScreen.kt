@@ -1128,7 +1128,7 @@ private fun LiveQueryCompactRow(
 }
 
 @Composable
-private fun AppIconAvatar(
+internal fun AppIconAvatar(
     packageName: String,
     label: String,
     size: Dp = 38.dp,

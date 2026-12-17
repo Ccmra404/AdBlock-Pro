@@ -127,4 +127,51 @@ class AppDataParsersTest {
         assertEquals("vpn_paused", status.dnsHealth)
         assertEquals("VPN 下暂停", status.takeoverStatusTag)
     }
+
+    @Test
+    fun parsesSettingsSubpagePayloadsAndEncoders() {
+        assertEquals(listOf("Home-5G", "Office_WiFi"), AppDataParsers.parseTrustedWifiList("\"Home-5G\", Office_WiFi, Home-5G"))
+
+        val excluded = AppDataParsers.parseAppFilterExcluded("excluded\tcom.example.a\nexcluded\tcom.example.b\nignored\tbad\n")
+        assertEquals(setOf("com.example.a", "com.example.b"), excluded)
+
+        val rev = "a".repeat(64)
+        val dnsJson = """{"editable":true,"backup_available":false,"revision":"$rev","config":{"upstream_dns":["223.5.5.5","119.29.29.29"],"bootstrap_dns":["223.5.5.5"],"fallback_dns":[],"upstream_mode":"parallel"}}"""
+        val dnsInfo = AppDataParsers.parseDnsUpstreamInfo(dnsJson)
+        assertNotNull(dnsInfo)
+        assertTrue(dnsInfo!!.editable)
+        assertFalse(dnsInfo.backupAvailable)
+        assertEquals(listOf("223.5.5.5", "119.29.29.29"), dnsInfo.config.upstreamDns)
+        assertEquals("parallel", dnsInfo.config.upstreamMode)
+
+        val encodedSave = AppDataParsers.encodeDnsSaveJson(dnsInfo.config, rev)
+        assertTrue(encodedSave.contains("\"upstream_mode\":\"parallel\""))
+        assertTrue(encodedSave.contains("\"revision\":\"$rev\""))
+
+        val testRows = AppDataParsers.parseDnsTestResults("""[{"server":"223.5.5.5","ok":true},{"server":"1.1.1.1","ok":false}]""")
+        assertEquals(2, testRows.size)
+        assertTrue(testRows[0].ok)
+        assertFalse(testRows[1].ok)
+
+        val ai = AppDataParsers.parseAiConfig("""{"configured":true,"endpoint":"https://api.deepseek.com/chat/completions","model":"deepseek-chat","has_key":true}""")
+        assertNotNull(ai)
+        assertTrue(ai!!.configured)
+        assertEquals("deepseek-chat", ai.model)
+
+        val (normUrl, normErr) = AppDataParsers.normalizeAiEndpoint("https://api.deepseek.com")
+        assertEquals("https://api.deepseek.com/chat/completions", normUrl)
+        assertEquals(null, normErr)
+        val (badUrl, badErr) = AppDataParsers.normalizeAiEndpoint("http://api.example.com/v1")
+        assertEquals(null, badUrl)
+        assertNotNull(badErr)
+
+        val fb = AppDataParsers.parseFeedbackReply("""{"ok":true,"id":"FB-20261217-1234"}""")
+        assertNotNull(fb)
+        assertTrue(fb!!.ok)
+        assertEquals("FB-20261217-1234", fb.id)
+
+        assertTrue(AppDataParsers.isValidBackupFilename("AdBlock-Pro-config-20261217-194500.tar.gz"))
+        assertTrue(AppDataParsers.isValidBackupFilename("AdBlock-Pro-config-20261217-194500-42.tar.gz"))
+        assertFalse(AppDataParsers.isValidBackupFilename("../evil.tar.gz"))
+    }
 }

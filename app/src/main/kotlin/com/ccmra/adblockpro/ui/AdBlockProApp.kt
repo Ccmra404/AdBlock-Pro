@@ -85,13 +85,18 @@ import com.ccmra.adblockpro.data.RuleCatalog
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.data.UpdateCheckResult
-import com.ccmra.adblockpro.ui.screens.AdvancedWebToolModal
+import com.ccmra.adblockpro.ui.screens.AiSettingsModal
+import com.ccmra.adblockpro.ui.screens.AppFilterModal
+import com.ccmra.adblockpro.ui.screens.BackupRestoreModal
+import com.ccmra.adblockpro.ui.screens.DnsUpstreamModal
+import com.ccmra.adblockpro.ui.screens.FeedbackModal
 import com.ccmra.adblockpro.ui.screens.HeroStateTone
 import com.ccmra.adblockpro.ui.screens.HomeScreen
 import com.ccmra.adblockpro.ui.screens.LogsScreen
 import com.ccmra.adblockpro.ui.screens.ObserveAndListsScreen
 import com.ccmra.adblockpro.ui.screens.RulesScreen
 import com.ccmra.adblockpro.ui.screens.SettingsScreen
+import com.ccmra.adblockpro.ui.screens.TrustedWifiModal
 import com.ccmra.adblockpro.ui.screens.resolveHeroSummary
 import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
@@ -102,7 +107,6 @@ import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.PulsingStatusDot
 import com.ccmra.adblockpro.ui.theme.springClickable
-import com.ccmra.adblockpro.web.BundledWebAssets
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.NavigationBar as MiuixNavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationItem as MiuixNavigationItem
@@ -111,7 +115,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 @Composable
 fun AdBlockProApp(
     repository: AppRepository,
-    webAssets: BundledWebAssets,
     prefs: UiPreferencesState,
     statusNotificationEnabled: Boolean,
     privateDnsOverrideMode: String?,
@@ -316,21 +319,6 @@ fun AdBlockProApp(
             MainTab.SETTINGS -> refreshOverview()
             MainTab.LOGS -> refreshLogs()
         }
-    }
-
-    activeWebTool?.let { section ->
-        AdvancedWebToolModal(
-            section = section,
-            webAssets = webAssets,
-            prefs = prefs,
-            onClose = {
-                activeWebTool = null
-                refreshOverview()
-                refreshRules()
-                refreshPersonalLists()
-            },
-        )
-        return
     }
 
     val topBar: @Composable () -> Unit = {
@@ -695,6 +683,57 @@ fun AdBlockProApp(
                         .verticalScroll(rememberScrollState()),
                 )
             }
+        }
+
+        // All 6 deep settings subpages rendered 100% natively (zero WebView)
+        when (activeWebTool) {
+            WebToolSection.TRUSTED_WIFI -> TrustedWifiModal(
+                repository = repository,
+                onShowMessage = ::showMessage,
+                onDismiss = {
+                    activeWebTool = null
+                    refreshOverview()
+                },
+            )
+            WebToolSection.APP_FILTER -> AppFilterModal(
+                repository = repository,
+                module = snapshot?.module,
+                installedApps = installedApps,
+                onRefreshApps = {
+                    scope.launch { installedApps = repository.loadInstalledApps(context) }
+                },
+                onModuleChanged = ::refreshOverview,
+                onShowMessage = ::showMessage,
+                onDismiss = { activeWebTool = null },
+            )
+            WebToolSection.DNS_UPSTREAM -> DnsUpstreamModal(
+                repository = repository,
+                cacheEntries = snapshot?.core?.cacheEntries ?: snapshot?.module?.dnsCacheEntries ?: 0,
+                onModuleChanged = ::refreshOverview,
+                onShowMessage = ::showMessage,
+                onDismiss = { activeWebTool = null },
+            )
+            WebToolSection.BACKUP -> BackupRestoreModal(
+                repository = repository,
+                onModuleChanged = {
+                    refreshOverview()
+                    refreshRules()
+                    refreshPersonalLists()
+                },
+                onShowMessage = ::showMessage,
+                onDismiss = { activeWebTool = null },
+            )
+            WebToolSection.AI_SETTINGS -> AiSettingsModal(
+                repository = repository,
+                onShowMessage = ::showMessage,
+                onDismiss = { activeWebTool = null },
+            )
+            WebToolSection.FEEDBACK -> FeedbackModal(
+                repository = repository,
+                onShowMessage = ::showMessage,
+                onDismiss = { activeWebTool = null },
+            )
+            null -> Unit
         }
     }
 

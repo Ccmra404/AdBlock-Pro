@@ -279,3 +279,49 @@ data class InstalledAppInfo(
     val label: String,
     val isSystem: Boolean,
 )
+
+/** Trusted Wi-Fi list & current SSID from `bindhosts.sh --get-trusted-wifi` / `--current-wifi-ssid`. */
+data class TrustedWifiState(
+    val currentSsid: String = "",
+    val ssids: List<String> = emptyList(),
+    val loaded: Boolean = false,
+    val error: String = "",
+)
+
+/** Editable upstream DNS fields from `webui-job.sh dns-info`. */
+data class DnsUpstreamConfig(
+    val upstreamDns: List<String> = emptyList(),
+    val bootstrapDns: List<String> = emptyList(),
+    val fallbackDns: List<String> = emptyList(),
+    val upstreamMode: String = "load_balance", // load_balance | parallel | fastest_addr
+)
+
+/** Full response of `webui-job.sh dns-info`. */
+data class DnsUpstreamInfo(
+    val editable: Boolean = false,
+    val backupAvailable: Boolean = false,
+    val revision: String = "",
+    val config: DnsUpstreamConfig = DnsUpstreamConfig(),
+)
+
+/** Single server row from `webui-job.sh dns-test <payload>`. */
+data class DnsTestRow(
+    val server: String,
+    val ok: Boolean,
+)
+
+/** Saved AI provider status from `webui-job.sh ai-status`. */
+data class AiConfigState(
+    val configured: Boolean = false,
+    val endpoint: String = "https://api.deepseek.com/chat/completions",
+    val model: String = "deepseek-chat",
+    val hasKey: Boolean = false,
+)
+
+/** Response of `bindhosts.sh --feedback submit|export`. */
+data class FeedbackReply(
+    val ok: Boolean,
+    val id: String = "",
+    val path: String = "",
+    val message: String = "",
+)
