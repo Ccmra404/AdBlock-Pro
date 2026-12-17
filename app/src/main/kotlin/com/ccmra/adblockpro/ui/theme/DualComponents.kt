@@ -42,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -1423,6 +1424,84 @@ fun DualLinearProgress(modifier: Modifier = Modifier) {
             color = tokens.accent,
             trackColor = tokens.cardHigh,
         )
+    }
+}
+
+/**
+ * Non-blocking local loading placeholder with a compact progress indicator and
+ * soft pulsing skeleton bars. Use only for initial empty-state loads so cached
+ * lists never flash blank during refresh.
+ */
+@Composable
+fun DualLoadingCard(
+    message: String,
+    subtitle: String? = null,
+    skeletonLines: Int = 2,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalAppTokens.current
+    val transition = rememberInfiniteTransition(label = "abp_loading_pulse")
+    val pulse by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "abp_loading_alpha",
+    )
+    DualCard(
+        modifier = modifier,
+        insidePadding = PaddingValues(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = tokens.accent,
+                trackColor = tokens.cardHigh,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = tokens.onCanvas,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                }
+            }
+        }
+        if (skeletonLines > 0) {
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(skeletonLines.coerceAtMost(3)) { idx ->
+                    val widthFraction = when (idx) {
+                        0 -> 0.88f
+                        1 -> 0.64f
+                        else -> 0.76f
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(widthFraction)
+                            .height(10.dp)
+                            .background(
+                                color = tokens.cardHigh.copy(alpha = pulse),
+                                shape = RoundedCornerShape(6.dp),
+                            ),
+                    )
+                }
+            }
+        }
     }
 }
 

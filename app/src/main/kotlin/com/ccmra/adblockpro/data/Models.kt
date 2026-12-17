@@ -71,6 +71,7 @@ data class DnsPolicyInfo(
     val blockDohCanary: Boolean = true,
     val blockDot853: Boolean = false,
     val blockHttpDns: Boolean = false,
+    val ipv6DnsMode: String = "off", // off | redirect | block
 )
 
 /** Aggregated domain entry from `webui-job.sh observe-result <id>`. */
@@ -98,6 +99,7 @@ data class ModuleStatus(
     val vpnCompatState: String = "",
     val privateDnsMode: String = "",
     val ipv6DnsEnabled: Boolean = false,
+    val ipv6DnsBlocked: Boolean = false,
     val blockedRules: Int = 0,
     val blockingMode: String = "balanced",
     val filteringEnabled: Boolean? = null,
@@ -130,6 +132,13 @@ data class ModuleStatus(
     val statsAvgMs: Double? = null,
 ) {
     val takeoverOn: Boolean get() = takeover == "on"
+
+    val ipv6DnsMode: String
+        get() = when {
+            !ipv6DnsEnabled -> "off"
+            ipv6DnsBlocked -> "block"
+            else -> "redirect"
+        }
 
     val watchdogRebootRequired: Boolean
         get() = dnsHealth == "vpn_resume_wait" && watchdogRunning == "0"

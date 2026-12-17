@@ -125,6 +125,21 @@ class AppRepository(
         timeoutMs = 15_000L,
     )
 
+    suspend fun setIpv6DnsMode(mode: String): ActionResult {
+        val normalized = mode.takeIf { it in setOf("off", "redirect", "block") } ?: "off"
+        val label = when (normalized) {
+            "redirect" -> "IPv6 智能双栈重定向已开启"
+            "block" -> "IPv6 DNS 阻断回退已开启"
+            else -> "IPv6 DNS 接管已关闭"
+        }
+        return runJobSync(
+            action = "--set-ipv6-dns",
+            arg = normalized,
+            successMsg = label,
+            timeoutMs = 25_000L,
+        )
+    }
+
     suspend fun setSimpleConfig(key: String, enabled: Boolean, label: String): ActionResult =
         withContext(io) {
             val value = if (enabled) "on" else "off"
@@ -428,13 +443,17 @@ class AppRepository(
 
     // ---- DNS Policy, Diagnostics, Notices, Update & Logs ----
 
-    suspend fun loadDnsPolicy(httpdnsBlocked: Boolean): DnsPolicyInfo = withContext(io) {
+    suspend fun loadDnsPolicy(httpdnsBlocked: Boolean, ipv6DnsMode: String = "off"): DnsPolicyInfo = withContext(io) {
         val res = Shell.run("sh $BINDHOSTS_SCRIPT --dns-policy-info", 4_000L)
-        if (!res.ok) return@withContext DnsPolicyInfo(available = false, blockHttpDns = httpdnsBlocked)
-        AppDataParsers.parseDnsPolicy(res.stdout, httpdnsBlocked = httpdnsBlocked)
+        if (!res.ok) return@withContext DnsPolicyInfo(available = false, blockHttpDns = httpdnsBlocked, ipv6DnsMode = ipv6DnsMode)
+        AppDataParsers.parseDnsPolicy(res.stdout, httpdnsBlocked = httpdnsBlocked, ipv6DnsMode = ipv6DnsMode)
     }
 
-    suspend fun saveDnsPolicy(policy: DnsPolicyInfo, previousHttpDns: Boolean): ActionResult = withContext(io) {
+    suspend fun saveDnsPolicy(
+        policy: DnsPolicyInfo,
+        previousHttpDns: Boolean,
+        previousIpv6Mode: String = "off",
+    ): ActionResult = withContext(io) {
         val payload = "${policy.blockMode}:${if (policy.optimisticCache) "on" else "off"}:" +
             "${if (policy.blockDohCanary) "on" else "off"}:${if (policy.blockDot853) "on" else "off"}"
         val main = runJobSync("--dns-policy", payload, "拦截与缓存策略已保存", 20_000L)
@@ -442,6 +461,10 @@ class AppRepository(
         if (policy.blockHttpDns != previousHttpDns) {
             val h = setHttpDns(policy.blockHttpDns)
             if (!h.ok) return@withContext h
+        }
+        if (policy.ipv6DnsMode != previousIpv6Mode) {
+            val v6 = setIpv6DnsMode(policy.ipv6DnsMode)
+            if (!v6.ok) return@withContext v6
         }
         ActionResult(true, "拦截与缓存策略已保存并生效")
     }

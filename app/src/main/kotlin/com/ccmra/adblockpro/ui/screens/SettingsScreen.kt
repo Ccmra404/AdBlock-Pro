@@ -60,6 +60,7 @@ import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDropdownRow
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
+import com.ccmra.adblockpro.ui.theme.DualLoadingCard
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
@@ -70,6 +71,7 @@ import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 
 private val BLOCK_MODES = listOf("ip" to "0.0.0.0", "nxdomain" to "NXDOMAIN", "refused" to "REFUSED")
+private val IPV6_MODES = listOf("off" to "关闭", "redirect" to "智能双栈", "block" to "阻断回退")
 
 @Composable
 fun SettingsScreen(
@@ -227,7 +229,11 @@ fun SettingsScreen(
                             title = "拦截与缓存策略",
                             summary = buildString {
                                 append("响应模式 · 乐观缓存 · DoH/DoT 853")
-                                if (module?.httpdnsBlocked == true) append(" · HTTPDNS 降级已开")
+                                if (module?.httpdnsBlocked == true) append(" · HTTPDNS 降级")
+                                when (module?.ipv6DnsMode) {
+                                    "redirect" -> append(" · IPv6 智能双栈")
+                                    "block" -> append(" · IPv6 阻断回退")
+                                }
                             },
                             icon = Icons.Rounded.Security,
                             onClick = {
@@ -421,7 +427,11 @@ fun SettingsScreen(
 
     if (showPolicyDialog) {
         DnsPolicyDialog(
-            initial = dnsPolicy ?: DnsPolicyInfo(available = false, blockHttpDns = module?.httpdnsBlocked ?: false),
+            initial = dnsPolicy ?: DnsPolicyInfo(
+                available = false,
+                blockHttpDns = module?.httpdnsBlocked ?: false,
+                ipv6DnsMode = module?.ipv6DnsMode ?: "off",
+            ),
             loading = dnsPolicyLoading,
             saving = !idle,
             onRetry = onOpenDnsPolicy,
@@ -460,6 +470,7 @@ private fun DnsPolicyDialog(
     val tokens = LocalAppTokens.current
     var draft by remember(initial) { mutableStateOf(initial) }
     val modeIdx = BLOCK_MODES.indexOfFirst { it.first == draft.blockMode }.coerceAtLeast(0)
+    val ipv6Idx = IPV6_MODES.indexOfFirst { it.first == draft.ipv6DnsMode }.coerceAtLeast(0)
     val canSave = !loading && !saving && initial.available
 
     DualSheetModal(
@@ -488,7 +499,11 @@ private fun DnsPolicyDialog(
         },
     ) {
         if (loading) {
-            Text("正在读取当前 DNS 引擎策略…", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+            DualLoadingCard(
+                message = "正在读取当前 DNS 引擎策略…",
+                subtitle = "加载完成后可调整响应模式、缓存与防绕过设置",
+                skeletonLines = 3,
+            )
         } else if (!initial.available) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 DualCard(
@@ -576,13 +591,44 @@ private fun DnsPolicyDialog(
                         {
                             DualSwitchRow(
                                 title = "HTTPDNS 快速降级",
-                                summary = "阻断主流阿里/腾讯/百度 HTTPDNS，回退至标准 DNS",
+                                summary = "阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS",
                                 checked = draft.blockHttpDns,
                                 onCheckedChange = { draft = draft.copy(blockHttpDns = it) },
                             )
                         },
                     ),
                 )
+                DualCard(insidePadding = PaddingValues(14.dp)) {
+                    Text(
+                        text = "IPv6 DNS 双栈接管",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.onCanvas,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = when (draft.ipv6DnsMode) {
+                            "redirect" -> "智能双栈（推荐）：支持 IPv6 NAT 时重定向到本地核心，不支持时仅在有 IPv4 路由下回退，纯 IPv6 网络自动放行不断网。"
+                            "block" -> "阻断回退：直接拒绝 IPv6 53 端口，强制双栈应用回退到 IPv4 本地过滤；纯 IPv6 环境请勿使用。"
+                            else -> "保持系统 IPv6 DNS 原样，兼容性最稳；若 5G 双栈出现漏拦可切换为「智能双栈」。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        IPV6_MODES.forEachIndexed { idx, (key, label) ->
+                            FilterPillButton(
+                                label = label,
+                                selected = idx == ipv6Idx,
+                                enabled = !saving,
+                                onClick = { draft = draft.copy(ipv6DnsMode = key) },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
