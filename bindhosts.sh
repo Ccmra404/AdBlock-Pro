@@ -1010,6 +1010,12 @@ status() {
   httpdns_setting=$(printf '%s' "${block_httpdns:-off}" | "$BB" tr -d '[:space:]"' | "$BB" tr 'A-Z' 'a-z')
   case "$httpdns_setting" in on) httpdns_setting=on ;; *) httpdns_setting=off ;; esac
   printf 'block_httpdns=%s\n' "$httpdns_setting"
+  case "${enable_ipv6_dns:-false}:${block_ipv6_dns:-false}" in
+    true:true) ipv6_dns_mode=block ;;
+    true:*) ipv6_dns_mode=redirect ;;
+    *) ipv6_dns_mode=off ;;
+  esac
+  printf 'ipv6_dns_mode=%s\n' "$ipv6_dns_mode"
 }
 
 save_snapshot() {
@@ -2054,6 +2060,61 @@ set_httpdns() {
   echo "[+] HTTPDNS fast fallback $mode."
 }
 
+set_ipv6_dns() {
+  local mode=$1 enable_v6=false block_v6=false ipv6_tmp port_hex pid need_restart=0
+  case "$mode" in
+    off) enable_v6=false; block_v6=false ;;
+    redirect) enable_v6=true; block_v6=false ;;
+    block) enable_v6=true; block_v6=true ;;
+    *) echo '[!] Expected off, redirect, or block.' >&2; return 1 ;;
+  esac
+  [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; return 1; }
+  ipv6_tmp=$AGH/settings.conf.tmp.$$
+  "$BB" awk -v ev="$enable_v6" -v bv="$block_v6" '
+    BEGIN { done_e=0; done_b=0 }
+    /^[[:blank:]]*enable_ipv6_dns=/ { if (!done_e) { print "enable_ipv6_dns=" ev; done_e=1 }; next }
+    /^[[:blank:]]*block_ipv6_dns=/ { if (!done_b) { print "block_ipv6_dns=" bv; done_b=1 }; next }
+    { print }
+    END {
+      if (!done_b) print "block_ipv6_dns=" bv
+      if (!done_e) print "enable_ipv6_dns=" ev
+    }
+  ' "$AGH/settings.conf" > "$ipv6_tmp" &&
+    chmod 600 "$ipv6_tmp" && mv -f "$ipv6_tmp" "$AGH/settings.conf" ||
+    { rm -f "$ipv6_tmp"; echo '[!] Cannot save the IPv6 DNS setting.' >&2; return 1; }
+
+  # redirect mode needs abp-dns listening on [::1]:$redir_port. Restart the
+  # core only when it is already running without an IPv6 UDP listener.
+  if [ "$mode" = redirect ]; then
+    pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
+    if is_our_process "$pid" && [ -x "$AGH/scripts/tool.sh" ]; then
+      port_hex=$(printf '%04X' "${redir_port:-5591}" 2>/dev/null)
+      if [ ! -r /proc/net/udp6 ] || ! "$BB" awk -v p=":$port_hex\$" 'NR > 1 && $2 ~ p && $4 == "07" { f=1 } END { exit !f }' /proc/net/udp6 2>/dev/null; then
+        need_restart=1
+      fi
+    fi
+  fi
+  if [ "$need_restart" = 1 ]; then
+    "$AGH/scripts/tool.sh" stop || {
+      echo '[!] IPv6 DNS setting saved, but stopping DNS core for IPv6 listener failed.' >&2
+      return 1
+    }
+    "$AGH/scripts/tool.sh" start || {
+      echo '[!] IPv6 DNS setting saved, but restarting DNS core failed.' >&2
+      return 1
+    }
+  else
+    read_redirect_state
+    if [ "$redirected" = 1 ]; then
+      "$BB" sh "$AGH/scripts/iptables.sh" enable || {
+        echo '[!] IPv6 DNS setting saved, but applying firewall rules failed.' >&2
+        return 1
+      }
+    fi
+  fi
+  echo "[+] IPv6 DNS mode set to $mode."
+}
+
 case "$1" in
   --render-user-rules)
     write_personal_filter || exit 1
@@ -2203,6 +2264,9 @@ case "$1" in
     ;;
   --set-httpdns)
     set_httpdns "$2" || exit 1
+    ;;
+  --set-ipv6-dns)
+    set_ipv6_dns "$2" || exit 1
     ;;
   --observe) observe_capture "$2" "$3" "${4:-}" ;;
   --sni-observe)
