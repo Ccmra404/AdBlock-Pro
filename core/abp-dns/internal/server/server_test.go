@@ -390,6 +390,82 @@ func TestCNAMEChainAllowedQuestion(t *testing.T) {
 	}
 }
 
+func TestCNAMEIntermediateAllowStopsTraversal(t *testing.T) {
+	upstreamAddr := startMockUpstream(t, func(req *dns.Msg) *dns.Msg {
+		m := new(dns.Msg)
+		m.SetReply(req)
+		q := req.Question[0]
+		m.Answer = append(m.Answer,
+			&dns.CNAME{Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60}, Target: "hop.example."},
+			&dns.CNAME{Hdr: dns.RR_Header{Name: "hop.example.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60}, Target: "tracker.example."},
+			&dns.A{Hdr: dns.RR_Header{Name: "tracker.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: net.ParseIP("198.51.100.12").To4()},
+		)
+		return m
+	})
+	engine := engineWith(t, "||tracker.example^", "@@||hop.example^")
+	srv := startServer(t, Config{
+		ListenUDP: "127.0.0.1:0",
+		Upstream:  newUpstream(t, upstreamAddr),
+		Engine:    engine,
+	})
+	resp := exchange(t, "udp", srv.UDPAddr().String(), "cdn.example", dns.TypeA)
+	if len(resp.Answer) != 3 {
+		t.Fatalf("intermediate allowed CNAME hop was blocked: %v", resp.Answer)
+	}
+}
+
+func TestHTTPSAndSVCBAliasModeBlockingReportsRule(t *testing.T) {
+	upstreamAddr := startMockUpstream(t, func(req *dns.Msg) *dns.Msg {
+		q := req.Question[0]
+		m := new(dns.Msg)
+		m.SetReply(req)
+		m.Authoritative = true
+		switch q.Qtype {
+		case dns.TypeHTTPS:
+			m.Answer = append(m.Answer, &dns.HTTPS{SVCB: dns.SVCB{
+				Hdr:      dns.RR_Header{Name: q.Name, Rrtype: dns.TypeHTTPS, Class: dns.ClassINET, Ttl: 60},
+				Priority: 0,
+				Target:   "tracker.example.",
+			}})
+		case dns.TypeSVCB:
+			m.Answer = append(m.Answer, &dns.SVCB{
+				Hdr:      dns.RR_Header{Name: q.Name, Rrtype: dns.TypeSVCB, Class: dns.ClassINET, Ttl: 60},
+				Priority: 0,
+				Target:   "tracker.example.",
+			})
+		}
+		return m
+	})
+	var events []QueryEvent
+	var mu sync.Mutex
+	srv := startServer(t, Config{
+		ListenUDP: "127.0.0.1:0",
+		Upstream:  newUpstream(t, upstreamAddr),
+		Engine:    engineWith(t, "||tracker.example^"),
+		OnQuery: func(ev QueryEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	for _, qtype := range []uint16{dns.TypeHTTPS, dns.TypeSVCB} {
+		resp := exchange(t, "udp", srv.UDPAddr().String(), "alias.example", qtype)
+		if resp.Rcode != dns.RcodeSuccess || len(resp.Answer) != 0 {
+			t.Fatalf("qtype %d alias block leaked answer: %+v", qtype, resp)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 2 {
+		t.Fatalf("events = %d, want 2", len(events))
+	}
+	for i, ev := range events {
+		if !ev.Blocked || ev.Verdict != rules.VerdictBlock || ev.CNAME != "tracker.example" || ev.Rule != "||tracker.example^" || ev.ListID != "sub" {
+			t.Fatalf("event[%d] = %+v, want blocked alias with rule & listID", i, ev)
+		}
+	}
+}
+
 func TestHotSwapEngine(t *testing.T) {
 	upstreamAddr := startMockUpstream(t, allA("93.184.216.34"))
 	blocking := engineWith(t, "||ads.example^")
