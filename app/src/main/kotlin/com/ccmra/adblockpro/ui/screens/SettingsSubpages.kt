@@ -245,7 +245,7 @@ fun TrustedWifiModal(
                     value = input,
                     onValueChange = { if (it.length <= 64) input = it },
                     placeholder = "手动输入 Wi-Fi 名称（SSID）",
-                    enabled = !busy && state.loaded,
+                    readOnly = busy || !state.loaded,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { tryAdd(input) }),
                     modifier = Modifier.weight(1f),
@@ -348,7 +348,7 @@ fun AppFilterModal(
     var tproxyBusy by remember { mutableStateOf(false) }
 
     var search by remember { mutableStateOf("") }
-    var filterTab by remember { mutableIntStateOf(0) } // 0 = 用户应用, 1 = 已排除, 2 = 含系统应用
+    var filterTab by remember { mutableIntStateOf(0) } // 0 = 用户应用, 1 = 系统应用, 2 = 已排除
 
     fun reload() {
         scope.launch {
@@ -409,14 +409,13 @@ fun AppFilterModal(
         val q = search.trim().lowercase()
         allRows.filter { row ->
             val tabOk = when (filterTab) {
-                1 -> row.key in excluded
-                2 -> true
-                else -> !row.isSystem || row.key in excluded
+                1 -> row.isSystem
+                2 -> row.key in excluded
+                else -> !row.isSystem && !row.unlisted
             }
             tabOk && (q.isEmpty() || row.label.lowercase().contains(q) || row.packageName.lowercase().contains(q) || row.key.lowercase().contains(q))
         }.sortedWith(
             compareByDescending<FilterRow> { it.key in excluded }
-                .thenBy { it.isSystem }
                 .thenBy { it.label.lowercase() },
         )
     }
@@ -468,7 +467,7 @@ fun AppFilterModal(
         }
 
         DualSegmentedTabs(
-            tabs = listOf("用户应用", "已排除 (${excluded.size})", "含系统"),
+            tabs = listOf("用户应用", "系统应用", "已排除 (${excluded.size})"),
             selectedIndex = filterTab,
             onSelected = { filterTab = it },
         )
@@ -776,83 +775,124 @@ fun DnsUpstreamModal(
                 Text(text = message!!, style = MaterialTheme.typography.bodySmall, color = tokens.accent)
             }
 
-            // Quick presets
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterPillButton(
-                    label = "填入国内普通 DNS",
-                    selected = false,
-                    onClick = {
-                        if (!editable) return@FilterPillButton
-                        upstreamText = "223.5.5.5\n119.29.29.29"
-                        bootstrapText = "223.5.5.5\n119.29.29.29"
-                        testResults = emptyList()
-                        message = "已填入草稿，测试并保存后生效。"
-                    },
-                )
-                FilterPillButton(
-                    label = "填入阿里 + 腾讯 DoH",
-                    selected = false,
-                    onClick = {
-                        if (!editable) return@FilterPillButton
-                        upstreamText = "https://dns.alidns.com/dns-query\nhttps://doh.pub/dns-query"
-                        bootstrapText = "223.5.5.5\n119.29.29.29"
-                        testResults = emptyList()
-                        message = "已填入草稿，测试并保存后生效。"
-                    },
-                )
-                if (info?.backupAvailable == true) {
-                    FilterPillButton(
-                        label = "恢复上次配置",
-                        selected = false,
-                        onClick = { if (editable) confirmRestore = true },
+            if (loading && info == null) {
+                DualCard(insidePadding = PaddingValues(16.dp)) {
+                    Text(
+                        text = "正在读取当前 DNS 上游配置…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
                     )
                 }
+            } else {
+                // Quick presets
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterPillButton(
+                        label = "填入国内普通 DNS",
+                        selected = false,
+                        enabled = editable,
+                        onClick = {
+                            if (!editable) return@FilterPillButton
+                            upstreamText = "223.5.5.5\n119.29.29.29"
+                            bootstrapText = "223.5.5.5\n119.29.29.29"
+                            testResults = emptyList()
+                            message = "已填入草稿，测试并保存后生效。"
+                        },
+                    )
+                    FilterPillButton(
+                        label = "填入阿里 + 腾讯 DoH",
+                        selected = false,
+                        enabled = editable,
+                        onClick = {
+                            if (!editable) return@FilterPillButton
+                            upstreamText = "https://dns.alidns.com/dns-query\nhttps://doh.pub/dns-query"
+                            bootstrapText = "223.5.5.5\n119.29.29.29"
+                            testResults = emptyList()
+                            message = "已填入草稿，测试并保存后生效。"
+                        },
+                    )
+                    if (info?.backupAvailable == true) {
+                        FilterPillButton(
+                            label = "恢复上次配置",
+                            selected = false,
+                            enabled = editable,
+                            onClick = {
+                                if (editable) {
+                                    confirmSave = false
+                                    confirmRestore = true
+                                }
+                            },
+                        )
+                    }
+                }
+
+                Text("上游 DNS（每行一个地址）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
+                DualTextField(
+                    value = upstreamText,
+                    onValueChange = { upstreamText = it },
+                    placeholder = "如 223.5.5.5 或 https://dns.alidns.com/dns-query",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 4,
+                    readOnly = !editable,
+                )
+
+                Text("引导 DNS（解析加密 DNS 域名，填 IP）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
+                DualTextField(
+                    value = bootstrapText,
+                    onValueChange = { bootstrapText = it },
+                    placeholder = "如 223.5.5.5",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 3,
+                    readOnly = !editable,
+                )
+
+                Text("备用 DNS（可选，留空表示不启用）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
+                DualTextField(
+                    value = fallbackText,
+                    onValueChange = { fallbackText = it },
+                    placeholder = "可选，上游失败时回退",
+                    singleLine = false,
+                    minLines = 1,
+                    maxLines = 3,
+                    readOnly = !editable,
+                )
+
+                DualCard(insidePadding = PaddingValues(14.dp)) {
+                    Text(
+                        text = "查询模式",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.onCanvas,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "多上游时的调度策略，与上方地址列表共同生效",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UPSTREAM_MODES.forEachIndexed { idx, (_, label) ->
+                            FilterPillButton(
+                                label = label,
+                                selected = idx == modeIdx,
+                                enabled = editable,
+                                onClick = { if (editable) modeIdx = idx },
+                            )
+                        }
+                    }
+                }
             }
-
-            Text("上游 DNS（每行一个地址）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
-            DualTextField(
-                value = upstreamText,
-                onValueChange = { upstreamText = it },
-                placeholder = "如 223.5.5.5 或 https://dns.alidns.com/dns-query",
-                singleLine = false,
-                minLines = 2,
-                maxLines = 4,
-                enabled = editable,
-            )
-
-            Text("引导 DNS（解析加密 DNS 域名，填 IP）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
-            DualTextField(
-                value = bootstrapText,
-                onValueChange = { bootstrapText = it },
-                placeholder = "如 223.5.5.5",
-                singleLine = false,
-                minLines = 2,
-                maxLines = 3,
-                enabled = editable,
-            )
-
-            Text("备用 DNS（可选，留空表示不启用）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
-            DualTextField(
-                value = fallbackText,
-                onValueChange = { fallbackText = it },
-                placeholder = "可选，上游失败时回退",
-                singleLine = false,
-                minLines = 1,
-                maxLines = 3,
-                enabled = editable,
-            )
-
-            Text("查询模式", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
-            DualSegmentedTabs(
-                tabs = UPSTREAM_MODES.map { it.second },
-                selectedIndex = modeIdx,
-                onSelected = { if (editable) modeIdx = it },
-            )
 
             if (testResults.isNotEmpty()) {
                 DualCard(insidePadding = PaddingValues(12.dp)) {
@@ -1114,7 +1154,7 @@ fun BackupRestoreModal(
                     value = filename,
                     onValueChange = { filename = it },
                     placeholder = "AdBlock-Pro-config-YYYYMMDD-HHMMSS.tar.gz",
-                    enabled = !busy,
+                    readOnly = busy,
                 )
                 Spacer(Modifier.height(10.dp))
                 DualPrimaryButton(
@@ -1310,7 +1350,7 @@ fun AiSettingsModal(
                 value = endpoint,
                 onValueChange = { endpoint = it },
                 placeholder = "https://…/v1/chat/completions",
-                enabled = !busy,
+                readOnly = busy,
             )
 
             Text("模型名称", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
@@ -1318,7 +1358,7 @@ fun AiSettingsModal(
                 value = model,
                 onValueChange = { model = it },
                 placeholder = "服务商提供的模型 ID",
-                enabled = !busy,
+                readOnly = busy,
             )
 
             Text("API 密钥", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
@@ -1326,7 +1366,7 @@ fun AiSettingsModal(
                 value = apiKey,
                 onValueChange = { apiKey = it },
                 placeholder = if (config?.configured == true) "留空保留原密钥；换接口需重新填写" else "在本机填写，不会上传到无关服务",
-                enabled = !busy,
+                readOnly = busy,
                 visualTransformation = PasswordVisualTransformation(),
             )
 
@@ -1378,6 +1418,7 @@ fun FeedbackModal(
     fun invalidatePreview() {
         previewText = ""
         previewError = null
+        previewOpen = false
     }
 
     DualSheetModal(
@@ -1573,7 +1614,7 @@ fun FeedbackModal(
                     singleLine = false,
                     minLines = 3,
                     maxLines = 5,
-                    enabled = !submitting,
+                    readOnly = submitting,
                 )
 
                 Text("联系方式（选填 · 仅开发者可见）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
@@ -1586,7 +1627,7 @@ fun FeedbackModal(
                         }
                     },
                     placeholder = "酷安 ID / 邮箱，方便回访",
-                    enabled = !submitting,
+                    readOnly = submitting,
                 )
 
                 DualCard {

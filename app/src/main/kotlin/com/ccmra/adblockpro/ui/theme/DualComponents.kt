@@ -1090,6 +1090,7 @@ fun DualTextField(
     minLines: Int = 1,
     maxLines: Int = if (singleLine) 1 else 6,
     enabled: Boolean = true,
+    readOnly: Boolean = false,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
@@ -1097,14 +1098,21 @@ fun DualTextField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     val tokens = LocalAppTokens.current
+    val inputTextStyle = MaterialTheme.typography.bodyMedium.copy(
+        color = if (enabled) tokens.onCanvas else tokens.onCanvasSecondary,
+    )
     if (LocalUiStyle.current == UiStyle.MIUIX) {
         MiuixTextField(
             value = value,
             onValueChange = onValueChange,
             modifier = modifier.fillMaxWidth(),
             label = placeholder,
+            labelColor = tokens.onCanvasSecondary,
+            borderColor = tokens.accent,
             useLabelAsPlaceholder = true,
             enabled = enabled,
+            readOnly = readOnly,
+            textStyle = inputTextStyle,
             singleLine = singleLine,
             minLines = minLines,
             maxLines = maxLines,
@@ -1129,6 +1137,8 @@ fun DualTextField(
             onValueChange = onValueChange,
             modifier = modifier.fillMaxWidth(),
             enabled = enabled,
+            readOnly = readOnly,
+            textStyle = inputTextStyle,
             singleLine = singleLine,
             minLines = minLines,
             maxLines = maxLines,
@@ -1147,10 +1157,19 @@ fun DualTextField(
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
             colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = tokens.onCanvas,
+                unfocusedTextColor = tokens.onCanvas,
+                disabledTextColor = tokens.onCanvasSecondary,
                 focusedContainerColor = tokens.card,
                 unfocusedContainerColor = tokens.card,
+                disabledContainerColor = tokens.card,
                 focusedBorderColor = tokens.accent,
                 unfocusedBorderColor = tokens.cardBorder,
+                disabledBorderColor = tokens.cardBorder,
+                focusedPlaceholderColor = tokens.onCanvasSecondary,
+                unfocusedPlaceholderColor = tokens.onCanvasSecondary,
+                disabledPlaceholderColor = tokens.onCanvasSecondary,
+                cursorColor = tokens.accent,
             ),
         )
     }
@@ -1202,28 +1221,39 @@ fun FilterPillButton(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val shape = RoundedCornerShape(10.dp)
+    val bg = when {
+        !enabled -> if (isMiuix) tokens.cardHigh.copy(alpha = 0.55f) else tokens.card.copy(alpha = 0.55f)
+        selected -> tokens.accentContainer
+        isMiuix -> tokens.cardHigh
+        else -> tokens.card
+    }
+    val fg = when {
+        !enabled -> tokens.onCanvasSecondary.copy(alpha = 0.45f)
+        selected -> if (isMiuix) tokens.accent else tokens.onAccentContainer
+        else -> tokens.onCanvasSecondary
+    }
     Surface(
         modifier = modifier
             .clip(shape)
-            .springClickable(pressedScale = 0.95f, onClick = onClick),
+            .springClickable(enabled = enabled, pressedScale = 0.95f, onClick = onClick),
         shape = shape,
-        color = if (selected) tokens.accentContainer else if (isMiuix) tokens.cardHigh else tokens.card,
-        border = if (isMiuix) null else BorderStroke(1.dp, if (selected) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder),
+        color = bg,
+        border = if (isMiuix) null else BorderStroke(
+            1.dp,
+            if (selected && enabled) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder,
+        ),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            color = if (selected) {
-                if (isMiuix) tokens.accent else tokens.onAccentContainer
-            } else {
-                tokens.onCanvasSecondary
-            },
+            color = fg,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
         )
@@ -1256,7 +1286,7 @@ fun DualPopupMenu(
         MiuixListPopup(
             show = showState,
             alignment = if (alignEnd) MiuixPopupPositionProvider.Align.Right else MiuixPopupPositionProvider.Align.Left,
-            minWidth = 148.dp,
+            minWidth = 124.dp,
             onDismissRequest = {
                 showState.value = false
                 onDismiss()
@@ -1266,7 +1296,7 @@ fun DualPopupMenu(
                 Column(
                     modifier = Modifier
                         .width(IntrinsicSize.Max)
-                        .widthIn(min = 148.dp, max = 228.dp),
+                        .widthIn(min = 124.dp, max = 216.dp),
                 ) {
                     items.forEachIndexed { idx, item ->
                         val fg = when {

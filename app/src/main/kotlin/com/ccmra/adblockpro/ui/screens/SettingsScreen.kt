@@ -61,12 +61,12 @@ import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDropdownRow
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
-import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSwitchRow
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
+import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 
 private val BLOCK_MODES = listOf("ip" to "0.0.0.0", "nxdomain" to "NXDOMAIN", "refused" to "REFUSED")
@@ -515,13 +515,37 @@ private fun DnsPolicyDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("拦截返回模式", style = MaterialTheme.typography.labelMedium)
-                DualSegmentedTabs(
-                    tabs = BLOCK_MODES.map { it.second },
-                    selectedIndex = modeIdx,
-                    onSelected = { idx ->
-                        BLOCK_MODES.getOrNull(idx)?.first?.let { m -> draft = draft.copy(blockMode = m) }
-                    },
+                DualCard(insidePadding = PaddingValues(14.dp)) {
+                    Text(
+                        text = "拦截返回模式",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.onCanvas,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "命中拦截规则时向应用返回的 DNS 响应类型（以下策略与下方开关相互独立）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BLOCK_MODES.forEachIndexed { idx, (key, label) ->
+                            FilterPillButton(
+                                label = label,
+                                selected = idx == modeIdx,
+                                enabled = !saving,
+                                onClick = { draft = draft.copy(blockMode = key) },
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "缓存与加密 DNS 防护",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.onCanvasSecondary,
                 )
                 DualGroupedSection(
                     items = listOf(

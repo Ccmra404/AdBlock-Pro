@@ -526,9 +526,6 @@ fun AdBlockProApp(
                                 refreshRules()
                             }
                         },
-                        onToggleAutoUpdate = { enabled ->
-                            runAction("auto_update") { repository.setSimpleConfig("auto-update", enabled, "每日更新规则") }
-                        },
                         onCheckDomain = { domain ->
                             if (domainCheckLoading) return@RulesScreen
                             scope.launch {

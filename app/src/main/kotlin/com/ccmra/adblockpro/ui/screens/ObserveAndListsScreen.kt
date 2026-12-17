@@ -488,7 +488,11 @@ fun ObserveAndListsScreen(
                             color = tokens.onCanvasSecondary,
                         )
                     }
-                    AnimatedVisibility(visible = privacyExpanded) {
+                    AnimatedVisibility(
+                        visible = privacyExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
                         Text(
                             text = "仅在点击开始后按所选应用与时长临时采集请求的域名，数据仅保留在本机，不会自动上传。",
                             style = MaterialTheme.typography.bodySmall,
@@ -696,9 +700,11 @@ fun ObserveAndListsScreen(
                                             }
                                         },
                                     )
+                                    val hasBlockedTargets = visibleResults.any { it.isBlocked }
                                     FilterPillButton(
                                         label = "AI 分析 (${selectedObservedDomains.size})",
                                         selected = selectedObservedDomains.isNotEmpty(),
+                                        enabled = selectedObservedDomains.isNotEmpty() && !aiRunning,
                                         onClick = {
                                             if (selectedObservedDomains.isNotEmpty() && !aiRunning) {
                                                 onRequestAiAnalysis(selectedObservedDomains.toList(), false)
@@ -708,6 +714,7 @@ fun ObserveAndListsScreen(
                                     FilterPillButton(
                                         label = "误杀排查",
                                         selected = false,
+                                        enabled = !aiRunning && (selectedObservedDomains.isNotEmpty() || hasBlockedTargets),
                                         onClick = {
                                             val targets = selectedObservedDomains.ifEmpty {
                                                 visibleResults.filter { it.isBlocked }.map { it.domain }.toSet()
@@ -984,7 +991,7 @@ fun ObserveAndListsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             DualSegmentedTabs(
-                                tabs = listOf("导入到拦截黑名单", "导入到放行白名单"),
+                                tabs = listOf("导入到黑名单", "导入到白名单"),
                                 selectedIndex = if (importTargetBlock) 0 else 1,
                                 onSelected = { importTargetBlock = it == 0 },
                             )
@@ -1509,7 +1516,7 @@ private fun AppPickerDialog(
     val filtered = remember(apps, query, showSystem) {
         val q = query.trim().lowercase()
         apps.filter { app ->
-            (showSystem || !app.isSystem) &&
+            (if (showSystem) app.isSystem else !app.isSystem) &&
                 (q.isEmpty() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q))
         }
     }
@@ -1548,7 +1555,7 @@ private fun AppPickerDialog(
         )
 
         DualSegmentedTabs(
-            tabs = listOf("用户应用", "包含系统应用"),
+            tabs = listOf("用户应用", "系统应用"),
             selectedIndex = if (showSystem) 1 else 0,
             onSelected = { showSystem = it == 1 },
         )

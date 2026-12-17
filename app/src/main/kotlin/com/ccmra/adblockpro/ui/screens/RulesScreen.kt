@@ -106,7 +106,6 @@ fun RulesScreen(
     onRenameSubscription: (ActiveSubscription, String) -> Unit,
     onRemoveSubscription: (ActiveSubscription) -> Unit,
     onUpdateRules: () -> Unit,
-    onToggleAutoUpdate: (Boolean) -> Unit,
     onCheckDomain: (String) -> Unit,
     onQuickBlockDomain: (String) -> Unit,
     onQuickAllowDomain: (String) -> Unit,
@@ -209,7 +208,11 @@ fun RulesScreen(
                 ) {
                     DualTonalButton(
                         text = if (addPanelOpen) "收起" else "+ 添加",
-                        onClick = { addPanelOpen = !addPanelOpen },
+                        onClick = {
+                            val next = !addPanelOpen
+                            addPanelOpen = next
+                            if (next) activeTool = RulesMoreTool.NONE
+                        },
                         enabled = !updatingRules,
                     )
                     DualPrimaryButton(
@@ -224,7 +227,6 @@ fun RulesScreen(
                             onClick = { moreMenuExpanded = true },
                             enabled = !updatingRules,
                         )
-                        val autoOn = module?.autoUpdate ?: true
                         DualPopupMenu(
                             expanded = moreMenuExpanded,
                             onDismiss = { moreMenuExpanded = false },
@@ -232,17 +234,18 @@ fun RulesScreen(
                                 DualMenuOption(
                                     label = "历史回滚",
                                     selected = activeTool == RulesMoreTool.HISTORY,
-                                    onClick = { activeTool = RulesMoreTool.HISTORY },
+                                    onClick = {
+                                        addPanelOpen = false
+                                        activeTool = if (activeTool == RulesMoreTool.HISTORY) RulesMoreTool.NONE else RulesMoreTool.HISTORY
+                                    },
                                 ),
                                 DualMenuOption(
                                     label = "域名检查",
                                     selected = activeTool == RulesMoreTool.DOMAIN_CHECK,
-                                    onClick = { activeTool = RulesMoreTool.DOMAIN_CHECK },
-                                ),
-                                DualMenuOption(
-                                    label = "自动更新：${if (autoOn) "已开启" else "已关闭"}",
-                                    selected = autoOn,
-                                    onClick = { onToggleAutoUpdate(!autoOn) },
+                                    onClick = {
+                                        addPanelOpen = false
+                                        activeTool = if (activeTool == RulesMoreTool.DOMAIN_CHECK) RulesMoreTool.NONE else RulesMoreTool.DOMAIN_CHECK
+                                    },
                                 ),
                             ),
                         )
