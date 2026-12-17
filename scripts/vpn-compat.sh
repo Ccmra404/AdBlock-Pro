@@ -93,6 +93,18 @@ firewall_absent() {
   [ $? -eq 1 ]
 }
 
+# Revive the service watchdog after a soft reboot or vendor process kill so
+# VPN/trusted-Wi-Fi bypass and auto-recovery never stall waiting for ticks.
+ensure_watchdog() {
+  local mod_dir=$MOD_PATH
+  [ -d "$mod_dir" ] || mod_dir=/data/adb/modules_update/bindhosts_personal
+  [ -r "$mod_dir/service.sh" ] || return 0
+  [ -x "$AGH_DIR/scripts/detach.sh" ] || return 0
+  "$BB" grep -Fq -- '--watchdog' "$mod_dir/service.sh" 2>/dev/null || return 0
+  ABP_DNS_TRANSITION_LOCKED=0 "$BB" sh "$AGH_DIR/scripts/detach.sh" "$BB" \
+    "$BB" sh "$mod_dir/service.sh" --watchdog >/dev/null 2>&1 &
+}
+
 log_transition() {
   local message
   message=$1
@@ -593,10 +605,13 @@ watch() {
   # independently. Never resume here just because the proxy is absent.
   [ "$wifi_result" != 0 ] || return 0
   if [ "$(read_switch "$STATE_DIR/vpn-compat")" != on ]; then
-    if [ "$(current_state)" = error ]; then
-      apply_redirect retry
-      return
-    fi
+    case "$(current_state)" in
+      none) ;;
+      *)
+        apply_redirect retry
+        return
+        ;;
+    esac
     [ "$wifi_result" != 3 ] || apply_redirect wifi
     return
   fi
@@ -627,14 +642,28 @@ watch() {
 }
 
 set_mode() {
-  local mode redirect_result
+  local mode redirect_result guard
   mode=$1
   case "$mode" in on|off) ;; *) echo '[!] Expected on or off.' >&2; return 1 ;; esac
   write_atomic "$STATE_DIR/vpn-compat" "$mode" || return 1
   if [ "$mode" = on ]; then
+    ensure_watchdog
     # Keep the opt-in enabled on a transient detection/cleanup failure so the
     # watchdog can retry and avoid restoring redirects under an active VPN.
-    start_guard || { write_atomic "$STATE_FILE" error || true; return 1; }
+    guard=$(start_guard) || { write_atomic "$STATE_FILE" error || true; return 1; }
+    printf '%s\n' "$guard"
+    if [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ]; then
+      case "$guard" in
+        resume-wait)
+          apply_redirect manual || true
+          ;;
+        ready)
+          if firewall_absent; then
+            apply_redirect manual || true
+          fi
+          ;;
+      esac
+    fi
   else
     if [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ]; then
       # Exit code 3 means an independent pause reason (trusted Wi-Fi) still
@@ -695,6 +724,7 @@ set_takeover() {
   "$BB" sh "$FIREWALL" enable || { "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true; describe_safely error; return 1; }
   write_atomic "$STATE_DIR/dns-takeover" on || { "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true; write_atomic "$STATE_DIR/dns-takeover" "$previous" || true; return 1; }
   clear_pause manual
+  ensure_watchdog
   describe_safely active
   echo '[+] DNS redirection enabled after TCP and UDP listener checks.'
 }
@@ -747,6 +777,7 @@ refresh() {
       ;;
   esac
   apply_redirect scope || return 1
+  ensure_watchdog
   echo '[+] 应用排除设置已应用，无需更新订阅规则。'
 }
 

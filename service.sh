@@ -91,9 +91,9 @@ wait_for_boot_network() {
 
 # Start the module enable/disable watcher even when boot autostart is off.
 # A manually resumed DNS service still needs lifecycle hooks and crash safety.
-# Last boot's runtime request must not override autostart=off.
+# Last boot's runtime request and VPN pause state must not survive a fresh boot.
 if [ "$watchdog_only" = 0 ]; then
-  rm -f "$STATE_DIR/runtime-request"
+  rm -f "$STATE_DIR/runtime-request" "$STATE_DIR/vpn-compat-state" "$STATE_DIR/vpn-clear-count"
 fi
 
 ABP_PROC_ROOT="${ABP_PROC_ROOT:-/proc}"
@@ -944,7 +944,7 @@ fi
     # Leave a healthy enabled core alone, without polling firewall snapshots.
     if [ "$alive" = 1 ] && [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; then
       cleanup_warning=0
-      if [ "$(cat /data/adb/bindhosts_personal/vpn-compat-state 2>/dev/null 9>&-)" = error ] ||
+      if [ -f /data/adb/bindhosts_personal/vpn-compat-state ] ||
          [ "$(cat /data/adb/bindhosts_personal/vpn-compat 2>/dev/null 9>&-)" = on ] ||
          [ "$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null 9>&-)" = off ] ||
          [ -f "$AGH/run/wifi-pause" ] ||

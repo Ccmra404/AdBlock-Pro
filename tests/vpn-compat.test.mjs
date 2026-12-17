@@ -98,7 +98,7 @@ esac
   };
   return { run, setNetProxyStatus: value => writeFileSync(netproxyStatus, value + '\n'),
     setEnableFailure: enabled => { failEnable = enabled; },
-    state: name => readIfPresent(path.join(state, name)).trim(), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
+    state: name => readIfPresent(path.join(state, name)).trim(), writeState: (name, value) => writeFileSync(path.join(state, name), value), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
 }
 
 for (const backend of ['tun', 'ebpf']) {
@@ -483,4 +483,24 @@ for (const firewallEnabled of ['false', 'invalid']) test('VPN disconnect does no
   assert.equal(f.state('vpn-compat'), 'on');
   if (firewallEnabled === 'false') assert.match(f.description(), /接管关闭/);
   else assert.match(f.description(), /重定向错误/);
+});
+
+test('set-mode on restores redirect immediately when no proxy is active and prior pause state is stale', t => {
+  const f = fixture(t, { paused: true, redirect: false, compat: 'off' });
+  const r = f.run('set-mode', 'on');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.state('vpn-compat'), 'on');
+  assert.equal(f.state('vpn-compat-state'), '');
+  assert.equal(f.firewall(), '1');
+});
+
+test('watch heals orphaned resume_wait or vpn state when vpn-compat is off', t => {
+  for (const stale of ['resume_wait', 'vpn']) {
+    const f = fixture(t, { paused: false, redirect: false, compat: 'off' });
+    f.writeState('vpn-compat-state', stale + '\n');
+    const r = f.run('watch');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(f.state('vpn-compat-state'), '');
+    assert.equal(f.firewall(), '1');
+  }
 });
