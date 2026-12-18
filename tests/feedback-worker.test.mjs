@@ -392,3 +392,45 @@ test('an emoji at the title cut is not split in half', () => {
   const cut = Array.from(description.replace(/\s+/g, ' ')).slice(0, 80).join('');
   assert.equal(cut.endsWith('\ud83d'), false, 'a lone high surrogate must not be produced');
 });
+
+test('per-IP daily limit blocks spam, GitHub 5xx does not burn quota, and Vercel ignores cf-connecting-ip', async () => {
+  const failMock = installGithubMock({ status: 503 });
+  try {
+    const failed = await handleSubmit(makeRequest({ body: validBody('github temporary error report') }), env({ DAILY_LIMIT: '1', IP_DAILY_LIMIT: '2' }));
+    assert.equal(failed.status, 502);
+  } finally {
+    failMock.restore();
+  }
+
+  const okMock = installGithubMock();
+  try {
+    const ok1 = await handleSubmit(makeRequest({ body: validBody('first real report after 503') }), env({ DAILY_LIMIT: '1', IP_DAILY_LIMIT: '2' }));
+    assert.equal(ok1.status, 200, '503 failure must not have consumed daily quota');
+  } finally {
+    okMock.restore();
+  }
+
+  __resetInMemoryState();
+  const rateMock = installGithubMock();
+  try {
+    const limitEnv = env({ DAILY_LIMIT: '10', IP_DAILY_LIMIT: '2', TRUST_CF_IP: '0' });
+    const reqFor = (cfIp, text) => new Request('https://feedback.adblockpro.ccmra.top/submit', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-abp-client': 'abp-feedback/1',
+        'cf-connecting-ip': cfIp,
+        'x-real-ip': '9.9.9.9',
+      },
+      body: JSON.stringify(validBody(text)),
+    });
+    assert.equal((await handleSubmit(reqFor('1.1.1.1', 'vercel spoof attempt one'), limitEnv)).status, 200);
+    assert.equal((await handleSubmit(reqFor('2.2.2.2', 'vercel spoof attempt two'), limitEnv)).status, 200);
+    const blocked = await handleSubmit(reqFor('3.3.3.3', 'vercel spoof attempt three'), limitEnv);
+    assert.equal(blocked.status, 429);
+    assert.equal((await blocked.json()).error, 'ip_rate_limited');
+    assert.equal(rateMock.record.calls, 2);
+  } finally {
+    rateMock.restore();
+  }
+});

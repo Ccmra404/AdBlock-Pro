@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
@@ -74,6 +75,7 @@ import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.m3HorizontalJoinedShape
+import com.ccmra.adblockpro.ui.theme.springClickable
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -109,7 +111,6 @@ fun HomeScreen(
     val activeRules = core?.rules?.takeIf { it > 0 } ?: module?.blockedRules ?: 0
     val blockedCount = core?.queriesBlocked ?: module?.statsQueriesBlocked
     val totalQueries = core?.queriesTotal ?: module?.statsQueriesTotal
-    val avgMs = core?.avgDurationMs?.takeIf { it > 0.0 } ?: module?.statsAvgMs ?: 0.0
     val (memValue, memFoot) = formatMemoryView(core?.rssBytes ?: 0L, module)
     val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
 
@@ -428,18 +429,10 @@ fun HomeScreen(
                             heroSummary.tone,
                         )
                     }
-                    if (avgMs > 0.0) {
-                        HeroMetaChip(
-                            if (avgMs < 1.0) "响应 < 1 ms" else String.format(Locale.US, "响应 %.0f ms", avgMs),
-                            heroTone.fg,
-                            heroSummary.tone,
-                        )
-                    }
                     if (topBlocked.isNotEmpty()) {
-                        HeroMetaChip(
+                        HeroActionPill(
                             text = "拦截排行 ›",
-                            contentColor = heroTone.fg,
-                            tone = heroSummary.tone,
+                            icon = Icons.Rounded.BarChart,
                             onClick = { showTopBlockedModal = true },
                         )
                     }
@@ -708,7 +701,6 @@ private fun HeroMetaChip(
     text: String,
     contentColor: androidx.compose.ui.graphics.Color,
     tone: HeroStateTone,
-    onClick: (() -> Unit)? = null,
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
@@ -717,7 +709,6 @@ private fun HeroMetaChip(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (useNeutralChip) tokens.cardHigh else tokens.card.copy(alpha = 0.62f))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Text(
@@ -729,6 +720,46 @@ private fun HeroMetaChip(
             color = if (useNeutralChip) tokens.onCanvasSecondary else contentColor,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun HeroActionPill(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val shape = RoundedCornerShape(10.dp)
+    val bg = if (isMiuix) tokens.accent.copy(alpha = 0.14f) else tokens.accent
+    val fg = if (isMiuix) tokens.accent else tokens.onAccent
+    Surface(
+        modifier = Modifier
+            .clip(shape)
+            .springClickable(pressedScale = 0.95f, onClick = onClick),
+        shape = shape,
+        color = bg,
+        border = if (isMiuix) BorderStroke(1.dp, tokens.accent.copy(alpha = 0.24f)) else null,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = fg,
+                maxLines = 1,
+            )
+        }
     }
 }
 
