@@ -2,6 +2,7 @@ package com.ccmra.adblockpro.ui.theme
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -32,9 +33,11 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,20 +49,26 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -67,6 +76,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -90,6 +100,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -138,7 +149,7 @@ fun Modifier.springClickable(
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -147,7 +158,11 @@ fun Modifier.springClickable(
         label = "pressScale",
     )
     this
-        .scale(scale)
+        .graphicsLayer {
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
+        }
         .clickable(
             interactionSource = interactionSource,
             indication = null,
@@ -167,39 +182,21 @@ fun EditorialPageHeading(
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    // Both Miuix and Material 3 now render a clean single-layer TopAppBar (brand on Home,
+    // page title on sub-tabs), so only render this block when an explicit subtitle is supplied.
+    if (subtitle.isNullOrBlank()) return
     Column(
         modifier = modifier.padding(
             start = if (isMiuix) 6.dp else 2.dp,
-            top = if (isMiuix) 6.dp else 2.dp,
-            bottom = if (isMiuix) 8.dp else 6.dp,
+            top = 0.dp,
+            bottom = 4.dp,
         ),
     ) {
         Text(
-            text = title,
-            style = if (isMiuix) {
-                MaterialTheme.typography.headlineLarge.copy(
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 32.sp,
-                    letterSpacing = (-0.2).sp,
-                    lineHeight = 38.sp,
-                )
-            } else {
-                MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
-                    lineHeight = 34.sp,
-                )
-            },
-            color = tokens.onCanvas,
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.onCanvasSecondary,
         )
-        if (!subtitle.isNullOrBlank()) {
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.onCanvasSecondary,
-            )
-        }
     }
 }
 
@@ -231,7 +228,8 @@ fun AnimatedCounterText(
 }
 
 /**
- * Breathing live pulse dot matching `webroot/style.css` `@keyframes hero-pulse`.
+ * Crisp live status dot with a subtle static halo (zero infinite Choreographer wakeups so
+ * LTPO OLED displays can drop cleanly to low-Hz idle power saving).
  */
 @Composable
 fun PulsingStatusDot(
@@ -239,36 +237,17 @@ fun PulsingStatusDot(
     active: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val showHalo = active && LocalUiStyle.current == UiStyle.MIUIX
     Box(
         modifier = modifier.size(14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (active) {
-            val infinite = rememberInfiniteTransition(label = "pulse")
-            val haloScale by infinite.animateFloat(
-                initialValue = 1f,
-                targetValue = 2.1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "haloScale",
-            )
-            val haloAlpha by infinite.animateFloat(
-                initialValue = 0.34f,
-                targetValue = 0.08f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "haloAlpha",
-            )
+        if (showHalo) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
-                    .scale(haloScale)
+                    .size(13.dp)
                     .clip(CircleShape)
-                    .background(color.copy(alpha = haloAlpha)),
+                    .background(color.copy(alpha = 0.22f)),
             )
         }
         Box(
@@ -296,6 +275,7 @@ enum class HeroCrestKind {
 fun HeroShieldWatermark(
     tint: Color,
     kind: HeroCrestKind = HeroCrestKind.SHIELD,
+    @Suppress("UNUSED_PARAMETER") pulsing: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
@@ -305,15 +285,15 @@ fun HeroShieldWatermark(
         val cy = h * 0.62f
         val r = minOf(w, h) * 0.38f
 
-        // Concentric subtle radar arcs matching WebUI .hero-symbol
+        // Serene concentric radar arcs matching the refined previous-generation Hero crest
         drawCircle(
-            color = tint.copy(alpha = 0.055f),
+            color = tint.copy(alpha = 0.06f),
             radius = r * 1.48f,
             center = Offset(cx, cy),
             style = Stroke(width = 1.5.dp.toPx()),
         )
         drawCircle(
-            color = tint.copy(alpha = 0.085f),
+            color = tint.copy(alpha = 0.09f),
             radius = r * 1.12f,
             center = Offset(cx, cy),
             style = Stroke(width = 1.5.dp.toPx()),
@@ -426,28 +406,69 @@ fun DualSheenCard(
     insidePadding: PaddingValues = PaddingValues(20.dp),
     watermarkTint: Color? = null,
     watermarkKind: HeroCrestKind = HeroCrestKind.SHIELD,
+    pulsing: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
     val isDark = LocalIsDarkTheme.current
+    val animatedBg by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "sheenBg",
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "sheenBorder",
+    )
     if (style == UiStyle.MIUIX) {
-        // Authentic HyperOS borderless smooth-corner MiuixCard
-        MiuixCard(
+        // Refined 30dp Hero card harmonized with the porcelain card family, subtle pearlescent
+        // diagonal sheen, crisp hairline border, and serene static radar shield crest.
+        val tokens = LocalAppTokens.current
+        val subtleBorder = if (borderColor != Color.Transparent) {
+            BorderStroke(1.dp, animatedBorder)
+        } else {
+            BorderStroke(0.75.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+        }
+        Surface(
             modifier = modifier.fillMaxWidth(),
-            cornerRadius = 18.dp,
-            colors = MiuixCardDefaults.defaultColors(
-                color = containerColor,
-                contentColor = LocalAppTokens.current.onCanvas,
-            ),
+            shape = RoundedCornerShape(30.dp),
+            color = animatedBg,
+            contentColor = tokens.onCanvas,
+            border = subtleBorder,
+            shadowElevation = if (isDark) 0.dp else 1.dp,
+            tonalElevation = 0.dp,
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = if (isDark) {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.065f),
+                                        Color.Transparent,
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.85f),
+                                        tokens.accent.copy(alpha = 0.032f),
+                                    )
+                                },
+                                start = Offset(0f, 0f),
+                                end = Offset(720f, 520f),
+                            ),
+                        ),
+                )
                 if (watermarkTint != null) {
                     HeroShieldWatermark(
                         tint = watermarkTint,
                         kind = watermarkKind,
+                        pulsing = pulsing,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .size(144.dp),
+                            .size(164.dp),
                     )
                 }
                 Column(
@@ -460,59 +481,30 @@ fun DualSheenCard(
         }
         return
     }
-    val shape = RoundedCornerShape(30.dp)
-    val sheenAlpha = if (isDark) 0.08f else 0.42f
-
+    // Pure AOSP Material 3 Expressive tonal block: zero watermark, zero ripple, zero border.
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = containerColor,
+        shape = RoundedCornerShape(28.dp),
+        color = animatedBg,
         contentColor = LocalAppTokens.current.onCanvas,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (isDark) 0.dp else 0.5.dp,
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, animatedBorder),
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            if (sheenAlpha > 0f) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = sheenAlpha),
-                                    Color.White.copy(alpha = 0f),
-                                ),
-                                start = Offset(0f, 0f),
-                                end = Offset(720f, 520f),
-                            ),
-                        ),
-                )
-            }
-            if (watermarkTint != null) {
-                HeroShieldWatermark(
-                    tint = watermarkTint,
-                    kind = watermarkKind,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(152.dp),
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(insidePadding),
-                content = content,
-            )
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(insidePadding),
+            content = content,
+        )
     }
 }
 
 /**
- * Material 3 Expressive joined-card corner geometry (`24dp` outer, `6dp` inner join),
- * matching `webroot/style.css` `.m3-group > .m3-row`.
+ * Material 3 Expressive joined-card corner geometry (`20dp` outer, `5dp` inner join),
+ * matching KernelSU Material 3 Expressive segmented settings groups.
  */
-fun m3JoinedShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.dp): Shape = when {
+fun m3JoinedShape(index: Int, count: Int, outer: Dp = 20.dp, inner: Dp = 5.dp): Shape = when {
     count <= 1 -> RoundedCornerShape(outer)
     index == 0 -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
     index == count - 1 -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
@@ -520,36 +512,43 @@ fun m3JoinedShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.dp): 
 }
 
 /**
- * Horizontal joined metric pair (`24dp` outer, `6dp` inner join) matching `webroot/style.css` `.metrics`.
+ * Horizontal joined metric pair (`20dp` outer, `5dp` inner join).
  */
-fun m3HorizontalJoinedShape(isLeft: Boolean, outer: Dp = 24.dp, inner: Dp = 6.dp): Shape =
+fun m3HorizontalJoinedShape(isLeft: Boolean, outer: Dp = 20.dp, inner: Dp = 5.dp): Shape =
     if (isLeft) RoundedCornerShape(topStart = outer, bottomStart = outer, topEnd = inner, bottomEnd = inner)
     else RoundedCornerShape(topStart = inner, bottomStart = inner, topEnd = outer, bottomEnd = outer)
 
 /**
  * Renders a group of rows in the authentic idiom of the active design system:
- * - **Material 3**: individual expressive joined cards separated by a `3.dp` gap (`24dp` outer / `6dp` inner).
- * - **澎湃 Miuix**: a single continuous-curve white Miuix card with subtle hairline dividers.
+ * - **澎湃 Miuix**: single borderless pure-white card (`19dp`), zero inner dividers.
+ * - **Material 3**: individual expressive joined cards separated by a `2.5.dp` gap (`20dp` outer / `5dp` inner, borderless).
  */
 @Composable
 fun DualGroupedSection(
     items: List<@Composable () -> Unit>,
     modifier: Modifier = Modifier,
+    dividerStartInset: Dp = 64.dp,
 ) {
     if (items.isEmpty()) return
     val style = LocalUiStyle.current
     val tokens = LocalAppTokens.current
     if (style == UiStyle.MIUIX) {
-        DualCard(modifier = modifier) {
+        DualCard(modifier = modifier, cornerRadius = 24.dp) {
             items.forEachIndexed { idx, rowContent ->
                 rowContent()
-                if (idx < items.lastIndex) DualDivider()
+                if (idx < items.lastIndex) {
+                    MiuixHorizontalDivider(
+                        modifier = Modifier.padding(start = dividerStartInset, end = 18.dp),
+                        thickness = 0.5.dp,
+                        color = tokens.divider,
+                    )
+                }
             }
         }
     } else {
         Column(
             modifier = modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.5.dp),
         ) {
             items.forEachIndexed { idx, rowContent ->
                 Surface(
@@ -557,7 +556,7 @@ fun DualGroupedSection(
                     shape = m3JoinedShape(idx, items.size),
                     color = tokens.card,
                     contentColor = tokens.onCanvas,
-                    border = BorderStroke(1.dp, tokens.cardBorder),
+                    border = null,
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp,
                 ) {
@@ -601,12 +600,12 @@ fun DualCard(
     containerColor: Color = LocalAppTokens.current.card,
     borderColor: Color = LocalAppTokens.current.cardBorder,
     insidePadding: PaddingValues = PaddingValues(0.dp),
-    cornerRadius: Dp = if (LocalUiStyle.current == UiStyle.MIUIX) 18.dp else 24.dp,
+    cornerRadius: Dp = if (LocalUiStyle.current == UiStyle.MIUIX) 24.dp else 20.dp,
     shape: Shape? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
-    if (style == UiStyle.MIUIX && shape == null) {
+    if (style == UiStyle.MIUIX && shape == null && borderColor == Color.Transparent) {
         MiuixCard(
             modifier = modifier.fillMaxWidth(),
             cornerRadius = cornerRadius,
@@ -623,7 +622,7 @@ fun DualCard(
             shape = shape ?: RoundedCornerShape(cornerRadius),
             color = containerColor,
             contentColor = LocalAppTokens.current.onCanvas,
-            border = BorderStroke(1.dp, borderColor),
+            border = if (borderColor == Color.Transparent) null else BorderStroke(if (style == UiStyle.MIUIX) 0.75.dp else 1.dp, borderColor),
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
         ) {
@@ -660,7 +659,7 @@ fun DualIconWell(
     icon: ImageVector,
     tint: Color = LocalAppTokens.current.accent,
     containerColor: Color = LocalAppTokens.current.iconWell,
-    size: Dp = 38.dp,
+    size: Dp = 36.dp,
 ) {
     Box(
         modifier = Modifier
@@ -673,7 +672,7 @@ fun DualIconWell(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(19.dp),
         )
     }
 }
@@ -748,12 +747,17 @@ fun DualSwitchRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(enabled = enabled) { onCheckedChange(!checked) }
-                .padding(horizontal = 16.dp, vertical = 13.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
-                DualIconWell(icon = icon)
-                Spacer(Modifier.width(12.dp))
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tokens.onCanvasSecondary,
+                    modifier = Modifier.size(21.dp),
+                )
+                Spacer(Modifier.width(15.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -789,15 +793,17 @@ fun DualArrowRow(
     icon: ImageVector? = null,
     danger: Boolean = false,
     showArrow: Boolean = true,
+    dropdownIndicator: Boolean = false,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
     val tokens = LocalAppTokens.current
-    val iconTint = if (danger) tokens.onRedContainer else tokens.accent
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val iconTint = if (danger) tokens.red else if (isMiuix) tokens.accent else tokens.onCanvasSecondary
     val iconBg = if (danger) tokens.redContainer else tokens.iconWell
     val titleColor = if (danger) tokens.red else if (enabled) tokens.onCanvas else tokens.onCanvasSecondary
 
-    if (LocalUiStyle.current == UiStyle.MIUIX && showArrow && !danger) {
+    if (isMiuix && showArrow && !danger && !dropdownIndicator) {
         MiuixSuperArrow(
             title = title,
             summary = summary,
@@ -830,12 +836,22 @@ fun DualArrowRow(
                     if (onClick != null) Modifier.springClickable(enabled = enabled, pressedScale = 0.985f, onClick = onClick)
                     else Modifier,
                 )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = if (isMiuix) 14.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
-                DualIconWell(icon = icon, tint = iconTint, containerColor = iconBg)
-                Spacer(Modifier.width(12.dp))
+                if (isMiuix) {
+                    DualIconWell(icon = icon, tint = iconTint, containerColor = iconBg)
+                    Spacer(Modifier.width(12.dp))
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(21.dp),
+                    )
+                    Spacer(Modifier.width(15.dp))
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -860,13 +876,23 @@ fun DualArrowRow(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = trailingText,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (!isMiuix && dropdownIndicator) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
                     color = trailingColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (showArrow && onClick != null) {
+            if (isMiuix && dropdownIndicator && onClick != null) {
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.UnfoldMore,
+                    contentDescription = null,
+                    tint = tokens.onCanvasSecondary.copy(alpha = 0.8f),
+                    modifier = Modifier.size(18.dp),
+                )
+            } else if (showArrow && onClick != null && !(dropdownIndicator && !isMiuix)) {
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
@@ -900,9 +926,9 @@ fun DualDropdownRow(
             trailingColor = if (isMiuix) tokens.onCanvasSecondary else tokens.accent,
             icon = icon,
             showArrow = true,
+            dropdownIndicator = true,
             onClick = { expanded = true },
         )
-        // Anchor right-aligned under the trailing value ("13 >") so both styles share DualPopupMenu scaling & motion
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -931,39 +957,67 @@ fun DualSegmentedTabs(
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (tabs.isEmpty()) return
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val isDark = LocalIsDarkTheme.current
-    val outerShape = RoundedCornerShape(if (isMiuix) 12.dp else 14.dp)
-    val innerShape = RoundedCornerShape(if (isMiuix) 9.dp else 11.dp)
-    val activeBg = if (isMiuix && isDark) Color(0xFF34363C) else tokens.card
+    val outerShape = if (isMiuix) RoundedCornerShape(14.dp) else CircleShape
+    val innerShape = if (isMiuix) RoundedCornerShape(11.dp) else CircleShape
+    val activeBg = when {
+        !isMiuix -> tokens.accentContainer
+        isDark -> Color(0xFF34363C)
+        else -> tokens.card
+    }
+    val activeFg = if (!isMiuix) tokens.onAccentContainer else tokens.onCanvas
+
+    val trackBg = when {
+        !isMiuix -> tokens.cardHigh
+        isDark -> Color.White.copy(alpha = 0.08f)
+        else -> Color.Black.copy(alpha = 0.055f)
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = outerShape,
-        color = tokens.cardHigh,
-        border = if (isMiuix) null else BorderStroke(1.dp, tokens.cardBorder),
+        color = trackBg,
+        border = null,
     ) {
-        Row(
+        val count = tabs.size
+        val safeIdx = selectedIndex.coerceIn(0, count - 1)
+        val animatedIndexState = animateFloatAsState(
+            targetValue = safeIdx.toFloat(),
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+            label = "segIndicatorIndex",
+        )
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                .padding(3.dp)
+                .height(IntrinsicSize.Min),
         ) {
-            tabs.forEachIndexed { idx, label ->
-                val active = idx == selectedIndex
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(innerShape)
-                        .springClickable(pressedScale = 0.96f) { onSelected(idx) },
-                    shape = innerShape,
-                    color = if (active) activeBg else Color.Transparent,
-                    shadowElevation = if (active && !isDark) 1.5.dp else 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
+            // Slide purely in graphicsLayer (draw phase) to avoid recomposition/relayout per frame.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(1f / count)
+                    .fillMaxHeight()
+                    .graphicsLayer { translationX = size.width * animatedIndexState.value }
+                    .clip(innerShape)
+                    .background(activeBg),
+            )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                tabs.forEachIndexed { idx, label ->
+                    val active = idx == safeIdx
+                    val labelColor by animateColorAsState(
+                        targetValue = if (active) activeFg else tokens.onCanvasSecondary,
+                        animationSpec = tween(150),
+                        label = "segTextColor",
+                    )
                     Box(
-                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(innerShape)
+                            .springClickable(pressedScale = 0.96f) { onSelected(idx) }
+                            .padding(vertical = 8.dp, horizontal = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -971,7 +1025,7 @@ fun DualSegmentedTabs(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                             ),
-                            color = if (active) tokens.onCanvas else tokens.onCanvasSecondary,
+                            color = labelColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1004,7 +1058,7 @@ fun DualPrimaryButton(
             onClick = onClick,
             modifier = modifier.heightIn(min = 44.dp),
             enabled = enabled,
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = tokens.accent,
                 contentColor = tokens.onAccent,
@@ -1023,26 +1077,54 @@ fun DualTonalButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    containerColor: Color? = null,
 ) {
     val tokens = LocalAppTokens.current
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        MiuixTextButton(
-            text = text,
-            onClick = onClick,
-            modifier = modifier.heightIn(min = 42.dp),
-            enabled = enabled,
-            cornerRadius = 14.dp,
-        )
+        if (containerColor != null) {
+            val fg = if (enabled) tokens.onCanvas else tokens.onCanvasSecondary.copy(alpha = 0.5f)
+            Surface(
+                modifier = modifier
+                    .heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .springClickable(enabled = enabled, pressedScale = 0.96f, onClick = onClick),
+                shape = RoundedCornerShape(14.dp),
+                color = if (enabled) containerColor else containerColor.copy(alpha = 0.5f),
+                border = null,
+                shadowElevation = 0.dp,
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = fg,
+                        maxLines = 1,
+                    )
+                }
+            }
+        } else {
+            MiuixTextButton(
+                text = text,
+                onClick = onClick,
+                modifier = modifier.heightIn(min = 42.dp),
+                enabled = enabled,
+                cornerRadius = 14.dp,
+            )
+        }
     } else {
+        val bg = containerColor ?: tokens.cardHigh
         FilledTonalButton(
             onClick = onClick,
             modifier = modifier.heightIn(min = 42.dp),
             enabled = enabled,
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = tokens.cardHigh,
+                containerColor = bg,
                 contentColor = tokens.onCanvas,
-                disabledContainerColor = tokens.cardHigh.copy(alpha = 0.5f),
+                disabledContainerColor = bg.copy(alpha = 0.5f),
                 disabledContentColor = tokens.onCanvasSecondary.copy(alpha = 0.5f),
             ),
         ) {
@@ -1155,14 +1237,14 @@ fun StatusPill(
     pulsing: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val pillShape = if (LocalUiStyle.current == UiStyle.MIUIX) RoundedCornerShape(10.dp) else CircleShape
     Row(
         modifier = modifier
-            .clip(shape)
+            .clip(pillShape)
             .background(containerColor)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 11.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         if (leadingDotColor != null) {
             if (pulsing) {
@@ -1196,7 +1278,7 @@ fun FilterPillButton(
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
-    val shape = RoundedCornerShape(10.dp)
+    val shape = if (isMiuix) RoundedCornerShape(10.dp) else CircleShape
     val bg = when {
         !enabled -> if (isMiuix) tokens.cardHigh.copy(alpha = 0.55f) else tokens.card.copy(alpha = 0.55f)
         selected -> tokens.accentContainer
@@ -1208,12 +1290,14 @@ fun FilterPillButton(
         selected -> if (isMiuix) tokens.accent else tokens.onAccentContainer
         else -> tokens.onCanvasSecondary
     }
+    val animatedBg by animateColorAsState(bg, tween(160), label = "pillBg")
+    val animatedFg by animateColorAsState(fg, tween(160), label = "pillFg")
     Surface(
         modifier = modifier
             .clip(shape)
             .springClickable(enabled = enabled, pressedScale = 0.95f, onClick = onClick),
         shape = shape,
-        color = bg,
+        color = animatedBg,
         border = if (isMiuix) null else BorderStroke(
             1.dp,
             if (selected && enabled) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder,
@@ -1224,7 +1308,7 @@ fun FilterPillButton(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            color = fg,
+            color = animatedFg,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
         )
@@ -1419,7 +1503,7 @@ fun DualLoadingCard(
 ) {
     val tokens = LocalAppTokens.current
     val transition = rememberInfiniteTransition(label = "abp_loading_pulse")
-    val pulse by transition.animateFloat(
+    val pulseState = transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 0.78f,
         animationSpec = infiniteRepeatable(
@@ -1472,8 +1556,9 @@ fun DualLoadingCard(
                         modifier = Modifier
                             .fillMaxWidth(widthFraction)
                             .height(10.dp)
+                            .graphicsLayer { alpha = pulseState.value }
                             .background(
-                                color = tokens.cardHigh.copy(alpha = pulse),
+                                color = tokens.cardHigh,
                                 shape = RoundedCornerShape(6.dp),
                             ),
                     )
@@ -1590,9 +1675,9 @@ fun DualConfirmDialog(
                 ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(0.88f),
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(28.dp),
                         color = tokens.card,
-                        border = BorderStroke(1.dp, tokens.cardBorder),
+                        border = null,
                         shadowElevation = 6.dp,
                     ) {
                         Column(
@@ -1634,29 +1719,180 @@ fun DualConfirmDialog(
     }
 }
 
+enum class ModalPresentation {
+    /** Heavy multi-control secondary pages: native slide-up bottom sheet in both Miuix & Material 3. */
+    SHEET,
+    /** Lightweight info / ranking / notice popups: crisp centered floating dialog in both styles. */
+    CENTER,
+}
+
 /**
- * Dual-style rich modal sheet/dialog for pickers & multi-control secondary pages:
- * - **澎湃 Miuix**: Authentic native HyperOS slide-up `SuperBottomSheet` with drag handle & native header.
- * - **Material 3**: Sleek centered `24dp` rounded M3 `Dialog` with emphasized enter/exit motion & inline Snackbar overlay.
+ * Dual-style modal container with intentional 2-tier presentation matching each OS idiom:
+ * - [ModalPresentation.CENTER] (ranking, notice history): centered rounded floating card in both
+ *   Miuix (`24dp` porcelain spring pop) and Material 3 (`28dp` borderless tonal dialog).
+ * - [ModalPresentation.SHEET] (multi-control subpages): native HyperOS `MiuixSuperBottomSheet`
+ *   in Miuix, and native AOSP Material 3 `ModalBottomSheet` with drag handle in Material 3.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DualSheetModal(
     title: String,
     subtitle: String? = null,
     onDismiss: () -> Unit,
     dismissable: Boolean = true,
-    maxWidthFraction: Float = 0.92f,
-    maxWidth: Dp = Dp.Unspecified,
+    presentation: ModalPresentation = ModalPresentation.SHEET,
+    maxWidthFraction: Float = 0.90f,
+    maxWidth: Dp = 380.dp,
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val isDark = LocalIsDarkTheme.current
     val scaledDensity = LocalDensity.current
     val modalSnackbar = LocalModalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     var dismissing by remember { mutableStateOf(false) }
 
-    if (LocalUiStyle.current == UiStyle.MIUIX) {
+    if (presentation == ModalPresentation.CENTER) {
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { visible = true }
+        val requestDismiss: () -> Unit = {
+            if (dismissable && !dismissing) {
+                dismissing = true
+                visible = false
+                scope.launch {
+                    delay(150L)
+                    onDismiss()
+                }
+            }
+        }
+        Dialog(
+            onDismissRequest = requestDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                dismissOnBackPress = dismissable,
+                dismissOnClickOutside = dismissable,
+            ),
+        ) {
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedVisibility(
+                        visible = visible,
+                        enter = if (isMiuix) {
+                            fadeIn(tween(180)) + scaleIn(
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                                initialScale = 0.90f,
+                            )
+                        } else {
+                            fadeIn(tween(190)) +
+                                scaleIn(tween(210, easing = FastOutSlowInEasing), initialScale = 0.94f) +
+                                slideInVertically(tween(210, easing = FastOutSlowInEasing)) { it / 20 }
+                        },
+                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
+                    ) {
+                        val corner = 28.dp
+                        val containerBg = tokens.card
+                        val border = if (isMiuix && isDark) {
+                            BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+                        } else {
+                            null
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth(maxWidthFraction)
+                                .then(if (maxWidth != Dp.Unspecified) Modifier.widthIn(max = maxWidth) else Modifier)
+                                .heightIn(max = 600.dp),
+                            shape = RoundedCornerShape(corner),
+                            color = containerBg,
+                            border = border,
+                            shadowElevation = if (isMiuix) (if (isDark) 16.dp else 12.dp) else 6.dp,
+                            tonalElevation = 0.dp,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = tokens.onCanvas,
+                                        )
+                                        if (!subtitle.isNullOrBlank()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.onCanvasSecondary,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    if (isMiuix) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(tokens.cardHigh)
+                                                .springClickable(
+                                                    enabled = dismissable && !dismissing,
+                                                    pressedScale = 0.9f,
+                                                    onClick = requestDismiss,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "关闭",
+                                                tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    } else {
+                                        IconButton(
+                                            onClick = requestDismiss,
+                                            enabled = dismissable && !dismissing,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "关闭",
+                                                tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                                            )
+                                        }
+                                    }
+                                }
+                                content()
+                                if (footer != null) {
+                                    footer()
+                                }
+                            }
+                        }
+                    }
+                    if (modalSnackbar != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            SnackbarHost(modalSnackbar)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    if (isMiuix) {
         val show = remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { show.value = true }
         val requestDismiss: () -> Unit = {
@@ -1675,14 +1911,23 @@ fun DualSheetModal(
             backgroundColor = tokens.canvas,
             allowDismiss = dismissable,
             rightAction = {
-                IconButton(
-                    onClick = requestDismiss,
-                    enabled = dismissable && !dismissing,
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(tokens.cardHigh)
+                        .springClickable(
+                            enabled = dismissable && !dismissing,
+                            pressedScale = 0.9f,
+                            onClick = requestDismiss,
+                        ),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "关闭",
                         tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             },
@@ -1712,89 +1957,77 @@ fun DualSheetModal(
             }
         }
     } else {
-        var visible by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { visible = true }
+        val sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { next -> dismissable || next != SheetValue.Hidden },
+        )
         val requestDismiss: () -> Unit = {
             if (dismissable && !dismissing) {
                 dismissing = true
-                visible = false
                 scope.launch {
-                    delay(160L)
+                    try {
+                        sheetState.hide()
+                    } catch (_: Exception) {
+                    }
                     onDismiss()
                 }
             }
         }
-        Dialog(
-            onDismissRequest = requestDismiss,
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                dismissOnBackPress = dismissable,
-                dismissOnClickOutside = dismissable,
-            ),
+        ModalBottomSheet(
+            onDismissRequest = { if (dismissable) onDismiss() },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = tokens.canvas,
+            contentColor = tokens.onCanvas,
+            tonalElevation = 0.dp,
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(color = tokens.onCanvasSecondary.copy(alpha = 0.35f))
+            },
+            properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissable),
         ) {
             CompositionLocalProvider(LocalDensity provides scaledDensity) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AnimatedVisibility(
-                        visible = visible,
-                        enter = fadeIn(tween(200)) +
-                            scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.94f) +
-                            slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 18 },
-                        exit = fadeOut(tween(150)) +
-                            scaleOut(tween(150), targetScale = 0.96f) +
-                            slideOutVertically(tween(150)) { it / 24 },
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth(maxWidthFraction)
-                                .then(if (maxWidth != Dp.Unspecified) Modifier.widthIn(max = maxWidth) else Modifier)
-                                .heightIn(max = 620.dp),
-                            shape = RoundedCornerShape(24.dp),
-                            color = tokens.canvas,
-                            border = BorderStroke(1.dp, tokens.cardBorder),
-                            shadowElevation = 8.dp,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = title,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = tokens.onCanvas,
-                                        )
-                                        if (!subtitle.isNullOrBlank()) {
-                                            Text(
-                                                text = subtitle,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = tokens.onCanvasSecondary,
-                                            )
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = requestDismiss,
-                                        enabled = dismissable && !dismissing,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "关闭",
-                                            tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
-                                        )
-                                    }
-                                }
-                                content()
-                                if (footer != null) {
-                                    footer()
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.onCanvas,
+                                )
+                                if (!subtitle.isNullOrBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.onCanvasSecondary,
+                                    )
                                 }
                             }
+                            IconButton(
+                                onClick = requestDismiss,
+                                enabled = dismissable && !dismissing,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "关闭",
+                                    tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                                )
+                            }
+                        }
+                        content()
+                        if (footer != null) {
+                            footer()
                         }
                     }
                     if (modalSnackbar != null) {

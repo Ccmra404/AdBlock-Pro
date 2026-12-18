@@ -279,6 +279,7 @@ fun TrustedWifiModal(
                 }
             } else {
                 DualGroupedSection(
+                    dividerStartInset = 18.dp,
                     items = state.ssids.map { ssid ->
                         {
                             Row(
@@ -345,7 +346,6 @@ fun AppFilterModal(
     onDismiss: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val scope = rememberCoroutineScope()
 
     var excluded by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -436,6 +436,49 @@ fun AppFilterModal(
     ) {
         if (loading || tproxyBusy) DualLinearProgress()
 
+        if (module?.tproxySupported == true) {
+            DualCard(insidePadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "分应用 TPROXY 接管",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.onCanvas,
+                        )
+                        Text(
+                            text = "全局接管模式 · 开启后排除单应用时更精准隔离 DNS",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
+                    DualSwitch(
+                        checked = tproxyOn,
+                        enabled = !tproxyBusy && busyPkg == null,
+                        onCheckedChange = { checked ->
+                            if (tproxyBusy) return@DualSwitch
+                            scope.launch {
+                                tproxyBusy = true
+                                try {
+                                    val res = repository.setPerAppTproxy(checked)
+                                    if (res.ok) {
+                                        tproxyOn = checked
+                                        onModuleChanged()
+                                    }
+                                    onShowMessage(res.message)
+                                } finally {
+                                    tproxyBusy = false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -487,55 +530,9 @@ fun AppFilterModal(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp),
+                .heightIn(max = 340.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (module?.tproxySupported == true) {
-                item(key = "tproxy_card") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(tokens.cardHigh.copy(alpha = 0.62f))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "分应用 TPROXY 接管",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = tokens.onCanvas,
-                            )
-                            Text(
-                                text = "内核支持 TPROXY，排除单应用时更精准隔离 DNS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.onCanvasSecondary,
-                            )
-                        }
-                        DualSwitch(
-                            checked = tproxyOn,
-                            enabled = !tproxyBusy && busyPkg == null,
-                            onCheckedChange = { checked ->
-                                if (tproxyBusy) return@DualSwitch
-                                scope.launch {
-                                    tproxyBusy = true
-                                    try {
-                                        val res = repository.setPerAppTproxy(checked)
-                                        if (res.ok) {
-                                            tproxyOn = checked
-                                            onModuleChanged()
-                                        }
-                                        onShowMessage(res.message)
-                                    } finally {
-                                        tproxyBusy = false
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
-            }
             if (filteredApps.isEmpty()) {
                 item(key = "empty") {
                     if (loading) {
@@ -560,9 +557,9 @@ fun AppFilterModal(
                     val rowBusy = busyPkg == row.key
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = tokens.card,
-                        border = if (isMiuix) null else BorderStroke(1.dp, tokens.cardBorder),
+                        border = if (tokens.cardBorder == androidx.compose.ui.graphics.Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder),
                     ) {
                         Row(
                             modifier = Modifier
@@ -816,7 +813,27 @@ fun DnsUpstreamModal(
                     skeletonLines = 3,
                 )
             } else {
-                // Quick presets
+                // Quick presets separated from rollback action
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("快速预设", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
+                    if (info?.backupAvailable == true) {
+                        FilterPillButton(
+                            label = "恢复上次配置",
+                            selected = false,
+                            enabled = editable,
+                            onClick = {
+                                if (editable) {
+                                    confirmSave = false
+                                    confirmRestore = true
+                                }
+                            },
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -847,19 +864,6 @@ fun DnsUpstreamModal(
                             message = "已填入草稿，测试并保存后生效。"
                         },
                     )
-                    if (info?.backupAvailable == true) {
-                        FilterPillButton(
-                            label = "恢复上次配置",
-                            selected = false,
-                            enabled = editable,
-                            onClick = {
-                                if (editable) {
-                                    confirmSave = false
-                                    confirmRestore = true
-                                }
-                            },
-                        )
-                    }
                 }
 
                 Text("上游 DNS（每行一个地址）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
@@ -1125,19 +1129,6 @@ fun BackupRestoreModal(
                             },
                         )
                     },
-                    {
-                        DualArrowRow(
-                            title = "恢复默认设置",
-                            summary = "清空配置、名单与密钥，操作前请先导出备份",
-                            icon = Icons.Rounded.RestartAlt,
-                            danger = true,
-                            enabled = !busy,
-                            onClick = {
-                                confirmRestoreFile = null
-                                confirmReset = true
-                            },
-                        )
-                    },
                 ),
             )
 
@@ -1199,6 +1190,25 @@ fun BackupRestoreModal(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+
+            // Separated Danger Zone at bottom so destructive reset cannot be mis-tapped beside Export.
+            DualGroupedSection(
+                items = listOf(
+                    {
+                        DualArrowRow(
+                            title = "恢复默认设置",
+                            summary = "清空配置、名单与密钥，操作前请先导出备份",
+                            icon = Icons.Rounded.RestartAlt,
+                            danger = true,
+                            enabled = !busy,
+                            onClick = {
+                                confirmRestoreFile = null
+                                confirmReset = true
+                            },
+                        )
+                    },
+                ),
+            )
 
             Text(
                 text = "备份含 AdBlockPro DNS 账号与 AI 密钥，请仅恢复信任来源的备份文件；恢复默认设置不会自动备份。",

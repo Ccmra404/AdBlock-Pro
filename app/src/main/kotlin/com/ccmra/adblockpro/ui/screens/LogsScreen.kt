@@ -61,6 +61,7 @@ import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualTextField
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,9 +119,10 @@ fun LogsScreen(
         groups.entries.toList()
     }
 
+    val bottomInset = LocalFloatingBottomInset.current
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "logs_heading") {

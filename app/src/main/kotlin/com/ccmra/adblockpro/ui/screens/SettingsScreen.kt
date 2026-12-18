@@ -69,6 +69,7 @@ import com.ccmra.adblockpro.ui.theme.DualSwitchRow
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 
 private val BLOCK_MODES = listOf("ip" to "0.0.0.0", "nxdomain" to "NXDOMAIN", "refused" to "REFUSED")
 private val IPV6_MODES = listOf("off" to "关闭", "redirect" to "智能双栈", "block" to "阻断回退")
@@ -111,9 +112,10 @@ fun SettingsScreen(
     var showPolicyDialog by remember { mutableStateOf(false) }
     var confirmEmergency by remember { mutableStateOf(false) }
 
+    val bottomInset = LocalFloatingBottomInset.current
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "settings_heading") {
@@ -277,13 +279,15 @@ fun SettingsScreen(
                         )
                     },
                     {
+                        val availableAccents = AccentPalette.availableFor(prefs.style)
+                        val activeAccent = prefs.accent.coerceFor(prefs.style)
                         DualDropdownRow(
                             title = "主题色",
-                            summary = "自定义界面强调色",
-                            items = AccentPalette.entries.map { it.label },
-                            selectedIndex = AccentPalette.entries.indexOf(prefs.accent),
+                            summary = if (prefs.style == UiStyle.MATERIAL) "纯正 Material 莫奈色盘" else "自定义界面强调色",
+                            items = availableAccents.map { it.label },
+                            selectedIndex = availableAccents.indexOf(activeAccent).coerceAtLeast(0),
                             icon = Icons.Rounded.Palette,
-                            onSelected = { idx -> AccentPalette.entries.getOrNull(idx)?.let(onChangeAccent) },
+                            onSelected = { idx -> availableAccents.getOrNull(idx)?.let(onChangeAccent) },
                         )
                     },
                     {
@@ -555,6 +559,7 @@ private fun DnsPolicyDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 DualGroupedSection(
+                    dividerStartInset = 18.dp,
                     items = listOf(
                         {
                             DualDropdownRow(
