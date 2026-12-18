@@ -46,6 +46,34 @@ object AppDataParsers {
         return null
     }
 
+    /** Parses `top_blocked_domains` and `top_queried_domains` from `GET /api/v1/stats`. */
+    fun parseTopDomains(body: String): TopDomainsSnapshot {
+        if (body.isBlank()) return TopDomainsSnapshot()
+        return TopDomainsSnapshot(
+            blocked = parseTopDomainArray(body, "top_blocked_domains"),
+            queried = parseTopDomainArray(body, "top_queried_domains"),
+        )
+    }
+
+    private fun parseTopDomainArray(body: String, key: String): List<TopDomainStat> {
+        val keyIdx = body.indexOf("\"$key\"")
+        if (keyIdx < 0) return emptyList()
+        val arrStart = body.indexOf('[', keyIdx)
+        if (arrStart < 0) return emptyList()
+        return extractTopLevelObjects(body, arrStart + 1).mapNotNull { obj ->
+            val quoteStart = obj.indexOf('"')
+            if (quoteStart < 0) return@mapNotNull null
+            val (rawDomain, afterQuote) = readJsonStringWithEnd(obj, quoteStart + 1)
+            val domain = normalizeDomain(rawDomain)
+            if (domain.isEmpty()) return@mapNotNull null
+            val colonIdx = obj.indexOf(':', afterQuote)
+            if (colonIdx < 0) return@mapNotNull null
+            val count = Regex("\\s*([0-9]+)").find(obj, colonIdx + 1)?.groupValues?.get(1)?.toLongOrNull()
+                ?: return@mapNotNull null
+            if (count <= 0L) null else TopDomainStat(domain = domain, count = count)
+        }
+    }
+
     fun isValidDomain(input: String): Boolean {
         val domain = normalizeDomain(input)
         return domain.length in 3..253 && DOMAIN_PATTERN.matches(domain)

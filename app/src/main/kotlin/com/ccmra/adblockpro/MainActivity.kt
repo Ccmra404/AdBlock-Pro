@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
     private var uiPrefs by mutableStateOf(UiPreferencesState())
     private var statusNotificationEnabled by mutableStateOf(false)
     private var privateDnsMode by mutableStateOf<String?>(null)
+    private var hasIpv6Dns by mutableStateOf(false)
     private var foregroundTick by mutableIntStateOf(0)
 
     private val statusNotificationPermission =
@@ -164,6 +165,7 @@ class MainActivity : ComponentActivity() {
                         prefs = uiPrefs,
                         statusNotificationEnabled = statusNotificationEnabled,
                         privateDnsOverrideMode = privateDnsMode,
+                        hasIpv6Dns = hasIpv6Dns,
                         foregroundTick = foregroundTick,
                         onUpdatePrefs = { updated ->
                             uiPrefs = updated
@@ -302,7 +304,10 @@ class MainActivity : ComponentActivity() {
 
     private fun updatePrivateDns(linkProperties: LinkProperties?) {
         if (linkProperties == null) {
-            runOnUiThread { privateDnsMode = null }
+            runOnUiThread {
+                privateDnsMode = null
+                hasIpv6Dns = false
+            }
             return
         }
         val active = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
@@ -313,7 +318,11 @@ class MainActivity : ComponentActivity() {
             server.isNotEmpty() -> server
             else -> "opportunistic"
         }
-        runOnUiThread { privateDnsMode = mode }
+        val v6Dns = linkProperties.dnsServers.any { it is java.net.Inet6Address }
+        runOnUiThread {
+            privateDnsMode = mode
+            hasIpv6Dns = v6Dns
+        }
     }
 }
 

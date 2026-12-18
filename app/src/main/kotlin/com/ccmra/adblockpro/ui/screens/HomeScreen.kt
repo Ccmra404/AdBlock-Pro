@@ -2,6 +2,7 @@ package com.ccmra.adblockpro.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +13,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
@@ -33,28 +36,39 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.ModuleStatus
 import com.ccmra.adblockpro.data.Snapshot
+import com.ccmra.adblockpro.data.TopDomainStat
 import com.ccmra.adblockpro.ui.MainTab
 import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.theme.AnimatedCounterText
 import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
+import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSheenCard
+import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualSwitch
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
+import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.HeroCrestKind
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
@@ -70,17 +84,24 @@ import java.util.Locale
 fun HomeScreen(
     snapshot: Snapshot?,
     overviewLoading: Boolean = false,
+    hasIpv6Dns: Boolean = false,
+    topBlocked: List<TopDomainStat> = emptyList(),
     busyAction: String?,
     isWide: Boolean,
     onRefresh: () -> Unit,
     onToggleFiltering: (Boolean) -> Unit,
     onDisablePrivateDns: () -> Unit,
+    onEnableIpv6Smart: () -> Unit = {},
+    onQuickAllowDomain: (String) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onRunDiagnose: () -> Unit,
     onNavigateTab: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
     val style = LocalUiStyle.current
+    val clipboard = LocalClipboardManager.current
+    var showTopBlockedModal by remember { mutableStateOf(false) }
     val core = snapshot?.core
     val module = snapshot?.module
     val canToggleFilter = busyAction == null && (core != null || module != null)
@@ -217,6 +238,54 @@ fun HomeScreen(
             }
         }
 
+        val showIpv6BypassHint = hasIpv6Dns &&
+            module != null &&
+            module.coreRunning &&
+            module.takeoverOn &&
+            !module.privateDnsConflict &&
+            module.ipv6DnsMode == "off"
+        if (showIpv6BypassHint) {
+            item(key = "ipv6_bypass_hint") {
+                DualCard(
+                    containerColor = tokens.amberContainer,
+                    borderColor = tokens.amber.copy(alpha = 0.22f),
+                    insidePadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            tint = tokens.onAmberContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "当前网络检测到 IPv6 DNS",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.onAmberContainer,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "IPv6 接管未开启，系统查询可能直接绕过本地过滤。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onAmberContainer.copy(alpha = 0.86f),
+                            )
+                        }
+                        FilterPillButton(
+                            label = "开启双栈",
+                            selected = true,
+                            enabled = busyAction == null,
+                            onClick = onEnableIpv6Smart,
+                        )
+                    }
+                }
+            }
+        }
+
         // Luminous Hero Card with 5-State Tone & Radar Crest matching webroot/app.js
         item(key = "hero") {
             DualSheenCard(
@@ -296,6 +365,12 @@ fun HomeScreen(
 
                 if (showBlockedCounter) {
                     Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .then(
+                                if (topBlocked.isNotEmpty()) Modifier.clickable { showTopBlockedModal = true }
+                                else Modifier,
+                            ),
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
@@ -359,6 +434,14 @@ fun HomeScreen(
                             heroSummary.tone,
                         )
                     }
+                    if (topBlocked.isNotEmpty()) {
+                        HeroMetaChip(
+                            text = "拦截排行 ›",
+                            contentColor = heroTone.fg,
+                            tone = heroSummary.tone,
+                            onClick = { showTopBlockedModal = true },
+                        )
+                    }
                 }
             }
         }
@@ -416,6 +499,111 @@ fun HomeScreen(
 
         item(key = "bottom_spacer") {
             Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    if (showTopBlockedModal) {
+        val maxCount = (topBlocked.firstOrNull()?.count ?: 1L).coerceAtLeast(1L)
+        DualSheetModal(
+            title = "本周拦截排行",
+            subtitle = "前 ${topBlocked.size} 个高频拦截域名 · 按命中次数降序",
+            onDismiss = { showTopBlockedModal = false },
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                itemsIndexed(topBlocked, key = { _, item -> item.domain }) { idx, item ->
+                    val sdkHint = AppDataParsers.matchSdkHint(item.domain)
+                    val ratio = (item.count.toFloat() / maxCount.toFloat()).coerceIn(0.06f, 1f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "${idx + 1}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = if (idx < 3) tokens.accent else tokens.onCanvasSecondary,
+                                modifier = Modifier.width(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.domain,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = tokens.onCanvas,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (sdkHint != null) {
+                                    Text(
+                                        text = sdkHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.onCanvasSecondary,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${numberFmt.format(item.count)} 次",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 28.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(tokens.cardHigh),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(ratio)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(tokens.accent.copy(alpha = if (idx < 3) 0.85f else 0.50f)),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterPillButton(
+                                label = "复制",
+                                selected = false,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(item.domain))
+                                    onShowMessage("已复制 ${item.domain}")
+                                },
+                            )
+                            FilterPillButton(
+                                label = "放行",
+                                selected = false,
+                                enabled = busyAction == null,
+                                onClick = { onQuickAllowDomain(item.domain) },
+                            )
+                        }
+                    }
+                    if (idx < topBlocked.lastIndex) DualDivider()
+                }
+            }
         }
     }
 }
@@ -510,6 +698,7 @@ private fun HeroMetaChip(
     text: String,
     contentColor: androidx.compose.ui.graphics.Color,
     tone: HeroStateTone,
+    onClick: (() -> Unit)? = null,
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
@@ -518,6 +707,7 @@ private fun HeroMetaChip(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (useNeutralChip) tokens.cardHigh else tokens.card.copy(alpha = 0.62f))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Text(

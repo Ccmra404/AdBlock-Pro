@@ -93,6 +93,7 @@ import com.ccmra.adblockpro.data.QueryLogResult
 import com.ccmra.adblockpro.data.RuleCatalog
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
+import com.ccmra.adblockpro.data.TopDomainStat
 import com.ccmra.adblockpro.data.UpdateCheckResult
 import com.ccmra.adblockpro.ui.screens.AiSettingsModal
 import com.ccmra.adblockpro.ui.screens.AppFilterModal
@@ -131,6 +132,7 @@ fun AdBlockProApp(
     prefs: UiPreferencesState,
     statusNotificationEnabled: Boolean,
     privateDnsOverrideMode: String?,
+    hasIpv6Dns: Boolean = false,
     foregroundTick: Int = 0,
     onUpdatePrefs: (UiPreferencesState) -> Unit,
     onToggleStatusNotification: (Boolean) -> Unit,
@@ -147,6 +149,7 @@ fun AdBlockProApp(
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var snapshot by remember { mutableStateOf<Snapshot?>(null) }
+    var topBlockedDomains by remember { mutableStateOf<List<TopDomainStat>>(emptyList()) }
     var overviewLoading by remember { mutableStateOf(true) }
     var busyAction by remember { mutableStateOf<String?>(null) }
 
@@ -260,6 +263,10 @@ fun AdBlockProApp(
                     loaded.copy(module = loaded.module.copy(privateDnsMode = overrideMode))
                 } else {
                     loaded
+                }
+                val top = runCatching { repository.loadTopDomains() }.getOrNull()
+                if (top != null) {
+                    topBlockedDomains = top.blocked
                 }
             } finally {
                 overviewLoading = false
@@ -482,6 +489,8 @@ fun AdBlockProApp(
                     MainTab.HOME -> HomeScreen(
                         snapshot = snapshot,
                         overviewLoading = overviewLoading,
+                        hasIpv6Dns = hasIpv6Dns,
+                        topBlocked = topBlockedDomains,
                         busyAction = busyAction,
                         isWide = isWide,
                         onRefresh = ::refreshOverview,
@@ -493,6 +502,15 @@ fun AdBlockProApp(
                                 repository.disablePrivateDns()
                             }
                         },
+                        onEnableIpv6Smart = {
+                            runAction("ipv6_dns") { repository.setIpv6DnsMode("redirect") }
+                        },
+                        onQuickAllowDomain = { domain ->
+                            runAction("quick_allow_top", afterRefreshLists = true) {
+                                repository.addPersonalDomain(isBlock = false, rawDomain = domain, applyNow = true)
+                            }
+                        },
+                        onShowMessage = ::showMessage,
                         onRunDiagnose = ::startDiagnose,
                         onNavigateTab = { currentTab = it },
                         modifier = Modifier.fillMaxSize(),

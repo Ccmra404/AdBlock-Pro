@@ -20,6 +20,18 @@ data class CoreStatus(
         get() = rssBytes / (1024.0 * 1024.0)
 }
 
+/** One entry from `GET /api/v1/stats` (`top_blocked_domains` / `top_queried_domains`). */
+data class TopDomainStat(
+    val domain: String,
+    val count: Long,
+)
+
+/** Top-N domain rankings returned by `GET /api/v1/stats`. */
+data class TopDomainsSnapshot(
+    val blocked: List<TopDomainStat> = emptyList(),
+    val queried: List<TopDomainStat> = emptyList(),
+)
+
 /** One active subscription reported by `dns_filter_json` in `bindhosts.sh --status`. */
 data class ActiveSubscription(
     val id: Long,
