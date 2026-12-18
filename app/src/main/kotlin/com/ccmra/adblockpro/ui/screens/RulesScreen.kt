@@ -121,7 +121,7 @@ fun RulesScreen(
 ) {
     val tokens = LocalAppTokens.current
     val clipboard = LocalClipboardManager.current
-    val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
+    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.CHINA) }
     val module = snapshot?.module
     val activeRules = snapshot?.core?.rules?.takeIf { it > 0 } ?: module?.blockedRules ?: 0
     val subscriptions = module?.subscriptions.orEmpty()

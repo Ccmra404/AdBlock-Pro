@@ -117,7 +117,7 @@ fun HomeScreen(
     val blockedCount = core?.queriesBlocked ?: module?.statsQueriesBlocked
     val totalQueries = core?.queriesTotal ?: module?.statsQueriesTotal
     val (memValue, memFoot) = formatMemoryView(core?.rssBytes ?: 0L, module)
-    val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
+    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.CHINA) }
 
     val heroSummary = resolveHeroSummary(snapshot, filteringOn, loading = overviewLoading)
     val heroTone = when (heroSummary.tone) {

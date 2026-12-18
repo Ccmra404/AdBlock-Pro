@@ -224,7 +224,8 @@ fun AnimatedCounterText(
 }
 
 /**
- * Breathing live pulse dot matching `webroot/style.css` `@keyframes hero-pulse`.
+ * Crisp live status dot with a subtle static halo (zero infinite Choreographer wakeups so
+ * LTPO OLED displays can drop cleanly to low-Hz idle power saving).
  */
 @Composable
 fun PulsingStatusDot(
@@ -232,43 +233,17 @@ fun PulsingStatusDot(
     active: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val shouldPulse = active && LocalUiStyle.current == UiStyle.MIUIX
+    val showHalo = active && LocalUiStyle.current == UiStyle.MIUIX
     Box(
         modifier = modifier.size(14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (shouldPulse) {
-            val infinite = rememberInfiniteTransition(label = "pulse")
-            val haloScaleState = infinite.animateFloat(
-                initialValue = 1f,
-                targetValue = 2.1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "haloScale",
-            )
-            val haloAlphaState = infinite.animateFloat(
-                initialValue = 0.34f,
-                targetValue = 0.08f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "haloAlpha",
-            )
-            // Read animated values only inside graphicsLayer to avoid 120fps recomposition.
+        if (showHalo) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
-                    .graphicsLayer {
-                        val s = haloScaleState.value
-                        scaleX = s
-                        scaleY = s
-                        alpha = haloAlphaState.value
-                    }
+                    .size(13.dp)
                     .clip(CircleShape)
-                    .background(color),
+                    .background(color.copy(alpha = 0.22f)),
             )
         }
         Box(

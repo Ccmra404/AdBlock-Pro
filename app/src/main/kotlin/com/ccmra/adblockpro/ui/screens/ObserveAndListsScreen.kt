@@ -179,7 +179,7 @@ fun ObserveAndListsScreen(
 ) {
     val tokens = LocalAppTokens.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
+    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.CHINA) }
 
     var observeMode by rememberSaveable { mutableIntStateOf(0) } // 0 = 定时观察, 1 = 实时查询流
     var listTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 拦截名单, 1 = 放行名单
@@ -227,7 +227,7 @@ fun ObserveAndListsScreen(
         if (observeMode == 1 && autoRefresh && queryLogEnabled != false) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    delay(3_000L)
+                    delay(5_000L)
                     onRefreshQueryLog()
                 }
             }
