@@ -13,19 +13,29 @@
 
 ## 2. 安全与兼容边界（不得静默改变）
 
-- 产品使用 **AdGuard Home ARM64** 做本地 DNS 过滤；当前策略为**默认仅接管 IPv4 明文 TCP/UDP 53**。IPv6 网络不阻断，IPv6 DNS 重定向默认关闭。**没有明确产品决策及兼容测试，不得擅自打开 IPv6 重定向、阻断 IPv6、切换 DNS 架构或更改默认规则档位。**
-- Root 环境包含 **KernelSU、Magisk、APatch** 和其标准接口衍生版。优先按能力发现 BusyBox/接口，避免将 `/data/adb/ksu` 路径写死在通用业务代码中。各环境的安装、启动、日志、名单、WebUI 后台任务必须保持功能一致；Magisk WebUI 依赖兼容宿主，不代表后端必须依赖 WebUI。
-- **DNS 接管必须 fail-open**：在监听 UDP/TCP 和服务实际就绪前不得安装重定向；服务异常、卸载、禁用或防火墙清理失败时应尽量避免系统 DNS 被指向不可用的解析器。卸载不得在残留本模块 DNS 跳转且无法安全恢复时无条件删除运行文件。
-- 用户数据需要保留：`/data/adb/adblockpro` 内既有 AGH 配置和 API 密钥、`/data/adb/bindhosts_personal` 中名单、订阅预设、历史及偏好，不得因升级、Root 适配或清理脚本静默清空。**不要上传真实 `admin.auth`、`AdGuardHome.yaml`、设备日志中的秘密**；发布 ZIP 不能包含设备私有凭据。
+- 产品使用自研 Go 核心 **`abp-dns` ARM64** 做本地 DNS 过滤（通过 UDS `/data/adb/adblockpro/abp-dns.sock` 与按需开启的 `127.0.0.1` loopback App 控制端口通信，不再依赖外部 AdGuard Home）；默认仅接管 IPv4 明文 TCP/UDP 53，IPv6 DNS 接管提供可控三态 `off / redirect / block`（**默认 `off`**，其中 `redirect` 在缺少 `ip6table_nat` 的现代 Android GKI 内核上自动降级为阻断 IPv6 53 端口回退 IPv4）。**没有明确产品决策及兼容测试，不得擅自更改 IPv6 默认值、阻断全量 IPv6、切换核心架构或更改默认规则档位。**
+- Root 环境包含 **KernelSU、Magisk、APatch** 及其标准接口衍生版，且须兼顾**临时 Root 与软重启（`modules_update`）**场景。优先按能力发现 BusyBox/接口，避免将 `/data/adb/ksu` 路径写死在通用业务代码中。各环境的安装、启动、日志、名单、后台任务必须保持功能一致。
+- **DNS 接管与 VPN 兼容必须 fail-open**：在监听 UDP/TCP 和服务实际就绪前不得安装重定向；服务异常、卸载、禁用、代理活跃或防火墙清理失败时必须确保不把系统 DNS 指向不可用解析器；VPN 兼容守护进程须经 FD 安全的 `scripts/detach.sh` 拉起，避免 `resume_wait` 假死。
+- **用户数据与凭据红线**：保留 `/data/adb/adblockpro`（核心配置、规则缓存、`app-signers.conf`）与 `/data/adb/bindhosts_personal`（个人黑白名单、订阅预设、历史与偏好），不得因升级或清理脚本静默清空。**严禁上传或打印 `admin.auth`、keystore 密码、API Key、真实设备日志敏感字段**；发布 ZIP 与脱敏反馈包不得包含设备私有凭据。
+- **伴侣 App 权限与双轨规范（`v0.15.3` 方案 A）**：
+  - `v0.15.3` 保持单模块 ZIP 内嵌原生伴侣 APK + 保留完整 `webroot/` WebUI 双轨共存；不走开机静默安装，只做 WebUI / App 内按 `companion.version`（`versionCode`）引导一键覆盖更新。
+  - 权限遵循「功能刚需正常申请（`INTERNET`、`ACCESS_NETWORK_STATE`、`POST_NOTIFICATIONS`、`QUERY_ALL_PACKAGES` 等）、非必要敏感隐私权限（定位/通讯录/短信/相机/麦克风）不乱加」；明文 HTTP 仅限 `127.0.0.1` 回环（`network_security_config.xml`）。
+  - **三类通知边界严禁混淆**：维护公告（顶栏铃铛 `notice.sh`）、静默状态卡片（`StatusNotificationManager`）、版本更新检测（`companion.version` / `update.json`）各自独立归口。
+  - **Compose 双主题（Material 3 + 澎湃 MIUIX）实现红线**：
+    - `LocalDensity` 字号缩放放在主题外层，并在所有会新建 Android 窗口的弹层（`Dialog`、`DropdownMenu`、`MiuixListPopup`、`MiuixSuperDialog`、`MiuixSuperBottomSheet`）内重新透传 `scaledDensity`；
+    - 忙碌锁定（`dismissable = false`）时，MIUIX `MiuixSuperBottomSheet` 必须传 `allowDismiss = dismissable`，`MiuixSuperDialog` 必须配 `BackHandler(enabled = !dismissable) {}`，且退场动画期间禁止重复触发确认/取消回调；
+    - 涉及 `webui-config.sh edit-source` 的连续修改必须基于 `pendingReplaces` 链式替换，且同步 `valid_custom_url` 校验；`clear-app-cache` 必须阻断 `android` / `com.android.systemui`；所有异步刷新不得在失败时清空已有缓存数据。
 - 不能用未验证的“大改重构”取代稳定的启停链；优先小而可回滚的补丁，并为失败分支补测试。
 
 ## 3. 必须遵守的开发—审查—构建流程
 
-1. **确认基线**：记录 `main` SHA、相关 PR 和现有 Release。判断修复属于哪个分支，避免旧 PR 与新 `main` 混用。
-2. **最小化修改**：清楚说明要修复的真实故障和预期行为；避免顺手改变规则源、IPv6 策略、WebUI 风格、版本号或其他不相关的功能。
-3. **添加回归测试**：对 Shell、Go、WebUI、GitHub Actions 的关键故障均补最少一个失败/成功场景。对防火墙、升级、Root 路径等设计**负面用例和可恢复性测试**；不可用的工具用模拟注入，不要求 CI 真 Root。
-4. **运行验证**：至少检查 `bash -n`、`node --test tests/*.test.mjs`、Go 测试（若改 Go/安装构建），以及 GitHub Actions 对目标提交生成的 ARM64 测试 ZIP。不能拿旧 commit 的绿色检查作为新 commit 的验证。
-5. **提交与 PR**：使用 Conventional Commits（如 `fix(dns): ...`、`test(root): ...`、`ci(release): ...`），提交不包含密码、密钥或生成的本地配置。PR 按仓库模板填写影响范围、测试证据、风险、回退方式、真机状态。
+1. **确认基线**：记录 `main` SHA、相关 PR 和现有 Release。判断修复属于哪个分支，避免旧 PR 与新 `main` 混用；新开发一律从 `origin/main` 建独立 `git worktree`，不污染主工作区既有未提交文件。
+2. **最小化修改（默认启用 Ponytail）**：清楚说明要修复的真实故障和预期行为；坚持最小完整改动，避免顺手重构无关代码或改版本号。
+3. **添加回归测试**：对 Shell、Go、Kotlin App、WebUI、GitHub Actions 的关键故障均补最少一个失败/成功场景。对防火墙、升级、Root 路径等设计**负面用例和可恢复性测试**；不可用的工具用模拟注入，不要求 CI 真 Root。
+4. **验证分工（本机轻测 + 云端 CI 全量）**：
+   - **本机仅跑轻量定向检查**：`sh -n`、1–3 个定向 `node --test <file>`、以及改 Go 时的 `go test -race ./...`；**严禁本地全量跑 `node --test tests/*.test.mjs`**，常规 APK/ZIP 重编译优先交由 GitHub Actions 云端 CI（除非用户明确要求本地热装调试）。
+   - **独立审查分工**：代码修改推 PR 后，由独立审查角色（WorkBuddy 国际版或轻量只读子代理）对照 `origin/main..HEAD` 与后端脚本/字节码做 P0/P1/P2 审查，不能拿旧 commit 的绿灯代替新 commit 验证。
+5. **提交与 PR**：使用 Conventional Commits（如 `fix(dns): ...`、`feat(app): ...`、`test(root): ...`、`ci(release): ...`），提交不包含密码、密钥或生成的本地配置。PR 按仓库模板填写影响范围、测试证据、风险、回退方式、真机状态。
 6. **等待确认**：除非用户明确授权合并或发布，否则保持 PR 为 Draft；不要自动合并到 `main`，不要默默创建 GitHub Release。功能已在自己的分支验证 ≠ 获得发布授权。
 
 ## 4. 版本、构建与发布不可变性
