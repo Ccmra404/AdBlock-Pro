@@ -1,6 +1,5 @@
 package com.ccmra.adblockpro.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
@@ -75,6 +75,7 @@ import com.ccmra.adblockpro.ui.theme.HeroCrestKind
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
+import com.ccmra.adblockpro.ui.theme.ModalPresentation
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.m3HorizontalJoinedShape
 import com.ccmra.adblockpro.ui.theme.springClickable
@@ -293,12 +294,13 @@ fun HomeScreen(
             }
         }
 
-        // Hero Card: Miuix keeps fused radar crest + live ripples; Material 3 stays clean AOSP tonal block.
+        // Hero Card: Miuix keeps fused radar crest + live ripples + generous proportions; Material 3 stays clean AOSP tonal block.
         item(key = "hero") {
+            val isMiuix = style == UiStyle.MIUIX
             DualSheenCard(
                 containerColor = heroTone.bg,
                 borderColor = heroTone.border,
-                insidePadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                insidePadding = PaddingValues(horizontal = 20.dp, vertical = if (isMiuix) 20.dp else 18.dp),
                 watermarkTint = heroTone.watermark,
                 watermarkKind = heroTone.crest,
                 pulsing = heroTone.pulsing,
@@ -308,7 +310,6 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val isMiuix = style == UiStyle.MIUIX
                     StatusPill(
                         text = heroTone.badge,
                         containerColor = if (isMiuix && heroSummary.tone == HeroStateTone.ACTIVE) {
@@ -352,7 +353,7 @@ fun HomeScreen(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(if (isMiuix) 16.dp else 14.dp))
 
                 if (showBlockedCounter) {
                     Row(
@@ -363,14 +364,15 @@ fun HomeScreen(
                                 else Modifier,
                             ),
                         verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         AnimatedCounterText(
                             targetValue = blockedCount ?: 0L,
                             style = MaterialTheme.typography.displaySmall.copy(
+                                fontSize = if (isMiuix) 42.sp else 38.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.8).sp,
-                                lineHeight = 36.sp,
+                                letterSpacing = (-1.0).sp,
+                                lineHeight = if (isMiuix) 44.sp else 40.sp,
                             ),
                             color = heroTone.fg,
                         )
@@ -378,7 +380,7 @@ fun HomeScreen(
                             text = "本周已拦截广告",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = heroTone.fg.copy(alpha = 0.78f),
-                            modifier = Modifier.padding(bottom = 5.dp),
+                            modifier = Modifier.padding(bottom = 6.dp),
                         )
                     }
                 } else {
@@ -394,7 +396,7 @@ fun HomeScreen(
                 }
 
                 if (heroSummary.subtitle.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         text = heroSummary.subtitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -402,11 +404,11 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(Modifier.height(9.dp))
+                Spacer(Modifier.height(if (isMiuix) 15.dp else 13.dp))
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (activeRules > 0) {
                         HeroMetaChip("${numberFmt.format(activeRules)} 条规则", heroTone.fg, heroSummary.tone)
@@ -533,6 +535,9 @@ fun HomeScreen(
             title = "本周拦截排行",
             subtitle = if (topBlocked.isEmpty()) "暂无本周拦截记录" else "前 ${topBlocked.size} 个高频拦截域名 · 按命中次数降序",
             onDismiss = { showTopBlockedModal = false },
+            presentation = ModalPresentation.CENTER,
+            maxWidthFraction = 0.90f,
+            maxWidth = 372.dp,
         ) {
             if (topBlocked.isEmpty()) {
                 Text(
@@ -545,7 +550,7 @@ fun HomeScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
+                    .heightIn(max = 400.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 itemsIndexed(topBlocked, key = { _, item -> item.domain }) { idx, item ->
@@ -555,22 +560,29 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = "${idx + 1}",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = if (idx < 3) tokens.accent else tokens.onCanvasSecondary,
-                                modifier = Modifier.width(20.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx < 3) tokens.accentContainer else tokens.cardHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (idx < 3) tokens.accent else tokens.onCanvasSecondary,
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = item.domain,
@@ -599,23 +611,23 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 28.dp)
+                                .padding(start = 30.dp)
                                 .height(4.dp)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(CircleShape)
                                 .background(tokens.cardHigh),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(ratio)
                                     .height(4.dp)
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .clip(CircleShape)
                                     .background(tokens.accent.copy(alpha = if (idx < 3) 0.85f else 0.50f)),
                             )
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 28.dp),
+                                .padding(start = 30.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FilterPillButton(
@@ -634,7 +646,7 @@ fun HomeScreen(
                             )
                         }
                     }
-                    if (idx < topBlocked.lastIndex) DualDivider()
+                    if (idx < topBlocked.lastIndex) DualDivider(modifier = Modifier.padding(start = 14.dp))
                 }
             }
             }
@@ -738,9 +750,9 @@ private fun HeroMetaChip(
     val useNeutralChip = isMiuix && tone == HeroStateTone.ACTIVE
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
             .background(if (useNeutralChip) tokens.cardHigh else tokens.card.copy(alpha = 0.62f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
         Text(
             text = text,
@@ -761,33 +773,29 @@ private fun HeroActionPill(
     onClick: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
-    val shape = RoundedCornerShape(10.dp)
-    val bg = if (isMiuix) tokens.accent.copy(alpha = 0.14f) else tokens.accent
-    val fg = if (isMiuix) tokens.accent else tokens.onAccent
     Surface(
         modifier = Modifier
-            .clip(shape)
+            .clip(CircleShape)
             .springClickable(pressedScale = 0.95f, onClick = onClick),
-        shape = shape,
-        color = bg,
-        border = if (isMiuix) BorderStroke(1.dp, tokens.accent.copy(alpha = 0.24f)) else null,
+        shape = CircleShape,
+        color = tokens.accent,
+        border = null,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = fg,
+                tint = tokens.onAccent,
                 modifier = Modifier.size(14.dp),
             )
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = fg,
+                color = tokens.onAccent,
                 maxLines = 1,
             )
         }
@@ -807,21 +815,39 @@ private fun MetricTile(
 ) {
     val tokens = LocalAppTokens.current
     val style = LocalUiStyle.current
+    val isMiuix = style == UiStyle.MIUIX
     DualCard(
         modifier = modifier,
-        shape = if (style == UiStyle.MATERIAL) m3HorizontalJoinedShape(isLeft = isLeft) else null,
-        insidePadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        shape = if (!isMiuix) m3HorizontalJoinedShape(isLeft = isLeft) else null,
+        insidePadding = PaddingValues(horizontal = 16.dp, vertical = 15.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tokens.accent,
-                modifier = Modifier.size(15.dp),
-            )
+            if (isMiuix) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(tokens.iconWell),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tokens.accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tokens.accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
@@ -830,7 +856,7 @@ private fun MetricTile(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
         if (numericTarget != null) {
             AnimatedCounterText(
                 targetValue = numericTarget,

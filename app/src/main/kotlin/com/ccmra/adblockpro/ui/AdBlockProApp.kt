@@ -133,6 +133,7 @@ import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
 import com.ccmra.adblockpro.ui.theme.LocalModalSnackbarHostState
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
+import com.ccmra.adblockpro.ui.theme.ModalPresentation
 import com.ccmra.adblockpro.ui.theme.PulsingStatusDot
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.springClickable
@@ -1495,40 +1496,56 @@ private fun AppTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         if (isMiuix) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(tokens.card),
-                    contentAlignment = Alignment.Center,
+            if (currentTab == MainTab.HOME) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_tile),
-                        contentDescription = null,
-                        tint = tokens.accent,
-                        modifier = Modifier.size(21.dp),
+                    Surface(
+                        modifier = Modifier.size(36.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = tokens.card,
+                        shadowElevation = if (isDark) 0.dp else 1.5.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_tile),
+                                contentDescription = null,
+                                tint = tokens.accent,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "AdBlock Pro",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp,
+                        ),
+                        color = tokens.onCanvas,
+                    )
+                    PulsingStatusDot(
+                        color = when (statusTone) {
+                            HeroStateTone.ACTIVE -> tokens.green
+                            HeroStateTone.BYPASS -> tokens.amber
+                            HeroStateTone.OFF, HeroStateTone.ERROR -> tokens.red
+                            HeroStateTone.PENDING -> tokens.onCanvasSecondary
+                        },
+                        active = statusTone == HeroStateTone.ACTIVE,
                     )
                 }
+            } else {
                 Text(
-                    text = "AdBlock Pro",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
+                    text = currentTab.title,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 27.sp,
+                        fontWeight = FontWeight.Normal,
                         letterSpacing = (-0.2).sp,
                     ),
                     color = tokens.onCanvas,
-                )
-                PulsingStatusDot(
-                    color = when (statusTone) {
-                        HeroStateTone.ACTIVE -> tokens.green
-                        HeroStateTone.BYPASS -> tokens.amber
-                        HeroStateTone.OFF, HeroStateTone.ERROR -> tokens.red
-                        HeroStateTone.PENDING -> tokens.onCanvasSecondary
-                    },
-                    active = statusTone == HeroStateTone.ACTIVE,
+                    modifier = Modifier.padding(start = 2.dp),
                 )
             }
         } else {
@@ -1844,6 +1861,7 @@ private fun NoticeHistoryModal(
     onClose: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val isDark = LocalIsDarkTheme.current
     val unreadCount = items.count { !it.isRead }
     val sorted = remember(items) {
         items.sortedBy { if (it.isRead) 1 else 0 }
@@ -1859,8 +1877,9 @@ private fun NoticeHistoryModal(
         },
         onDismiss = onClose,
         dismissable = !busy,
-        maxWidthFraction = 0.84f,
-        maxWidth = 316.dp,
+        presentation = ModalPresentation.CENTER,
+        maxWidthFraction = 0.88f,
+        maxWidth = 356.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1918,7 +1937,10 @@ private fun NoticeHistoryModal(
                     val kindLabel = if (isPoll) "功能投票" else "维护公告"
                     val hasUrl = notice.url.startsWith("https://")
                     val alpha = if (notice.isRead) 0.78f else 1f
-                    DualCard(insidePadding = PaddingValues(12.dp)) {
+                    DualCard(
+                        containerColor = tokens.cardHigh.copy(alpha = if (isDark) 0.72f else 0.52f),
+                        insidePadding = PaddingValues(12.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
