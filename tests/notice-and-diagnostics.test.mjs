@@ -115,7 +115,7 @@ test('docs/notice.json and the example document follow schema_version 1', () => 
   };
   validate(empty, 'notice.json');
   validate(example, 'notice.example.json');
-  assert.equal(empty.notices.length, 0, 'published notice.json stays empty until a real notice ships');
+  assert.ok(empty.notices.length <= 3, 'published notice.json stays within the three-item UI queue cap');
 });
 
 test('notice.sh keeps notices valid for this version and drops the rest', t => {

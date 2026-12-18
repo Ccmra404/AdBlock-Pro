@@ -1,4 +1,14 @@
 {
   "schema_version": 1,
-  "notices": []
+  "notices": [
+    {
+      "id": "2026-12-app-evolution-poll",
+      "type": "poll",
+      "priority": "high",
+      "title": "路线投票：未来向 App 主体演进",
+      "body": "v0.15.3 已上线纯原生伴侣 App，我们正在评估后续版本是否从「模块 WebUI 为主体」逐步转向「原生 App 为主体」演进。\n\n你的使用习惯很重要，欢迎花 10 秒投出一票（免登录），帮助决定后续方向。",
+      "url": "https://adblockpro.ccmra.top/vote/",
+      "expires_at": "2027-01-01T15:59:59Z"
+    }
+  ]
 }
