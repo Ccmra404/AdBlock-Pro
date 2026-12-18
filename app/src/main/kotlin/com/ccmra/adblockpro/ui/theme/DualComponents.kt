@@ -1495,6 +1495,7 @@ fun DualConfirmDialog(
     confirmText: String,
     onConfirm: () -> Unit,
     dismissText: String? = "取消",
+    onDismissButtonClick: (() -> Unit)? = null,
     confirmEnabled: Boolean = true,
     dismissable: Boolean = true,
     body: @Composable () -> Unit,
@@ -1535,7 +1536,11 @@ fun DualConfirmDialog(
                         if (!dismissText.isNullOrBlank()) {
                             MiuixTextButton(
                                 text = dismissText,
-                                onClick = requestDismiss,
+                                onClick = {
+                                    if (!dismissing) {
+                                        if (onDismissButtonClick != null) onDismissButtonClick() else requestDismiss()
+                                    }
+                                },
                                 enabled = dismissable && !dismissing,
                                 modifier = Modifier.weight(1f),
                                 cornerRadius = 14.dp,
@@ -1611,7 +1616,14 @@ fun DualConfirmDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (!dismissText.isNullOrBlank()) {
-                                    TextButton(onClick = requestDismiss, enabled = dismissable && !dismissing) {
+                                    TextButton(
+                                        onClick = {
+                                            if (!dismissing) {
+                                                if (onDismissButtonClick != null) onDismissButtonClick() else requestDismiss()
+                                            }
+                                        },
+                                        enabled = dismissable && !dismissing,
+                                    ) {
                                         Text(
                                             text = dismissText,
                                             color = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.45f),

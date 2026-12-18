@@ -33,10 +33,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material3.IconButton
 import androidx.compose.ui.res.painterResource
 import com.ccmra.adblockpro.R
 import androidx.compose.material3.Badge
@@ -210,7 +213,11 @@ fun AdBlockProApp(
     // Notices, Diagnostics & Update Check
     var notices by remember { mutableStateOf<List<NoticeItem>>(emptyList()) }
     var noticesError by remember { mutableStateOf<String?>(null) }
+    var noticesLoading by remember { mutableStateOf(false) }
+    var noticeActionBusy by remember { mutableStateOf(false) }
     var showNoticesDialog by remember { mutableStateOf(false) }
+    var noticeAutoOpened by remember { mutableStateOf(false) }
+    var activeNoticeIndex by remember { mutableIntStateOf(0) }
     var diagnoseRunning by remember { mutableStateOf(false) }
     var diagnoseOutput by remember { mutableStateOf<String?>(null) }
     var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
@@ -423,6 +430,14 @@ fun AdBlockProApp(
             val (list, err) = repository.loadNotices(forceRefresh = false)
             notices = list
             noticesError = err
+            if (err == null && !noticeAutoOpened && !showNoticesDialog) {
+                val highIdx = list.indexOfFirst { it.isHighPriority }
+                if (highIdx >= 0) {
+                    noticeAutoOpened = true
+                    activeNoticeIndex = highIdx
+                    showNoticesDialog = true
+                }
+            }
         }
         launch { installedApps = repository.loadInstalledApps(context) }
     }
@@ -461,11 +476,19 @@ fun AdBlockProApp(
             isDark = isDark,
             applyStatusBarPadding = applyStatusBarPadding,
             onOpenNotices = {
+                activeNoticeIndex = 0
                 showNoticesDialog = true
-                scope.launch {
-                    val (list, err) = repository.loadNotices(forceRefresh = true)
-                    if (err == null) notices = list
-                    noticesError = err
+                if (!noticesLoading) {
+                    noticesLoading = true
+                    scope.launch {
+                        val (list, err) = repository.loadNotices(forceRefresh = true)
+                        noticesLoading = false
+                        if (err == null) {
+                            notices = list
+                            if (activeNoticeIndex >= list.size) activeNoticeIndex = 0
+                        }
+                        noticesError = err
+                    }
                 }
             },
             onQuickToggleStyle = {
@@ -895,15 +918,55 @@ fun AdBlockProApp(
         if (showNoticesDialog) {
             NoticesDialog(
                 notices = notices,
+                activeIndex = activeNoticeIndex,
+                loading = noticesLoading && notices.isEmpty(),
+                busy = noticeActionBusy,
                 error = noticesError,
-                onDismissNotice = { id ->
-                    scope.launch {
-                        val (list, err) = repository.dismissNotice(id)
-                        if (err == null) notices = list else showMessage(err)
+                onAcknowledge = { id ->
+                    if (!noticeActionBusy) {
+                        noticeActionBusy = true
+                        scope.launch {
+                            val (list, err) = repository.dismissNotice(id)
+                            noticeActionBusy = false
+                            if (err != null) {
+                                showMessage(err)
+                            } else {
+                                notices = list
+                                if (list.isEmpty()) {
+                                    showNoticesDialog = false
+                                    activeNoticeIndex = 0
+                                } else {
+                                    activeNoticeIndex = activeNoticeIndex.coerceAtMost(list.lastIndex)
+                                }
+                            }
+                        }
                     }
                 },
-                onOpenUrl = ::openExternalUrl,
-                onClose = { showNoticesDialog = false },
+                onFollowLink = { notice ->
+                    if (!noticeActionBusy) {
+                        noticeActionBusy = true
+                        val targetUrl = notice.url
+                        scope.launch {
+                            val (list, err) = repository.dismissNotice(notice.id)
+                            noticeActionBusy = false
+                            if (err == null) {
+                                notices = list
+                                if (list.isEmpty()) {
+                                    showNoticesDialog = false
+                                    activeNoticeIndex = 0
+                                } else {
+                                    activeNoticeIndex = activeNoticeIndex.coerceAtMost(list.lastIndex)
+                                }
+                            } else {
+                                showMessage(err)
+                            }
+                            openExternalUrl(targetUrl)
+                        }
+                    }
+                },
+                onClose = {
+                    if (!noticeActionBusy) showNoticesDialog = false
+                },
             )
         }
 
@@ -1374,58 +1437,150 @@ private fun TopBarCircleAction(
 @Composable
 private fun NoticesDialog(
     notices: List<NoticeItem>,
+    activeIndex: Int,
+    loading: Boolean = false,
+    busy: Boolean = false,
     error: String? = null,
-    onDismissNotice: (String) -> Unit,
-    onOpenUrl: (String) -> Unit,
+    onAcknowledge: (String) -> Unit,
+    onFollowLink: (NoticeItem) -> Unit,
     onClose: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    DualSheetModal(
-        title = "维护公告",
-        subtitle = if (notices.isEmpty()) "当前暂无新的维护公告" else "共 ${notices.size} 条公告",
-        onDismiss = onClose,
-    ) {
-        if (!error.isNullOrBlank()) {
-            Text(
-                text = error,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.red,
-            )
+    val current = notices.getOrNull(activeIndex.coerceIn(0, (notices.size - 1).coerceAtLeast(0)))
+
+    if (current == null) {
+        DualConfirmDialog(
+            title = "维护公告",
+            onDismiss = onClose,
+            confirmText = "关闭",
+            onConfirm = onClose,
+            dismissText = null,
+            confirmEnabled = !busy,
+            dismissable = !busy,
+        ) {
+            when {
+                loading -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(vertical = 6.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text("正在检查最新公告…", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                }
+                !error.isNullOrBlank() -> Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.red,
+                )
+                else -> Text(
+                    text = "当前暂无新的维护公告或功能投票。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
         }
-        if (notices.isEmpty()) {
-            Text(
-                text = "当前暂无新的维护公告。",
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.onCanvasSecondary,
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        return
+    }
+
+    val isPoll = current.type == "poll"
+    val kindLabel = if (isPoll) "功能投票" else "维护公告"
+    val hasUrl = current.url.startsWith("https://")
+    val urlHost = remember(current.url) {
+        if (!hasUrl) "" else runCatching { Uri.parse(current.url).host.orEmpty() }.getOrDefault("")
+    }
+    val more = notices.size > 1
+    val ackLabel = if (more) "下一条" else "我知道了"
+    val linkLabel = if (isPoll) "前往参与" else "查看详情"
+
+    DualConfirmDialog(
+        title = current.title,
+        onDismiss = onClose,
+        confirmText = if (hasUrl) linkLabel else ackLabel,
+        onConfirm = {
+            if (hasUrl) onFollowLink(current) else onAcknowledge(current.id)
+        },
+        dismissText = if (hasUrl) ackLabel else "关闭",
+        onDismissButtonClick = if (hasUrl) ({ onAcknowledge(current.id) }) else null,
+        confirmEnabled = !busy,
+        dismissable = !busy,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                notices.forEach { notice ->
-                    DualCard(insidePadding = PaddingValues(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = tokens.cardHigh,
+                        border = BorderStroke(1.dp, tokens.cardBorder),
+                    ) {
                         Text(
-                            text = notice.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.onCanvas,
+                            text = kindLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.onCanvasSecondary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         )
-                        if (notice.body.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(notice.body, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (notice.url.startsWith("https://")) {
-                                DualTonalButton(text = "查看详情", onClick = { onOpenUrl(notice.url) })
-                            }
-                            DualTonalButton(text = "不再提醒", onClick = { onDismissNotice(notice.id) })
-                        }
                     }
+                    if (more) {
+                        Text(
+                            text = "${activeIndex.coerceIn(0, notices.lastIndex) + 1} / ${notices.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
+                }
+                if (hasUrl) {
+                    IconButton(
+                        onClick = onClose,
+                        enabled = !busy,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "稍后查看",
+                            tint = tokens.onCanvasSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            if (current.body.isNotBlank()) {
+                Text(
+                    text = current.body,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                    color = tokens.onCanvasSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
+
+            if (hasUrl && urlHost.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = tokens.onCanvasSecondary.copy(alpha = 0.75f),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "将打开外部链接：$urlHost",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.onCanvasSecondary.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

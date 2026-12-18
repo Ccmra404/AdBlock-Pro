@@ -39,8 +39,16 @@ umask 077
 AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
 CACHE_DIR=${ABP_NOTICE_CACHE_DIR:-$AGH/notice}
 SETTINGS=${ABP_SETTINGS_FILE:-$AGH/settings.conf}
-MODULE_PROP=${ABP_MODULE_PROP:-/data/adb/modules/bindhosts_personal/module.prop}
+if [ -n "${ABP_MODULE_PROP:-}" ]; then
+  MODULE_PROP=$ABP_MODULE_PROP
+elif [ -r /data/adb/modules_update/bindhosts_personal/module.prop ]; then
+  MODULE_PROP=/data/adb/modules_update/bindhosts_personal/module.prop
+else
+  MODULE_PROP=/data/adb/modules/bindhosts_personal/module.prop
+fi
+NOTICE_URL_EXPLICIT=${ABP_NOTICE_URL:-}
 NOTICE_URL=${ABP_NOTICE_URL:-https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/docs/notice.json}
+NOTICE_FALLBACK_URLS='https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/docs/notice.json https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/docs/notice.json'
 TTL=${ABP_NOTICE_TTL:-21600}
 MAX_BYTES=${ABP_NOTICE_MAX_BYTES:-65536}
 CACHE_JSON=$CACHE_DIR/notices.json
@@ -121,16 +129,26 @@ fetch_notices() {
   curl=$(abp_find_curl 2>/dev/null) || return 1
   mkdir -p "$CACHE_DIR" 2>/dev/null || return 1
   tmp=$CACHE_DIR/.notices.$$.tmp
+  if [ -n "$NOTICE_URL_EXPLICIT" ]; then
+    urls=$NOTICE_URL_EXPLICIT
+  else
+    urls="$NOTICE_URL $NOTICE_FALLBACK_URLS"
+  fi
+  for url in $urls; do
+    rm -f "$tmp"
+    "$curl" --silent --show-error --fail --location \
+      --connect-timeout 4 --max-time 6 -A 'AdBlock-Pro-notice/1' \
+      --output "$tmp" -- "$url" >/dev/null 2>&1 || { rm -f "$tmp"; continue; }
+    size=$("$BB" wc -c < "$tmp" 2>/dev/null | "$BB" tr -d '[:space:]') || size=''
+    case "$size" in ''|*[!0-9]*) rm -f "$tmp"; continue ;; esac
+    [ "$size" -gt 0 ] && [ "$size" -le "$MAX_BYTES" ] || { rm -f "$tmp"; continue; }
+    cache_usable_file "$tmp" || { rm -f "$tmp"; continue; }
+    mv -f "$tmp" "$CACHE_JSON" || { rm -f "$tmp"; return 1; }
+    now_epoch > "$CACHE_STAMP" 2>/dev/null || return 0
+    return 0
+  done
   rm -f "$tmp"
-  "$curl" --silent --show-error --fail --location \
-    --connect-timeout 5 --max-time 10 -A 'AdBlock-Pro-notice/1' \
-    --output "$tmp" -- "$NOTICE_URL" >/dev/null 2>&1 || { rm -f "$tmp"; return 1; }
-  size=$("$BB" wc -c < "$tmp" 2>/dev/null | "$BB" tr -d '[:space:]') || size=''
-  case "$size" in ''|*[!0-9]*) rm -f "$tmp"; return 1 ;; esac
-  [ "$size" -gt 0 ] && [ "$size" -le "$MAX_BYTES" ] || { rm -f "$tmp"; return 1; }
-  cache_usable_file "$tmp" || { rm -f "$tmp"; return 1; }
-  mv -f "$tmp" "$CACHE_JSON" || { rm -f "$tmp"; return 1; }
-  now_epoch > "$CACHE_STAMP" 2>/dev/null || return 0
+  return 1
 }
 
 cache_usable_file() {
@@ -259,12 +277,13 @@ filter_notices() {
       return (era * 146097 + doe - 719468) * 86400 + hh * 3600 + mi * 60 + ss
     }
     function json_escape(s,   i, c, out) {
-      if (s ~ /[[:cntrl:]]/) gsub(/[[:cntrl:]]/, " ", s)
       out = ""
       for (i = 1; i <= length(s); i++) {
         c = substr(s, i, 1)
         if (c == "\\") out = out "\\\\"
         else if (c == "\"") out = out "\\\""
+        else if (c == "\n") out = out "\\n"
+        else if (c ~ /[[:cntrl:]]/) out = out " "
         else out = out c
       }
       return out

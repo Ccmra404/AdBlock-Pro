@@ -222,6 +222,44 @@ test('notice.sh discards corrupt or unsupported documents', t => {
   assert.deepEqual(ok.ids, ['keep-plain']);
 });
 
+test('notice.sh preserves newlines in body and falls back to jsDelivr mirrors when raw GitHub fails', t => {
+  const f = noticeFixture(t);
+  f.payload(payload([
+    { id: 'multi-line', type: 'poll', title: '投票', body: '第一行\n第二行\t含制表符', priority: 'high' },
+  ]));
+  const r = f.run(['refresh']);
+  assert.equal(r.status, 0, r.stderr);
+  const doc = jsonOut(r.stdout);
+  assert.equal(doc.notices[0].body, '第一行\n第二行 含制表符');
+
+  // Override mock curl to fail raw.githubusercontent.com and succeed on gcore.jsdelivr.net
+  const mirrorCurl = path.join(f.dir, 'mock-bin', 'curl-mirror');
+  writeFileSync(mirrorCurl, `#!/bin/sh
+printf '%s\\n' "$*" >> "$CURL_TRACE"
+out=''
+url=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output) shift; out=$1 ;;
+    https://*) url=$1 ;;
+  esac
+  shift
+done
+case "$url" in
+  https://raw.githubusercontent.com/*) exit 28 ;;
+esac
+[ -n "$out" ] || exit 2
+cp "$CURL_PAYLOAD" "$out"
+`);
+  chmodSync(mirrorCurl, 0o755);
+  const mr = f.run(['refresh'], { ABP_NOTICE_URL: '', CURL: shellPath(mirrorCurl) });
+  assert.equal(mr.status, 0, mr.stderr);
+  assert.deepEqual(mr.ids, ['multi-line']);
+  const mirrorCalls = f.calls().slice(-2);
+  assert.match(mirrorCalls[0], /raw\.githubusercontent\.com\/Ccmra404\/AdBlock-Pro\/main\/docs\/notice\.json/);
+  assert.match(mirrorCalls[1], /gcore\.jsdelivr\.net\/gh\/Ccmra404\/AdBlock-Pro@main\/docs\/notice\.json/);
+});
+
 // ------------------------------------------------------------ diagnostics ----
 
 function diagFixture(t) {
