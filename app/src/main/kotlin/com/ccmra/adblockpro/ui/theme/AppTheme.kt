@@ -82,16 +82,18 @@ fun AdBlockProTheme(
 
     // Single unconditional composition path: switching style, theme, or accent never
     // unmounts/recreates the app tree, preserving current tab, drafts, snackbars & active jobs.
-    MaterialTheme(colorScheme = m3Scheme) {
-        MiuixTheme(colors = miuixColors) {
-            CompositionLocalProvider(
-                LocalDensity provides scaledDensity,
-                LocalUiStyle provides prefs.style,
-                LocalIsDarkTheme provides isDark,
-                LocalAppTokens provides tokens,
-                LocalContentColor provides tokens.onCanvas,
-                content = content,
-            )
+    // Provide scaledDensity outside MaterialTheme/MiuixTheme so theme typography & popup hosts inherit it.
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        MaterialTheme(colorScheme = m3Scheme) {
+            MiuixTheme(colors = miuixColors) {
+                CompositionLocalProvider(
+                    LocalUiStyle provides prefs.style,
+                    LocalIsDarkTheme provides isDark,
+                    LocalAppTokens provides tokens,
+                    LocalContentColor provides tokens.onCanvas,
+                    content = content,
+                )
+            }
         }
     }
 }

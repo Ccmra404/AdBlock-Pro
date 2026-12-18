@@ -1,5 +1,7 @@
 package com.ccmra.adblockpro.ui.theme
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -10,6 +12,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -38,7 +46,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -62,10 +69,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -82,6 +91,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
@@ -96,6 +106,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.ccmra.adblockpro.ui.UiStyle
 import java.text.NumberFormat
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
@@ -112,7 +124,6 @@ import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.extra.SuperArrow as MiuixSuperArrow
 import top.yukonga.miuix.kmp.extra.SuperBottomSheet as MiuixSuperBottomSheet
 import top.yukonga.miuix.kmp.extra.SuperDialog as MiuixSuperDialog
-import top.yukonga.miuix.kmp.extra.SuperDropdown as MiuixSuperDropdown
 import top.yukonga.miuix.kmp.extra.SuperSwitch as MiuixSuperSwitch
 
 val LocalModalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState?> { null }
@@ -878,78 +889,37 @@ fun DualDropdownRow(
     icon: ImageVector? = null,
 ) {
     val safeIndex = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-    if (LocalUiStyle.current == UiStyle.MIUIX) {
-        MiuixSuperDropdown(
-            items = items,
-            selectedIndex = safeIndex,
+    var expanded by remember { mutableStateOf(false) }
+    val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    Box(modifier = Modifier.fillMaxWidth()) {
+        DualArrowRow(
             title = title,
             summary = summary,
-            leftAction = icon?.let { ic ->
-                {
-                    Box(modifier = Modifier.padding(end = 12.dp)) {
-                        DualIconWell(icon = ic)
-                    }
-                }
-            },
-            onSelectedIndexChange = onSelected,
+            trailingText = items.getOrNull(safeIndex).orEmpty(),
+            trailingColor = if (isMiuix) tokens.onCanvasSecondary else tokens.accent,
+            icon = icon,
+            showArrow = true,
+            onClick = { expanded = true },
         )
-    } else {
-        var expanded by remember { mutableStateOf(false) }
-        val tokens = LocalAppTokens.current
-        Box(modifier = Modifier.fillMaxWidth()) {
-            DualArrowRow(
-                title = title,
-                summary = summary,
-                trailingText = items.getOrNull(safeIndex).orEmpty(),
-                trailingColor = tokens.accent,
-                icon = icon,
-                showArrow = true,
-                onClick = { expanded = true },
+        // Anchor right-aligned under the trailing value ("13 >") so both styles share DualPopupMenu scaling & motion
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp),
+        ) {
+            DualPopupMenu(
+                expanded = expanded,
+                onDismiss = { expanded = false },
+                alignEnd = true,
+                items = items.mapIndexed { idx, label ->
+                    DualMenuOption(
+                        label = label,
+                        selected = idx == safeIndex,
+                        onClick = { onSelected(idx) },
+                    )
+                },
             )
-            // Anchor right-aligned under the trailing value ("13 >") instead of left edge
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 12.dp),
-            ) {
-                DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                    shape = RoundedCornerShape(16.dp),
-                    containerColor = tokens.card,
-                    tonalElevation = 4.dp,
-                    offset = DpOffset(0.dp, 4.dp),
-                ) {
-                    items.forEachIndexed { idx, label ->
-                        val active = idx == safeIndex
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = label,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (active) tokens.accent else tokens.onCanvas,
-                                )
-                            },
-                            trailingIcon = if (active) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = tokens.accent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            onClick = {
-                                expanded = false
-                                onSelected(idx)
-                            },
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -1281,6 +1251,7 @@ fun DualPopupMenu(
     alignEnd: Boolean = true,
 ) {
     val tokens = LocalAppTokens.current
+    val scaledDensity = LocalDensity.current
     if (LocalUiStyle.current == UiStyle.MIUIX) {
         val showState = remember { mutableStateOf(expanded) }
         LaunchedEffect(expanded) { showState.value = expanded }
@@ -1293,52 +1264,54 @@ fun DualPopupMenu(
                 onDismiss()
             },
         ) {
-            MiuixListPopupColumn {
-                Column(
-                    modifier = Modifier
-                        .width(IntrinsicSize.Max)
-                        .widthIn(min = 124.dp, max = 216.dp),
-                ) {
-                    items.forEachIndexed { idx, item ->
-                        val fg = when {
-                            item.danger -> tokens.red
-                            item.selected -> tokens.accent
-                            else -> tokens.onCanvas
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(if (item.selected) tokens.accentContainer.copy(alpha = 0.55f) else Color.Transparent)
-                                .clickable {
-                                    showState.value = false
-                                    onDismiss()
-                                    item.onClick()
-                                }
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (item.selected) {
-                                Spacer(Modifier.width(14.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = tokens.accent,
-                                    modifier = Modifier.size(17.dp),
-                                )
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                MiuixListPopupColumn {
+                    Column(
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .widthIn(min = 124.dp, max = 216.dp),
+                    ) {
+                        items.forEachIndexed { idx, item ->
+                            val fg = when {
+                                item.danger -> tokens.red
+                                item.selected -> tokens.accent
+                                else -> tokens.onCanvas
                             }
-                        }
-                        if (idx < items.lastIndex) {
-                            MiuixHorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (item.selected) tokens.accentContainer.copy(alpha = 0.55f) else Color.Transparent)
+                                    .clickable {
+                                        showState.value = false
+                                        onDismiss()
+                                        item.onClick()
+                                    }
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.selected) {
+                                    Spacer(Modifier.width(14.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = tokens.accent,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                            if (idx < items.lastIndex) {
+                                MiuixHorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+                            }
                         }
                     }
                 }
@@ -1353,37 +1326,42 @@ fun DualPopupMenu(
             tonalElevation = 4.dp,
             offset = DpOffset(0.dp, 4.dp),
         ) {
-            items.forEach { item ->
-                val fg = when {
-                    item.danger -> tokens.red
-                    item.selected -> tokens.accent
-                    else -> tokens.onCanvas
-                }
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = item.label,
-                            fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = fg,
-                        )
-                    },
-                    trailingIcon = if (item.selected) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = tokens.accent,
-                                modifier = Modifier.size(18.dp),
+            // Re-provide scaledDensity because Android Popup creates a new window that resets LocalDensity.
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                items.forEach { item ->
+                    val fg = when {
+                        item.danger -> tokens.red
+                        item.selected -> tokens.accent
+                        else -> tokens.onCanvas
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = fg,
                             )
-                        }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        onDismiss()
-                        item.onClick()
-                    },
-                )
+                        },
+                        trailingIcon = if (item.selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            onDismiss()
+                            item.onClick()
+                        },
+                    )
+                }
             }
         }
     }
@@ -1522,81 +1500,144 @@ fun DualConfirmDialog(
     body: @Composable () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val scaledDensity = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var dismissing by remember { mutableStateOf(false) }
+
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        // Parent controls mount/unmount; never mutate show=false on non-dismissing actions
-        // (Miuix SuperDialog cleans up automatically in DisposableEffect.onDispose on unmount).
-        val show = remember { mutableStateOf(true) }
+        // Start false so Miuix SuperDialog runs its native enter spring; play exit before unmount.
+        val show = remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { show.value = true }
+        val requestDismiss: () -> Unit = {
+            if (dismissable && !dismissing) {
+                dismissing = true
+                show.value = false
+                scope.launch {
+                    delay(200L)
+                    onDismiss()
+                }
+            }
+        }
         MiuixSuperDialog(
             title = title,
             show = show,
             onDismissRequest = {
-                if (dismissable) onDismiss()
+                if (dismissable) requestDismiss() else show.value = true
             },
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                body()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (!dismissText.isNullOrBlank()) {
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    body()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (!dismissText.isNullOrBlank()) {
+                            MiuixTextButton(
+                                text = dismissText,
+                                onClick = requestDismiss,
+                                enabled = dismissable && !dismissing,
+                                modifier = Modifier.weight(1f),
+                                cornerRadius = 14.dp,
+                            )
+                        }
                         MiuixTextButton(
-                            text = dismissText,
-                            onClick = { if (dismissable) onDismiss() },
-                            enabled = dismissable,
+                            text = confirmText,
+                            onClick = { if (!dismissing) onConfirm() },
+                            enabled = confirmEnabled && !dismissing,
+                            colors = MiuixButtonDefaults.textButtonColorsPrimary(),
                             modifier = Modifier.weight(1f),
                             cornerRadius = 14.dp,
                         )
                     }
-                    MiuixTextButton(
-                        text = confirmText,
-                        onClick = onConfirm,
-                        enabled = confirmEnabled,
-                        colors = MiuixButtonDefaults.textButtonColorsPrimary(),
-                        modifier = Modifier.weight(1f),
-                        cornerRadius = 14.dp,
-                    )
                 }
             }
         }
+        // Preempt MiuixSuperDialog's unconditional PredictiveBackHandler when dismissal is locked.
+        BackHandler(enabled = !dismissable) {}
     } else {
-        AlertDialog(
-            onDismissRequest = { if (dismissable) onDismiss() },
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { visible = true }
+        val requestDismiss: () -> Unit = {
+            if (dismissable && !dismissing) {
+                dismissing = true
+                visible = false
+                scope.launch {
+                    delay(140L)
+                    onDismiss()
+                }
+            }
+        }
+        Dialog(
+            onDismissRequest = requestDismiss,
             properties = DialogProperties(
+                usePlatformDefaultWidth = false,
                 dismissOnBackPress = dismissable,
                 dismissOnClickOutside = dismissable,
             ),
-            shape = RoundedCornerShape(24.dp),
-            containerColor = tokens.card,
-            title = { Text(text = title, fontWeight = FontWeight.SemiBold, color = tokens.onCanvas) },
-            text = body,
-            confirmButton = {
-                TextButton(onClick = onConfirm, enabled = confirmEnabled) {
-                    Text(
-                        text = confirmText,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (confirmEnabled) tokens.accent else tokens.onCanvasSecondary.copy(alpha = 0.45f),
-                    )
-                }
-            },
-            dismissButton = dismissText?.let { label ->
-                {
-                    TextButton(onClick = { if (dismissable) onDismiss() }, enabled = dismissable) {
-                        Text(
-                            text = label,
-                            color = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.45f),
-                        )
+        ) {
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = fadeIn(tween(180)) + scaleIn(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        initialScale = 0.93f,
+                    ),
+                    exit = fadeOut(tween(130)) + scaleOut(
+                        animationSpec = tween(130),
+                        targetScale = 0.95f,
+                    ),
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(0.88f),
+                        shape = RoundedCornerShape(24.dp),
+                        color = tokens.card,
+                        border = BorderStroke(1.dp, tokens.cardBorder),
+                        shadowElevation = 6.dp,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.onCanvas,
+                            )
+                            body()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!dismissText.isNullOrBlank()) {
+                                    TextButton(onClick = requestDismiss, enabled = dismissable && !dismissing) {
+                                        Text(
+                                            text = dismissText,
+                                            color = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.45f),
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = { if (!dismissing) onConfirm() }, enabled = confirmEnabled && !dismissing) {
+                                    Text(
+                                        text = confirmText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (confirmEnabled && !dismissing) tokens.accent else tokens.onCanvasSecondary.copy(alpha = 0.45f),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            },
-        )
+            }
+        }
     }
 }
 
 /**
  * Dual-style rich modal sheet/dialog for pickers & multi-control secondary pages:
  * - **澎湃 Miuix**: Authentic native HyperOS slide-up `SuperBottomSheet` with drag handle & native header.
- * - **Material 3**: Sleek centered `24dp` rounded M3 `Dialog` with `1dp` outline and inline Snackbar overlay.
+ * - **Material 3**: Sleek centered `24dp` rounded M3 `Dialog` with emphasized enter/exit motion & inline Snackbar overlay.
  */
 @Composable
 fun DualSheetModal(
@@ -1608,117 +1649,159 @@ fun DualSheetModal(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val scaledDensity = LocalDensity.current
     val modalSnackbar = LocalModalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    var dismissing by remember { mutableStateOf(false) }
+
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        val show = remember { mutableStateOf(true) }
+        val show = remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { show.value = true }
+        val requestDismiss: () -> Unit = {
+            if (dismissable && !dismissing) {
+                dismissing = true
+                show.value = false
+                scope.launch {
+                    delay(220L)
+                    onDismiss()
+                }
+            }
+        }
         MiuixSuperBottomSheet(
             show = show,
             title = title,
             backgroundColor = tokens.canvas,
+            allowDismiss = dismissable,
             rightAction = {
                 IconButton(
-                    onClick = { if (dismissable) onDismiss() },
-                    enabled = dismissable,
+                    onClick = requestDismiss,
+                    enabled = dismissable && !dismissing,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "关闭",
-                        tint = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                        tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
                     )
                 }
             },
             onDismissRequest = {
-                if (dismissable) onDismiss()
+                if (dismissable) requestDismiss() else show.value = true
             },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                    )
-                }
-                content()
-                if (footer != null) {
-                    footer()
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
+                    content()
+                    if (footer != null) {
+                        footer()
+                    }
                 }
             }
         }
     } else {
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { visible = true }
+        val requestDismiss: () -> Unit = {
+            if (dismissable && !dismissing) {
+                dismissing = true
+                visible = false
+                scope.launch {
+                    delay(160L)
+                    onDismiss()
+                }
+            }
+        }
         Dialog(
-            onDismissRequest = { if (dismissable) onDismiss() },
+            onDismissRequest = requestDismiss,
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
                 dismissOnBackPress = dismissable,
                 dismissOnClickOutside = dismissable,
             ),
         ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .heightIn(max = 620.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = tokens.canvas,
-                    border = BorderStroke(1.dp, tokens.cardBorder),
-                    shadowElevation = 8.dp,
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    AnimatedVisibility(
+                        visible = visible,
+                        enter = fadeIn(tween(200)) +
+                            scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.94f) +
+                            slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 18 },
+                        exit = fadeOut(tween(150)) +
+                            scaleOut(tween(150), targetScale = 0.96f) +
+                            slideOutVertically(tween(150)) { it / 24 },
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth(0.92f)
+                                .heightIn(max = 620.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            color = tokens.canvas,
+                            border = BorderStroke(1.dp, tokens.cardBorder),
+                            shadowElevation = 8.dp,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = tokens.onCanvas,
-                                )
-                                if (!subtitle.isNullOrBlank()) {
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.onCanvasSecondary,
-                                    )
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = tokens.onCanvas,
+                                        )
+                                        if (!subtitle.isNullOrBlank()) {
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.onCanvasSecondary,
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = requestDismiss,
+                                        enabled = dismissable && !dismissing,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "关闭",
+                                            tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                                        )
+                                    }
+                                }
+                                content()
+                                if (footer != null) {
+                                    footer()
                                 }
                             }
-                            IconButton(
-                                onClick = { if (dismissable) onDismiss() },
-                                enabled = dismissable,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "关闭",
-                                    tint = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
-                                )
-                            }
-                        }
-                        content()
-                        if (footer != null) {
-                            footer()
                         }
                     }
-                }
-                if (modalSnackbar != null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                    ) {
-                        SnackbarHost(modalSnackbar)
+                    if (modalSnackbar != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            SnackbarHost(modalSnackbar)
+                        }
                     }
                 }
             }

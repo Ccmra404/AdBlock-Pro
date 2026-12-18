@@ -160,6 +160,7 @@ fun ObserveAndListsScreen(
     busyAction: String?,
     onRefreshApps: () -> Unit,
     onStartTimedObservation: (pkg: String, durationSec: Int, sni: Boolean) -> Unit,
+    onClearAppCache: (pkg: String, label: String) -> Unit,
     onRequestAiAnalysis: (domains: List<String>, falsePositive: Boolean) -> Unit,
     onClearAiResults: () -> Unit,
     onOpenAiSettings: () -> Unit,
@@ -189,6 +190,7 @@ fun ObserveAndListsScreen(
     var sniChecked by rememberSaveable { mutableStateOf(false) }
     var showObserveAppPicker by remember { mutableStateOf(false) }
     var showLiveAppPicker by remember { mutableStateOf(false) }
+    var clearCacheTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
 
     var selectedObservedDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedAiDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -414,19 +416,37 @@ fun ObserveAndListsScreen(
                     }
 
                     Spacer(Modifier.height(12.dp))
-                    DualPrimaryButton(
-                        text = if (observationRunning) "观察中…" else "开始并打开应用",
-                        enabled = selectedObserveApp != null && !observationRunning && busyAction == null,
-                        onClick = {
-                            val app = selectedObserveApp ?: return@DualPrimaryButton
-                            onStartTimedObservation(
-                                app.packageName,
-                                OBSERVE_DURATIONS[observeDurationIdx],
-                                sniChecked && sniSupported,
-                            )
-                        },
+                    val canClearSelectedCache = selectedObserveApp != null &&
+                        selectedObserveApp.packageName != "android" &&
+                        selectedObserveApp.packageName != "com.android.systemui" &&
+                        !observationRunning &&
+                        busyAction == null
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DualPrimaryButton(
+                            text = if (observationRunning) "观察中…" else "开始并打开应用",
+                            enabled = selectedObserveApp != null && !observationRunning && busyAction == null,
+                            onClick = {
+                                val app = selectedObserveApp ?: return@DualPrimaryButton
+                                onStartTimedObservation(
+                                    app.packageName,
+                                    OBSERVE_DURATIONS[observeDurationIdx],
+                                    sniChecked && sniSupported,
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        DualTonalButton(
+                            text = "清缓存",
+                            enabled = canClearSelectedCache,
+                            onClick = {
+                                selectedObserveApp?.let { clearCacheTarget = it }
+                            },
+                        )
+                    }
 
                     Spacer(Modifier.height(4.dp))
                     Row(
@@ -1074,6 +1094,24 @@ fun ObserveAndListsScreen(
             onSync = onSyncSharedRules,
             onDismiss = { showSharedDialog = false },
         )
+    }
+
+    clearCacheTarget?.let { app ->
+        DualConfirmDialog(
+            title = "清理应用缓存",
+            onDismiss = { clearCacheTarget = null },
+            confirmText = "确认清理",
+            onConfirm = {
+                clearCacheTarget = null
+                onClearAppCache(app.packageName, app.label)
+            },
+        ) {
+            Text(
+                text = "将清空「${app.label}」的本地缓存（保留账号登录与数据）并强制停止，用于清除已预下载的开屏广告素材。",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.onCanvasSecondary,
+            )
+        }
     }
 }
 

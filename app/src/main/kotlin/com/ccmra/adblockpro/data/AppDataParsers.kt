@@ -492,6 +492,8 @@ object AppDataParsers {
         "set-source" -> "切换规则来源"
         "add-source" -> "导入规则来源"
         "remove-source" -> "删除规则来源"
+        "rename-source" -> "重命名规则来源"
+        "edit-source" -> "修改规则来源"
         "auto-update" -> "每日更新设置"
         "autostart" -> "开机启动设置"
         "vpn-compat" -> "VPN 自动兼容设置"
