@@ -46,6 +46,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -83,7 +84,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -167,33 +167,29 @@ fun EditorialPageHeading(
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    // In Material 3 mode, the single-layer AOSP TopAppBar already renders the page title.
+    if (!isMiuix && subtitle.isNullOrBlank()) return
     Column(
         modifier = modifier.padding(
             start = if (isMiuix) 6.dp else 2.dp,
-            top = if (isMiuix) 6.dp else 2.dp,
-            bottom = if (isMiuix) 8.dp else 6.dp,
+            top = if (isMiuix) 6.dp else 0.dp,
+            bottom = if (isMiuix) 8.dp else 4.dp,
         ),
     ) {
-        Text(
-            text = title,
-            style = if (isMiuix) {
-                MaterialTheme.typography.headlineLarge.copy(
+        if (isMiuix) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge.copy(
                     fontWeight = FontWeight.Normal,
-                    fontSize = 32.sp,
+                    fontSize = 31.sp,
                     letterSpacing = (-0.2).sp,
-                    lineHeight = 38.sp,
-                )
-            } else {
-                MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
-                    lineHeight = 34.sp,
-                )
-            },
-            color = tokens.onCanvas,
-        )
+                    lineHeight = 37.sp,
+                ),
+                color = tokens.onCanvas,
+            )
+        }
         if (!subtitle.isNullOrBlank()) {
-            Spacer(Modifier.height(3.dp))
+            if (isMiuix) Spacer(Modifier.height(3.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -239,11 +235,12 @@ fun PulsingStatusDot(
     active: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val shouldPulse = active && LocalUiStyle.current == UiStyle.MIUIX
     Box(
         modifier = modifier.size(14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (active) {
+        if (shouldPulse) {
             val infinite = rememberInfiniteTransition(label = "pulse")
             val haloScale by infinite.animateFloat(
                 initialValue = 1f,
@@ -296,8 +293,24 @@ enum class HeroCrestKind {
 fun HeroShieldWatermark(
     tint: Color,
     kind: HeroCrestKind = HeroCrestKind.SHIELD,
+    pulsing: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val rippleProgress = if (pulsing) {
+        val infinite = rememberInfiniteTransition(label = "shield_ripple")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "rippleProgress",
+        ).value
+    } else {
+        -1f
+    }
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -305,15 +318,31 @@ fun HeroShieldWatermark(
         val cy = h * 0.62f
         val r = minOf(w, h) * 0.38f
 
+        // Dual staggered expanding radar ripples while protection is active
+        if (rippleProgress >= 0f) {
+            val p1 = rippleProgress
+            val p2 = (rippleProgress + 0.5f) % 1f
+            listOf(p1, p2).forEach { p ->
+                val radius = r * (0.68f + p * 0.96f)
+                val alpha = (1f - p) * (1f - p) * 0.22f
+                drawCircle(
+                    color = tint.copy(alpha = alpha),
+                    radius = radius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = (2.1f - p * 1.1f).dp.toPx()),
+                )
+            }
+        }
+
         // Concentric subtle radar arcs matching WebUI .hero-symbol
         drawCircle(
-            color = tint.copy(alpha = 0.055f),
+            color = tint.copy(alpha = 0.06f),
             radius = r * 1.48f,
             center = Offset(cx, cy),
             style = Stroke(width = 1.5.dp.toPx()),
         )
         drawCircle(
-            color = tint.copy(alpha = 0.085f),
+            color = tint.copy(alpha = 0.09f),
             radius = r * 1.12f,
             center = Offset(cx, cy),
             style = Stroke(width = 1.5.dp.toPx()),
@@ -426,15 +455,15 @@ fun DualSheenCard(
     insidePadding: PaddingValues = PaddingValues(20.dp),
     watermarkTint: Color? = null,
     watermarkKind: HeroCrestKind = HeroCrestKind.SHIELD,
+    pulsing: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
-    val isDark = LocalIsDarkTheme.current
     if (style == UiStyle.MIUIX) {
-        // Authentic HyperOS borderless smooth-corner MiuixCard
+        // Authentic HyperOS borderless smooth-corner MiuixCard with fused radar-shield ripples
         MiuixCard(
             modifier = modifier.fillMaxWidth(),
-            cornerRadius = 18.dp,
+            cornerRadius = 19.dp,
             colors = MiuixCardDefaults.defaultColors(
                 color = containerColor,
                 contentColor = LocalAppTokens.current.onCanvas,
@@ -445,9 +474,10 @@ fun DualSheenCard(
                     HeroShieldWatermark(
                         tint = watermarkTint,
                         kind = watermarkKind,
+                        pulsing = pulsing,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .size(144.dp),
+                            .size(154.dp),
                     )
                 }
                 Column(
@@ -460,59 +490,30 @@ fun DualSheenCard(
         }
         return
     }
-    val shape = RoundedCornerShape(30.dp)
-    val sheenAlpha = if (isDark) 0.08f else 0.42f
-
+    // Pure AOSP Material 3 Expressive tonal block: zero watermark, zero ripple, zero border.
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = shape,
+        shape = RoundedCornerShape(28.dp),
         color = containerColor,
         contentColor = LocalAppTokens.current.onCanvas,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (isDark) 0.dp else 0.5.dp,
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            if (sheenAlpha > 0f) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = sheenAlpha),
-                                    Color.White.copy(alpha = 0f),
-                                ),
-                                start = Offset(0f, 0f),
-                                end = Offset(720f, 520f),
-                            ),
-                        ),
-                )
-            }
-            if (watermarkTint != null) {
-                HeroShieldWatermark(
-                    tint = watermarkTint,
-                    kind = watermarkKind,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(152.dp),
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(insidePadding),
-                content = content,
-            )
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(insidePadding),
+            content = content,
+        )
     }
 }
 
 /**
- * Material 3 Expressive joined-card corner geometry (`24dp` outer, `6dp` inner join),
- * matching `webroot/style.css` `.m3-group > .m3-row`.
+ * Material 3 Expressive joined-card corner geometry (`20dp` outer, `5dp` inner join),
+ * matching KernelSU Material 3 Expressive segmented settings groups.
  */
-fun m3JoinedShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.dp): Shape = when {
+fun m3JoinedShape(index: Int, count: Int, outer: Dp = 20.dp, inner: Dp = 5.dp): Shape = when {
     count <= 1 -> RoundedCornerShape(outer)
     index == 0 -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
     index == count - 1 -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
@@ -520,16 +521,16 @@ fun m3JoinedShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.dp): 
 }
 
 /**
- * Horizontal joined metric pair (`24dp` outer, `6dp` inner join) matching `webroot/style.css` `.metrics`.
+ * Horizontal joined metric pair (`20dp` outer, `5dp` inner join).
  */
-fun m3HorizontalJoinedShape(isLeft: Boolean, outer: Dp = 24.dp, inner: Dp = 6.dp): Shape =
+fun m3HorizontalJoinedShape(isLeft: Boolean, outer: Dp = 20.dp, inner: Dp = 5.dp): Shape =
     if (isLeft) RoundedCornerShape(topStart = outer, bottomStart = outer, topEnd = inner, bottomEnd = inner)
     else RoundedCornerShape(topStart = inner, bottomStart = inner, topEnd = outer, bottomEnd = outer)
 
 /**
  * Renders a group of rows in the authentic idiom of the active design system:
- * - **Material 3**: individual expressive joined cards separated by a `3.dp` gap (`24dp` outer / `6dp` inner).
- * - **澎湃 Miuix**: a single continuous-curve white Miuix card with subtle hairline dividers.
+ * - **澎湃 Miuix**: single borderless pure-white card (`19dp`), zero inner dividers.
+ * - **Material 3**: individual expressive joined cards separated by a `2.5.dp` gap (`20dp` outer / `5dp` inner, borderless).
  */
 @Composable
 fun DualGroupedSection(
@@ -540,16 +541,15 @@ fun DualGroupedSection(
     val style = LocalUiStyle.current
     val tokens = LocalAppTokens.current
     if (style == UiStyle.MIUIX) {
-        DualCard(modifier = modifier) {
-            items.forEachIndexed { idx, rowContent ->
+        DualCard(modifier = modifier, cornerRadius = 19.dp) {
+            items.forEach { rowContent ->
                 rowContent()
-                if (idx < items.lastIndex) DualDivider()
             }
         }
     } else {
         Column(
             modifier = modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.5.dp),
         ) {
             items.forEachIndexed { idx, rowContent ->
                 Surface(
@@ -557,7 +557,7 @@ fun DualGroupedSection(
                     shape = m3JoinedShape(idx, items.size),
                     color = tokens.card,
                     contentColor = tokens.onCanvas,
-                    border = BorderStroke(1.dp, tokens.cardBorder),
+                    border = null,
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp,
                 ) {
@@ -601,7 +601,7 @@ fun DualCard(
     containerColor: Color = LocalAppTokens.current.card,
     borderColor: Color = LocalAppTokens.current.cardBorder,
     insidePadding: PaddingValues = PaddingValues(0.dp),
-    cornerRadius: Dp = if (LocalUiStyle.current == UiStyle.MIUIX) 18.dp else 24.dp,
+    cornerRadius: Dp = if (LocalUiStyle.current == UiStyle.MIUIX) 19.dp else 20.dp,
     shape: Shape? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -623,7 +623,7 @@ fun DualCard(
             shape = shape ?: RoundedCornerShape(cornerRadius),
             color = containerColor,
             contentColor = LocalAppTokens.current.onCanvas,
-            border = BorderStroke(1.dp, borderColor),
+            border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
         ) {
@@ -729,31 +729,30 @@ fun DualSwitchRow(
 ) {
     val tokens = LocalAppTokens.current
     if (LocalUiStyle.current == UiStyle.MIUIX) {
+        // Authentic HyperOS settings: clean text-only rows without left icon boxes.
         MiuixSuperSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             title = title,
             summary = summary,
             enabled = enabled,
-            leftAction = icon?.let { ic ->
-                {
-                    Box(modifier = Modifier.padding(end = 12.dp)) {
-                        DualIconWell(icon = ic)
-                    }
-                }
-            },
         )
     } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(enabled = enabled) { onCheckedChange(!checked) }
-                .padding(horizontal = 16.dp, vertical = 13.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
-                DualIconWell(icon = icon)
-                Spacer(Modifier.width(12.dp))
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tokens.onCanvasSecondary,
+                    modifier = Modifier.size(21.dp),
+                )
+                Spacer(Modifier.width(15.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -789,27 +788,21 @@ fun DualArrowRow(
     icon: ImageVector? = null,
     danger: Boolean = false,
     showArrow: Boolean = true,
+    dropdownIndicator: Boolean = false,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
     val tokens = LocalAppTokens.current
-    val iconTint = if (danger) tokens.onRedContainer else tokens.accent
-    val iconBg = if (danger) tokens.redContainer else tokens.iconWell
+    val iconTint = if (danger) tokens.red else tokens.onCanvasSecondary
     val titleColor = if (danger) tokens.red else if (enabled) tokens.onCanvas else tokens.onCanvasSecondary
 
-    if (LocalUiStyle.current == UiStyle.MIUIX && showArrow && !danger) {
+    if (LocalUiStyle.current == UiStyle.MIUIX && showArrow && !danger && !dropdownIndicator) {
+        // Authentic HyperOS settings: clean text-only rows without left icon boxes.
         MiuixSuperArrow(
             title = title,
             summary = summary,
             enabled = enabled,
             onClick = onClick,
-            leftAction = icon?.let { ic ->
-                {
-                    Box(modifier = Modifier.padding(end = 12.dp)) {
-                        DualIconWell(icon = ic, tint = iconTint, containerColor = iconBg)
-                    }
-                }
-            },
             rightActions = {
                 if (!trailingText.isNullOrBlank()) {
                     Text(
@@ -823,6 +816,7 @@ fun DualArrowRow(
             },
         )
     } else {
+        val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -830,12 +824,17 @@ fun DualArrowRow(
                     if (onClick != null) Modifier.springClickable(enabled = enabled, pressedScale = 0.985f, onClick = onClick)
                     else Modifier,
                 )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = if (isMiuix) 18.dp else 16.dp, vertical = if (isMiuix) 15.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (icon != null) {
-                DualIconWell(icon = icon, tint = iconTint, containerColor = iconBg)
-                Spacer(Modifier.width(12.dp))
+            if (icon != null && !isMiuix) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(21.dp),
+                )
+                Spacer(Modifier.width(15.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -860,13 +859,23 @@ fun DualArrowRow(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = trailingText,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (!isMiuix && dropdownIndicator) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
                     color = trailingColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (showArrow && onClick != null) {
+            if (isMiuix && dropdownIndicator && onClick != null) {
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.UnfoldMore,
+                    contentDescription = null,
+                    tint = tokens.onCanvasSecondary.copy(alpha = 0.8f),
+                    modifier = Modifier.size(18.dp),
+                )
+            } else if (showArrow && onClick != null && !(dropdownIndicator && !isMiuix)) {
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
@@ -900,9 +909,9 @@ fun DualDropdownRow(
             trailingColor = if (isMiuix) tokens.onCanvasSecondary else tokens.accent,
             icon = icon,
             showArrow = true,
+            dropdownIndicator = true,
             onClick = { expanded = true },
         )
-        // Anchor right-aligned under the trailing value ("13 >") so both styles share DualPopupMenu scaling & motion
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -934,15 +943,20 @@ fun DualSegmentedTabs(
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val isDark = LocalIsDarkTheme.current
-    val outerShape = RoundedCornerShape(if (isMiuix) 12.dp else 14.dp)
-    val innerShape = RoundedCornerShape(if (isMiuix) 9.dp else 11.dp)
-    val activeBg = if (isMiuix && isDark) Color(0xFF34363C) else tokens.card
+    val outerShape = if (isMiuix) RoundedCornerShape(12.dp) else CircleShape
+    val innerShape = if (isMiuix) RoundedCornerShape(9.dp) else CircleShape
+    val activeBg = when {
+        !isMiuix -> tokens.accentContainer
+        isDark -> Color(0xFF34363C)
+        else -> tokens.card
+    }
+    val activeFg = if (!isMiuix) tokens.onAccentContainer else tokens.onCanvas
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = outerShape,
         color = tokens.cardHigh,
-        border = if (isMiuix) null else BorderStroke(1.dp, tokens.cardBorder),
+        border = null,
     ) {
         Row(
             modifier = Modifier
@@ -959,7 +973,7 @@ fun DualSegmentedTabs(
                         .springClickable(pressedScale = 0.96f) { onSelected(idx) },
                     shape = innerShape,
                     color = if (active) activeBg else Color.Transparent,
-                    shadowElevation = if (active && !isDark) 1.5.dp else 0.dp,
+                    shadowElevation = if (isMiuix && active && !isDark) 1.5.dp else 0.dp,
                     tonalElevation = 0.dp,
                 ) {
                     Box(
@@ -971,7 +985,7 @@ fun DualSegmentedTabs(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                             ),
-                            color = if (active) tokens.onCanvas else tokens.onCanvasSecondary,
+                            color = if (active) activeFg else tokens.onCanvasSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1004,7 +1018,7 @@ fun DualPrimaryButton(
             onClick = onClick,
             modifier = modifier.heightIn(min = 44.dp),
             enabled = enabled,
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = tokens.accent,
                 contentColor = tokens.onAccent,
@@ -1038,7 +1052,7 @@ fun DualTonalButton(
             onClick = onClick,
             modifier = modifier.heightIn(min = 42.dp),
             enabled = enabled,
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = tokens.cardHigh,
                 contentColor = tokens.onCanvas,

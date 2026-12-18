@@ -1,12 +1,15 @@
 package com.ccmra.adblockpro
 
 import android.Manifest
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,10 +28,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -141,6 +147,13 @@ class MainActivity : ComponentActivity() {
                         onAction = {},
                     )
                     is LaunchState.Failed -> {
+                        val titleRes = when (state.reason) {
+                            StartupFailure.ROOT_TIMEOUT -> R.string.startup_root_timeout_title
+                            StartupFailure.ROOT_DENIED -> R.string.startup_root_denied_title
+                            StartupFailure.MODULE_UNAVAILABLE -> R.string.startup_module_unavailable_title
+                            StartupFailure.MODULE_PENDING_REBOOT -> R.string.startup_module_pending_reboot_title
+                            StartupFailure.ASSET_LOAD_FAILED -> R.string.startup_asset_load_failed_title
+                        }
                         val (msgRes, actRes) = when (state.reason) {
                             StartupFailure.ROOT_TIMEOUT ->
                                 R.string.startup_root_timeout_message to R.string.startup_root_timeout_action
@@ -153,12 +166,38 @@ class MainActivity : ComponentActivity() {
                             StartupFailure.ASSET_LOAD_FAILED ->
                                 R.string.startup_asset_load_failed_message to R.string.startup_asset_load_failed_action
                         }
+                        val steps = if (state.reason == StartupFailure.ROOT_DENIED) {
+                            listOf(
+                                "打开 Magisk / KernelSU / APatch → 超级用户",
+                                "找到 AdBlock Pro 并开启 Root 授权",
+                                "若启用了 Zygisk Next 或隐藏列表，授权后请先强行停止再重开",
+                            )
+                        } else {
+                            emptyList()
+                        }
+                        val showAppInfo = state.reason == StartupFailure.ROOT_DENIED ||
+                            state.reason == StartupFailure.ROOT_TIMEOUT
                         StartupStatusCard(
-                            title = getString(R.string.empty_title),
+                            title = getString(titleRes),
                             message = getString(msgRes),
+                            steps = steps,
                             loading = false,
                             actionLabel = getString(actRes),
                             onAction = { startPreflight(showWaitingImmediately = true) },
+                            secondaryLabel = if (showAppInfo) getString(R.string.startup_open_app_info) else null,
+                            onSecondaryAction = if (showAppInfo) {
+                                {
+                                    runCatching {
+                                        startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.fromParts("package", packageName, null)
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                         )
                     }
                     LaunchState.Ready -> AdBlockProApp(
@@ -361,6 +400,9 @@ private fun StartupStatusCard(
     loading: Boolean,
     actionLabel: String?,
     onAction: () -> Unit,
+    steps: List<String> = emptyList(),
+    secondaryLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
 ) {
     val tokens = LocalAppTokens.current
     Box(
@@ -371,8 +413,9 @@ private fun StartupStatusCard(
         contentAlignment = Alignment.Center,
     ) {
         DualCard(
-            modifier = Modifier.widthIn(max = 420.dp),
-            insidePadding = PaddingValues(28.dp),
+            modifier = Modifier.widthIn(max = 400.dp),
+            cornerRadius = 26.dp,
+            insidePadding = PaddingValues(horizontal = 24.dp, vertical = 26.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -381,33 +424,68 @@ private fun StartupStatusCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(60.dp)
-                        .clip(CircleShape)
-                        .background(tokens.iconWell),
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(tokens.accentContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_tile),
                         contentDescription = null,
-                        tint = tokens.onCanvas,
+                        tint = tokens.onAccentContainer,
                         modifier = Modifier.size(28.dp),
                     )
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = tokens.onCanvas,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = tokens.onCanvasSecondary,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(22.dp))
+                if (steps.isNotEmpty()) {
+                    Spacer(Modifier.height(16.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        steps.forEachIndexed { idx, step ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(tokens.accentContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = (idx + 1).toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = tokens.onAccentContainer,
+                                    )
+                                }
+                                Text(
+                                    text = step,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.onCanvasSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
                 if (loading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(26.dp),
@@ -420,6 +498,16 @@ private fun StartupStatusCard(
                         onClick = onAction,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (!secondaryLabel.isNullOrBlank() && onSecondaryAction != null) {
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(onClick = onSecondaryAction) {
+                            Text(
+                                text = secondaryLabel,
+                                color = tokens.onCanvasSecondary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
                 }
             }
         }

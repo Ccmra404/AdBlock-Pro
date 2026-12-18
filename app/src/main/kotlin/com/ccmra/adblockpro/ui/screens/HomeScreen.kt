@@ -73,6 +73,7 @@ import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.HeroCrestKind
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.m3HorizontalJoinedShape
@@ -172,9 +173,10 @@ fun HomeScreen(
     }
     val showBlockedCounter = heroSummary.tone == HeroStateTone.ACTIVE && blockedCount != null
 
+    val bottomInset = LocalFloatingBottomInset.current
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "heading") {
@@ -291,7 +293,7 @@ fun HomeScreen(
             }
         }
 
-        // Luminous Hero Card with 5-State Tone & Radar Crest matching webroot/app.js
+        // Hero Card: Miuix keeps fused radar crest + live ripples; Material 3 stays clean AOSP tonal block.
         item(key = "hero") {
             DualSheenCard(
                 containerColor = heroTone.bg,
@@ -299,6 +301,7 @@ fun HomeScreen(
                 insidePadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 watermarkTint = heroTone.watermark,
                 watermarkKind = heroTone.crest,
+                pulsing = heroTone.pulsing,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -319,7 +322,7 @@ fun HomeScreen(
                             heroTone.fg
                         },
                         leadingDotColor = heroTone.dot,
-                        pulsing = heroTone.pulsing,
+                        pulsing = heroTone.pulsing && isMiuix,
                     )
 
                     if (isMiuix) {
@@ -339,29 +342,12 @@ fun HomeScreen(
                             )
                         }
                     } else {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = tokens.card.copy(alpha = 0.62f),
-                            border = BorderStroke(1.dp, tokens.cardBorder),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "广告过滤",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = heroTone.fg,
-                                )
-                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                                    DualSwitch(
-                                        checked = filteringOn,
-                                        onCheckedChange = onToggleFiltering,
-                                        enabled = canToggleFilter,
-                                    )
-                                }
-                            }
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                            DualSwitch(
+                                checked = filteringOn,
+                                onCheckedChange = onToggleFiltering,
+                                enabled = canToggleFilter,
+                            )
                         }
                     }
                 }
@@ -485,9 +471,9 @@ fun HomeScreen(
             }
         }
 
-        // Joined 2-Column Metrics (M3 Expressive 24/6 joined corners, 3.dp gap)
+        // Joined 2-Column Metrics (M3 Expressive 20/5 joined corners, 2.5.dp gap)
         item(key = "metrics") {
-            val gap = if (style == UiStyle.MIUIX) 10.dp else 3.dp
+            val gap = if (style == UiStyle.MIUIX) 10.dp else 2.5.dp
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(gap),

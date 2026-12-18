@@ -48,7 +48,7 @@ else
 fi
 NOTICE_URL_EXPLICIT=${ABP_NOTICE_URL:-}
 NOTICE_URL=${ABP_NOTICE_URL:-https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/docs/notice.json}
-NOTICE_FALLBACK_URLS='https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/docs/notice.json https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/docs/notice.json'
+NOTICE_FALLBACK_URLS='https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/docs/notice.json https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/docs/notice.json'
 TTL=${ABP_NOTICE_TTL:-21600}
 MAX_BYTES=${ABP_NOTICE_MAX_BYTES:-65536}
 CACHE_JSON=$CACHE_DIR/notices.json
