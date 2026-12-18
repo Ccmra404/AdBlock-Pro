@@ -1458,6 +1458,9 @@ function dnsPolicyMarkup() {
   const available = Boolean(state.dnsPolicyLoaded && info?.available);
   const disabled = Boolean(state.dnsPolicyBusy || state.busy || !available);
   const modes = [['ip', '0.0.0.0（默认）'], ['nxdomain', 'NXDOMAIN'], ['refused', 'REFUSED']];
+  const ipv6Modes = [['off', '关闭（默认）'], ['redirect', '智能双栈（推荐）'], ['block', '阻断回退']];
+  const ipv6Mode = ['off', 'redirect', 'block'].includes(state.status?.ipv6_dns_mode) ? state.status.ipv6_dns_mode : 'off';
+  const httpdnsOn = state.status?.block_httpdns === 'on';
   return `<section class="panel settings-subpage dns-policy-page">
     <div class="panel-head"><div><h2 class="section-title">拦截与缓存策略</h2><p class="section-sub">作用于本机 DNS 引擎；保存后会短暂重启解析服务。打开即自动读取，切换开关后立即应用。</p></div><button type="button" class="btn" data-action="dns-policy-close">收起</button></div>
     ${state.dnsPolicyBusy ? '<p class="field-help" role="status">正在读取 DNS 引擎策略…</p>' : ''}
@@ -1472,11 +1475,16 @@ function dnsPolicyMarkup() {
       </div>
       <details class="more-help dns-policy-bypass">
         <summary>防加密 DNS 绕过</summary>
-        <p class="field-help">阻断应用或系统绕过本模块的 DoT / DoH 请求；开启前请确认必要服务不依赖加密 DNS。</p>
+        <p class="field-help">阻断应用或系统绕过本模块的 DoT / DoH / HTTPDNS 请求；开启前请确认必要服务不依赖加密 DNS。</p>
         <div class="rows m3-group">
           ${row('globe', '阻断 DoT（853）', '可能影响使用 DoT 的应用；VPN 运行时自动暂停', toggle('policy-block-dot', p.block_dot_853 === 'on', '阻断 DoT 853'))}
           ${row('shield', '拦截 DoH Canary', '可能导致 Firefox DoH、iCloud 私人中继不可用', toggle('policy-canary', p.block_doh_canary === 'on', '拦截 DoH Canary'))}
+          ${row('shield', 'HTTPDNS 快速降级', '阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS；VPN 运行时自动暂停', toggle('httpdns', httpdnsOn, 'HTTPDNS 快速降级'))}
         </div>
+        <label class="dns-policy-field" style="margin-top:10px">IPv6 DNS 双栈接管
+          <select class="field" data-ipv6-mode aria-label="IPv6 DNS 双栈接管">${ipv6Modes.map(([value, label]) => `<option value="${value}" ${ipv6Mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>
+          <span class="field-help">智能双栈支持 IPv6 NAT 时重定向到本地核心，不支持时仅在有 IPv4 路由下回退，纯 IPv6 网络自动放行不断网。</span>
+        </label>
       </details>
     </fieldset>
     <div id="dns-policy-feedback" aria-live="polite">${dnsPolicyFeedbackMarkup()}</div>
@@ -2261,6 +2269,10 @@ actionNames['per-app-tproxy'] = '分应用 TPROXY 接管';
 actionNames['notice'] = '维护公告设置';
 actionNames['--backup-export'] = '导出完整备份';
 actionNames['--backup-restore'] = '恢复完整备份';
+actionNames['httpdns'] = 'HTTPDNS 快速降级';
+actionNames['--set-httpdns'] = 'HTTPDNS 快速降级';
+actionNames['ipv6-dns'] = 'IPv6 DNS 双栈接管';
+actionNames['--set-ipv6-dns'] = 'IPv6 DNS 双栈接管';
 function logDate(id) {
   const timestamp = Number(id);
   return new Date(timestamp > 0 ? timestamp : NaN);
@@ -4674,6 +4686,24 @@ document.addEventListener('change', async event => {
     state.dnsPolicyDraft.block_mode = input.value;
     try { await submitDNSPolicy(); toast('DNS 引擎策略已提交，正在重启解析服务'); }
     catch (error) { state.dnsPolicyDraft.block_mode = previous; renderDNSPolicy(); toast(error.message || 'DNS 引擎策略保存失败'); }
+    return;
+  }
+  if (input.matches('[data-ipv6-mode]')) {
+    if (state.busy || state.dnsPolicyBusy) { renderDNSPolicy(); return; }
+    const next = input.value;
+    if (!['off', 'redirect', 'block'].includes(next)) { renderDNSPolicy(); return; }
+    input.disabled = true;
+    try {
+      await runConfig('ipv6-dns', next);
+      await refreshStatus(true, true);
+      toast('IPv6 DNS 接管模式已保存');
+    } catch (error) {
+      await refreshStatus(true, true);
+      toast(error.message || 'IPv6 DNS 设置失败');
+    } finally {
+      input.disabled = false;
+      renderDNSPolicy();
+    }
     return;
   }
   if (input.matches('[data-app-filter]')) { await setAppFilter(input.dataset.appFilter, input.checked); return; }

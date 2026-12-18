@@ -44,6 +44,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -133,6 +135,7 @@ private enum class VerdictFilter(val label: String) {
 @Composable
 fun ObserveAndListsScreen(
     sniSupported: Boolean,
+    ipv6DnsMode: String = "off",
     queryLogResult: QueryLogResult?,
     queryLogEnabled: Boolean?,
     queryLoading: Boolean,
@@ -753,6 +756,7 @@ fun ObserveAndListsScreen(
                     LiveStreamSection(
                         result = queryLogResult,
                         queryLogEnabled = queryLogEnabled,
+                        ipv6DnsMode = ipv6DnsMode,
                         loading = queryLoading,
                         selectedApp = selectedLiveApp,
                         appsByUid = appsByUid,
@@ -1175,6 +1179,7 @@ private fun TimedObservationRow(
 private fun LiveStreamSection(
     result: QueryLogResult?,
     queryLogEnabled: Boolean?,
+    ipv6DnsMode: String,
     loading: Boolean,
     selectedApp: InstalledAppInfo?,
     appsByUid: Map<Int, InstalledAppInfo>,
@@ -1215,6 +1220,77 @@ private fun LiveStreamSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Prominent status & recording control bar (Pause/Resume clearly visible at top,
+        // never buried at the end of a horizontal filter chip scroll row).
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = innerSurfaceBg,
+            border = innerSurfaceBorder,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val recording = queryLogEnabled == true
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (recording) tokens.green else tokens.onCanvasSecondary.copy(alpha = 0.45f)),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when (queryLogEnabled) {
+                            true -> "实时查询流 · 记录中"
+                            false -> "实时查询流 · 已暂停"
+                            null -> "实时查询流 · 读取状态中"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.onCanvas,
+                    )
+                    Text(
+                        text = "实时查看应用发起的 DNS 域名，点右侧按钮一键拦截或放行",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.onCanvasSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (queryLogEnabled != null) {
+                    val isBusy = busyAction != null
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = !isBusy) { onToggleQueryLogEnabled(!recording) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (recording) tokens.amberContainer else tokens.accent,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (recording) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = if (recording) tokens.onAmberContainer else tokens.onAccent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = if (recording) "暂停" else "开启",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (recording) tokens.onAmberContainer else tokens.onAccent,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1304,13 +1380,6 @@ private fun LiveStreamSection(
                 selected = autoRefresh,
                 onClick = onToggleAutoRefresh,
             )
-            if (queryLogEnabled == true) {
-                FilterPillButton(
-                    label = "暂停记录",
-                    selected = false,
-                    onClick = { if (busyAction == null) onToggleQueryLogEnabled(false) },
-                )
-            }
         }
 
         when {
@@ -1352,12 +1421,25 @@ private fun LiveStreamSection(
                     DualLoadingCard(message = "正在读取实时 DNS 记录…", skeletonLines = 2)
                 } else {
                     Surface(shape = RoundedCornerShape(14.dp), color = innerSurfaceBg, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "暂无匹配的查询记录，切到目标应用触发网络请求后点刷新即可。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onCanvasSecondary,
-                            modifier = Modifier.padding(16.dp),
-                        )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "当前暂无经过本地核心的 DNS 请求",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.onCanvas,
+                            )
+                            Text(
+                                text = if (ipv6DnsMode == "off") {
+                                    "切到目标应用触发联网后点刷新即可显示。若当前 Wi-Fi / 5G 优先走 IPv6 DNS（导致请求绕过 IPv4 本地核心），请到「设置 → 拦截与缓存策略」开启「IPv6 智能双栈」。"
+                                } else {
+                                    "切到目标应用触发新的网络请求后点刷新即可显示（命中系统或应用本地缓存的域名不会产生新查询）。"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
                     }
                 }
             }

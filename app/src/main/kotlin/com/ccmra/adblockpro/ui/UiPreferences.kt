@@ -74,6 +74,26 @@ object UiPreferencesStore {
     private const val KEY_THEME = "theme_mode"
     private const val KEY_ACCENT = "accent_palette"
     private const val KEY_FONT_SCALE = "font_scale_v2"
+    private const val KEY_UPDATE_CHECKED_AT = "module_update_checked_at"
+    private const val KEY_UPDATE_REMOTE_VERSION = "module_update_remote_version"
+    private const val UPDATE_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
+
+    fun shouldCheckModuleUpdate(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val last = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_UPDATE_CHECKED_AT, 0L)
+        return nowMs - last >= UPDATE_CHECK_INTERVAL_MS
+    }
+
+    fun readCachedRemoteVersion(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_UPDATE_REMOTE_VERSION, "") ?: ""
+
+    fun writeUpdateCheckCache(context: Context, remoteVersion: String, nowMs: Long = System.currentTimeMillis()) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_UPDATE_CHECKED_AT, nowMs)
+            .putString(KEY_UPDATE_REMOTE_VERSION, remoteVersion)
+            .apply()
+    }
 
     fun read(context: Context): UiPreferencesState {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
