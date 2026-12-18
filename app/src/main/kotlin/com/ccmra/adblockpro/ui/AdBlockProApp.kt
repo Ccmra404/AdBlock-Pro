@@ -5,18 +5,17 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -33,11 +32,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -92,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -531,16 +529,8 @@ fun AdBlockProApp(
             targetState = currentTab,
             modifier = contentMod,
             transitionSpec = {
-                val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                (fadeIn(animationSpec = tween(210, easing = FastOutSlowInEasing)) +
-                    slideInHorizontally(
-                        animationSpec = tween(230, easing = FastOutSlowInEasing),
-                        initialOffsetX = { (it / 16) * dir },
-                    )) togetherWith (fadeOut(animationSpec = tween(130)) +
-                    slideOutHorizontally(
-                        animationSpec = tween(180, easing = FastOutSlowInEasing),
-                        targetOffsetX = { -(it / 24) * dir },
-                    ))
+                fadeIn(animationSpec = tween(140, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(animationSpec = tween(80))
             },
             label = "tabTransition",
         ) { targetTab ->
@@ -1430,27 +1420,27 @@ private fun MiuixFloatingBottomBar(
         shape = CircleShape,
         color = tokens.navBar,
         border = BorderStroke(0.75.dp, borderColor),
-        shadowElevation = if (isDark) 10.dp else 8.dp,
+        shadowElevation = if (isDark) 6.dp else 5.dp,
         tonalElevation = 0.dp,
     ) {
-        BoxWithConstraints(
+        val tabs = MainTab.entries
+        val selectedIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
+        val animatedIndexState = animateFloatAsState(
+            targetValue = selectedIndex.toFloat(),
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f),
+            label = "navPillIndex",
+        )
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 5.dp, vertical = 5.dp),
         ) {
-            val tabs = MainTab.entries
-            val selectedIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
-            val tabWidth = maxWidth / tabs.size
-            val indicatorOffset by animateDpAsState(
-                targetValue = tabWidth * selectedIndex,
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
-                label = "navPillOffset",
-            )
+            // Pure GPU draw-phase translation: zero recomposition and zero relayout while sliding.
             Box(
                 modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .width(tabWidth)
+                    .fillMaxWidth(1f / tabs.size)
                     .fillMaxHeight()
+                    .graphicsLayer { translationX = size.width * animatedIndexState.value }
                     .clip(CircleShape)
                     .background(activePillBg),
             )
@@ -1462,7 +1452,7 @@ private fun MiuixFloatingBottomBar(
                     val selected = currentTab == tab
                     val contentColor by animateColorAsState(
                         targetValue = if (selected) tokens.accent else tokens.onCanvasSecondary,
-                        animationSpec = tween(180),
+                        animationSpec = tween(160),
                         label = "navItemColor",
                     )
                     val shortLabel = when (tab) {
@@ -1530,13 +1520,9 @@ private fun AppTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        AnimatedContent(
+        Crossfade(
             targetState = currentTab,
-            transitionSpec = {
-                (fadeIn(tween(170)) +
-                    slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 5 }) togetherWith
-                    fadeOut(tween(100))
-            },
+            animationSpec = tween(120),
             label = "topBarTitle",
         ) { tab ->
             if (isMiuix) {

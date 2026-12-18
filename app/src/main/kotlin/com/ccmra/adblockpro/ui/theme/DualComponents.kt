@@ -3,11 +3,9 @@ package com.ccmra.adblockpro.ui.theme
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
@@ -29,7 +27,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -41,7 +38,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -104,6 +100,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -242,7 +239,7 @@ fun PulsingStatusDot(
     ) {
         if (shouldPulse) {
             val infinite = rememberInfiniteTransition(label = "pulse")
-            val haloScale by infinite.animateFloat(
+            val haloScaleState = infinite.animateFloat(
                 initialValue = 1f,
                 targetValue = 2.1f,
                 animationSpec = infiniteRepeatable(
@@ -251,7 +248,7 @@ fun PulsingStatusDot(
                 ),
                 label = "haloScale",
             )
-            val haloAlpha by infinite.animateFloat(
+            val haloAlphaState = infinite.animateFloat(
                 initialValue = 0.34f,
                 targetValue = 0.08f,
                 animationSpec = infiniteRepeatable(
@@ -260,12 +257,18 @@ fun PulsingStatusDot(
                 ),
                 label = "haloAlpha",
             )
+            // Read animated values only inside graphicsLayer to avoid 120fps recomposition.
             Box(
                 modifier = Modifier
                     .size(7.dp)
-                    .scale(haloScale)
+                    .graphicsLayer {
+                        val s = haloScaleState.value
+                        scaleX = s
+                        scaleY = s
+                        alpha = haloAlphaState.value
+                    }
                     .clip(CircleShape)
-                    .background(color.copy(alpha = haloAlpha)),
+                    .background(color),
             )
         }
         Box(
@@ -492,7 +495,6 @@ fun DualSheenCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 420f))
                         .padding(insidePadding),
                     content = content,
                 )
@@ -513,7 +515,6 @@ fun DualSheenCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 420f))
                 .padding(insidePadding),
             content = content,
         )
@@ -547,6 +548,7 @@ fun m3HorizontalJoinedShape(isLeft: Boolean, outer: Dp = 20.dp, inner: Dp = 5.dp
 fun DualGroupedSection(
     items: List<@Composable () -> Unit>,
     modifier: Modifier = Modifier,
+    dividerStartInset: Dp = 64.dp,
 ) {
     if (items.isEmpty()) return
     val style = LocalUiStyle.current
@@ -557,7 +559,7 @@ fun DualGroupedSection(
                 rowContent()
                 if (idx < items.lastIndex) {
                     MiuixHorizontalDivider(
-                        modifier = Modifier.padding(start = 64.dp, end = 18.dp),
+                        modifier = Modifier.padding(start = dividerStartInset, end = 18.dp),
                         thickness = 0.5.dp,
                         color = tokens.divider,
                     )
@@ -624,7 +626,6 @@ fun DualCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
-    val isDark = LocalIsDarkTheme.current
     if (style == UiStyle.MIUIX && shape == null && borderColor == Color.Transparent) {
         MiuixCard(
             modifier = modifier.fillMaxWidth(),
@@ -643,7 +644,7 @@ fun DualCard(
             color = containerColor,
             contentColor = LocalAppTokens.current.onCanvas,
             border = if (borderColor == Color.Transparent) null else BorderStroke(if (style == UiStyle.MIUIX) 0.75.dp else 1.dp, borderColor),
-            shadowElevation = if (style == UiStyle.MIUIX && !isDark) 0.5.dp else 0.dp,
+            shadowElevation = 0.dp,
             tonalElevation = 0.dp,
         ) {
             Column(
@@ -1002,64 +1003,53 @@ fun DualSegmentedTabs(
         color = trackBg,
         border = null,
     ) {
-        BoxWithConstraints(
+        val count = tabs.size
+        val safeIdx = selectedIndex.coerceIn(0, count - 1)
+        val animatedIndexState = animateFloatAsState(
+            targetValue = safeIdx.toFloat(),
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+            label = "segIndicatorIndex",
+        )
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp),
+                .padding(3.dp)
+                .height(IntrinsicSize.Min),
         ) {
-            val count = tabs.size
-            val gap = 3.dp
-            val safeIdx = selectedIndex.coerceIn(0, count - 1)
-            val itemWidth = ((maxWidth - gap * (count - 1)).coerceAtLeast(0.dp)) / count
-            val indicatorOffset by animateDpAsState(
-                targetValue = (itemWidth + gap) * safeIdx,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f),
-                label = "segIndicatorOffset",
-            )
+            // Slide purely in graphicsLayer (draw phase) to avoid recomposition/relayout per frame.
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(itemWidth)
-                        .fillMaxHeight(),
-                    shape = innerShape,
-                    color = activeBg,
-                    shadowElevation = if (isMiuix && !isDark) 1.5.dp else 0.dp,
-                    tonalElevation = 0.dp,
-                ) {}
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(gap),
-                ) {
-                    tabs.forEachIndexed { idx, label ->
-                        val active = idx == safeIdx
-                        val labelColor by animateColorAsState(
-                            targetValue = if (active) activeFg else tokens.onCanvasSecondary,
-                            animationSpec = tween(160),
-                            label = "segTextColor",
+                    .fillMaxWidth(1f / count)
+                    .fillMaxHeight()
+                    .graphicsLayer { translationX = size.width * animatedIndexState.value }
+                    .clip(innerShape)
+                    .background(activeBg),
+            )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                tabs.forEachIndexed { idx, label ->
+                    val active = idx == safeIdx
+                    val labelColor by animateColorAsState(
+                        targetValue = if (active) activeFg else tokens.onCanvasSecondary,
+                        animationSpec = tween(150),
+                        label = "segTextColor",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(innerShape)
+                            .springClickable(pressedScale = 0.96f) { onSelected(idx) }
+                            .padding(vertical = 8.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = labelColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(innerShape)
-                                .springClickable(pressedScale = 0.96f) { onSelected(idx) }
-                                .padding(vertical = 8.dp, horizontal = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = labelColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                 }
             }
@@ -1534,7 +1524,7 @@ fun DualLoadingCard(
 ) {
     val tokens = LocalAppTokens.current
     val transition = rememberInfiniteTransition(label = "abp_loading_pulse")
-    val pulse by transition.animateFloat(
+    val pulseState = transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 0.78f,
         animationSpec = infiniteRepeatable(
@@ -1587,8 +1577,9 @@ fun DualLoadingCard(
                         modifier = Modifier
                             .fillMaxWidth(widthFraction)
                             .height(10.dp)
+                            .graphicsLayer { alpha = pulseState.value }
                             .background(
-                                color = tokens.cardHigh.copy(alpha = pulse),
+                                color = tokens.cardHigh,
                                 shape = RoundedCornerShape(6.dp),
                             ),
                     )

@@ -559,6 +559,7 @@ private fun DnsPolicyDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 DualGroupedSection(
+                    dividerStartInset = 18.dp,
                     items = listOf(
                         {
                             DualDropdownRow(
