@@ -83,6 +83,7 @@ import com.ccmra.adblockpro.data.AiAnalysisItem
 import com.ccmra.adblockpro.data.AiConfigState
 import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.AppRepository
+import com.ccmra.adblockpro.data.BundledCompanionUpdate
 import com.ccmra.adblockpro.data.DnsPolicyInfo
 import com.ccmra.adblockpro.data.DomainCheckResult
 import com.ccmra.adblockpro.data.InstalledAppInfo
@@ -214,6 +215,13 @@ fun AdBlockProApp(
     var diagnoseOutput by remember { mutableStateOf<String?>(null) }
     var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var availableRemoteVersion by remember { mutableStateOf(UiPreferencesStore.readCachedRemoteVersion(context)) }
+    var bundledCompanionUpdate by remember { mutableStateOf<BundledCompanionUpdate?>(null) }
+
+    LaunchedEffect(Unit, foregroundTick) {
+        runCatching { repository.checkBundledCompanionUpdate(context) }.getOrNull()?.let {
+            bundledCompanionUpdate = it
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!UiPreferencesStore.shouldCheckModuleUpdate(context)) return@LaunchedEffect
@@ -492,6 +500,7 @@ fun AdBlockProApp(
                         overviewLoading = overviewLoading,
                         hasIpv6Dns = hasIpv6Dns,
                         topBlocked = topBlockedDomains,
+                        bundledCompanionUpdate = bundledCompanionUpdate,
                         busyAction = busyAction,
                         isWide = isWide,
                         onRefresh = ::refreshOverview,
@@ -505,6 +514,12 @@ fun AdBlockProApp(
                         },
                         onEnableIpv6Smart = {
                             runAction("ipv6_dns") { repository.setIpv6DnsMode("redirect") }
+                        },
+                        onInstallBundledCompanion = {
+                            val script = bundledCompanionUpdate?.scriptPath.orEmpty()
+                            if (script.isNotBlank()) {
+                                runAction("install_companion") { repository.installBundledCompanion(script) }
+                            }
                         },
                         onQuickAllowDomain = { domain ->
                             runAction("quick_allow_top", afterRefreshLists = true) {
@@ -757,6 +772,7 @@ fun AdBlockProApp(
                         dnsPolicyLoading = dnsPolicyLoading,
                         busyAction = busyAction,
                         availableRemoteVersion = availableRemoteVersion,
+                        bundledCompanionUpdate = bundledCompanionUpdate,
                         onChangeStyle = { style ->
                             onUpdatePrefs(prefs.copy(style = style))
                             showMessage("已切换为「${style.label}」风格")
@@ -811,6 +827,12 @@ fun AdBlockProApp(
                                     UiPreferencesStore.writeUpdateCheckCache(context, ver)
                                 }
                                 updateCheckResult = res
+                            }
+                        },
+                        onInstallBundledCompanion = {
+                            val script = bundledCompanionUpdate?.scriptPath.orEmpty()
+                            if (script.isNotBlank()) {
+                                runAction("install_companion") { repository.installBundledCompanion(script) }
                             }
                         },
                         onOpenExternalUrl = ::openExternalUrl,

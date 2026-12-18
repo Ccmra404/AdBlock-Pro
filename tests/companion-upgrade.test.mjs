@@ -249,3 +249,29 @@ test('5. release workflow packages companion.version and customize.sh extracts i
   assert.equal(absentRes.status, 0, absentRes.stderr);
   assert.equal(existsSync(path.join(modAbsent, 'companion.version')), false);
 });
+
+test('6. self-upgrade uses --detach and prefers modules_update when present', async () => {
+  const installerSh = readFileSync(new URL('../scripts/install-companion.sh', import.meta.url), 'utf8');
+  assert.match(installerSh, /trap '' HUP PIPE/);
+  assert.match(installerSh, /trap 'rm -f "\$\{TMP_APK:-\}"' EXIT/);
+  assert.match(installerSh, /move_to_system_cgroup/);
+  assert.match(installerSh, /"--detach"/);
+
+  const h = harness({ standalone: true });
+  const detectDone = h.detect();
+  const detectCmd = h.pending.shift();
+  assert.match(detectCmd.command, /modules_update\/bindhosts_personal/);
+  detectCmd.resolve({ errno: 0, stdout: '__ABP_INSTALLED_VER=1\n__ABP_BUNDLED__\n__ABP_BUNDLED_VER=2\n' });
+  await detectDone;
+
+  const installDone = h.install();
+  const installCmd = h.pending.shift();
+  assert.match(installCmd.command, /modules_update\/bindhosts_personal/);
+  assert.match(installCmd.command, /install-companion\.sh" --detach/);
+  installCmd.resolve({
+    errno: 0,
+    stdout: '{"ok":true,"detached":true,"message":"正在后台更新伴侣 App，更新期间应用会自动关闭，几秒后重新打开即可"}\n',
+  });
+  await installDone;
+  assert.match(h.toastText(), /正在后台更新伴侣 App/);
+});

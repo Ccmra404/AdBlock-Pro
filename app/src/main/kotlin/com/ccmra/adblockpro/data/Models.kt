@@ -32,6 +32,19 @@ data class TopDomainsSnapshot(
     val queried: List<TopDomainStat> = emptyList(),
 )
 
+/** Local module-bundled companion APK version compared against installed app versionCode. */
+data class BundledCompanionUpdate(
+    val installedVersionCode: Long = 0L,
+    val bundledVersionCode: Long = 0L,
+    val scriptPath: String = "",
+) {
+    val hasUpdate: Boolean
+        get() = bundledVersionCode > 0L &&
+            installedVersionCode > 0L &&
+            bundledVersionCode > installedVersionCode &&
+            scriptPath.isNotBlank()
+}
+
 /** One active subscription reported by `dns_filter_json` in `bindhosts.sh --status`. */
 data class ActiveSubscription(
     val id: Long,
