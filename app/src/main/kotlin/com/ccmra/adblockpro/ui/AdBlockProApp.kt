@@ -3,18 +3,23 @@ package com.ccmra.adblockpro.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -73,7 +78,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +91,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -128,16 +139,16 @@ import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
 import com.ccmra.adblockpro.ui.theme.LocalModalSnackbarHostState
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
+import com.ccmra.adblockpro.ui.theme.ModalPresentation
 import com.ccmra.adblockpro.ui.theme.PulsingStatusDot
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.springClickable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.NavigationBar as MiuixNavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationItem as MiuixNavigationItem
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
 
@@ -485,6 +496,7 @@ fun AdBlockProApp(
         val filteringOn = snapshot?.core?.filteringEnabled ?: snapshot?.module?.filteringEnabled ?: true
         val heroTone = resolveHeroSummary(snapshot, filteringOn, loading = overviewLoading).tone
         AppTopBar(
+            currentTab = currentTab,
             statusTone = heroTone,
             unreadNotices = notices.size,
             isDark = isDark,
@@ -507,7 +519,7 @@ fun AdBlockProApp(
             },
             onQuickToggleStyle = {
                 val next = if (prefs.style == UiStyle.MIUIX) UiStyle.MATERIAL else UiStyle.MIUIX
-                onUpdatePrefs(prefs.copy(style = next))
+                onUpdatePrefs(prefs.copy(style = next, accent = prefs.accent.coerceFor(next)))
                 showMessage("已切换为「${next.label}」风格")
             },
             onQuickToggleTheme = {
@@ -518,17 +530,9 @@ fun AdBlockProApp(
     }
 
     val renderTabContent: @Composable (Modifier, Boolean) -> Unit = { contentMod, isWide ->
-        AnimatedContent(
-            targetState = currentTab,
+        KeepAliveTabHost(
+            activeTab = currentTab,
             modifier = contentMod,
-            transitionSpec = {
-                (fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
-                    slideInVertically(
-                        animationSpec = tween(220, easing = FastOutSlowInEasing),
-                        initialOffsetY = { it / 28 },
-                    )) togetherWith fadeOut(animationSpec = tween(120))
-            },
-            label = "tabTransition",
         ) { targetTab ->
             saveableStateHolder.SaveableStateProvider(targetTab) {
                 when (targetTab) {
@@ -684,6 +688,7 @@ fun AdBlockProApp(
                         sharedRules = sharedRules,
                         sharedRulesError = sharedRulesError,
                         openSharedRulesTrigger = openSharedRulesTrigger,
+                        isActiveTab = currentTab == MainTab.LISTS,
                         busyAction = busyAction,
                         onRefreshApps = {
                             scope.launch {
@@ -811,7 +816,7 @@ fun AdBlockProApp(
                         availableRemoteVersion = availableRemoteVersion,
                         bundledCompanionUpdate = bundledCompanionUpdate,
                         onChangeStyle = { style ->
-                            onUpdatePrefs(prefs.copy(style = style))
+                            onUpdatePrefs(prefs.copy(style = style, accent = prefs.accent.coerceFor(style)))
                             showMessage("已切换为「${style.label}」风格")
                         },
                         onChangeThemeMode = { mode -> onUpdatePrefs(prefs.copy(themeMode = mode)) },
@@ -1341,24 +1346,27 @@ fun AdBlockProApp(
                     )
                 }
             } else if (uiStyle == UiStyle.MIUIX) {
-                val navItems = remember {
-                    MainTab.entries.map { MiuixNavigationItem(label = it.label, icon = it.icon) }
-                }
                 MiuixScaffold(
                     containerColor = tokens.canvas,
                     topBar = { topBar(true) },
                     popupHost = miuixPopupHostWithSnackbar,
-                    bottomBar = {
-                        MiuixNavigationBar(
-                            items = navItems,
-                            selected = MainTab.entries.indexOf(currentTab),
-                            onClick = { idx -> MainTab.entries.getOrNull(idx)?.let { currentTab = it } },
-                            color = tokens.navBar,
-                        )
-                    },
                 ) { innerPadding ->
-                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                        renderTabContent(Modifier.fillMaxSize(), false)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = innerPadding.calculateTopPadding()),
+                    ) {
+                        CompositionLocalProvider(LocalFloatingBottomInset provides 96.dp) {
+                            renderTabContent(Modifier.fillMaxSize(), false)
+                        }
+                        MiuixFloatingBottomBar(
+                            currentTab = currentTab,
+                            onSelectTab = { currentTab = it },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
                     }
                     renderTopLevelDialogs()
                 }
@@ -1397,7 +1405,140 @@ fun AdBlockProApp(
 }
 
 @Composable
+private fun KeepAliveTabHost(
+    activeTab: MainTab,
+    modifier: Modifier = Modifier,
+    tabContent: @Composable (MainTab) -> Unit,
+) {
+    val visited = remember { mutableStateListOf(MainTab.HOME) }
+    if (activeTab !in visited) {
+        visited.add(activeTab)
+    }
+    val fade = remember { Animatable(1f) }
+    LaunchedEffect(activeTab) {
+        fade.snapTo(0.88f)
+        fade.animateTo(1f, tween(100, easing = FastOutSlowInEasing))
+    }
+    Layout(
+        modifier = modifier.graphicsLayer { alpha = fade.value },
+        content = {
+            visited.forEach { tab ->
+                key(tab) {
+                    Box(modifier = Modifier.layoutId(tab)) {
+                        tabContent(tab)
+                    }
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val activeMeasurable = measurables.firstOrNull { it.layoutId == activeTab }
+        val placeable = activeMeasurable?.measure(constraints)
+        val width = placeable?.width ?: constraints.minWidth
+        val height = placeable?.height ?: constraints.minHeight
+        layout(width, height) {
+            placeable?.placeRelative(0, 0)
+        }
+    }
+}
+
+@Composable
+private fun MiuixFloatingBottomBar(
+    currentTab: MainTab,
+    onSelectTab: (MainTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalAppTokens.current
+    val isDark = LocalIsDarkTheme.current
+    val activePillBg = if (isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.055f)
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(62.dp),
+        shape = CircleShape,
+        color = tokens.navBar,
+        border = BorderStroke(0.75.dp, borderColor),
+        shadowElevation = if (isDark) 6.dp else 5.dp,
+        tonalElevation = 0.dp,
+    ) {
+        val tabs = MainTab.entries
+        val selectedIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
+        val animatedIndexState = animateFloatAsState(
+            targetValue = selectedIndex.toFloat(),
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f),
+            label = "navPillIndex",
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 5.dp, vertical = 5.dp),
+        ) {
+            // Pure GPU draw-phase translation: zero recomposition and zero relayout while sliding.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(1f / tabs.size)
+                    .fillMaxHeight()
+                    .graphicsLayer { translationX = size.width * animatedIndexState.value }
+                    .clip(CircleShape)
+                    .background(activePillBg),
+            )
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEach { tab ->
+                    val selected = currentTab == tab
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) tokens.accent else tokens.onCanvasSecondary,
+                        animationSpec = tween(160),
+                        label = "navItemColor",
+                    )
+                    val shortLabel = when (tab) {
+                        MainTab.HOME -> "总览"
+                        MainTab.RULES -> "规则"
+                        MainTab.LISTS -> "名单"
+                        MainTab.SETTINGS -> "设置"
+                        MainTab.LOGS -> "日志"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { onSelectTab(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AppTopBar(
+    currentTab: MainTab,
     statusTone: HeroStateTone,
     unreadNotices: Int,
     isDark: Boolean,
@@ -1407,56 +1548,94 @@ private fun AppTopBar(
     onQuickToggleTheme: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(tokens.canvas)
             .let { if (applyStatusBarPadding) it.statusBarsPadding() else it }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(
+                horizontal = 16.dp,
+                vertical = if (isMiuix) 10.dp else 12.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(tokens.accentContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_tile),
-                    contentDescription = null,
-                    tint = if (isMiuix) tokens.accent else tokens.onAccentContainer,
-                    modifier = Modifier.size(21.dp),
+        Crossfade(
+            targetState = currentTab,
+            animationSpec = tween(120),
+            label = "topBarTitle",
+        ) { tab ->
+            if (isMiuix) {
+                if (tab == MainTab.HOME) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(36.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = tokens.card,
+                            shadowElevation = if (isDark) 0.dp else 1.5.dp,
+                            tonalElevation = 0.dp,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_tile),
+                                    contentDescription = null,
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "AdBlock Pro",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = tokens.onCanvas,
+                        )
+                        PulsingStatusDot(
+                            color = when (statusTone) {
+                                HeroStateTone.ACTIVE -> tokens.green
+                                HeroStateTone.BYPASS -> tokens.amber
+                                HeroStateTone.OFF, HeroStateTone.ERROR -> tokens.red
+                                HeroStateTone.PENDING -> tokens.onCanvasSecondary
+                            },
+                            active = statusTone == HeroStateTone.ACTIVE,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = tab.title,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = (-0.2).sp,
+                        ),
+                        color = tokens.onCanvas,
+                        modifier = Modifier.padding(start = 2.dp),
+                    )
+                }
+            } else {
+                // Pure AOSP single-layer TopAppBar: page title only, zero extra brand chrome.
+                Text(
+                    text = if (tab == MainTab.HOME) "AdBlock Pro" else tab.title,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.3).sp,
+                    ),
+                    color = tokens.onCanvas,
+                    modifier = Modifier.padding(start = 2.dp),
                 )
             }
-            Text(
-                text = "AdBlock Pro",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp,
-                ),
-                color = tokens.onCanvas,
-            )
-            PulsingStatusDot(
-                color = when (statusTone) {
-                    HeroStateTone.ACTIVE -> tokens.green
-                    HeroStateTone.BYPASS -> tokens.amber
-                    HeroStateTone.OFF, HeroStateTone.ERROR -> tokens.red
-                    HeroStateTone.PENDING -> tokens.onCanvasSecondary
-                },
-                active = statusTone == HeroStateTone.ACTIVE,
-            )
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isMiuix) 8.dp else 2.dp),
         ) {
             TopBarCircleAction(onClick = onOpenNotices) {
                 BadgedBox(
@@ -1469,7 +1648,7 @@ private fun AppTopBar(
                     Icon(
                         imageVector = Icons.Rounded.NotificationsNone,
                         contentDescription = "维护公告",
-                        tint = tokens.onCanvasSecondary,
+                        tint = if (isMiuix) tokens.onCanvas else tokens.onCanvasSecondary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -1478,7 +1657,7 @@ private fun AppTopBar(
                 Icon(
                     imageVector = Icons.Rounded.Style,
                     contentDescription = "切换界面风格",
-                    tint = tokens.onCanvasSecondary,
+                    tint = if (isMiuix) tokens.onCanvas else tokens.onCanvasSecondary,
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -1486,7 +1665,7 @@ private fun AppTopBar(
                 Icon(
                     imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                     contentDescription = "切换深浅模式",
-                    tint = tokens.onCanvasSecondary,
+                    tint = if (isMiuix) tokens.onCanvas else tokens.onCanvasSecondary,
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -1501,30 +1680,26 @@ private fun TopBarCircleAction(
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
-    val shape = RoundedCornerShape(12.dp)
+    val isDark = LocalIsDarkTheme.current
     if (isMiuix) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(shape)
-                .springClickable(pressedScale = 0.9f, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            content()
-        }
-    } else {
         Surface(
             modifier = Modifier
-                .size(38.dp)
-                .clip(shape)
-                .springClickable(pressedScale = 0.92f, onClick = onClick),
-            shape = shape,
-            color = tokens.cardHigh,
-            border = BorderStroke(1.dp, tokens.cardBorder),
+                .size(36.dp)
+                .clip(CircleShape)
+                .springClickable(pressedScale = 0.9f, onClick = onClick),
+            shape = CircleShape,
+            color = tokens.card,
+            shadowElevation = if (isDark) 0.dp else 1.5.dp,
+            tonalElevation = 0.dp,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 content()
             }
+        }
+    } else {
+        // Pure AOSP bare IconButton: zero card/outline container.
+        IconButton(onClick = onClick) {
+            content()
         }
     }
 }
@@ -1758,6 +1933,7 @@ private fun NoticeHistoryModal(
     onClose: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val isDark = LocalIsDarkTheme.current
     val unreadCount = items.count { !it.isRead }
     val sorted = remember(items) {
         items.sortedBy { if (it.isRead) 1 else 0 }
@@ -1773,8 +1949,9 @@ private fun NoticeHistoryModal(
         },
         onDismiss = onClose,
         dismissable = !busy,
-        maxWidthFraction = 0.84f,
-        maxWidth = 316.dp,
+        presentation = ModalPresentation.CENTER,
+        maxWidthFraction = 0.88f,
+        maxWidth = 356.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1832,7 +2009,10 @@ private fun NoticeHistoryModal(
                     val kindLabel = if (isPoll) "功能投票" else "维护公告"
                     val hasUrl = notice.url.startsWith("https://")
                     val alpha = if (notice.isRead) 0.78f else 1f
-                    DualCard(insidePadding = PaddingValues(12.dp)) {
+                    DualCard(
+                        containerColor = tokens.cardHigh.copy(alpha = if (isDark) 0.72f else 0.52f),
+                        insidePadding = PaddingValues(12.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

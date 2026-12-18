@@ -2,17 +2,17 @@ package com.ccmra.adblockpro.ui
 
 import android.content.Context
 
-/** Visual design system chosen by the user. Defaults to Material 3 on all devices. */
+/** Visual design system chosen by the user. Defaults to Miuix (HyperOS 3) as primary UI. */
 enum class UiStyle(val storageKey: String, val label: String, val subtitle: String) {
-    MATERIAL("material", "Material 3", "Android 原生 M3 分组卡片与胶囊导航"),
-    MIUIX("miuix", "澎湃 Miuix", "HyperOS 连续曲率圆角与澎湃分组卡片"),
+    MIUIX("miuix", "澎湃 Miuix", "HyperOS 3 悬浮底栏、一体白卡与雷达动效"),
+    MATERIAL("material", "Material 3", "Android 原生 M3 分段圆角卡片与莫奈取色"),
     ;
 
     companion object {
         fun fromKey(key: String?): UiStyle = when (key) {
-            MIUIX.storageKey -> MIUIX
             MATERIAL.storageKey -> MATERIAL
-            else -> MATERIAL
+            MIUIX.storageKey -> MIUIX
+            else -> MIUIX
         }
     }
 }
@@ -29,17 +29,23 @@ enum class ThemeMode(val storageKey: String, val label: String) {
     }
 }
 
-/** Curated accent palettes — crisp monochrome default, dynamic color opt-in only. */
+/** Curated accent palettes — monochrome for Miuix, pure Monet palettes for Material 3. */
 enum class AccentPalette(val storageKey: String, val label: String) {
     MONO("mono", "极简黑白"),
-    PURPLE("purple", "丁香紫"),
     BLUE("blue", "晴空蓝"),
     GREEN("green", "翡翠绿"),
+    PURPLE("purple", "丁香紫"),
     DYNAMIC("dynamic", "莫奈取色"),
     ;
 
+    fun coerceFor(style: UiStyle): AccentPalette =
+        if (style == UiStyle.MATERIAL && this == MONO) DYNAMIC else this
+
     companion object {
         fun fromKey(key: String?): AccentPalette = entries.firstOrNull { it.storageKey == key } ?: MONO
+
+        fun availableFor(style: UiStyle): List<AccentPalette> =
+            if (style == UiStyle.MATERIAL) entries.filter { it != MONO } else entries
     }
 }
 
@@ -62,15 +68,46 @@ enum class FontScaleOption(val storageKey: String, val label: String, val multip
 }
 
 data class UiPreferencesState(
-    val style: UiStyle = UiStyle.MATERIAL,
+    val style: UiStyle = UiStyle.MIUIX,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accent: AccentPalette = AccentPalette.MONO,
     val fontScale: FontScaleOption = FontScaleOption.SIZE_13,
 )
 
+internal data class ResolvedUiPreferences(
+    val state: UiPreferencesState,
+    val migratedStyleToMiuix: Boolean,
+)
+
+/**
+ * Pure preference resolver so one-time legacy `material` -> `miuix` silent migration
+ * is deterministic and covered by JVM unit tests.
+ */
+internal fun resolveLoadedUiPreferences(
+    storedStyle: String?,
+    storedTheme: String?,
+    storedAccent: String?,
+    storedFont: String?,
+    alreadyMigratedToMiuix: Boolean,
+): ResolvedUiPreferences {
+    val shouldMigrate = !alreadyMigratedToMiuix && (storedStyle == null || storedStyle == UiStyle.MATERIAL.storageKey)
+    val style = if (shouldMigrate) UiStyle.MIUIX else UiStyle.fromKey(storedStyle)
+    val accent = AccentPalette.fromKey(storedAccent).coerceFor(style)
+    return ResolvedUiPreferences(
+        state = UiPreferencesState(
+            style = style,
+            themeMode = ThemeMode.fromKey(storedTheme),
+            accent = accent,
+            fontScale = FontScaleOption.fromKey(storedFont),
+        ),
+        migratedStyleToMiuix = !alreadyMigratedToMiuix,
+    )
+}
+
 object UiPreferencesStore {
     private const val PREFS = "abp_ui_prefs"
     private const val KEY_STYLE = "ui_style_v2"
+    private const val KEY_STYLE_MIGRATED_MIUIX = "ui_style_migrated_miuix_v1"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_ACCENT = "accent_palette"
     private const val KEY_FONT_SCALE = "font_scale_v2"
@@ -97,19 +134,30 @@ object UiPreferencesStore {
 
     fun read(context: Context): UiPreferencesState {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return UiPreferencesState(
-            style = UiStyle.fromKey(prefs.getString(KEY_STYLE, null)),
-            themeMode = ThemeMode.fromKey(prefs.getString(KEY_THEME, null)),
-            accent = AccentPalette.fromKey(prefs.getString(KEY_ACCENT, null)),
-            fontScale = FontScaleOption.fromKey(prefs.getString(KEY_FONT_SCALE, null)),
+        val resolved = resolveLoadedUiPreferences(
+            storedStyle = prefs.getString(KEY_STYLE, null),
+            storedTheme = prefs.getString(KEY_THEME, null),
+            storedAccent = prefs.getString(KEY_ACCENT, null),
+            storedFont = prefs.getString(KEY_FONT_SCALE, null),
+            alreadyMigratedToMiuix = prefs.getBoolean(KEY_STYLE_MIGRATED_MIUIX, false),
         )
+        if (resolved.migratedStyleToMiuix) {
+            prefs.edit()
+                .putBoolean(KEY_STYLE_MIGRATED_MIUIX, true)
+                .putString(KEY_STYLE, resolved.state.style.storageKey)
+                .putString(KEY_ACCENT, resolved.state.accent.storageKey)
+                .apply()
+        }
+        return resolved.state
     }
 
     fun write(context: Context, state: UiPreferencesState) {
+        val normalizedAccent = state.accent.coerceFor(state.style)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_STYLE_MIGRATED_MIUIX, true)
             .putString(KEY_STYLE, state.style.storageKey)
             .putString(KEY_THEME, state.themeMode.storageKey)
-            .putString(KEY_ACCENT, state.accent.storageKey)
+            .putString(KEY_ACCENT, normalizedAccent.storageKey)
             .putString(KEY_FONT_SCALE, state.fontScale.storageKey)
             .apply()
     }

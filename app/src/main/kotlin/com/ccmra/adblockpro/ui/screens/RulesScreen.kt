@@ -72,6 +72,7 @@ import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import java.text.NumberFormat
@@ -120,7 +121,7 @@ fun RulesScreen(
 ) {
     val tokens = LocalAppTokens.current
     val clipboard = LocalClipboardManager.current
-    val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
+    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.CHINA) }
     val module = snapshot?.module
     val activeRules = snapshot?.core?.rules?.takeIf { it > 0 } ?: module?.blockedRules ?: 0
     val subscriptions = module?.subscriptions.orEmpty()
@@ -168,9 +169,10 @@ fun RulesScreen(
         else items.sortedByDescending { item -> item.brands.any { it.equals(deviceBrand, ignoreCase = true) } }
     }
 
+    val bottomInset = LocalFloatingBottomInset.current
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "rules_heading") {
@@ -179,11 +181,13 @@ fun RulesScreen(
 
         // Summary Hero Card (1:1 sheen aesthetic with WebUI rules-summary)
         item(key = "rules_summary") {
-            val summaryFg = if (LocalUiStyle.current == UiStyle.MIUIX) tokens.onCanvas else tokens.onAccentContainer
+            val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+            val summaryFg = if (isMiuix) tokens.onCanvas else tokens.onAccentContainer
+            val heroSecondaryBtnBg = if (isMiuix) null else tokens.card.copy(alpha = 0.76f)
             DualSheenCard(
                 containerColor = tokens.heroBg,
                 borderColor = tokens.heroBorder,
-                insidePadding = PaddingValues(18.dp),
+                insidePadding = PaddingValues(20.dp),
             ) {
                 Text(
                     text = "已加载规则条目",
@@ -221,6 +225,7 @@ fun RulesScreen(
                             if (next) activeTool = RulesMoreTool.NONE
                         },
                         enabled = !updatingRules,
+                        containerColor = heroSecondaryBtnBg,
                     )
                     DualPrimaryButton(
                         text = if (updatingRules) "更新中…" else "↻ 全部更新",
@@ -233,6 +238,7 @@ fun RulesScreen(
                             text = "更多 ⌄",
                             onClick = { moreMenuExpanded = true },
                             enabled = !updatingRules,
+                            containerColor = heroSecondaryBtnBg,
                         )
                         DualPopupMenu(
                             expanded = moreMenuExpanded,

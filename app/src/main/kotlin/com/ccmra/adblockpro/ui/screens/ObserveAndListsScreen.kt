@@ -107,6 +107,7 @@ import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
+import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.m3HorizontalJoinedShape
@@ -157,6 +158,7 @@ fun ObserveAndListsScreen(
     sharedRules: List<String>,
     sharedRulesError: String? = null,
     openSharedRulesTrigger: Int = 0,
+    isActiveTab: Boolean = true,
     busyAction: String?,
     onRefreshApps: () -> Unit,
     onStartTimedObservation: (pkg: String, durationSec: Int, sni: Boolean) -> Unit,
@@ -178,7 +180,7 @@ fun ObserveAndListsScreen(
 ) {
     val tokens = LocalAppTokens.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val numberFmt = NumberFormat.getIntegerInstance(Locale.CHINA)
+    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.CHINA) }
 
     var observeMode by rememberSaveable { mutableIntStateOf(0) } // 0 = 定时观察, 1 = 实时查询流
     var listTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 拦截名单, 1 = 放行名单
@@ -222,11 +224,11 @@ fun ObserveAndListsScreen(
         }
     }
 
-    LaunchedEffect(lifecycleOwner, observeMode, autoRefresh, selectedUid, queryLogEnabled) {
-        if (observeMode == 1 && autoRefresh && queryLogEnabled != false) {
+    LaunchedEffect(lifecycleOwner, isActiveTab, observeMode, autoRefresh, selectedUid, queryLogEnabled) {
+        if (isActiveTab && observeMode == 1 && autoRefresh && queryLogEnabled != false) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    delay(3_000L)
+                    delay(5_000L)
                     onRefreshQueryLog()
                 }
             }
@@ -241,9 +243,10 @@ fun ObserveAndListsScreen(
         if (q.isEmpty()) currentDomains else currentDomains.filter { it.lowercase().contains(q) }
     }
 
+    val bottomInset = LocalFloatingBottomInset.current
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "lists_heading") {
@@ -252,10 +255,13 @@ fun ObserveAndListsScreen(
 
         // 1. Prominent Domain Observation Card (clean sheen surface, no watermark clutter)
         item(key = "observation_card") {
+            val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+            val heroFg = if (isMiuix) tokens.onCanvas else tokens.onAccentContainer
+            val heroSubFg = if (isMiuix) tokens.onCanvasSecondary else tokens.onAccentContainer.copy(alpha = 0.76f)
             DualSheenCard(
                 containerColor = tokens.heroBg,
                 borderColor = tokens.heroBorder,
-                insidePadding = PaddingValues(18.dp),
+                insidePadding = PaddingValues(20.dp),
                 watermarkTint = null,
             ) {
                 Row(
@@ -273,12 +279,12 @@ fun ObserveAndListsScreen(
                         Text(
                             text = "域名观察",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = tokens.onCanvas,
+                            color = heroFg,
                         )
                         Text(
                             text = if (observeMode == 0) "开始时会重开应用并聚合抓取域名" else "零 Root 实时查看本机 DNS 请求",
                             style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onCanvasSecondary,
+                            color = heroSubFg,
                         )
                     }
                     FilterPillButton(
@@ -302,10 +308,9 @@ fun ObserveAndListsScreen(
                 if (observeMode == 0) {
                     // Timed Observation — clean 2-column control row matching WebUI .observe-controls
                     var durationMenuOpen by remember { mutableStateOf(false) }
-                    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
                     val fieldBg = if (isMiuix) tokens.cardHigh else tokens.card
-                    val fieldBorder = if (isMiuix) null else BorderStroke(1.dp, tokens.cardBorder)
-                    val fieldLabelColor = if (isMiuix) tokens.onCanvasSecondary else tokens.onAccentContainer
+                    val fieldBorder = if (isMiuix || tokens.cardBorder == androidx.compose.ui.graphics.Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
+                    val fieldLabelColor = heroSubFg
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
