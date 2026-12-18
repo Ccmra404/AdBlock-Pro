@@ -197,6 +197,25 @@ class AppRepository(
         else ActionResult(false, AppDataParsers.friendlyError(res.error))
     }
 
+    suspend fun editSubscriptionUrl(sub: ActiveSubscription, newUrl: String): ActionResult = withContext(io) {
+        val oldUrl = sub.sourceUrl.trim()
+        val cleanNew = newUrl.trim()
+        if (!oldUrl.startsWith("https://")) {
+            return@withContext ActionResult(false, "当前订阅不支持修改链接")
+        }
+        if (!cleanNew.startsWith("https://") || cleanNew.length > 2048) {
+            return@withContext ActionResult(false, "请输入有效的 HTTPS 订阅链接")
+        }
+        if (cleanNew == oldUrl) {
+            return@withContext ActionResult(false, "新链接与原链接相同")
+        }
+        val eventId = System.currentTimeMillis().toString()
+        val cmd = "sh $WEBUI_JOB config edit-source ${RootShell.quote(oldUrl)} ${RootShell.quote(cleanNew)} $eventId"
+        val res = Shell.run(cmd, 10_000L)
+        if (res.ok) ActionResult(true, "已修改订阅链接，点击「全部更新」后生效")
+        else ActionResult(false, AppDataParsers.friendlyError(res.error))
+    }
+
     suspend fun removeSubscription(sub: ActiveSubscription): ActionResult = withContext(io) {
         val trailing = if (sub.sourceUrl.startsWith("https://")) RootShell.quote(sub.sourceUrl) else System.currentTimeMillis().toString()
         val cmd = "sh $WEBUI_JOB config subscription-remove ${RootShell.quote(sub.url)} ${sub.listType} $trailing"
@@ -263,6 +282,19 @@ class AppRepository(
         runJobWithPolling("--update", "", "规则更新完成", 180_000L, onLog)
 
     // ---- Domain Observation (`--observe`) & Personal Lists ----
+
+    suspend fun clearAppCache(packageName: String, appLabel: String): ActionResult {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty() || pkg == "android" || pkg == "com.android.systemui") {
+            return ActionResult(false, "系统核心包不支持清理缓存")
+        }
+        return runJobSync(
+            action = "clear-app-cache",
+            arg = pkg,
+            successMsg = "已清理「$appLabel」缓存并停止其后台进程",
+            timeoutMs = 20_000L,
+        )
+    }
 
     suspend fun runObservationJob(
         durationSec: Int,

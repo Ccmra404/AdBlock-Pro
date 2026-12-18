@@ -105,6 +105,7 @@ fun RulesScreen(
     onAddCustomSource: (url: String, name: String) -> Unit,
     onToggleSubscription: (ActiveSubscription, Boolean) -> Unit,
     onRenameSubscription: (ActiveSubscription, String) -> Unit,
+    onEditSubscriptionUrl: (ActiveSubscription, String) -> Unit,
     onRemoveSubscription: (ActiveSubscription) -> Unit,
     onUpdateRules: () -> Unit,
     onCheckDomain: (String) -> Unit,
@@ -145,6 +146,8 @@ fun RulesScreen(
 
     var renameTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
     var renameDraft by remember { mutableStateOf("") }
+    var editUrlTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
+    var editUrlDraft by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
     var detailTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
     var rollbackTarget by remember { mutableStateOf<RuleHistoryEntry?>(null) }
@@ -399,9 +402,13 @@ fun RulesScreen(
             }
         }
 
-        // Optional More Tools: History Rollback or Domain Check
-        if (activeTool == RulesMoreTool.HISTORY) {
-            item(key = "tool_history") {
+        // Optional More Tools: History Rollback or Domain Check (animated expand/collapse matching Add panel)
+        item(key = "tool_history") {
+            AnimatedVisibility(
+                visible = activeTool == RulesMoreTool.HISTORY,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 val history = module?.history.orEmpty()
                 DualCard(insidePadding = PaddingValues(16.dp)) {
                     Row(
@@ -443,8 +450,13 @@ fun RulesScreen(
                     }
                 }
             }
-        } else if (activeTool == RulesMoreTool.DOMAIN_CHECK) {
-            item(key = "tool_domain_check") {
+        }
+        item(key = "tool_domain_check") {
+            AnimatedVisibility(
+                visible = activeTool == RulesMoreTool.DOMAIN_CHECK,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 DualCard(insidePadding = PaddingValues(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -537,6 +549,14 @@ fun RulesScreen(
                                 onRename = {
                                     renameTarget = sub
                                     renameDraft = sub.name
+                                },
+                                onEditUrl = if (sub.sourceUrl.startsWith("https://")) {
+                                    {
+                                        editUrlTarget = sub
+                                        editUrlDraft = sub.sourceUrl
+                                    }
+                                } else {
+                                    null
                                 },
                                 onCopyUrl = {
                                     clipboard.setText(AnnotatedString(sub.rawAddress))
@@ -664,6 +684,37 @@ fun RulesScreen(
                 onValueChange = { renameDraft = it },
                 placeholder = "输入新名称",
             )
+        }
+    }
+
+    editUrlTarget?.let { sub ->
+        val trimmedUrl = editUrlDraft.trim()
+        val canSave = trimmedUrl.startsWith("https://") && trimmedUrl != sub.sourceUrl && trimmedUrl.length <= 2048
+        DualConfirmDialog(
+            title = "修改订阅链接",
+            onDismiss = { editUrlTarget = null },
+            confirmText = "保存",
+            confirmEnabled = canSave,
+            onConfirm = {
+                editUrlTarget = null
+                onEditSubscriptionUrl(sub, trimmedUrl)
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "仅支持 HTTPS 订阅链接；保存后点击「全部更新」下载并替换生效。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                )
+                DualTextField(
+                    value = editUrlDraft,
+                    onValueChange = { editUrlDraft = it },
+                    placeholder = "https://example.com/rules.txt",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 4,
+                )
+            }
         }
     }
 
@@ -797,6 +848,7 @@ private fun SubscriptionRow(
     onToggle: (Boolean) -> Unit,
     onShowDetail: () -> Unit,
     onRename: () -> Unit,
+    onEditUrl: (() -> Unit)?,
     onCopyUrl: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -855,12 +907,15 @@ private fun SubscriptionRow(
                     expanded = menuOpen,
                     onDismiss = { menuOpen = false },
                     alignEnd = false,
-                    items = listOf(
-                        DualMenuOption(label = "查看详情", onClick = onShowDetail),
-                        DualMenuOption(label = "改名", onClick = onRename),
-                        DualMenuOption(label = "复制原始地址", onClick = onCopyUrl),
-                        DualMenuOption(label = "删除", danger = true, onClick = onRemove),
-                    ),
+                    items = buildList {
+                        add(DualMenuOption(label = "查看详情", onClick = onShowDetail))
+                        add(DualMenuOption(label = "改名", onClick = onRename))
+                        if (onEditUrl != null) {
+                            add(DualMenuOption(label = "修改链接", onClick = onEditUrl))
+                        }
+                        add(DualMenuOption(label = "复制原始地址", onClick = onCopyUrl))
+                        add(DualMenuOption(label = "删除", danger = true, onClick = onRemove))
+                    },
                 )
             }
             DualSwitch(

@@ -519,6 +519,9 @@ fun AdBlockProApp(
                         onRenameSubscription = { sub, newName ->
                             runAction("sub_rename", afterRefreshRules = true) { repository.renameSubscription(sub, newName) }
                         },
+                        onEditSubscriptionUrl = { sub, newUrl ->
+                            runAction("sub_edit_url", afterRefreshRules = true) { repository.editSubscriptionUrl(sub, newUrl) }
+                        },
                         onRemoveSubscription = { sub ->
                             runAction("sub_remove", afterRefreshRules = true) { repository.removeSubscription(sub) }
                         },
@@ -641,6 +644,9 @@ fun AdBlockProApp(
                                 observationError = res.error
                                 if (res.error == null) showMessage("观察完成，记录到 ${res.domains.size} 个域名")
                             }
+                        },
+                        onClearAppCache = { pkg, label ->
+                            runAction("clear_app_cache") { repository.clearAppCache(pkg, label) }
                         },
                         onRequestAiAnalysis = { domains, falsePositive ->
                             if (aiRunning || busyAction != null) return@ObserveAndListsScreen
