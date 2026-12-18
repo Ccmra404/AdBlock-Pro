@@ -8,7 +8,7 @@
 
 **不止于广告拦截**
 
-基于轻量化自研 **AdBlockPro DNS** 核心的 Android Root DNS 广告过滤、分应用控制与域名分析模块，兼容主流 AdGuard DNS 规则格式。
+面向 Android Root 的开源本地 DNS 过滤模块。基于轻量化自研 **AdBlockPro DNS** 核心，将「过滤、兼容、排错、管理」收敛为一套本地可控的工作流，并持续演进。
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)

@@ -8,7 +8,7 @@
 
 **More than ad blocking.**
 
-An open-source DNS ad blocker, per-app filtering and domain analysis module for rooted Android, built on the lightweight, self-developed **AdBlockPro DNS** core and compatible with mainstream AdGuard DNS rule formats.
+An open-source local DNS filtering module for rooted Android. Built on the lightweight, self-developed **AdBlockPro DNS** core, converging filtering, compatibility, diagnostics, and management into one locally controlled workflow—and continuously evolving.
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)
