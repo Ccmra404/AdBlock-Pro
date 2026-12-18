@@ -106,7 +106,7 @@
 
 1. 确认设备为 **Android ARM64**，已安装 **KernelSU**、**Magisk** 或 **APatch**（具备完整 BusyBox 与 IPv4 `iptables`，未对所有机型与 ROM 完成全量适配）。
 2. 在 Root 管理器刷入 `AdBlock-Pro-<版本>-arm64.zip` 并重启。
-3. 打开管理界面：可在 KernelSU / APatch 管理器直接打开模块 WebUI（Magisk 需兼容 `ksu.exec` 的宿主如 [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable)），并在「设置 → 关于」一键安装内置的 **原生伴侣 App**（`AdBlock-Pro.apk`，也可直接从 Release 下载安装）。详见 [管理器与工具兼容](docs/guide.md#管理器与工具兼容)。
+3. 打开管理界面：可在 KernelSU / APatch 管理器直接打开模块 WebUI（Magisk 需兼容 `ksu.exec` 的宿主如 [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable)），并在「设置 → 关于」一键安装随包内置的 **原生伴侣 App**（`AdBlock-Pro.apk`，也可从安装包解压手动安装）。详见 [管理器与工具兼容](docs/guide.md#管理器与工具兼容)。
 
 
 <details>

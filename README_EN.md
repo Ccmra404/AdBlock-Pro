@@ -99,7 +99,7 @@ Observe DNS requests for 5–30 seconds → optionally analyze selected domains 
 
 1. Download the official ARM64 module ZIP and matching SHA-256 file from [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest). A maintainer-provided [OpenList mirror](https://pan.112589.xyz/本地文件/AdBlock-Pro) is also available; verify the checksum. Do not install GitHub's automatically generated source archive. Automated Debug ZIP publishing is currently paused.
 2. Install with your root manager and reboot.
-3. Open the module WebUI (KernelSU/APatch directly from the manager; Magisk via a compatible `ksu.exec` host such as [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable)) and optionally install the bundled native companion app (`AdBlock-Pro.apk`) in one tap from Settings → About (or download the standalone APK from Releases).
+3. Open the module WebUI (KernelSU/APatch directly from the manager; Magisk via a compatible `ksu.exec` host such as [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable)) and optionally install the bundled native companion app (`AdBlock-Pro.apk`) in one tap from Settings → About (or extract it directly from the module ZIP).
 
 
 <details>
