@@ -149,7 +149,7 @@ fun Modifier.springClickable(
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -158,7 +158,11 @@ fun Modifier.springClickable(
         label = "pressScale",
     )
     this
-        .scale(scale)
+        .graphicsLayer {
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
+        }
         .clickable(
             interactionSource = interactionSource,
             indication = null,

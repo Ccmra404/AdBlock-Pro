@@ -158,6 +158,7 @@ fun ObserveAndListsScreen(
     sharedRules: List<String>,
     sharedRulesError: String? = null,
     openSharedRulesTrigger: Int = 0,
+    isActiveTab: Boolean = true,
     busyAction: String?,
     onRefreshApps: () -> Unit,
     onStartTimedObservation: (pkg: String, durationSec: Int, sni: Boolean) -> Unit,
@@ -223,8 +224,8 @@ fun ObserveAndListsScreen(
         }
     }
 
-    LaunchedEffect(lifecycleOwner, observeMode, autoRefresh, selectedUid, queryLogEnabled) {
-        if (observeMode == 1 && autoRefresh && queryLogEnabled != false) {
+    LaunchedEffect(lifecycleOwner, isActiveTab, observeMode, autoRefresh, selectedUid, queryLogEnabled) {
+        if (isActiveTab && observeMode == 1 && autoRefresh && queryLogEnabled != false) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     delay(5_000L)

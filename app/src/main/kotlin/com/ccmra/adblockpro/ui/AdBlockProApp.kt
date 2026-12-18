@@ -3,10 +3,10 @@ package com.ccmra.adblockpro.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -16,9 +16,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -77,7 +78,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +93,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -525,14 +530,9 @@ fun AdBlockProApp(
     }
 
     val renderTabContent: @Composable (Modifier, Boolean) -> Unit = { contentMod, isWide ->
-        AnimatedContent(
-            targetState = currentTab,
+        KeepAliveTabHost(
+            activeTab = currentTab,
             modifier = contentMod,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(140, easing = FastOutSlowInEasing)) togetherWith
-                    fadeOut(animationSpec = tween(80))
-            },
-            label = "tabTransition",
         ) { targetTab ->
             saveableStateHolder.SaveableStateProvider(targetTab) {
                 when (targetTab) {
@@ -688,6 +688,7 @@ fun AdBlockProApp(
                         sharedRules = sharedRules,
                         sharedRulesError = sharedRulesError,
                         openSharedRulesTrigger = openSharedRulesTrigger,
+                        isActiveTab = currentTab == MainTab.LISTS,
                         busyAction = busyAction,
                         onRefreshApps = {
                             scope.launch {
@@ -1404,6 +1405,43 @@ fun AdBlockProApp(
 }
 
 @Composable
+private fun KeepAliveTabHost(
+    activeTab: MainTab,
+    modifier: Modifier = Modifier,
+    tabContent: @Composable (MainTab) -> Unit,
+) {
+    val visited = remember { mutableStateListOf(MainTab.HOME) }
+    if (activeTab !in visited) {
+        visited.add(activeTab)
+    }
+    val fade = remember { Animatable(1f) }
+    LaunchedEffect(activeTab) {
+        fade.snapTo(0.88f)
+        fade.animateTo(1f, tween(100, easing = FastOutSlowInEasing))
+    }
+    Layout(
+        modifier = modifier.graphicsLayer { alpha = fade.value },
+        content = {
+            visited.forEach { tab ->
+                key(tab) {
+                    Box(modifier = Modifier.layoutId(tab)) {
+                        tabContent(tab)
+                    }
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val activeMeasurable = measurables.firstOrNull { it.layoutId == activeTab }
+        val placeable = activeMeasurable?.measure(constraints)
+        val width = placeable?.width ?: constraints.minWidth
+        val height = placeable?.height ?: constraints.minHeight
+        layout(width, height) {
+            placeable?.placeRelative(0, 0)
+        }
+    }
+}
+
+@Composable
 private fun MiuixFloatingBottomBar(
     currentTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
@@ -1467,7 +1505,10 @@ private fun MiuixFloatingBottomBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .clip(CircleShape)
-                            .springClickable(pressedScale = 0.94f) { onSelectTab(tab) },
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { onSelectTab(tab) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
