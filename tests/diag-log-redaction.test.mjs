@@ -777,3 +777,14 @@ test('--summary and exported bundle emit clean stderr and scrub trusted_wifi_ssi
   assert.ok(dump.stdout.includes('connected to [redacted] and switched from [redacted]'),
     'exported bundle replaces scrubbed SSIDs via build_scrub_list');
 });
+
+test('diag-export.sh redacts column-1 secrets and quoted multi-word values', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'service.log'),
+    'password="top secret words"\ntoken=col1secret999\nssid="My Home WiFi"\n');
+  const res = f.run(['--summary']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(!res.stdout.includes('top secret words'), 'quoted multi-word password must be redacted');
+  assert.ok(!res.stdout.includes('col1secret999'), 'col-1 token must be redacted');
+  assert.ok(!res.stdout.includes('My Home WiFi'), 'col-1 quoted SSID must be redacted');
+});

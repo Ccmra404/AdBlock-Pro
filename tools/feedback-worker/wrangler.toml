@@ -4,6 +4,7 @@ compatibility_date = "2026-12-01"
 
 # Private GitHub repository that receives the feedback Issues.
 # Create it first (private): Ccmra404/AdBlock-Pro-Feedback
+[vars]
 GITHUB_REPO = "Ccmra404/AdBlock-Pro-Feedback"
 DAILY_LIMIT = "80"
 
@@ -20,5 +21,5 @@ DAILY_LIMIT = "80"
 #    `feedback.adblockpro` (AAAA 100:: works for a Worker-only route).
 # 2. Uncomment and redeploy:
 routes = [
-  { pattern = "abp-feedback.ccmra.top", custom_domain = true },
+  { pattern = "feedback.adblockpro.ccmra.top", custom_domain = true },
 ]

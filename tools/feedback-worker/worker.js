@@ -24,6 +24,7 @@ const MAX_ISSUE_BODY_CHARS = 60000;
 const DEDUP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_REPO = 'Ccmra404/AdBlock-Pro-Feedback';
 const DEFAULT_DAILY_LIMIT = 80;
+const DEFAULT_IP_DAILY_LIMIT = 5;
 
 // --- Secondary redaction ---------------------------------------------------
 // Each pattern replaces the credential itself, keeping the surrounding key so
@@ -102,11 +103,13 @@ export function validatePayload(payload) {
 // is bound it survives isolate recycling; otherwise it is per-isolate memory.
 const memory = {
   seq: new Map(), // date -> number of issues created today
+  ipCount: new Map(), // date:ipHash -> number of issues created today by IP
   dedup: new Map(), // key -> { id, expires }
 };
 
 export function __resetInMemoryState() {
   memory.seq.clear();
+  memory.ipCount.clear();
   memory.dedup.clear();
 }
 
@@ -126,6 +129,22 @@ function makeStore(env) {
         return;
       }
       memory.seq.set(date, n);
+    },
+    async getIpCount(date, ipHash) {
+      const k = `${date}:${ipHash}`;
+      if (kv) {
+        const raw = await kv.get(`ip:${k}`);
+        return raw ? Number.parseInt(raw, 10) || 0 : 0;
+      }
+      return memory.ipCount.get(k) || 0;
+    },
+    async setIpCount(date, ipHash, n) {
+      const k = `${date}:${ipHash}`;
+      if (kv) {
+        await kv.put(`ip:${k}`, String(n), { expirationTtl: 86400 });
+        return;
+      }
+      memory.ipCount.set(k, n);
     },
     async getDedup(key) {
       if (kv) return (await kv.get(`dedup:${key}`)) || null;
@@ -169,9 +188,11 @@ function utcDateKey(date = new Date()) {
   return `${y}${m}${d}`;
 }
 
-function clientIp(request) {
+function clientIp(request, env = {}) {
+  const trustCf = env.TRUST_CF_IP !== '0' && !env.VERCEL;
   return (
-    request.headers.get('cf-connecting-ip') ||
+    (trustCf ? request.headers.get('cf-connecting-ip') : null) ||
+    request.headers.get('x-vercel-forwarded-for')?.split(',')[0].trim() ||
     request.headers.get('x-real-ip') ||
     (request.headers.get('x-forwarded-for') || '').split(',')[0].trim() ||
     '0.0.0.0'
@@ -270,9 +291,10 @@ export async function handleSubmit(request, env = {}) {
     return json(500, { ok: false, error: 'relay_not_configured' });
   }
 
-  const ip = clientIp(request);
+  const ip = clientIp(request, env);
   const store = makeStore(env);
   const dateKey = utcDateKey();
+  const ipHash = await sha256Hex(ip);
   const dedupKey = await sha256Hex(`${ip}|${value.category}|${description.slice(0, 200)}`);
 
   // 10-minute idempotency: return the existing receipt, do not re-open.
@@ -294,15 +316,17 @@ export async function handleSubmit(request, env = {}) {
     return json(413, { ok: false, error: 'payload_too_large' });
   }
 
+  const ipLimit = Number.parseInt(env.IP_DAILY_LIMIT || '', 10) || DEFAULT_IP_DAILY_LIMIT;
+  const ipUsed = await store.getIpCount(dateKey, ipHash);
+  if (ipUsed >= ipLimit) {
+    return json(429, { ok: false, error: 'ip_rate_limited' });
+  }
+
   const limit = Number.parseInt(env.DAILY_LIMIT || '', 10) || DEFAULT_DAILY_LIMIT;
   const used = await store.getSeq(dateKey);
   if (used >= limit) {
     return json(429, { ok: false, error: 'daily_limit_reached' });
   }
-
-  const next = used + 1;
-  await store.setSeq(dateKey, next);
-  const receipt = `FB-${dateKey}-${String(next).padStart(4, '0')}`;
 
   let ghResponse;
   try {
@@ -325,6 +349,10 @@ export async function handleSubmit(request, env = {}) {
     return json(502, { ok: false, error: 'github_rejected' });
   }
 
+  const next = used + 1;
+  await store.setSeq(dateKey, next);
+  await store.setIpCount(dateKey, ipHash, ipUsed + 1);
+  const receipt = `FB-${dateKey}-${String(next).padStart(4, '0')}`;
   await store.setDedup(dedupKey, receipt);
   // Never leak the private repo URL or Issue number back to the client.
   return json(200, { ok: true, id: receipt });

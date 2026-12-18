@@ -249,14 +249,17 @@ BEGIN {
   if (match(line, /[Aa]uthorization[[:space:]]*[:=][[:space:]]*[A-Za-z]+[[:space:]]+[^[:space:]]+/)) {
     line = substr(line, 1, RSTART - 1) " authorization=[redacted]" substr(line, RSTART + RLENGTH)
   }
+  # Pad leading space so col-1 keys (e.g. password=..., ssid=...) match the same boundary rules.
+  line = " " line
   for (i = 1; i <= nk; i++) {
-    pattern = "[^A-Za-z0-9](" ci(raw[i]) ")[[:space:]]*[:=][[:space:]]*\"?[^\"[:space:],;]+"
+    pattern = "[^A-Za-z0-9](" ci(raw[i]) ")[[:space:]]*[:=][[:space:]]*(\"[^\"]*\"|[^\"[:space:],;]+)"
     gsub(pattern, " " raw[i] "=[redacted]", line)
   }
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]*[:=][[:space:]]*"[^"]*"/, " ssid=[redacted]", line)
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]*[:=][[:space:]]*[^[:space:],;"]+/, " ssid=[redacted]", line)
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]+"[^"]*"/, " ssid=[redacted]", line)
   gsub(/[^A-Za-z0-9]([Ss][Ss][Ii][Dd])[[:space:]]+[^[:space:],;"]+/, " ssid=[redacted]", line)
+  sub(/^ /, "", line)
   # Query names identify what the user browsed; the log keeps the label only.
   gsub(/[Qq][Nn][Aa][Mm][Ee][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "qname=[redacted]", line)
   gsub(/[Dd][Oo][Mm][Aa][Ii][Nn][[:space:]]*=[[:space:]]*[^[:space:],;]+/, "domain=[redacted]", line)
@@ -1088,14 +1091,15 @@ verify_stage() {
           token = substr(line, RSTART, RLENGTH)
           if (index(token, "://") == 0 && index(token, "rest:") == 0) { print "credential-pair"; exit }
         }
+        padded = " " line
         for (i = 1; i <= nk; i++) {
-          if (match(line, "[^A-Za-z0-9]" ci(raw[i]) "[[:space:]]*[:=][[:space:]]*\"?[^\"[:space:],;]+")) {
-            token = substr(line, RSTART, RLENGTH)
+          if (match(padded, "[^A-Za-z0-9]" ci(raw[i]) "[[:space:]]*[:=][[:space:]]*(\"[^\"]*\"|[^\"[:space:],;]+)")) {
+            token = substr(padded, RSTART, RLENGTH)
             if (token !~ /\[redacted\]"?$/) { print "secret-value"; exit }
           }
         }
-        if (match(line, /[^A-Za-z0-9][Ss][Ss][Ii][Dd][[:space:]]*[:=][[:space:]]*"?[^"[:space:],;]+/)) {
-          token = substr(line, RSTART, RLENGTH)
+        if (match(padded, /[^A-Za-z0-9][Ss][Ss][Ii][Dd][[:space:]]*[:=][[:space:]]*("[^"]*"|[^"[:space:],;]+)/)) {
+          token = substr(padded, RSTART, RLENGTH)
           if (token !~ /\[redacted\]"?$/) { print "ssid-value"; exit }
         }
         if (match(line, /[Qq][Nn][Aa][Mm][Ee][[:space:]]*=[[:space:]]*[^[:space:],;]+/)) {
