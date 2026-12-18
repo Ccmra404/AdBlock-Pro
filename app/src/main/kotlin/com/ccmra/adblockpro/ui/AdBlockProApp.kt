@@ -1590,19 +1590,19 @@ private fun NoticeSpotlightDialog(
             ) {
                 Surface(
                     modifier = Modifier
-                        .fillMaxWidth(0.84f)
-                        .widthIn(max = 312.dp),
-                    shape = RoundedCornerShape(24.dp),
+                        .fillMaxWidth(0.76f)
+                        .widthIn(max = 284.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = tokens.card,
                     border = BorderStroke(1.dp, tokens.cardBorder),
-                    shadowElevation = 10.dp,
+                    shadowElevation = 8.dp,
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         // Top eyebrow: tiny dot + type label, right counter + subtle close (marks read so it won't nag).
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 20.dp, end = 10.dp, top = 14.dp),
+                                .padding(start = 18.dp, end = 10.dp, top = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1650,15 +1650,15 @@ private fun NoticeSpotlightDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             Text(
                                 text = current.title,
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 17.sp,
+                                    fontSize = 16.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    lineHeight = 23.sp,
+                                    lineHeight = 22.sp,
                                 ),
                                 color = tokens.onCanvas,
                             )
@@ -1666,13 +1666,13 @@ private fun NoticeSpotlightDialog(
                                 Text(
                                     text = current.body,
                                     style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 22.sp,
+                                        fontSize = 13.sp,
+                                        lineHeight = 21.sp,
                                     ),
                                     color = tokens.onCanvasSecondary,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 240.dp)
+                                        .heightIn(max = 220.dp)
                                         .verticalScroll(rememberScrollState()),
                                 )
                             }
@@ -1773,6 +1773,8 @@ private fun NoticeHistoryModal(
         },
         onDismiss = onClose,
         dismissable = !busy,
+        maxWidthFraction = 0.84f,
+        maxWidth = 316.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1830,7 +1832,7 @@ private fun NoticeHistoryModal(
                     val kindLabel = if (isPoll) "功能投票" else "维护公告"
                     val hasUrl = notice.url.startsWith("https://")
                     val alpha = if (notice.isRead) 0.78f else 1f
-                    DualCard(insidePadding = PaddingValues(14.dp)) {
+                    DualCard(insidePadding = PaddingValues(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

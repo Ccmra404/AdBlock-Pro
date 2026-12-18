@@ -1645,6 +1645,8 @@ fun DualSheetModal(
     subtitle: String? = null,
     onDismiss: () -> Unit,
     dismissable: Boolean = true,
+    maxWidthFraction: Float = 0.92f,
+    maxWidth: Dp = Dp.Unspecified,
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -1746,7 +1748,8 @@ fun DualSheetModal(
                     ) {
                         Surface(
                             modifier = Modifier
-                                .fillMaxWidth(0.92f)
+                                .fillMaxWidth(maxWidthFraction)
+                                .then(if (maxWidth != Dp.Unspecified) Modifier.widthIn(max = maxWidth) else Modifier)
                                 .heightIn(max = 620.dp),
                             shape = RoundedCornerShape(24.dp),
                             color = tokens.canvas,
