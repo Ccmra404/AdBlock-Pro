@@ -46,6 +46,38 @@ object AppDataParsers {
         return null
     }
 
+    /** Parses `top_blocked_domains` and `top_queried_domains` from `GET /api/v1/stats`. */
+    fun parseTopDomains(body: String): TopDomainsSnapshot {
+        if (body.isBlank()) return TopDomainsSnapshot()
+        return TopDomainsSnapshot(
+            blocked = parseTopDomainArray(body, "top_blocked_domains"),
+            queried = parseTopDomainArray(body, "top_queried_domains"),
+        )
+    }
+
+    private fun parseTopDomainArray(body: String, key: String): List<TopDomainStat> {
+        val merged = LinkedHashMap<String, Long>()
+        for (obj in extractArrayObjects(body, key)) {
+            val quoteStart = obj.indexOf('"')
+            if (quoteStart < 0) continue
+            val (rawDomain, afterQuote) = readJsonStringWithEnd(obj, quoteStart + 1)
+            val domain = normalizeDomain(rawDomain)
+            if (domain.isEmpty()) continue
+            val colonIdx = obj.indexOf(':', afterQuote)
+            if (colonIdx < 0) continue
+            val count = Regex("^\\s*([0-9]+)\\s*[,}]")
+                .find(obj.substring(colonIdx + 1))
+                ?.groupValues
+                ?.get(1)
+                ?.toLongOrNull()
+                ?: continue
+            if (count > 0L) {
+                merged[domain] = (merged[domain] ?: 0L) + count
+            }
+        }
+        return merged.entries.map { (domain, count) -> TopDomainStat(domain = domain, count = count) }
+    }
+
     fun isValidDomain(input: String): Boolean {
         val domain = normalizeDomain(input)
         return domain.length in 3..253 && DOMAIN_PATTERN.matches(domain)
