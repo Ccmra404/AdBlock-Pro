@@ -709,7 +709,10 @@ func (s *Store) AddFilterKind(name, rawURL, kind string) (FilterList, error) {
 		*list = append(*list, added)
 		return nil
 	})
-	return added, err
+	if err != nil {
+		return FilterList{}, err
+	}
+	return s.filterByID(added.ID), nil
 }
 
 // RemoveFilter deletes a block or allow subscription list by URL.
