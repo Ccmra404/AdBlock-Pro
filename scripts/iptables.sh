@@ -216,15 +216,24 @@ redirect_status() {
   local count table chain present=0 unknown=0
   ipv4_redirect_status
   case "$?" in 0) present=1 ;; 1) ;; *) unknown=1 ;; esac
+  for chain in "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$SNI_OBS_CHAIN"; do
+    count=$(count_chain_jumps "$iptables_w" filter "$chain" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
+  done
   for table in nat filter; do
-    if [ "$table" = nat ]; then chain=ADGUARD_REDIRECT_DNS6
-    else chain=ADGUARD_BLOCK_DNS; fi
     check_ipv6_table_support "$table"
     case "$?" in
       0)
-        count=$(count_chain_jumps "$ip6tables_w" "$table" "$chain") && {
-          [ "$count" -eq 0 ] || present=1
-        } || unknown=1 ;;
+        if [ "$table" = nat ]; then
+          count=$(count_chain_jumps "$ip6tables_w" "$table" ADGUARD_REDIRECT_DNS6) && {
+            [ "$count" -eq 0 ] || present=1
+          } || unknown=1
+        else
+          for chain in ADGUARD_BLOCK_DNS "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN"; do
+            count=$(count_chain_jumps "$ip6tables_w" "$table" "$chain") && {
+              [ "$count" -eq 0 ] || present=1
+            } || unknown=1
+          done
+        fi ;;
       1) ;; # Explicitly unsupported, not a generic query error.
       *) unknown=1 ;;
     esac
@@ -550,6 +559,7 @@ ipv4_default_route_present() {
 }
 
 vpn_proxy_active() {
+  [ "$(cat "$STATE_DIR/vpn-compat" 2>/dev/null)" != off ] || return 1
   case "$(cat "$STATE_DIR/vpn-compat-state" 2>/dev/null)" in
     vpn|netproxy_tun|netproxy_ebpf) return 0 ;;
   esac
@@ -665,6 +675,8 @@ disable_ipv6_iptables() {
 # too. Callers should never be left with only half of the requested firewall.
 rollback_failed_enable() {
   disable_sni_nfqueue >/dev/null 2>&1 || true
+  disable_block_httpdns >/dev/null 2>&1 || true
+  disable_block_dot >/dev/null 2>&1 || true
   del_block_ipv6_dns >/dev/null 2>&1
   disable_ipv6_iptables >/dev/null 2>&1
   disable_per_app_tproxy >/dev/null 2>&1
@@ -762,16 +774,18 @@ enable)
   ;;
 disable)
   log "Disabling iptables and ipv6 DNS blocking" "禁用 iptables 和 ipv6 DNS 阻断"
-  # Fail-open cleanup: an observation chain must never outlive the firewall.
+  # Fail-open cleanup: always attempt every owned chain instead of aborting on the first error.
+  disable_rc=0
   disable_sni_nfqueue >/dev/null 2>&1 || true
-  disable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || exit 1
-  disable_per_app_tproxy || exit 1
+  disable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || disable_rc=1
+  disable_per_app_tproxy || disable_rc=1
 
-  del_block_ipv6_dns || exit 1
-  disable_ipv6_iptables || exit 1
-  disable_block_dot || exit 1
-  disable_block_httpdns || exit 1
-  disable_hotspot_dns || exit 1
+  del_block_ipv6_dns || disable_rc=1
+  disable_ipv6_iptables || disable_rc=1
+  disable_block_dot || disable_rc=1
+  disable_block_httpdns || disable_rc=1
+  disable_hotspot_dns || disable_rc=1
+  exit "$disable_rc"
   ;;
 sni-capable)
   # Fast, non-mutating capability query for the WebUI/status cache.

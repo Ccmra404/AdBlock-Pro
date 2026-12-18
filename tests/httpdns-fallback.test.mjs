@@ -152,6 +152,7 @@ function firewallFixture(t) {
     run,
     read: () => JSON.parse(readFileSync(stateFile, 'utf8')),
     vpn: mode => writeFileSync(path.join(stateDir, 'vpn-compat-state'), mode + '\n'),
+    vpnCompat: mode => writeFileSync(path.join(stateDir, 'vpn-compat'), mode + '\n'),
     exclude: () => writeFileSync(excluded, '0:com.example.excluded\n'),
   };
 }
@@ -321,6 +322,18 @@ test('iptables.sh rolls back only ADGUARD_BLOCK_HTTPDNS on rule failure and keep
   assert.deepEqual(state['ip6:filter:OUTPUT'], []);
   assert.equal(state['ip6:filter:ADGUARD_BLOCK_HTTPDNS'], undefined);
   assert.equal(state['nat:OUTPUT'].filter(x => x === '-j ADGUARD_REDIRECT_DNS').length, 1);
+});
+
+test('iptables.sh ignores stale vpn-compat-state when vpn-compat=off and reports orphaned HTTPDNS in status', t => {
+  const f = firewallFixture(t);
+  f.vpn('vpn');
+  f.vpnCompat('off');
+  const res = f.run('enable', { TEST_BLOCK_HTTPDNS: 'on' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(f.read()['filter:OUTPUT'], ['-j ADGUARD_BLOCK_HTTPDNS']);
+  const st = f.run('status');
+  assert.equal(st.status, 0, st.stderr);
+  assert.equal(st.stdout.trim(), 'present');
 });
 
 test('bindhosts.sh --set-httpdns validates input, persists atomically, and reapplies only when takeover is active', t => {

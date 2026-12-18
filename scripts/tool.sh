@@ -632,7 +632,8 @@ __locked)
     start) start_adguardhome ;;
     stop) stop_adguardhome ;;
     protect)
-      if [ ! -f "$MOD_PATH/disable" ] && [ ! -f "$MOD_PATH/remove" ] &&
+      mod_dir=$(active_mod_path 2>/dev/null || printf '%s\n' "$MOD_PATH")
+      if [ ! -f "$mod_dir/disable" ] && [ ! -f "$mod_dir/remove" ] &&
         [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then exit 75; fi
       "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
       redirect_state=$("$SCRIPT_DIR/iptables.sh" status 2>/dev/null)

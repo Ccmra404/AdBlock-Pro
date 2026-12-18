@@ -2849,9 +2849,13 @@ function syncStatusView() {
     updateTag($('.tag', serviceRows[1]), takeoverText(s), s?.dns_redirect === '1');
     setText('[data-recent-update]', s ? when(s.last_update) : '读取中');
   } else if (state.page === 'manage') {
-    for (const [key, on] of [['takeover', s?.dns_takeover === 'on'], ['vpn-compat', s?.vpn_compat === 'on'], ['autostart', s?.autostart !== 'off'], ['auto-update', s?.auto_update !== 'off']]) {
+    for (const [key, on] of [['takeover', s?.dns_takeover === 'on'], ['vpn-compat', s?.vpn_compat === 'on'], ['autostart', s?.autostart !== 'off'], ['auto-update', s?.auto_update !== 'off'], ['httpdns', s?.block_httpdns === 'on']]) {
       const input = $('[data-toggle="' + key + '"]');
       if (input && !state.busy && !input.disabled) input.checked = Boolean(s && on);
+    }
+    const ipv6Select = $('[data-ipv6-mode]');
+    if (ipv6Select && !state.busy && !ipv6Select.disabled && document.activeElement !== ipv6Select) {
+      ipv6Select.value = s?.ipv6_dns_mode || 'off';
     }
   } else if (state.page === 'rules') {
     setText('[data-rule-count]', loadedRuleCount(s));

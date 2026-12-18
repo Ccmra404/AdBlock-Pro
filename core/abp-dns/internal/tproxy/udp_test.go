@@ -60,4 +60,12 @@ func TestParseOrigDstAddrErrors(t *testing.T) {
 	if _, err := parseOrigDstAddr(family); err == nil {
 		t.Fatal("unexpected address family parsed without error")
 	}
+	// Trailing non-IP_ORIGDSTADDR cmsg with unaligned cmsg_len == len(oob) must not panic.
+	unaligned := make([]byte, 19)
+	binary.LittleEndian.PutUint64(unaligned[0:], 19)
+	binary.LittleEndian.PutUint32(unaligned[8:], uint32(cmsgLevelIP))
+	binary.LittleEndian.PutUint32(unaligned[12:], 99)
+	if _, err := parseOrigDstAddr(unaligned); err == nil {
+		t.Fatal("unaligned trailing non-origdst cmsg parsed without error")
+	}
 }
