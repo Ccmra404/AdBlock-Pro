@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)
-[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.2.md)
+[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.3.md)
 
 [![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-202124?style=flat-square&logo=android&logoColor=white)](#安装与校验)
 [![Root: Required](https://img.shields.io/badge/Root-Required-202124?style=flat-square)](#安装与校验)
@@ -26,22 +26,22 @@
 
 ## 主要功能
 
-- **本地 DNS 广告过滤**：轻量化 **AdBlockPro DNS** 核心，兼容主流 AdGuard DNS 规则格式（原生支持 `$denyallow=`、`$dnstype=`、`$important` 并对未实现修饰符严格 fail-closed 跳过）；广告过滤与系统 DNS 接管可独立控制。
+- **本地 DNS 广告过滤**：轻量化自研 **AdBlockPro DNS** 核心（紧凑 Arena 规则引擎），兼容主流 AdGuard DNS 规则格式（原生支持 `$denyallow=`、`$dnstype=`、`$important`、HTTPS/SVCB 阻断与 DDR Canary 拦截）；支持可选 **HTTPDNS 快速回退**与 **IPv6 智能双栈**，广告过滤与系统 DNS 接管可独立控制。
 - **[分应用 DNS 接管（TPROXY）](docs/application-filtering.md)**：Android 12+ 可按应用精确接管或排除，减少误拦截对正常应用的影响。
-- **[VPN / TUN 智能避让](docs/vpn-compatibility.md)**：按需暂停与恢复 DNS 接管，减少代理冲突。
-- **[应用域名观察与多类型检查](docs/shared-app-rules.md#短时应用观察)**：观察候选域名，按 `A` / `AAAA` / `HTTPS` 等记录类型追踪命中规则与真实订阅来源（可选 SNI 观察）。
-- **[AI 辅助识别](docs/ai-domain-analysis.md)**（可选）：辅助判断域名用途，由用户确认是否拦截。
+- **[VPN / TUN 智能避让](docs/vpn-compatibility.md)**：按需暂停与恢复 DNS 接管，支持看门狗自愈与临时 Root / 软重启兼容，减少代理冲突。
+- **[应用域名观察、实时查询流与拦截排行](docs/shared-app-rules.md#短时应用观察)**：观察候选域名与实时 DNS 查询流，提供本周拦截排行与本地 SDK 预标注，支持按 `A` / `AAAA` / `HTTPS` 等记录类型追踪命中规则与真实订阅来源（可选 SNI 观察）。
+- **[AI 辅助识别](docs/ai-domain-analysis.md)**（可选）：辅助判断域名用途与误杀排查，由用户确认是否拦截或放行。
 - **[社区共享规则](docs/shared-app-rules.md)**：浏览与同步经维护者审核的规则，也可主动提交候选。
 
-此外配套提供统一规则订阅（内置推荐目录在线刷新与自定义 HTTPS 链接）、每日更新、个人黑白名单导入导出、独立伴侣 App（无联网权限、一键安装）、应用内脱敏问题反馈、信任 Wi-Fi 自动暂停、上游 DNS 设置、拦截与缓存策略、配置备份与恢复、运行日志，以及 Material / Miuix 双界面风格。
+此外配套提供 **Jetpack Compose 纯原生双主题伴侣 App**（Material 3 / 澎湃 Miuix 双风格、Loopback 认证直连、一键安装/升级，同时完整保留模块 WebUI）、统一规则订阅（内置推荐目录在线刷新、自定义 HTTPS 链接与链接编辑）、每日更新、个人黑白名单导入导出（支持 hosts / AdAway 格式）、应用内脱敏问题反馈、信任 Wi-Fi 自动暂停、上游 DNS 设置、拦截与缓存策略、配置备份与恢复以及运行日志。
 
 ## 界面预览
 
-新版 WebUI 默认采用极简白主题与 Material 风格，支持切换 Miuix 风格、浅色/深色/跟随系统、主题色与多档字号。下图为 KernelSU 真机实拍截图；点击可查看原图。
+配套 **原生伴侣 App（v0.2.0）** 默认采用极简黑白主题与 Material 3 风格，支持一键切换 **澎湃 Miuix** 风格、浅色/深色/跟随系统、多套主题色（含莫奈取色）与全局多档字号，同时模块仍完整保留 WebUI 双轨可用。下图为 KernelSU 真机原生 App 实拍截图；点击可查看原图。
 
 <table>
 <tr>
-<td width="50%" valign="top" align="center"><strong>总览</strong><br><sub>运行状态与快捷操作</sub><br><br><a href="docs/assets/screenshots/overview.png"><img src="docs/assets/screenshots/overview.png" alt="总览页示例" width="280"></a></td>
+<td width="50%" valign="top" align="center"><strong>总览</strong><br><sub>运行状态、本周拦截排行与快捷操作</sub><br><br><a href="docs/assets/screenshots/overview.png"><img src="docs/assets/screenshots/overview.png" alt="总览页示例" width="280"></a></td>
 <td width="50%" valign="top" align="center"><strong>规则管理</strong><br><sub>深色 Miuix 与订阅列表</sub><br><br><a href="docs/assets/screenshots/rules-dark.png"><img src="docs/assets/screenshots/rules-dark.png" alt="深色规则管理示例" width="280"></a></td>
 </tr>
 <tr>
@@ -49,7 +49,7 @@
 <td width="50%" valign="top" align="center"><strong>分应用 DNS 接管（TPROXY）</strong><br><sub>按应用精确接管或排除</sub><br><br><a href="docs/assets/screenshots/app-filter-tproxy.png"><img src="docs/assets/screenshots/app-filter-tproxy.png" alt="分应用 DNS 接管（TPROXY）示例" width="280"></a></td>
 </tr>
 <tr>
-<td width="50%" valign="top" align="center"><strong>拦截与缓存策略</strong><br><sub>拦截响应与乐观缓存</sub><br><br><a href="docs/assets/screenshots/dns-policy.png"><img src="docs/assets/screenshots/dns-policy.png" alt="拦截与缓存策略展开态示例" width="280"></a></td>
+<td width="50%" valign="top" align="center"><strong>拦截与缓存策略</strong><br><sub>响应模式、IPv6 智能双栈与防绕过策略</sub><br><br><a href="docs/assets/screenshots/dns-policy.png"><img src="docs/assets/screenshots/dns-policy.png" alt="拦截与缓存策略弹窗示例" width="280"></a></td>
 <td width="50%" valign="top" align="center"><strong>应用内脱敏问题反馈</strong><br><sub>直接提交，自动脱敏</sub><br><br><a href="docs/assets/screenshots/feedback.png"><img src="docs/assets/screenshots/feedback.png" alt="应用内脱敏问题反馈弹窗示例" width="280"></a></td>
 </tr>
 </table>
@@ -88,7 +88,7 @@
 
 </details>
 
-> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心，并自动迁移受支持的旧版 AdGuard Home 配置字段；v0.15.2 进一步补强规则修饰符严格解析、`$denyallow=` 支持、多类型域名检查与旧版看门狗平滑接管。近期真机验证已在 KernelSU（Android 17 / ARM64）与 Magisk（Android 10 / ARM64，伴侣 App、WebUI 与统计路径）完成，APatch 及更多机型/代理组合仍未完成全量实测。
+> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心并自动迁移旧版受支持字段；v0.15.3 推出纯原生双主题伴侣 App（v0.2.0，与 WebUI 双轨并行）、紧凑 Arena 低内存引擎、HTTPS/SVCB 与 DDR 拦截、可选 HTTPDNS 快速回退、IPv6 智能双栈及本周拦截排行。近期真机验证已在 KernelSU（Android 17 / ARM64，原生伴侣 App v0.2.0、TPROXY、IPv6 智能双栈与统计链路）与 Magisk（Android 10 / ARM64）完成，APatch 及更多机型/代理组合仍未完成全量实测。
 
 <details>
 <summary>规则来源、导入与备份说明</summary>
@@ -106,24 +106,24 @@
 
 1. 确认设备为 **Android ARM64**，已安装 **KernelSU**、**Magisk** 或 **APatch**（具备完整 BusyBox 与 IPv4 `iptables`，未对所有机型与 ROM 完成全量适配）。
 2. 在 Root 管理器刷入 `AdBlock-Pro-<版本>-arm64.zip` 并重启。
-3. 打开模块 WebUI：KernelSU / APatch 可从管理器直接打开；Magisk 需使用兼容 `ksu.exec` 的 WebUI 宿主（如 [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable)，详见 [管理器与工具兼容](docs/guide.md#管理器与工具兼容)）。
+3. 打开管理界面：可在 KernelSU / APatch 管理器直接打开模块 WebUI（Magisk 需兼容 `ksu.exec` 的宿主如 [WebUI X](https://github.com/MMRLApp/WebUI-X-Portable)），并在「设置 → 关于」一键安装内置的 **原生伴侣 App**（`AdBlock-Pro.apk`，也可直接从 Release 下载安装）。详见 [管理器与工具兼容](docs/guide.md#管理器与工具兼容)。
 
 
 <details>
 <summary>安装前如何校验 SHA-256</summary>
 
-将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.2 为例，请将文件名替换为实际下载的版本：
+将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.3 为例，请将文件名替换为实际下载的版本：
 
 ```bash
 # Linux
-sha256sum AdBlock-Pro-v0.15.2-arm64.zip
+sha256sum AdBlock-Pro-v0.15.3-arm64.zip
 # macOS
-shasum -a 256 AdBlock-Pro-v0.15.2-arm64.zip
+shasum -a 256 AdBlock-Pro-v0.15.3-arm64.zip
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.2-arm64.zip
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.3-arm64.zip
 ```
 
 将计算得到的 64 位十六进制字符串与官方 Release 的 `.sha256` 文件核对（不区分大小写）；不一致时不要安装。
@@ -143,8 +143,8 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.2-arm64.zip
 </p>
 
 - **工作路径**：模块在接管范围内将设备 **IPv4 明文 TCP/UDP 53** 查询重定向到本地 **AdBlockPro DNS**（`abp-dns`），命中拦截、未命中放行至上游 DNS；可选分应用 DNS 接管（TPROXY）按真实客户端 UID 精确控制范围。
-- **控制面**：WebUI 通过本机 Unix Socket 控制 `abp-dns`，不依赖旧版浏览器管理后台；核心配置与规则缓存在模块私有目录。
-- **限制**：不是全流量代理，IPv6 DNS 默认不接管；**私人 DNS（DoT）、应用内 DoH/HTTPDNS、IP 直连、显式代理、已缓存内容及与正文同域的广告**可能绕过。
+- **控制面**：原生伴侣 App 优先通过本机 Loopback 认证接口直连核心（自动回退 `su`），WebUI 通过本机 Unix Socket 控制 `abp-dns`；核心配置与规则缓存在模块私有目录。
+- **限制**：不是全流量代理，IPv6 DNS 默认不接管（可在「拦截与缓存策略」按需切换智能双栈或强制阻断）；**私人 DNS（DoT）、应用内 DoH/HTTPDNS、IP 直连、显式代理、已缓存内容及与正文同域的广告**可能绕过。
 
 ## 文档导航
 
@@ -153,7 +153,7 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.2-arm64.zip
 | 安装、WebUI 与常见问题 | [完整使用指南](docs/guide.md) · [常见问题](docs/guide.md#常见问题) · [配置备份与恢复](docs/guide.md#导出与恢复默认设置) |
 | 功能专项说明 | [VPN 与代理兼容](docs/vpn-compatibility.md) · [分应用 DNS 接管](docs/application-filtering.md) · [共享规则与观察](docs/shared-app-rules.md) · [AI 域名分析](docs/ai-domain-analysis.md) |
 | 进阶设置与故障排查 | [DNS 上游设置](docs/dns-upstreams.md) · [Debug 版诊断](docs/adb-debug.md) · [网络诊断说明](docs/network-diagnostics.md) |
-| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.2 更新说明](docs/release-v0.15.2.md) · [规则来源维护](docs/rule-source-maintenance.md) · [升级与回退](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
+| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.3 更新说明](docs/release-v0.15.3.md) · [规则来源维护](docs/rule-source-maintenance.md) · [升级与回退](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
 
 ## 参与共建与支持
 
