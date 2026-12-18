@@ -594,6 +594,12 @@ func (c *Client) Close() error {
 			c.bgCancel()
 		}
 		c.bgWG.Wait()
+		for _, ep := range c.servers {
+			ep.resetConnections()
+		}
+		for _, ep := range c.fallbacks {
+			ep.resetConnections()
+		}
 		c.ClearCache()
 	})
 	return nil

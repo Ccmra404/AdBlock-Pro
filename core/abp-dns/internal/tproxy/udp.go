@@ -79,6 +79,9 @@ func parseOrigDstAddr(oob []byte) (netip.AddrPort, error) {
 			return parseSockaddrIn(oob[headerLen:msgLen])
 		}
 		pad := (msgLen + word - 1) &^ (word - 1)
+		if pad > len(oob) {
+			break
+		}
 		oob = oob[pad:]
 	}
 	return netip.AddrPort{}, errors.New("tproxy: no IP_ORIGDSTADDR control message")

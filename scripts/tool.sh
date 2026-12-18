@@ -615,7 +615,11 @@ recover)
   abp_mkdir_p "$RUNTIME_STATE/webui-jobs" || exit 1
   # Busy maintenance is not a failed recovery attempt. Acquired-lock failures
   # return 2 below, distinct from flock's busy exit 1 and stale request 75.
-  exec "$BB" flock -n "$RUNTIME_STATE/webui-jobs/worker.lock" "$BB" flock -n "$RUNTIME_STATE/update.lock" \
+  # Acquire DNS_TRANSITION_LOCK first (matching start|stop) so vpn-compat.sh
+  # invoked inside recover cannot AB-BA deadlock against start|stop.
+  export ABP_DNS_TRANSITION_LOCKED=1
+  exec "$BB" flock -n "$DNS_TRANSITION_LOCK" \
+    "$BB" flock -n "$RUNTIME_STATE/webui-jobs/worker.lock" "$BB" flock -n "$RUNTIME_STATE/update.lock" \
     "$BB" flock -n "$RUNTIME_STATE/runtime.lock" "$BB" sh "$0" __locked recover "$runtime_request"
   ;;
 protect)
@@ -632,7 +636,8 @@ __locked)
     start) start_adguardhome ;;
     stop) stop_adguardhome ;;
     protect)
-      if [ ! -f "$MOD_PATH/disable" ] && [ ! -f "$MOD_PATH/remove" ] &&
+      mod_dir=$(active_mod_path 2>/dev/null || printf '%s\n' "$MOD_PATH")
+      if [ ! -f "$mod_dir/disable" ] && [ ! -f "$mod_dir/remove" ] &&
         [ -r "$PID_FILE" ] && is_our_adguardhome "$(cat "$PID_FILE")"; then exit 75; fi
       "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
       redirect_state=$("$SCRIPT_DIR/iptables.sh" status 2>/dev/null)

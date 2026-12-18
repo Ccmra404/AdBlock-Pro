@@ -516,8 +516,16 @@ core_ready() {
   dns_listener_ready
 }
 
+module_disabled_or_removed() {
+  local mod_dir=$MOD_PATH
+  if [ ! -d "$mod_dir" ] && [ -z "${ABP_MODULE_DIR:-}" ] && [ -d /data/adb/modules_update/bindhosts_personal ]; then
+    mod_dir=/data/adb/modules_update/bindhosts_personal
+  fi
+  [ -f "$mod_dir/disable" ] || [ -f "$mod_dir/remove" ]
+}
+
 apply_redirect() {
-  [ ! -f "$MOD_PATH/disable" ] && [ ! -f "$MOD_PATH/remove" ] || return 1
+  ! module_disabled_or_removed || return 1
   load_dns_settings || { describe_safely error; return 1; }
   # An independent pause reason outranks the saved takeover preference. Return
   # 3 so callers can distinguish "left paused" from a firewall failure.
@@ -736,7 +744,7 @@ refresh() {
   takeover=$(read_switch "$STATE_DIR/dns-takeover")
   firewall_enabled=${enable_iptables:-true}
   if [ "$takeover" != on ] || [ "$firewall_enabled" != true ] ||
-     [ -f "$MOD_PATH/disable" ] || [ -f "$MOD_PATH/remove" ] || ! core_ready; then
+     module_disabled_or_removed || ! core_ready; then
     "$BB" sh "$FIREWALL" disable || { describe_safely error; return 1; }
     [ "$takeover" != unknown ] || { describe_safely error; echo '[!] DNS 接管偏好无法读取；未启用重定向。' >&2; return 1; }
     case "$firewall_enabled" in true|false) ;; *) describe_safely error; echo '[!] DNS 防火墙设置无效；未启用重定向。' >&2; return 1 ;; esac
