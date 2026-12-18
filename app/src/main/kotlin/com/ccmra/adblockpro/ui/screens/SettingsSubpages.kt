@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -51,6 +52,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,6 +86,7 @@ import com.ccmra.adblockpro.data.TrustedWifiState
 import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
+import com.ccmra.adblockpro.ui.theme.DualCheckbox
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
@@ -1474,8 +1477,7 @@ fun FeedbackModal(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    DualTonalButton(
-                        text = if (exporting) "正在导出本地诊断包…" else "离线或仅导出本地诊断包",
+                    TextButton(
                         enabled = !submitting && !exporting && descValid,
                         onClick = {
                             scope.launch {
@@ -1494,8 +1496,24 @@ fun FeedbackModal(
                                 }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = if (descValid && !submitting && !exporting) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.45f),
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (exporting) "正在导出本地诊断包…" else "离线或仅导出本地诊断包",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (descValid && !submitting && !exporting) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.45f),
+                        )
+                    }
                 }
             }
         } else {
@@ -1648,55 +1666,87 @@ fun FeedbackModal(
                     readOnly = submitting,
                 )
 
-                DualCard {
-                    DualSwitchRow(
-                        title = "附带脱敏诊断摘要",
-                        summary = "已剔除密码/密钥、查询记录、个人名单与 Wi-Fi 名",
-                        checked = includeDiag,
-                        enabled = !submitting,
-                        onCheckedChange = {
-                            includeDiag = it
-                            invalidatePreview()
-                        },
-                    )
-                    DualDivider()
+                // Compact, low-emphasis privacy/diagnostics attachment row (industry standard:
+                // secondary option uses Checkbox + inline preview link so it never competes with
+                // the main text input or primary submit CTA).
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tokens.cardHigh.copy(alpha = 0.55f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                previewOpen = !previewOpen
-                                if (previewOpen && descValid && previewText.isBlank() && !previewBusy) {
-                                    scope.launch {
-                                        previewBusy = true
-                                        previewError = null
-                                        try {
-                                            val (txt, err) = repository.previewFeedback(kind, description, contact, includeDiag)
-                                            if (err != null) {
-                                                previewError = err
-                                            } else {
-                                                previewText = txt
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        DualCheckbox(
+                            checked = includeDiag,
+                            enabled = !submitting,
+                            onCheckedChange = {
+                                includeDiag = it
+                                invalidatePreview()
+                            },
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = !submitting) {
+                                    includeDiag = !includeDiag
+                                    invalidatePreview()
+                                },
+                        ) {
+                            Text(
+                                text = "附带脱敏诊断摘要",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.onCanvas,
+                            )
+                            Text(
+                                text = "已剔除密码/密钥、查询记录、个人名单与 Wi-Fi 名",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    previewOpen = !previewOpen
+                                    if (previewOpen && descValid && previewText.isBlank() && !previewBusy) {
+                                        scope.launch {
+                                            previewBusy = true
+                                            previewError = null
+                                            try {
+                                                val (txt, err) = repository.previewFeedback(kind, description, contact, includeDiag)
+                                                if (err != null) {
+                                                    previewError = err
+                                                } else {
+                                                    previewText = txt
+                                                }
+                                            } finally {
+                                                previewBusy = false
                                             }
-                                        } finally {
-                                            previewBusy = false
                                         }
                                     }
                                 }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "预览将发送的脱敏内容",
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = tokens.accent,
-                        )
-                        Icon(
-                            imageVector = if (previewOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            tint = tokens.onCanvasSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "预览",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.accent,
+                            )
+                            Icon(
+                                imageVector = if (previewOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = tokens.accent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                     AnimatedVisibility(visible = previewOpen) {
                         Text(
@@ -1715,8 +1765,9 @@ fun FeedbackModal(
                             color = if (!previewError.isNullOrBlank()) tokens.red else tokens.onCanvasSecondary,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(tokens.cardHigh)
-                                .padding(12.dp),
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(tokens.card)
+                                .padding(10.dp),
                         )
                     }
                 }
