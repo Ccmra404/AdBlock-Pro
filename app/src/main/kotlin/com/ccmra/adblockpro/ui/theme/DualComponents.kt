@@ -2,9 +2,12 @@ package com.ccmra.adblockpro.ui.theme
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
@@ -26,16 +29,19 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -423,19 +429,29 @@ fun DualSheenCard(
 ) {
     val style = LocalUiStyle.current
     val isDark = LocalIsDarkTheme.current
+    val animatedBg by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "sheenBg",
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "sheenBorder",
+    )
     if (style == UiStyle.MIUIX) {
         // Refined 30dp Hero card harmonized with the porcelain card family, subtle pearlescent
         // diagonal sheen, crisp hairline border, and serene static radar shield crest.
         val tokens = LocalAppTokens.current
         val subtleBorder = if (borderColor != Color.Transparent) {
-            BorderStroke(1.dp, borderColor)
+            BorderStroke(1.dp, animatedBorder)
         } else {
             BorderStroke(0.75.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
         }
         Surface(
             modifier = modifier.fillMaxWidth(),
             shape = RoundedCornerShape(30.dp),
-            color = containerColor,
+            color = animatedBg,
             contentColor = tokens.onCanvas,
             border = subtleBorder,
             shadowElevation = if (isDark) 0.dp else 1.dp,
@@ -476,6 +492,7 @@ fun DualSheenCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 420f))
                         .padding(insidePadding),
                     content = content,
                 )
@@ -487,15 +504,16 @@ fun DualSheenCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
-        color = containerColor,
+        color = animatedBg,
         contentColor = LocalAppTokens.current.onCanvas,
-        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, animatedBorder),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 420f))
                 .padding(insidePadding),
             content = content,
         )
@@ -959,6 +977,7 @@ fun DualSegmentedTabs(
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (tabs.isEmpty()) return
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val isDark = LocalIsDarkTheme.current
@@ -983,37 +1002,64 @@ fun DualSegmentedTabs(
         color = trackBg,
         border = null,
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            tabs.forEachIndexed { idx, label ->
-                val active = idx == selectedIndex
+            val count = tabs.size
+            val gap = 3.dp
+            val safeIdx = selectedIndex.coerceIn(0, count - 1)
+            val itemWidth = ((maxWidth - gap * (count - 1)).coerceAtLeast(0.dp)) / count
+            val indicatorOffset by animateDpAsState(
+                targetValue = (itemWidth + gap) * safeIdx,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f),
+                label = "segIndicatorOffset",
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+            ) {
                 Surface(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(innerShape)
-                        .springClickable(pressedScale = 0.96f) { onSelected(idx) },
+                        .offset(x = indicatorOffset)
+                        .width(itemWidth)
+                        .fillMaxHeight(),
                     shape = innerShape,
-                    color = if (active) activeBg else Color.Transparent,
-                    shadowElevation = if (isMiuix && active && !isDark) 1.5.dp else 0.dp,
+                    color = activeBg,
+                    shadowElevation = if (isMiuix && !isDark) 1.5.dp else 0.dp,
                     tonalElevation = 0.dp,
+                ) {}
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            color = if (active) activeFg else tokens.onCanvasSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    tabs.forEachIndexed { idx, label ->
+                        val active = idx == safeIdx
+                        val labelColor by animateColorAsState(
+                            targetValue = if (active) activeFg else tokens.onCanvasSecondary,
+                            animationSpec = tween(160),
+                            label = "segTextColor",
                         )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(innerShape)
+                                .springClickable(pressedScale = 0.96f) { onSelected(idx) }
+                                .padding(vertical = 8.dp, horizontal = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = labelColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -1275,12 +1321,14 @@ fun FilterPillButton(
         selected -> if (isMiuix) tokens.accent else tokens.onAccentContainer
         else -> tokens.onCanvasSecondary
     }
+    val animatedBg by animateColorAsState(bg, tween(160), label = "pillBg")
+    val animatedFg by animateColorAsState(fg, tween(160), label = "pillFg")
     Surface(
         modifier = modifier
             .clip(shape)
             .springClickable(enabled = enabled, pressedScale = 0.95f, onClick = onClick),
         shape = shape,
-        color = bg,
+        color = animatedBg,
         border = if (isMiuix) null else BorderStroke(
             1.dp,
             if (selected && enabled) tokens.accent.copy(alpha = 0.25f) else tokens.cardBorder,
@@ -1291,7 +1339,7 @@ fun FilterPillButton(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            color = fg,
+            color = animatedFg,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
         )

@@ -5,13 +5,18 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,9 +33,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -524,11 +531,16 @@ fun AdBlockProApp(
             targetState = currentTab,
             modifier = contentMod,
             transitionSpec = {
-                (fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
-                    slideInVertically(
-                        animationSpec = tween(220, easing = FastOutSlowInEasing),
-                        initialOffsetY = { it / 28 },
-                    )) togetherWith fadeOut(animationSpec = tween(120))
+                val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                (fadeIn(animationSpec = tween(210, easing = FastOutSlowInEasing)) +
+                    slideInHorizontally(
+                        animationSpec = tween(230, easing = FastOutSlowInEasing),
+                        initialOffsetX = { (it / 16) * dir },
+                    )) togetherWith (fadeOut(animationSpec = tween(130)) +
+                    slideOutHorizontally(
+                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                        targetOffsetX = { -(it / 24) * dir },
+                    ))
             },
             label = "tabTransition",
         ) { targetTab ->
@@ -1421,49 +1433,72 @@ private fun MiuixFloatingBottomBar(
         shadowElevation = if (isDark) 10.dp else 8.dp,
         tonalElevation = 0.dp,
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 5.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            MainTab.entries.forEach { tab ->
-                val selected = currentTab == tab
-                val contentColor = if (selected) tokens.accent else tokens.onCanvasSecondary
-                val shortLabel = when (tab) {
-                    MainTab.HOME -> "总览"
-                    MainTab.RULES -> "规则"
-                    MainTab.LISTS -> "名单"
-                    MainTab.SETTINGS -> "设置"
-                    MainTab.LOGS -> "日志"
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(if (selected) activePillBg else Color.Transparent)
-                        .springClickable(pressedScale = 0.94f) { onSelectTab(tab) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = contentColor,
-                        modifier = Modifier.size(20.dp),
+            val tabs = MainTab.entries
+            val selectedIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
+            val tabWidth = maxWidth / tabs.size
+            val indicatorOffset by animateDpAsState(
+                targetValue = tabWidth * selectedIndex,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+                label = "navPillOffset",
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(tabWidth)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(activePillBg),
+            )
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEach { tab ->
+                    val selected = currentTab == tab
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) tokens.accent else tokens.onCanvasSecondary,
+                        animationSpec = tween(180),
+                        label = "navItemColor",
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = shortLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = contentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val shortLabel = when (tab) {
+                        MainTab.HOME -> "总览"
+                        MainTab.RULES -> "规则"
+                        MainTab.LISTS -> "名单"
+                        MainTab.SETTINGS -> "设置"
+                        MainTab.LOGS -> "日志"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.94f) { onSelectTab(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -1495,70 +1530,80 @@ private fun AppTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        if (isMiuix) {
-            if (currentTab == MainTab.HOME) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Surface(
-                        modifier = Modifier.size(36.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = tokens.card,
-                        shadowElevation = if (isDark) 0.dp else 1.5.dp,
-                        tonalElevation = 0.dp,
+        AnimatedContent(
+            targetState = currentTab,
+            transitionSpec = {
+                (fadeIn(tween(170)) +
+                    slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 5 }) togetherWith
+                    fadeOut(tween(100))
+            },
+            label = "topBarTitle",
+        ) { tab ->
+            if (isMiuix) {
+                if (tab == MainTab.HOME) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_tile),
-                                contentDescription = null,
-                                tint = tokens.accent,
-                                modifier = Modifier.size(21.dp),
-                            )
+                        Surface(
+                            modifier = Modifier.size(36.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = tokens.card,
+                            shadowElevation = if (isDark) 0.dp else 1.5.dp,
+                            tonalElevation = 0.dp,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_tile),
+                                    contentDescription = null,
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
                         }
+                        Text(
+                            text = "AdBlock Pro",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            color = tokens.onCanvas,
+                        )
+                        PulsingStatusDot(
+                            color = when (statusTone) {
+                                HeroStateTone.ACTIVE -> tokens.green
+                                HeroStateTone.BYPASS -> tokens.amber
+                                HeroStateTone.OFF, HeroStateTone.ERROR -> tokens.red
+                                HeroStateTone.PENDING -> tokens.onCanvasSecondary
+                            },
+                            active = statusTone == HeroStateTone.ACTIVE,
+                        )
                     }
+                } else {
                     Text(
-                        text = "AdBlock Pro",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
+                        text = tab.title,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.Normal,
                             letterSpacing = (-0.2).sp,
                         ),
                         color = tokens.onCanvas,
-                    )
-                    PulsingStatusDot(
-                        color = when (statusTone) {
-                            HeroStateTone.ACTIVE -> tokens.green
-                            HeroStateTone.BYPASS -> tokens.amber
-                            HeroStateTone.OFF, HeroStateTone.ERROR -> tokens.red
-                            HeroStateTone.PENDING -> tokens.onCanvasSecondary
-                        },
-                        active = statusTone == HeroStateTone.ACTIVE,
+                        modifier = Modifier.padding(start = 2.dp),
                     )
                 }
             } else {
+                // Pure AOSP single-layer TopAppBar: page title only, zero extra brand chrome.
                 Text(
-                    text = currentTab.title,
+                    text = if (tab == MainTab.HOME) "AdBlock Pro" else tab.title,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 27.sp,
-                        fontWeight = FontWeight.Normal,
-                        letterSpacing = (-0.2).sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.3).sp,
                     ),
                     color = tokens.onCanvas,
                     modifier = Modifier.padding(start = 2.dp),
                 )
             }
-        } else {
-            // Pure AOSP single-layer TopAppBar: page title only, zero extra brand chrome.
-            Text(
-                text = if (currentTab == MainTab.HOME) "AdBlock Pro" else currentTab.title,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = (-0.3).sp,
-                ),
-                color = tokens.onCanvas,
-                modifier = Modifier.padding(start = 2.dp),
-            )
         }
 
         Row(
