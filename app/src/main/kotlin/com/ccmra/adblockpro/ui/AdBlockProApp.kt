@@ -264,12 +264,13 @@ fun AdBlockProApp(
                 } else {
                     loaded
                 }
-                val top = runCatching { repository.loadTopDomains() }.getOrNull()
-                if (top != null) {
-                    topBlockedDomains = top.blocked
-                }
             } finally {
                 overviewLoading = false
+            }
+            // Refresh Top-N stats after releasing overviewLoading so slow fallback never blocks first paint.
+            val top = runCatching { repository.loadTopDomains() }.getOrNull()
+            if (top != null) {
+                topBlockedDomains = top.blocked
             }
         }
     }
@@ -379,8 +380,8 @@ fun AdBlockProApp(
         block: suspend () -> ActionResult,
     ) {
         if (busyAction != null) return
+        busyAction = label
         scope.launch {
-            busyAction = label
             val res = try {
                 block()
             } finally {

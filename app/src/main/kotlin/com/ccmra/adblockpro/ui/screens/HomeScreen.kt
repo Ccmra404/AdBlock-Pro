@@ -240,8 +240,9 @@ fun HomeScreen(
 
         val showIpv6BypassHint = hasIpv6Dns &&
             module != null &&
-            module.coreRunning &&
-            module.takeoverOn &&
+            heroSummary.tone == HeroStateTone.ACTIVE &&
+            filteringOn &&
+            module.dnsRedirect &&
             !module.privateDnsConflict &&
             module.ipv6DnsMode == "off"
         if (showIpv6BypassHint) {
@@ -503,12 +504,20 @@ fun HomeScreen(
     }
 
     if (showTopBlockedModal) {
-        val maxCount = (topBlocked.firstOrNull()?.count ?: 1L).coerceAtLeast(1L)
+        val maxCount = (topBlocked.maxOfOrNull { it.count } ?: 1L).coerceAtLeast(1L)
         DualSheetModal(
             title = "本周拦截排行",
-            subtitle = "前 ${topBlocked.size} 个高频拦截域名 · 按命中次数降序",
+            subtitle = if (topBlocked.isEmpty()) "暂无本周拦截记录" else "前 ${topBlocked.size} 个高频拦截域名 · 按命中次数降序",
             onDismiss = { showTopBlockedModal = false },
         ) {
+            if (topBlocked.isEmpty()) {
+                Text(
+                    text = "本周拦截统计已清空或尚无命中记录。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -603,6 +612,7 @@ fun HomeScreen(
                     }
                     if (idx < topBlocked.lastIndex) DualDivider()
                 }
+            }
             }
         }
     }

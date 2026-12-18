@@ -4,6 +4,7 @@ import android.Manifest
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -174,7 +175,7 @@ class MainActivity : ComponentActivity() {
                         onToggleStatusNotification = ::handleStatusNotificationToggle,
                         onRefreshPrivateDns = {
                             privateDnsMode = null
-                            updatePrivateDns(currentLinkProperties())
+                            refreshActiveNetwork()
                         },
                     )
                 }
@@ -187,7 +188,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         registerPrivateDnsWatch()
-        updatePrivateDns(currentLinkProperties())
+        refreshActiveNetwork()
         statusNotificationEnabled = StatusNotificationManager.isEnabled(this) &&
             StatusNotificationManager.hasPermission(this)
         StatusNotificationManager.refresh(this)
@@ -268,11 +269,20 @@ class MainActivity : ComponentActivity() {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                updatePrivateDns(linkProperties)
+                updatePrivateDns(network, linkProperties)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val props = try {
+                    manager.getLinkProperties(network)
+                } catch (_: Exception) {
+                    null
+                }
+                updatePrivateDns(network, props, networkCapabilities)
             }
 
             override fun onLost(network: Network) {
-                updatePrivateDns(null)
+                refreshActiveNetwork()
             }
         }
         try {
@@ -293,16 +303,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun currentLinkProperties(): LinkProperties? {
-        val manager = getSystemService(ConnectivityManager::class.java) ?: return null
-        return try {
-            manager.activeNetwork?.let { manager.getLinkProperties(it) }
+    private fun refreshActiveNetwork() {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val network = try {
+            manager?.activeNetwork
         } catch (_: Exception) {
             null
         }
+        val props = try {
+            network?.let { manager?.getLinkProperties(it) }
+        } catch (_: Exception) {
+            null
+        }
+        updatePrivateDns(network, props)
     }
 
-    private fun updatePrivateDns(linkProperties: LinkProperties?) {
+    private fun updatePrivateDns(
+        network: Network?,
+        linkProperties: LinkProperties?,
+        capsOverride: NetworkCapabilities? = null,
+    ) {
         if (linkProperties == null) {
             runOnUiThread {
                 privateDnsMode = null
@@ -318,7 +338,15 @@ class MainActivity : ComponentActivity() {
             server.isNotEmpty() -> server
             else -> "opportunistic"
         }
-        val v6Dns = linkProperties.dnsServers.any { it is java.net.Inet6Address }
+        val caps = capsOverride ?: try {
+            network?.let { getSystemService(ConnectivityManager::class.java)?.getNetworkCapabilities(it) }
+        } catch (_: Exception) {
+            null
+        }
+        val isVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val v6Dns = !isVpn && linkProperties.dnsServers.any {
+            it is java.net.Inet6Address && !it.isLoopbackAddress && !it.isAnyLocalAddress
+        }
         runOnUiThread {
             privateDnsMode = mode
             hasIpv6Dns = v6Dns

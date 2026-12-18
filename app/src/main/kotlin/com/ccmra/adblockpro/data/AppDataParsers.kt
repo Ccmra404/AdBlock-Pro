@@ -56,22 +56,26 @@ object AppDataParsers {
     }
 
     private fun parseTopDomainArray(body: String, key: String): List<TopDomainStat> {
-        val keyIdx = body.indexOf("\"$key\"")
-        if (keyIdx < 0) return emptyList()
-        val arrStart = body.indexOf('[', keyIdx)
-        if (arrStart < 0) return emptyList()
-        return extractTopLevelObjects(body, arrStart + 1).mapNotNull { obj ->
+        val merged = LinkedHashMap<String, Long>()
+        for (obj in extractArrayObjects(body, key)) {
             val quoteStart = obj.indexOf('"')
-            if (quoteStart < 0) return@mapNotNull null
+            if (quoteStart < 0) continue
             val (rawDomain, afterQuote) = readJsonStringWithEnd(obj, quoteStart + 1)
             val domain = normalizeDomain(rawDomain)
-            if (domain.isEmpty()) return@mapNotNull null
+            if (domain.isEmpty()) continue
             val colonIdx = obj.indexOf(':', afterQuote)
-            if (colonIdx < 0) return@mapNotNull null
-            val count = Regex("\\s*([0-9]+)").find(obj, colonIdx + 1)?.groupValues?.get(1)?.toLongOrNull()
-                ?: return@mapNotNull null
-            if (count <= 0L) null else TopDomainStat(domain = domain, count = count)
+            if (colonIdx < 0) continue
+            val count = Regex("^\\s*([0-9]+)\\s*[,}]")
+                .find(obj.substring(colonIdx + 1))
+                ?.groupValues
+                ?.get(1)
+                ?.toLongOrNull()
+                ?: continue
+            if (count > 0L) {
+                merged[domain] = (merged[domain] ?: 0L) + count
+            }
         }
+        return merged.entries.map { (domain, count) -> TopDomainStat(domain = domain, count = count) }
     }
 
     fun isValidDomain(input: String): Boolean {

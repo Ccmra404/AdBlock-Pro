@@ -47,14 +47,18 @@ class AppRepository(
         )
     }
 
-    suspend fun loadTopDomains(): TopDomainsSnapshot = withContext(io) {
+    suspend fun loadTopDomains(): TopDomainsSnapshot? = withContext(io) {
         val resp = appControl.request("GET", "/api/v1/stats")
-        if (resp.ok) return@withContext AppDataParsers.parseTopDomains(resp.body)
+        if (resp.ok && resp.body.trimStart().startsWith("{")) {
+            return@withContext AppDataParsers.parseTopDomains(resp.body)
+        }
         if (resp.transportUnavailable) {
             val fallback = Shell.run("$CURL $CURL_ARGS http://localhost/control/stats", 3_000L, maxOutput = 65_536)
-            if (fallback.ok) return@withContext AppDataParsers.parseTopDomains(fallback.stdout)
+            if (fallback.ok && fallback.stdout.trimStart().startsWith("{")) {
+                return@withContext AppDataParsers.parseTopDomains(fallback.stdout)
+            }
         }
-        TopDomainsSnapshot()
+        null
     }
 
     suspend fun loadQueryLogEnabled(): Boolean? = withContext(io) {
