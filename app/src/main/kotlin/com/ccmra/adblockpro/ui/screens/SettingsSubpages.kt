@@ -492,14 +492,32 @@ fun AppFilterModal(
         ) {
             if (module?.tproxySupported == true) {
                 item(key = "tproxy_card") {
-                    DualCard {
-                        DualSwitchRow(
-                            title = "分应用 TPROXY 接管",
-                            summary = "内核支持 TPROXY，关闭单个应用时更精准隔离 DNS",
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(tokens.cardHigh.copy(alpha = 0.62f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "分应用 TPROXY 接管",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.onCanvas,
+                            )
+                            Text(
+                                text = "内核支持 TPROXY，排除单应用时更精准隔离 DNS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
+                        DualSwitch(
                             checked = tproxyOn,
                             enabled = !tproxyBusy && busyPkg == null,
                             onCheckedChange = { checked ->
-                                if (tproxyBusy) return@DualSwitchRow
+                                if (tproxyBusy) return@DualSwitch
                                 scope.launch {
                                     tproxyBusy = true
                                     try {

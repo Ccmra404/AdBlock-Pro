@@ -67,7 +67,6 @@ import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSwitchRow
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
-import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 
 private val BLOCK_MODES = listOf("ip" to "0.0.0.0", "nxdomain" to "NXDOMAIN", "refused" to "REFUSED")
@@ -181,25 +180,27 @@ fun SettingsScreen(
                     },
                 ),
             )
-            Spacer(Modifier.height(8.dp))
-            DualCard(
-                containerColor = tokens.amberContainer,
-                borderColor = tokens.amber.copy(alpha = 0.2f),
-                insidePadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = tokens.onAmberContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "关闭 VPN/TUN 自动兼容可能影响代理联网。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onAmberContainer,
-                    )
+            if (module != null && module.vpnCompat != "on") {
+                Spacer(Modifier.height(8.dp))
+                DualCard(
+                    containerColor = tokens.amberContainer,
+                    borderColor = tokens.amber.copy(alpha = 0.2f),
+                    insidePadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = tokens.onAmberContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "已关闭 VPN/TUN 自动兼容，开启代理时可能影响联网。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onAmberContainer,
+                        )
+                    }
                 }
             }
         }
@@ -537,40 +538,42 @@ private fun DnsPolicyDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                DualCard(insidePadding = PaddingValues(14.dp)) {
-                    Text(
-                        text = "拦截返回模式",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.onCanvas,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = "命中拦截规则时向应用返回的 DNS 响应类型（以下策略与下方开关相互独立）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        BLOCK_MODES.forEachIndexed { idx, (key, label) ->
-                            FilterPillButton(
-                                label = label,
-                                selected = idx == modeIdx,
-                                enabled = !saving,
-                                onClick = { draft = draft.copy(blockMode = key) },
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "缓存与加密 DNS 防护",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = tokens.onCanvasSecondary,
-                )
                 DualGroupedSection(
                     items = listOf(
+                        {
+                            DualDropdownRow(
+                                title = "拦截返回模式",
+                                summary = "命中拦截规则时返回的 DNS 响应类型",
+                                items = BLOCK_MODES.map { it.second },
+                                selectedIndex = modeIdx,
+                                onSelected = { idx ->
+                                    if (!saving) {
+                                        BLOCK_MODES.getOrNull(idx)?.let { (key, _) ->
+                                            draft = draft.copy(blockMode = key)
+                                        }
+                                    }
+                                },
+                            )
+                        },
+                        {
+                            DualDropdownRow(
+                                title = "IPv6 DNS 双栈接管",
+                                summary = when (draft.ipv6DnsMode) {
+                                    "redirect" -> "支持 IPv6 NAT 时重定向，纯 IPv6 自动放行不断网"
+                                    "block" -> "拒绝 IPv6 53 端口强制回退 IPv4，纯 IPv6 勿用"
+                                    else -> "保持系统 IPv6 原样；双栈漏拦时建议选智能双栈"
+                                },
+                                items = IPV6_MODES.map { it.second },
+                                selectedIndex = ipv6Idx,
+                                onSelected = { idx ->
+                                    if (!saving) {
+                                        IPV6_MODES.getOrNull(idx)?.let { (key, _) ->
+                                            draft = draft.copy(ipv6DnsMode = key)
+                                        }
+                                    }
+                                },
+                            )
+                        },
                         {
                             DualSwitchRow(
                                 title = "乐观缓存",
@@ -605,37 +608,6 @@ private fun DnsPolicyDialog(
                         },
                     ),
                 )
-                DualCard(insidePadding = PaddingValues(14.dp)) {
-                    Text(
-                        text = "IPv6 DNS 双栈接管",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.onCanvas,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = when (draft.ipv6DnsMode) {
-                            "redirect" -> "智能双栈（推荐）：支持 IPv6 NAT 时重定向到本地核心，不支持时仅在有 IPv4 路由下回退，纯 IPv6 网络自动放行不断网。"
-                            "block" -> "阻断回退：直接拒绝 IPv6 53 端口，强制双栈应用回退到 IPv4 本地过滤；纯 IPv6 环境请勿使用。"
-                            else -> "保持系统 IPv6 DNS 原样，兼容性最稳；若 5G 双栈出现漏拦可切换为「智能双栈」。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        IPV6_MODES.forEachIndexed { idx, (key, label) ->
-                            FilterPillButton(
-                                label = label,
-                                selected = idx == ipv6Idx,
-                                enabled = !saving,
-                                onClick = { draft = draft.copy(ipv6DnsMode = key) },
-                            )
-                        }
-                    }
-                }
             }
         }
     }
