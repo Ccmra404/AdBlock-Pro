@@ -181,8 +181,9 @@ fun RulesScreen(
 
         // Summary Hero Card (1:1 sheen aesthetic with WebUI rules-summary)
         item(key = "rules_summary") {
-            val summaryFg = tokens.onAccentContainer
-            val heroSecondaryBtnBg = tokens.card.copy(alpha = 0.76f)
+            val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+            val summaryFg = if (isMiuix) tokens.onCanvas else tokens.onAccentContainer
+            val heroSecondaryBtnBg = if (isMiuix) null else tokens.card.copy(alpha = 0.76f)
             DualSheenCard(
                 containerColor = tokens.heroBg,
                 borderColor = tokens.heroBorder,

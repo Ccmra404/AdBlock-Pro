@@ -254,6 +254,9 @@ fun ObserveAndListsScreen(
 
         // 1. Prominent Domain Observation Card (clean sheen surface, no watermark clutter)
         item(key = "observation_card") {
+            val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+            val heroFg = if (isMiuix) tokens.onCanvas else tokens.onAccentContainer
+            val heroSubFg = if (isMiuix) tokens.onCanvasSecondary else tokens.onAccentContainer.copy(alpha = 0.76f)
             DualSheenCard(
                 containerColor = tokens.heroBg,
                 borderColor = tokens.heroBorder,
@@ -275,12 +278,12 @@ fun ObserveAndListsScreen(
                         Text(
                             text = "域名观察",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = tokens.onAccentContainer,
+                            color = heroFg,
                         )
                         Text(
                             text = if (observeMode == 0) "开始时会重开应用并聚合抓取域名" else "零 Root 实时查看本机 DNS 请求",
                             style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onAccentContainer.copy(alpha = 0.76f),
+                            color = heroSubFg,
                         )
                     }
                     FilterPillButton(
@@ -304,9 +307,9 @@ fun ObserveAndListsScreen(
                 if (observeMode == 0) {
                     // Timed Observation — clean 2-column control row matching WebUI .observe-controls
                     var durationMenuOpen by remember { mutableStateOf(false) }
-                    val fieldBg = tokens.card
-                    val fieldBorder = if (tokens.cardBorder == androidx.compose.ui.graphics.Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
-                    val fieldLabelColor = tokens.onAccentContainer
+                    val fieldBg = if (isMiuix) tokens.cardHigh else tokens.card
+                    val fieldBorder = if (isMiuix || tokens.cardBorder == androidx.compose.ui.graphics.Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
+                    val fieldLabelColor = heroSubFg
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

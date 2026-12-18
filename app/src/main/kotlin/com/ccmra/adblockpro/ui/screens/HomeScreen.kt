@@ -124,7 +124,7 @@ fun HomeScreen(
         HeroStateTone.ACTIVE -> HeroTone(
             badge = heroSummary.badge,
             bg = tokens.heroBg,
-            fg = tokens.onAccentContainer,
+            fg = if (style == UiStyle.MIUIX) tokens.onCanvas else tokens.onAccentContainer,
             dot = tokens.green,
             watermark = tokens.accent,
             crest = HeroCrestKind.SHIELD,
@@ -312,8 +312,16 @@ fun HomeScreen(
                 ) {
                     StatusPill(
                         text = heroTone.badge,
-                        containerColor = tokens.card.copy(alpha = 0.72f),
-                        contentColor = heroTone.fg,
+                        containerColor = if (isMiuix && heroSummary.tone == HeroStateTone.ACTIVE) {
+                            tokens.greenContainer
+                        } else {
+                            tokens.card.copy(alpha = 0.72f)
+                        },
+                        contentColor = if (isMiuix && heroSummary.tone == HeroStateTone.ACTIVE) {
+                            tokens.onGreenContainer
+                        } else {
+                            heroTone.fg
+                        },
                         leadingDotColor = heroTone.dot,
                         pulsing = heroTone.pulsing && isMiuix,
                     )
@@ -735,22 +743,25 @@ private fun ServiceStatusBlock(
 private fun HeroMetaChip(
     text: String,
     contentColor: androidx.compose.ui.graphics.Color,
-    @Suppress("UNUSED_PARAMETER") tone: HeroStateTone,
+    tone: HeroStateTone,
 ) {
     val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val useNeutralChip = isMiuix && tone == HeroStateTone.ACTIVE
+    val chipShape = if (isMiuix) RoundedCornerShape(10.dp) else CircleShape
     Box(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(tokens.card.copy(alpha = 0.68f))
+            .clip(chipShape)
+            .background(if (useNeutralChip) tokens.cardHigh else tokens.card.copy(alpha = 0.68f))
             .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (isMiuix) FontWeight.Medium else FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
-            color = contentColor,
+            color = if (useNeutralChip) tokens.onCanvasSecondary else contentColor,
             maxLines = 1,
         )
     }
@@ -763,11 +774,12 @@ private fun HeroActionPill(
     onClick: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val pillShape = if (LocalUiStyle.current == UiStyle.MIUIX) RoundedCornerShape(10.dp) else CircleShape
     Surface(
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(pillShape)
             .springClickable(pressedScale = 0.95f, onClick = onClick),
-        shape = CircleShape,
+        shape = pillShape,
         color = tokens.accent,
         border = null,
     ) {

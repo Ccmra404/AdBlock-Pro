@@ -287,24 +287,9 @@ enum class HeroCrestKind {
 fun HeroShieldWatermark(
     tint: Color,
     kind: HeroCrestKind = HeroCrestKind.SHIELD,
-    pulsing: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") pulsing: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val rippleProgress = if (pulsing) {
-        val infinite = rememberInfiniteTransition(label = "shield_ripple")
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "rippleProgress",
-        ).value
-    } else {
-        -1f
-    }
-
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -312,23 +297,7 @@ fun HeroShieldWatermark(
         val cy = h * 0.62f
         val r = minOf(w, h) * 0.38f
 
-        // Dual staggered expanding radar ripples while protection is active
-        if (rippleProgress >= 0f) {
-            val p1 = rippleProgress
-            val p2 = (rippleProgress + 0.5f) % 1f
-            listOf(p1, p2).forEach { p ->
-                val radius = r * (0.68f + p * 0.96f)
-                val alpha = (1f - p) * (1f - p) * 0.22f
-                drawCircle(
-                    color = tint.copy(alpha = alpha),
-                    radius = radius,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = (2.1f - p * 1.1f).dp.toPx()),
-                )
-            }
-        }
-
-        // Concentric subtle radar arcs matching WebUI .hero-symbol
+        // Serene concentric radar arcs matching the refined previous-generation Hero crest
         drawCircle(
             color = tint.copy(alpha = 0.06f),
             radius = r * 1.48f,
@@ -455,19 +424,19 @@ fun DualSheenCard(
     val style = LocalUiStyle.current
     val isDark = LocalIsDarkTheme.current
     if (style == UiStyle.MIUIX) {
-        // Refined Hero card fusing the previous Material's luminous tinted glass sheen,
-        // generous 28dp corners, crisp hairline border, and live radar shield ripples.
-        val sheenAlpha = if (isDark) 0.08f else 0.44f
+        // Refined 30dp Hero card harmonized with the porcelain card family, subtle pearlescent
+        // diagonal sheen, crisp hairline border, and serene static radar shield crest.
+        val tokens = LocalAppTokens.current
         val subtleBorder = if (borderColor != Color.Transparent) {
             BorderStroke(1.dp, borderColor)
         } else {
-            BorderStroke(0.75.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
+            BorderStroke(0.75.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
         }
         Surface(
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(30.dp),
             color = containerColor,
-            contentColor = LocalAppTokens.current.onCanvas,
+            contentColor = tokens.onCanvas,
             border = subtleBorder,
             shadowElevation = if (isDark) 0.dp else 1.dp,
             tonalElevation = 0.dp,
@@ -478,10 +447,17 @@ fun DualSheenCard(
                         .matchParentSize()
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = sheenAlpha),
-                                    Color.Transparent,
-                                ),
+                                colors = if (isDark) {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.065f),
+                                        Color.Transparent,
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.85f),
+                                        tokens.accent.copy(alpha = 0.032f),
+                                    )
+                                },
                                 start = Offset(0f, 0f),
                                 end = Offset(720f, 520f),
                             ),
@@ -494,7 +470,7 @@ fun DualSheenCard(
                         pulsing = pulsing,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .size(176.dp),
+                            .size(164.dp),
                     )
                 }
                 Column(
@@ -558,7 +534,7 @@ fun DualGroupedSection(
     val style = LocalUiStyle.current
     val tokens = LocalAppTokens.current
     if (style == UiStyle.MIUIX) {
-        DualCard(modifier = modifier, cornerRadius = 19.dp) {
+        DualCard(modifier = modifier, cornerRadius = 24.dp) {
             items.forEachIndexed { idx, rowContent ->
                 rowContent()
                 if (idx < items.lastIndex) {
@@ -625,7 +601,7 @@ fun DualCard(
     containerColor: Color = LocalAppTokens.current.card,
     borderColor: Color = LocalAppTokens.current.cardBorder,
     insidePadding: PaddingValues = PaddingValues(0.dp),
-    cornerRadius: Dp = if (LocalUiStyle.current == UiStyle.MIUIX) 19.dp else 20.dp,
+    cornerRadius: Dp = if (LocalUiStyle.current == UiStyle.MIUIX) 24.dp else 20.dp,
     shape: Shape? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -690,7 +666,7 @@ fun DualIconWell(
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
@@ -986,8 +962,8 @@ fun DualSegmentedTabs(
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val isDark = LocalIsDarkTheme.current
-    val outerShape = if (isMiuix) RoundedCornerShape(12.dp) else CircleShape
-    val innerShape = if (isMiuix) RoundedCornerShape(9.dp) else CircleShape
+    val outerShape = if (isMiuix) RoundedCornerShape(14.dp) else CircleShape
+    val innerShape = if (isMiuix) RoundedCornerShape(11.dp) else CircleShape
     val activeBg = when {
         !isMiuix -> tokens.accentContainer
         isDark -> Color(0xFF34363C)
@@ -1246,9 +1222,10 @@ fun StatusPill(
     pulsing: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val pillShape = if (LocalUiStyle.current == UiStyle.MIUIX) RoundedCornerShape(10.dp) else CircleShape
     Row(
         modifier = modifier
-            .clip(CircleShape)
+            .clip(pillShape)
             .background(containerColor)
             .padding(horizontal = 11.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1286,7 +1263,7 @@ fun FilterPillButton(
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
-    val shape = CircleShape
+    val shape = if (isMiuix) RoundedCornerShape(10.dp) else CircleShape
     val bg = when {
         !enabled -> if (isMiuix) tokens.cardHigh.copy(alpha = 0.55f) else tokens.card.copy(alpha = 0.55f)
         selected -> tokens.accentContainer
@@ -1799,7 +1776,7 @@ fun DualSheetModal(
                         },
                         exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
                     ) {
-                        val corner = if (isMiuix) 24.dp else 28.dp
+                        val corner = 28.dp
                         val containerBg = tokens.card
                         val border = if (isMiuix && isDark) {
                             BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
