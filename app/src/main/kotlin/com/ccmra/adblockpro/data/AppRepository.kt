@@ -581,9 +581,18 @@ class AppRepository(
 
     suspend fun loadNotices(forceRefresh: Boolean = false): Pair<List<NoticeItem>, String?> = withContext(io) {
         val sub = if (forceRefresh) "refresh" else "list"
-        val res = Shell.run("sh $BINDHOSTS_SCRIPT --notice $sub", if (forceRefresh) 10_000L else 4_000L)
+        val res = Shell.run("sh $BINDHOSTS_SCRIPT --notice $sub", if (forceRefresh) 15_000L else 12_000L)
         if (!res.ok) {
             return@withContext emptyList<NoticeItem>() to AppDataParsers.friendlyError(res.error.ifBlank { "读取维护公告失败" })
+        }
+        AppDataParsers.parseNotices(res.stdout) to null
+    }
+
+    suspend fun loadNoticeHistory(forceRefresh: Boolean = false): Pair<List<NoticeItem>, String?> = withContext(io) {
+        val sub = if (forceRefresh) "history-refresh" else "history"
+        val res = Shell.run("sh $BINDHOSTS_SCRIPT --notice $sub", if (forceRefresh) 15_000L else 12_000L)
+        if (!res.ok) {
+            return@withContext emptyList<NoticeItem>() to AppDataParsers.friendlyError(res.error.ifBlank { "读取历史公告失败" })
         }
         AppDataParsers.parseNotices(res.stdout) to null
     }

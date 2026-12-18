@@ -4,10 +4,13 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -30,14 +33,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.runtime.SideEffect
+import kotlinx.coroutines.delay
 import com.ccmra.adblockpro.R
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -209,8 +223,14 @@ fun AdBlockProApp(
 
     // Notices, Diagnostics & Update Check
     var notices by remember { mutableStateOf<List<NoticeItem>>(emptyList()) }
+    var noticeHistory by remember { mutableStateOf<List<NoticeItem>>(emptyList()) }
     var noticesError by remember { mutableStateOf<String?>(null) }
-    var showNoticesDialog by remember { mutableStateOf(false) }
+    var noticesLoading by remember { mutableStateOf(false) }
+    var noticeActionBusy by remember { mutableStateOf(false) }
+    var showSpotlightNotice by remember { mutableStateOf(false) }
+    var showNoticeHistory by remember { mutableStateOf(false) }
+    var noticeAutoOpened by remember { mutableStateOf(false) }
+    var activeNoticeIndex by remember { mutableIntStateOf(0) }
     var diagnoseRunning by remember { mutableStateOf(false) }
     var diagnoseOutput by remember { mutableStateOf<String?>(null) }
     var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
@@ -236,7 +256,8 @@ fun AdBlockProApp(
     BackHandler(
         enabled = currentTab != MainTab.HOME &&
             activeWebTool == null &&
-            !showNoticesDialog &&
+            !showSpotlightNotice &&
+            !showNoticeHistory &&
             diagnoseOutput == null &&
             updateCheckResult == null &&
             pendingAiConfirm == null,
@@ -423,6 +444,14 @@ fun AdBlockProApp(
             val (list, err) = repository.loadNotices(forceRefresh = false)
             notices = list
             noticesError = err
+            if (err == null && !noticeAutoOpened && !showSpotlightNotice && !showNoticeHistory) {
+                val highIdx = list.indexOfFirst { it.isHighPriority }
+                if (highIdx >= 0) {
+                    noticeAutoOpened = true
+                    activeNoticeIndex = highIdx
+                    showSpotlightNotice = true
+                }
+            }
         }
         launch { installedApps = repository.loadInstalledApps(context) }
     }
@@ -461,11 +490,19 @@ fun AdBlockProApp(
             isDark = isDark,
             applyStatusBarPadding = applyStatusBarPadding,
             onOpenNotices = {
-                showNoticesDialog = true
-                scope.launch {
-                    val (list, err) = repository.loadNotices(forceRefresh = true)
-                    if (err == null) notices = list
-                    noticesError = err
+                showSpotlightNotice = false
+                showNoticeHistory = true
+                if (!noticesLoading) {
+                    noticesLoading = true
+                    scope.launch {
+                        val (hist, err) = repository.loadNoticeHistory(forceRefresh = false)
+                        noticesLoading = false
+                        if (err == null) {
+                            noticeHistory = hist
+                            notices = hist.filter { !it.isRead }
+                        }
+                        noticesError = err
+                    }
                 }
             },
             onQuickToggleStyle = {
@@ -892,18 +929,139 @@ fun AdBlockProApp(
     // Shared top-level dialogs — rendered INSIDE MiuixScaffold when in Miuix mode so
     // SuperDialog & SuperBottomSheet attach cleanly to MiuixScaffold's popupHost.
     val renderTopLevelDialogs: @Composable () -> Unit = {
-        if (showNoticesDialog) {
-            NoticesDialog(
+        if (showSpotlightNotice) {
+            NoticeSpotlightDialog(
                 notices = notices,
-                error = noticesError,
-                onDismissNotice = { id ->
-                    scope.launch {
-                        val (list, err) = repository.dismissNotice(id)
-                        if (err == null) notices = list else showMessage(err)
+                activeIndex = activeNoticeIndex,
+                busy = noticeActionBusy,
+                onAcknowledge = { id, closeAfter ->
+                    if (!noticeActionBusy) {
+                        noticeActionBusy = true
+                        scope.launch {
+                            val (list, err) = repository.dismissNotice(id)
+                            noticeActionBusy = false
+                            if (err != null) {
+                                showMessage(err)
+                            } else {
+                                notices = list
+                                if (closeAfter || list.isEmpty()) {
+                                    showSpotlightNotice = false
+                                    activeNoticeIndex = 0
+                                } else {
+                                    activeNoticeIndex = activeNoticeIndex.coerceAtMost(list.lastIndex)
+                                }
+                            }
+                        }
                     }
                 },
-                onOpenUrl = ::openExternalUrl,
-                onClose = { showNoticesDialog = false },
+                onFollowLink = { notice ->
+                    if (!noticeActionBusy) {
+                        noticeActionBusy = true
+                        val targetUrl = notice.url
+                        scope.launch {
+                            val (list, err) = repository.dismissNotice(notice.id)
+                            noticeActionBusy = false
+                            if (err == null) {
+                                notices = list
+                                if (list.isEmpty()) {
+                                    showSpotlightNotice = false
+                                    activeNoticeIndex = 0
+                                } else {
+                                    activeNoticeIndex = activeNoticeIndex.coerceAtMost(list.lastIndex)
+                                }
+                            } else {
+                                showMessage(err)
+                            }
+                            openExternalUrl(targetUrl)
+                        }
+                    }
+                },
+                onBackdropDismiss = {
+                    if (!noticeActionBusy) showSpotlightNotice = false
+                },
+            )
+        }
+
+        if (showNoticeHistory) {
+            NoticeHistoryModal(
+                items = noticeHistory.ifEmpty { notices },
+                loading = noticesLoading,
+                busy = noticeActionBusy,
+                error = noticesError,
+                onRefresh = {
+                    if (!noticesLoading) {
+                        noticesLoading = true
+                        scope.launch {
+                            val (hist, err) = repository.loadNoticeHistory(forceRefresh = true)
+                            noticesLoading = false
+                            if (err == null) {
+                                noticeHistory = hist
+                                notices = hist.filter { !it.isRead }
+                            }
+                            noticesError = err
+                        }
+                    }
+                },
+                onMarkRead = { id ->
+                    if (!noticeActionBusy) {
+                        noticeActionBusy = true
+                        scope.launch {
+                            val (unread, err) = repository.dismissNotice(id)
+                            noticeActionBusy = false
+                            if (err != null) {
+                                showMessage(err)
+                            } else {
+                                notices = unread
+                                noticeHistory = noticeHistory.map { if (it.id == id) it.copy(isRead = true) else it }
+                            }
+                        }
+                    }
+                },
+                onMarkAllRead = {
+                    val unreadIds = (noticeHistory.ifEmpty { notices }).filter { !it.isRead }.map { it.id }
+                    if (unreadIds.isNotEmpty() && !noticeActionBusy) {
+                        noticeActionBusy = true
+                        scope.launch {
+                            var latestUnread = notices
+                            var lastErr: String? = null
+                            for (id in unreadIds) {
+                                val (list, err) = repository.dismissNotice(id)
+                                if (err != null) {
+                                    lastErr = err
+                                    break
+                                }
+                                latestUnread = list
+                            }
+                            noticeActionBusy = false
+                            if (lastErr != null) {
+                                showMessage(lastErr)
+                            } else {
+                                notices = latestUnread
+                                val unreadSet = latestUnread.map { it.id }.toSet()
+                                noticeHistory = noticeHistory.map { it.copy(isRead = it.id !in unreadSet) }
+                            }
+                        }
+                    }
+                },
+                onOpenUrl = { notice ->
+                    if (!notice.isRead && !noticeActionBusy) {
+                        noticeActionBusy = true
+                        scope.launch {
+                            val (unread, err) = repository.dismissNotice(notice.id)
+                            noticeActionBusy = false
+                            if (err == null) {
+                                notices = unread
+                                noticeHistory = noticeHistory.map { if (it.id == notice.id) it.copy(isRead = true) else it }
+                            }
+                            openExternalUrl(notice.url)
+                        }
+                    } else {
+                        openExternalUrl(notice.url)
+                    }
+                },
+                onClose = {
+                    if (!noticeActionBusy) showNoticeHistory = false
+                },
             )
         }
 
@@ -1372,19 +1530,271 @@ private fun TopBarCircleAction(
 }
 
 @Composable
-private fun NoticesDialog(
+private fun NoticeSpotlightDialog(
     notices: List<NoticeItem>,
-    error: String? = null,
-    onDismissNotice: (String) -> Unit,
-    onOpenUrl: (String) -> Unit,
+    activeIndex: Int,
+    busy: Boolean = false,
+    onAcknowledge: (id: String, closeAfter: Boolean) -> Unit,
+    onFollowLink: (NoticeItem) -> Unit,
+    onBackdropDismiss: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val isDark = LocalIsDarkTheme.current
+    val scaledDensity = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val current = notices.getOrNull(activeIndex.coerceIn(0, (notices.size - 1).coerceAtLeast(0))) ?: return
+
+    val isPoll = current.type == "poll"
+    val kindLabel = if (isPoll) "功能投票" else "维护公告"
+    val hasUrl = current.url.startsWith("https://")
+    val more = notices.size > 1
+    val ackLabel = if (more) "下一条" else "我知道了"
+    val linkLabel = if (isPoll) "前往参与 ↗" else "查看详情 ↗"
+
+    var visible by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
+    fun animateAndRun(action: () -> Unit) {
+        if (busy || closing) return
+        closing = true
+        visible = false
+        scope.launch {
+            delay(130L)
+            action()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { animateAndRun(onBackdropDismiss) },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !busy,
+            dismissOnClickOutside = !busy,
+        ),
+    ) {
+        // Match WebUI's airy .notice-modal::backdrop (0.36 light / 0.56 dark) instead of Android's heavy 0.60 dim.
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.setDimAmount(if (isDark) 0.56f else 0.36f)
+        }
+
+        CompositionLocalProvider(LocalDensity provides scaledDensity) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(tween(180)) +
+                    scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.97f) +
+                    slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 28 },
+                exit = fadeOut(tween(130)) +
+                    scaleOut(tween(130), targetScale = 0.97f),
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth(0.76f)
+                        .widthIn(max = 284.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = tokens.card,
+                    border = BorderStroke(1.dp, tokens.cardBorder),
+                    shadowElevation = 8.dp,
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Top eyebrow: tiny dot + type label, right counter + subtle close (marks read so it won't nag).
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 10.dp, top = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(tokens.onCanvasSecondary.copy(alpha = 0.7f)),
+                                )
+                                Text(
+                                    text = kindLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = tokens.onCanvasSecondary,
+                                )
+                                if (more) {
+                                    Text(
+                                        text = "· ${activeIndex.coerceIn(0, notices.lastIndex) + 1} / ${notices.size}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                        color = tokens.onCanvasSecondary.copy(alpha = 0.75f),
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { animateAndRun { onAcknowledge(current.id, true) } },
+                                enabled = !busy && !closing,
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "关闭且不再提示",
+                                    tint = tokens.onCanvasSecondary.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+
+                        // Compact WebUI-matched title & scrollable multi-line body.
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Text(
+                                text = current.title,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 16.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 22.sp,
+                                ),
+                                color = tokens.onCanvas,
+                            )
+                            if (current.body.isNotBlank()) {
+                                Text(
+                                    text = current.body,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        lineHeight = 21.sp,
+                                    ),
+                                    color = tokens.onCanvasSecondary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                )
+                            }
+                        }
+
+                        // Borderless right-aligned actions matching WebUI .notice-actions.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hasUrl) {
+                                TextButton(
+                                    onClick = {
+                                        if (!more) animateAndRun { onAcknowledge(current.id, true) }
+                                        else onAcknowledge(current.id, false)
+                                    },
+                                    enabled = !busy && !closing,
+                                ) {
+                                    Text(
+                                        text = ackLabel,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        color = tokens.onCanvasSecondary,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        if (!more) animateAndRun { onFollowLink(current) }
+                                        else onFollowLink(current)
+                                    },
+                                    enabled = !busy && !closing,
+                                ) {
+                                    Text(
+                                        text = linkLabel,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = tokens.accent,
+                                    )
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        if (!more) animateAndRun { onAcknowledge(current.id, true) }
+                                        else onAcknowledge(current.id, false)
+                                    },
+                                    enabled = !busy && !closing,
+                                ) {
+                                    Text(
+                                        text = ackLabel,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = tokens.accent,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoticeHistoryModal(
+    items: List<NoticeItem>,
+    loading: Boolean,
+    busy: Boolean,
+    error: String?,
+    onRefresh: () -> Unit,
+    onMarkRead: (String) -> Unit,
+    onMarkAllRead: () -> Unit,
+    onOpenUrl: (NoticeItem) -> Unit,
     onClose: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
+    val unreadCount = items.count { !it.isRead }
+    val sorted = remember(items) {
+        items.sortedBy { if (it.isRead) 1 else 0 }
+    }
+
     DualSheetModal(
-        title = "维护公告",
-        subtitle = if (notices.isEmpty()) "当前暂无新的维护公告" else "共 ${notices.size} 条公告",
+        title = "公告与历史通知",
+        subtitle = when {
+            loading && items.isEmpty() -> "正在获取最新公告…"
+            items.isEmpty() -> "当前暂无公告记录"
+            unreadCount > 0 -> "未读 $unreadCount 条 · 共 ${items.size} 条"
+            else -> "已全部阅读 · 共 ${items.size} 条历史通知"
+        },
         onDismiss = onClose,
+        dismissable = !busy,
+        maxWidthFraction = 0.84f,
+        maxWidth = 316.dp,
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DualTonalButton(
+                text = if (loading) "刷新中…" else "检查最新",
+                onClick = onRefresh,
+                enabled = !loading && !busy,
+            )
+            if (unreadCount > 0) {
+                DualTonalButton(
+                    text = "全部标为已读",
+                    onClick = onMarkAllRead,
+                    enabled = !busy,
+                )
+            }
+        }
+
         if (!error.isNullOrBlank()) {
             Text(
                 text = error,
@@ -1392,38 +1802,106 @@ private fun NoticesDialog(
                 color = tokens.red,
             )
         }
-        if (notices.isEmpty()) {
+
+        if (loading && items.isEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(vertical = 12.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("正在读取公告缓存…", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+            }
+        } else if (sorted.isEmpty()) {
             Text(
-                text = "当前暂无新的维护公告。",
+                text = "暂无维护公告或历史通知。",
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.onCanvasSecondary,
-                modifier = Modifier.padding(vertical = 8.dp),
+                modifier = Modifier.padding(vertical = 10.dp),
             )
         } else {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                notices.forEach { notice ->
-                    DualCard(insidePadding = PaddingValues(14.dp)) {
+                sorted.forEach { notice ->
+                    val isPoll = notice.type == "poll"
+                    val kindLabel = if (isPoll) "功能投票" else "维护公告"
+                    val hasUrl = notice.url.startsWith("https://")
+                    val alpha = if (notice.isRead) 0.78f else 1f
+                    DualCard(insidePadding = PaddingValues(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (notice.isRead) tokens.onCanvasSecondary.copy(alpha = 0.35f) else tokens.accent),
+                                )
+                                Text(
+                                    text = kindLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.onCanvasSecondary,
+                                )
+                            }
+                            Text(
+                                text = if (notice.isRead) "已读" else "未读",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (notice.isRead) tokens.onCanvasSecondary.copy(alpha = 0.65f) else tokens.accent,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = notice.title,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.onCanvas,
+                            color = tokens.onCanvas.copy(alpha = alpha),
                         )
                         if (notice.body.isNotBlank()) {
                             Spacer(Modifier.height(4.dp))
-                            Text(notice.body, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                            Text(
+                                text = notice.body,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                color = tokens.onCanvasSecondary.copy(alpha = alpha),
+                            )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (notice.url.startsWith("https://")) {
-                                DualTonalButton(text = "查看详情", onClick = { onOpenUrl(notice.url) })
+                        if (hasUrl || !notice.isRead) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!notice.isRead) {
+                                    TextButton(
+                                        onClick = { onMarkRead(notice.id) },
+                                        enabled = !busy,
+                                    ) {
+                                        Text("标为已读", color = tokens.onCanvasSecondary)
+                                    }
+                                }
+                                if (hasUrl) {
+                                    TextButton(
+                                        onClick = { onOpenUrl(notice) },
+                                        enabled = !busy,
+                                    ) {
+                                        Text(
+                                            text = if (isPoll) "前往参与 ↗" else "查看详情 ↗",
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = tokens.accent,
+                                        )
+                                    }
+                                }
                             }
-                            DualTonalButton(text = "不再提醒", onClick = { onDismissNotice(notice.id) })
                         }
                     }
                 }

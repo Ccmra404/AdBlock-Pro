@@ -279,7 +279,7 @@ data class OperationLogEntry(
     val isRunning: Boolean get() = status == "running"
 }
 
-/** One maintenance notice from `scripts/notice.sh list`. */
+/** One maintenance notice from `scripts/notice.sh list|history`. */
 data class NoticeItem(
     val id: String,
     val type: String,
@@ -287,6 +287,7 @@ data class NoticeItem(
     val body: String,
     val url: String,
     val priority: String,
+    val isRead: Boolean = false,
 ) {
     val isHighPriority: Boolean get() = priority == "high"
 }
