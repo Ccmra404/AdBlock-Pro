@@ -257,7 +257,7 @@ fun ObserveAndListsScreen(
             DualSheenCard(
                 containerColor = tokens.heroBg,
                 borderColor = tokens.heroBorder,
-                insidePadding = PaddingValues(18.dp),
+                insidePadding = PaddingValues(20.dp),
                 watermarkTint = null,
             ) {
                 Row(
@@ -275,12 +275,12 @@ fun ObserveAndListsScreen(
                         Text(
                             text = "域名观察",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = tokens.onCanvas,
+                            color = tokens.onAccentContainer,
                         )
                         Text(
                             text = if (observeMode == 0) "开始时会重开应用并聚合抓取域名" else "零 Root 实时查看本机 DNS 请求",
                             style = MaterialTheme.typography.bodySmall,
-                            color = tokens.onCanvasSecondary,
+                            color = tokens.onAccentContainer.copy(alpha = 0.76f),
                         )
                     }
                     FilterPillButton(
@@ -304,10 +304,9 @@ fun ObserveAndListsScreen(
                 if (observeMode == 0) {
                     // Timed Observation — clean 2-column control row matching WebUI .observe-controls
                     var durationMenuOpen by remember { mutableStateOf(false) }
-                    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
-                    val fieldBg = if (isMiuix) tokens.cardHigh else tokens.card
-                    val fieldBorder = if (isMiuix) null else BorderStroke(1.dp, tokens.cardBorder)
-                    val fieldLabelColor = if (isMiuix) tokens.onCanvasSecondary else tokens.onAccentContainer
+                    val fieldBg = tokens.card
+                    val fieldBorder = if (tokens.cardBorder == androidx.compose.ui.graphics.Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
+                    val fieldLabelColor = tokens.onAccentContainer
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

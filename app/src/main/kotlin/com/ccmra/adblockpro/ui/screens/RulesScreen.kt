@@ -181,11 +181,12 @@ fun RulesScreen(
 
         // Summary Hero Card (1:1 sheen aesthetic with WebUI rules-summary)
         item(key = "rules_summary") {
-            val summaryFg = if (LocalUiStyle.current == UiStyle.MIUIX) tokens.onCanvas else tokens.onAccentContainer
+            val summaryFg = tokens.onAccentContainer
+            val heroSecondaryBtnBg = tokens.card.copy(alpha = 0.76f)
             DualSheenCard(
                 containerColor = tokens.heroBg,
                 borderColor = tokens.heroBorder,
-                insidePadding = PaddingValues(18.dp),
+                insidePadding = PaddingValues(20.dp),
             ) {
                 Text(
                     text = "已加载规则条目",
@@ -223,6 +224,7 @@ fun RulesScreen(
                             if (next) activeTool = RulesMoreTool.NONE
                         },
                         enabled = !updatingRules,
+                        containerColor = heroSecondaryBtnBg,
                     )
                     DualPrimaryButton(
                         text = if (updatingRules) "更新中…" else "↻ 全部更新",
@@ -235,6 +237,7 @@ fun RulesScreen(
                             text = "更多 ⌄",
                             onClick = { moreMenuExpanded = true },
                             enabled = !updatingRules,
+                            containerColor = heroSecondaryBtnBg,
                         )
                         DualPopupMenu(
                             expanded = moreMenuExpanded,

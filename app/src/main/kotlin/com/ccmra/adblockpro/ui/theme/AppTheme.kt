@@ -404,9 +404,9 @@ private fun buildAppTokens(
             canvas = if (miuix) (if (isDark) Color(0xFF000000) else Color(0xFFF6F6F6)) else m3.surfaceContainerLow,
             card = if (miuix) (if (isDark) Color(0xFF1B1B1E) else Color.White) else m3.surfaceContainerLowest,
             cardHigh = if (miuix) (if (isDark) Color(0xFF26262A) else Color(0xFFEFEFF2)) else m3.surfaceContainerHigh,
-            cardBorder = Color.Transparent,
-            heroBg = if (miuix) (if (isDark) Color(0xFF1B1B1E) else Color.White) else m3.primaryContainer,
-            heroBorder = Color.Transparent,
+            cardBorder = if (miuix) (if (isDark) Color(0x14FFFFFF) else Color(0x0E000000)) else Color.Transparent,
+            heroBg = m3.primaryContainer,
+            heroBorder = if (miuix) m3.primary.copy(alpha = if (isDark) 0.25f else 0.16f) else Color.Transparent,
             onCanvas = m3.onSurface,
             onCanvasSecondary = m3.onSurfaceVariant,
             accent = m3.primary,
@@ -449,15 +449,15 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
         else -> if (miuix) Color(0xFF18181B) else Color(0xFF3A5A34)
     }
     val accentContainer = when (accent) {
-        AccentPalette.BLUE -> if (miuix) Color(0xFFEAF2FF) else Color(0xFFD4E3FF)
-        AccentPalette.PURPLE -> Color(0xFFE9DDFF)
-        AccentPalette.GREEN -> Color(0xFFD3E8CB)
-        else -> if (miuix) Color(0xFFECEEF2) else Color(0xFFD3E8CB)
+        AccentPalette.BLUE -> if (miuix) Color(0xFFE3EEFF) else Color(0xFFD4E3FF)
+        AccentPalette.PURPLE -> if (miuix) Color(0xFFECE5FF) else Color(0xFFE9DDFF)
+        AccentPalette.GREEN -> if (miuix) Color(0xFFDDF3E5) else Color(0xFFD3E8CB)
+        else -> if (miuix) Color(0xFFECEEF1) else Color(0xFFD3E8CB)
     }
     val onAccentContainer = when (accent) {
-        AccentPalette.BLUE -> if (miuix) Color(0xFF1755BF) else Color(0xFF0C264D)
+        AccentPalette.BLUE -> if (miuix) Color(0xFF0E336E) else Color(0xFF0C264D)
         AccentPalette.PURPLE -> Color(0xFF25134B)
-        AccentPalette.GREEN -> Color(0xFF152B11)
+        AccentPalette.GREEN -> if (miuix) Color(0xFF0D3D22) else Color(0xFF152B11)
         else -> if (miuix) Color(0xFF141518) else Color(0xFF152B11)
     }
     return AppPaletteTokens(
@@ -468,9 +468,9 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
             AccentPalette.PURPLE -> Color(0xFFE7E1EF)
             else -> Color(0xFFE3E8DB)
         },
-        cardBorder = Color.Transparent,
-        heroBg = if (miuix) Color.White else accentContainer,
-        heroBorder = Color.Transparent,
+        cardBorder = if (miuix) Color(0x0E000000) else Color.Transparent,
+        heroBg = accentContainer,
+        heroBorder = if (miuix) accentColor.copy(alpha = 0.14f) else Color.Transparent,
         onCanvas = Color(0xFF141518),
         onCanvasSecondary = if (miuix) Color(0xFF84868E) else Color(0xFF545B50),
         accent = accentColor,
@@ -523,12 +523,12 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
     }
     val accentContainer = when (accent) {
         AccentPalette.BLUE -> if (miuix) Color(0xFF142847) else Color(0xFF1E3F73)
-        AccentPalette.PURPLE -> Color(0xFF3A2E5C)
-        AccentPalette.GREEN -> Color(0xFF284423)
-        else -> if (miuix) Color(0xFF2A2B30) else Color(0xFF284423)
+        AccentPalette.PURPLE -> if (miuix) Color(0xFF2E224C) else Color(0xFF3A2E5C)
+        AccentPalette.GREEN -> if (miuix) Color(0xFF183624) else Color(0xFF284423)
+        else -> if (miuix) Color(0xFF222429) else Color(0xFF284423)
     }
     val onAccentContainer = when (accent) {
-        AccentPalette.BLUE -> if (miuix) Color(0xFF7CB2FF) else Color(0xFFD4E3FF)
+        AccentPalette.BLUE -> if (miuix) Color(0xFFD4E6FF) else Color(0xFFD4E3FF)
         AccentPalette.PURPLE -> Color(0xFFE9DDFF)
         AccentPalette.GREEN -> Color(0xFFC5F0BB)
         else -> if (miuix) Color(0xFFF2F3F6) else Color(0xFFC5F0BB)
@@ -537,9 +537,9 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
         canvas = canvas,
         card = card,
         cardHigh = if (miuix) Color(0xFF26262A) else Color(0xFF272B24),
-        cardBorder = Color.Transparent,
-        heroBg = if (miuix) card else accentContainer,
-        heroBorder = Color.Transparent,
+        cardBorder = if (miuix) Color(0x14FFFFFF) else Color.Transparent,
+        heroBg = accentContainer,
+        heroBorder = if (miuix) accentColor.copy(alpha = 0.24f) else Color.Transparent,
         onCanvas = Color(0xFFF2F2F5),
         onCanvasSecondary = Color(0xFF9C9FA8),
         accent = accentColor,

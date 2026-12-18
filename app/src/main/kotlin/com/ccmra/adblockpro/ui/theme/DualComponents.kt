@@ -455,21 +455,21 @@ fun DualSheenCard(
     val style = LocalUiStyle.current
     val isDark = LocalIsDarkTheme.current
     if (style == UiStyle.MIUIX) {
-        // Refined HyperOS porcelain Hero card: smooth 22dp radius, subtle diagonal sheen from the
-        // previous Material craft, hairline lift, and live radar ripples.
-        val sheenAlpha = if (isDark) 0.065f else 0.48f
+        // Refined Hero card fusing the previous Material's luminous tinted glass sheen,
+        // generous 28dp corners, crisp hairline border, and live radar shield ripples.
+        val sheenAlpha = if (isDark) 0.08f else 0.44f
         val subtleBorder = if (borderColor != Color.Transparent) {
-            BorderStroke(0.75.dp, borderColor)
+            BorderStroke(1.dp, borderColor)
         } else {
-            BorderStroke(0.5.dp, if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f))
+            BorderStroke(0.75.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
         }
         Surface(
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(28.dp),
             color = containerColor,
             contentColor = LocalAppTokens.current.onCanvas,
             border = subtleBorder,
-            shadowElevation = if (isDark) 0.dp else 1.5.dp,
+            shadowElevation = if (isDark) 0.dp else 1.dp,
             tonalElevation = 0.dp,
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -630,7 +630,8 @@ fun DualCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
-    if (style == UiStyle.MIUIX && shape == null) {
+    val isDark = LocalIsDarkTheme.current
+    if (style == UiStyle.MIUIX && shape == null && borderColor == Color.Transparent) {
         MiuixCard(
             modifier = modifier.fillMaxWidth(),
             cornerRadius = cornerRadius,
@@ -647,8 +648,8 @@ fun DualCard(
             shape = shape ?: RoundedCornerShape(cornerRadius),
             color = containerColor,
             contentColor = LocalAppTokens.current.onCanvas,
-            border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
-            shadowElevation = 0.dp,
+            border = if (borderColor == Color.Transparent) null else BorderStroke(if (style == UiStyle.MIUIX) 0.75.dp else 1.dp, borderColor),
+            shadowElevation = if (style == UiStyle.MIUIX && !isDark) 0.5.dp else 0.dp,
             tonalElevation = 0.dp,
         ) {
             Column(
@@ -994,10 +995,16 @@ fun DualSegmentedTabs(
     }
     val activeFg = if (!isMiuix) tokens.onAccentContainer else tokens.onCanvas
 
+    val trackBg = when {
+        !isMiuix -> tokens.cardHigh
+        isDark -> Color.White.copy(alpha = 0.08f)
+        else -> Color.Black.copy(alpha = 0.055f)
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = outerShape,
-        color = tokens.cardHigh,
+        color = trackBg,
         border = null,
     ) {
         Row(
@@ -1079,26 +1086,54 @@ fun DualTonalButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    containerColor: Color? = null,
 ) {
     val tokens = LocalAppTokens.current
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        MiuixTextButton(
-            text = text,
-            onClick = onClick,
-            modifier = modifier.heightIn(min = 42.dp),
-            enabled = enabled,
-            cornerRadius = 14.dp,
-        )
+        if (containerColor != null) {
+            val fg = if (enabled) tokens.onCanvas else tokens.onCanvasSecondary.copy(alpha = 0.5f)
+            Surface(
+                modifier = modifier
+                    .heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .springClickable(enabled = enabled, pressedScale = 0.96f, onClick = onClick),
+                shape = RoundedCornerShape(14.dp),
+                color = if (enabled) containerColor else containerColor.copy(alpha = 0.5f),
+                border = null,
+                shadowElevation = 0.dp,
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = fg,
+                        maxLines = 1,
+                    )
+                }
+            }
+        } else {
+            MiuixTextButton(
+                text = text,
+                onClick = onClick,
+                modifier = modifier.heightIn(min = 42.dp),
+                enabled = enabled,
+                cornerRadius = 14.dp,
+            )
+        }
     } else {
+        val bg = containerColor ?: tokens.cardHigh
         FilledTonalButton(
             onClick = onClick,
             modifier = modifier.heightIn(min = 42.dp),
             enabled = enabled,
             shape = CircleShape,
             colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = tokens.cardHigh,
+                containerColor = bg,
                 contentColor = tokens.onCanvas,
-                disabledContainerColor = tokens.cardHigh.copy(alpha = 0.5f),
+                disabledContainerColor = bg.copy(alpha = 0.5f),
                 disabledContentColor = tokens.onCanvasSecondary.copy(alpha = 0.5f),
             ),
         ) {

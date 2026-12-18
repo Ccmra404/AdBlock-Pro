@@ -124,7 +124,7 @@ fun HomeScreen(
         HeroStateTone.ACTIVE -> HeroTone(
             badge = heroSummary.badge,
             bg = tokens.heroBg,
-            fg = if (style == UiStyle.MIUIX) tokens.onCanvas else tokens.onAccentContainer,
+            fg = tokens.onAccentContainer,
             dot = tokens.green,
             watermark = tokens.accent,
             crest = HeroCrestKind.SHIELD,
@@ -139,7 +139,7 @@ fun HomeScreen(
             watermark = tokens.amber,
             crest = HeroCrestKind.GLOBE,
             pulsing = false,
-            border = if (style == UiStyle.MIUIX) androidx.compose.ui.graphics.Color.Transparent else tokens.amber.copy(alpha = 0.25f),
+            border = if (style == UiStyle.MIUIX) tokens.amber.copy(alpha = 0.25f) else androidx.compose.ui.graphics.Color.Transparent,
         )
         HeroStateTone.OFF -> HeroTone(
             badge = heroSummary.badge,
@@ -149,7 +149,7 @@ fun HomeScreen(
             watermark = tokens.red,
             crest = HeroCrestKind.POWER,
             pulsing = false,
-            border = if (style == UiStyle.MIUIX) androidx.compose.ui.graphics.Color.Transparent else tokens.red.copy(alpha = 0.22f),
+            border = if (style == UiStyle.MIUIX) tokens.red.copy(alpha = 0.22f) else androidx.compose.ui.graphics.Color.Transparent,
         )
         HeroStateTone.ERROR -> HeroTone(
             badge = heroSummary.badge,
@@ -159,7 +159,7 @@ fun HomeScreen(
             watermark = tokens.red,
             crest = HeroCrestKind.ACTIVITY,
             pulsing = false,
-            border = if (style == UiStyle.MIUIX) androidx.compose.ui.graphics.Color.Transparent else tokens.red.copy(alpha = 0.26f),
+            border = if (style == UiStyle.MIUIX) tokens.red.copy(alpha = 0.26f) else androidx.compose.ui.graphics.Color.Transparent,
         )
         HeroStateTone.PENDING -> HeroTone(
             badge = heroSummary.badge,
@@ -312,16 +312,8 @@ fun HomeScreen(
                 ) {
                     StatusPill(
                         text = heroTone.badge,
-                        containerColor = if (isMiuix && heroSummary.tone == HeroStateTone.ACTIVE) {
-                            tokens.greenContainer
-                        } else {
-                            tokens.card.copy(alpha = 0.68f)
-                        },
-                        contentColor = if (isMiuix && heroSummary.tone == HeroStateTone.ACTIVE) {
-                            tokens.onGreenContainer
-                        } else {
-                            heroTone.fg
-                        },
+                        containerColor = tokens.card.copy(alpha = 0.72f),
+                        contentColor = heroTone.fg,
                         leadingDotColor = heroTone.dot,
                         pulsing = heroTone.pulsing && isMiuix,
                     )
@@ -743,24 +735,22 @@ private fun ServiceStatusBlock(
 private fun HeroMetaChip(
     text: String,
     contentColor: androidx.compose.ui.graphics.Color,
-    tone: HeroStateTone,
+    @Suppress("UNUSED_PARAMETER") tone: HeroStateTone,
 ) {
     val tokens = LocalAppTokens.current
-    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
-    val useNeutralChip = isMiuix && tone == HeroStateTone.ACTIVE
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (useNeutralChip) tokens.cardHigh else tokens.card.copy(alpha = 0.62f))
+            .background(tokens.card.copy(alpha = 0.68f))
             .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (isMiuix) FontWeight.Medium else FontWeight.SemiBold,
+                fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
-            color = if (useNeutralChip) tokens.onCanvasSecondary else contentColor,
+            color = contentColor,
             maxLines = 1,
         )
     }
