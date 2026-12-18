@@ -68,6 +68,24 @@ type Result struct {
 	Matched string
 }
 
+// RewriteResult is returned by Engine.MatchRewrite for exact domain -> IP
+// hosts mappings.
+type RewriteResult struct {
+	Matched bool
+	Rule    string
+	ListID  string
+	Domain  string
+	IPv4    []net.IP
+	IPv6    []net.IP
+}
+
+type rewriteEntry struct {
+	listIdx uint16
+	rule    string
+	ipv4    []net.IP
+	ipv6    []net.IP
+}
+
 // LoadStats summarizes one LoadList call.
 type LoadStats struct {
 	Lines   int
@@ -409,12 +427,14 @@ func (b *bucket) match(e *Engine, name string, qtype uint16) (Result, bool) {
 // Engine is a concurrency-safe rule set. It is safe for concurrent Match
 // calls and for loads that happen while queries are being matched.
 type Engine struct {
-	mu      sync.RWMutex
-	buckets [numPriorities]bucket
-	listIDs []string
-	listMap map[string]uint16
-	arena   stringArena
-	rules   int
+	mu           sync.RWMutex
+	buckets      [numPriorities]bucket
+	rewrites     map[string]*rewriteEntry
+	listIDs      []string
+	listMap      map[string]uint16
+	arena        stringArena
+	rules        int
+	rewriteRules int
 }
 
 // New returns an empty engine.
@@ -506,14 +526,24 @@ func classifyRaw(raw, pattern string) rawKind {
 	return rawCustom
 }
 
-// Len reports the number of parsed rules in the engine.
+// Len reports the number of parsed rules (filter + rewrite) in the engine.
 func (e *Engine) Len() int {
 	if e == nil {
 		return 0
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.rules
+	return e.rules + e.rewriteRules
+}
+
+// RewriteLen reports the number of active domain -> IP rewrite entries.
+func (e *Engine) RewriteLen() int {
+	if e == nil {
+		return 0
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.rewriteRules
 }
 
 // Clear removes every rule from the engine.
@@ -524,10 +554,12 @@ func (e *Engine) Clear() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.buckets = [numPriorities]bucket{}
+	e.rewrites = nil
 	e.listIDs = nil
 	e.listMap = make(map[string]uint16)
 	e.arena = stringArena{}
 	e.rules = 0
+	e.rewriteRules = 0
 }
 
 // LoadList parses all lines from r and adds them under listID. personal
@@ -594,6 +626,184 @@ func (e *Engine) AddRule(listID string, personal bool, line string) bool {
 	defer e.mu.Unlock()
 	listIdx := e.internListLocked(listID)
 	return e.addLineLocked(listIdx, personal, line)
+}
+
+// LoadRewriteList parses hosts-style "<IP> <domain> [domain...]" lines from r
+// and registers non-block IPv4/IPv6 rewrite mappings under listID.
+func (e *Engine) LoadRewriteList(listID string, r io.Reader) (LoadStats, error) {
+	stats := LoadStats{}
+	if e == nil {
+		return stats, fmt.Errorf("rules: nil engine")
+	}
+	if r == nil {
+		return stats, fmt.Errorf("rules: nil reader")
+	}
+
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+
+	e.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			e.mu.Unlock()
+		}
+	}()
+	listIdx := e.internListLocked(listID)
+
+	first := true
+	for sc.Scan() {
+		rawBytes := sc.Bytes()
+		stats.Lines++
+		line := unsafe.String(unsafe.SliceData(rawBytes), len(rawBytes))
+		if first {
+			line = strings.TrimPrefix(line, "\ufeff")
+			first = false
+		}
+		if added := e.addRewriteLineLocked(listIdx, line); added > 0 {
+			stats.Added += added
+		} else {
+			stats.Skipped++
+		}
+		if stats.Lines&1023 == 0 {
+			e.mu.Unlock()
+			locked = false
+			e.mu.Lock()
+			locked = true
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return stats, fmt.Errorf("rules: scan rewrite list %q: %w", listID, err)
+	}
+	return stats, nil
+}
+
+// AddRewriteLine parses a single hosts mapping line and registers it.
+func (e *Engine) AddRewriteLine(listID, line string) bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	listIdx := e.internListLocked(listID)
+	return e.addRewriteLineLocked(listIdx, line) > 0
+}
+
+// MatchRewrite looks up an exact domain -> IP rewrite mapping.
+func (e *Engine) MatchRewrite(domain string) RewriteResult {
+	if e == nil {
+		return RewriteResult{}
+	}
+	name := normalizeQueryName(domain)
+	if name == "" {
+		return RewriteResult{}
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	ent, ok := e.rewrites[name]
+	if !ok || (len(ent.ipv4) == 0 && len(ent.ipv6) == 0) {
+		return RewriteResult{}
+	}
+	var listID string
+	if int(ent.listIdx) < len(e.listIDs) {
+		listID = e.listIDs[ent.listIdx]
+	}
+	v4 := make([]net.IP, len(ent.ipv4))
+	copy(v4, ent.ipv4)
+	v6 := make([]net.IP, len(ent.ipv6))
+	copy(v6, ent.ipv6)
+	return RewriteResult{
+		Matched: true,
+		Rule:    ent.rule,
+		ListID:  listID,
+		Domain:  name,
+		IPv4:    v4,
+		IPv6:    v6,
+	}
+}
+
+func (e *Engine) addRewriteLineLocked(listIdx uint16, line string) int {
+	line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+	if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+		return 0
+	}
+	if i := strings.IndexByte(line, '#'); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+		if line == "" {
+			return 0
+		}
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return 0
+	}
+	ip := net.ParseIP(fields[0])
+	if ip == nil || isBlockIP(ip) || ip.IsMulticast() {
+		return 0
+	}
+	ip4 := ip.To4()
+	var canonical net.IP
+	if ip4 != nil {
+		canonical = make(net.IP, len(ip4))
+		copy(canonical, ip4)
+	} else {
+		ip16 := ip.To16()
+		if ip16 == nil {
+			return 0
+		}
+		canonical = make(net.IP, len(ip16))
+		copy(canonical, ip16)
+	}
+	ipStr := canonical.String()
+
+	added := 0
+	for _, host := range fields[1:] {
+		if host == "" || strings.HasPrefix(host, "#") || net.ParseIP(host) != nil {
+			continue
+		}
+		if skipHostName(host) {
+			continue
+		}
+		domain, ok := parseDenyAllowDomain(normalizeDomain(host))
+		if !ok {
+			continue
+		}
+		if e.rewrites == nil {
+			e.rewrites = make(map[string]*rewriteEntry)
+		}
+		ent, exists := e.rewrites[domain]
+		if !exists {
+			key := e.arena.intern(domain)
+			ent = &rewriteEntry{
+				listIdx: listIdx,
+				rule:    e.arena.intern(ipStr + " " + domain),
+			}
+			e.rewrites[key] = ent
+		}
+		if ip4 != nil {
+			if containsIP(ent.ipv4, canonical) {
+				continue
+			}
+			ent.ipv4 = append(ent.ipv4, canonical)
+		} else {
+			if containsIP(ent.ipv6, canonical) {
+				continue
+			}
+			ent.ipv6 = append(ent.ipv6, canonical)
+		}
+		e.rewriteRules++
+		added++
+	}
+	return added
+}
+
+func containsIP(list []net.IP, target net.IP) bool {
+	for _, ip := range list {
+		if ip.Equal(target) {
+			return true
+		}
+	}
+	return false
 }
 
 // Match looks up domain (case insensitive, trailing dot tolerated) for the

@@ -719,7 +719,7 @@ rules_count() {
             sub(/^[[:space:]]*:[[:space:]]*/, "", value)
             sub(/[^0-9].*$/, "", value)
             if (value != "") { active = value + 0; seen = 1 }
-          } else if (depth == 1 && key == "filters") {
+          } else if (depth == 1 && (key == "filters" || key == "rewrite_filters")) {
             if (window ~ /^[[:space:]]*:[[:space:]]*\[/) filters_depth = 2
           } else if (filters_depth && depth == 3) {
             if (key == "enabled") {
@@ -1030,7 +1030,7 @@ save_snapshot() {
   cp "$AGH/abp-dns.json" "$stage/abp-dns.json" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/dns-cache" ] || cp -R "$AGH/dns-cache" "$stage/dns-cache" || { rm -rf "$stage"; return 1; }
   [ ! -d "$AGH/bin/userfilters" ] || cp -R "$AGH/bin/userfilters" "$stage/bin/userfilters" || { rm -rf "$stage"; return 1; }
-  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
+  for file in sources-v2.txt rewrite-sources.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     [ ! -f "$STATE/$file" ] || cp "$STATE/$file" "$stage/state/$file" || { rm -rf "$stage"; return 1; }
   done
   [ ! -f "$STATE/profiles-initialized" ] || cp "$STATE/profiles-initialized" "$stage/state/profiles-initialized" || { rm -rf "$stage"; return 1; }
@@ -1103,7 +1103,7 @@ restore_snapshot() {
   rm -rf "$AGH/dns-cache" "$AGH/bin/userfilters"
   [ ! -d "$restore/dns-cache" ] || cp -R "$restore/dns-cache" "$AGH/dns-cache" || { rm -rf "$restore"; return 1; }
   [ ! -d "$restore/bin/userfilters" ] || cp -R "$restore/bin/userfilters" "$AGH/bin/userfilters" || { rm -rf "$restore"; return 1; }
-  for file in sources-v2.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
+  for file in sources-v2.txt rewrite-sources.txt source-names.tsv removed-sources.txt sources-pending-add.txt sources-pending-replace.tsv sources-pending-remove.txt sources-local-v2 sources.txt custom-sources.txt disabled-sources.txt sources-applied.txt user-filter-applied shared-app-domains.txt blocking-mode blacklist.txt whitelist.txt auto-update last-update; do
     rm -f "$STATE/$file"
     [ ! -f "$restore/state/$file" ] || cp "$restore/state/$file" "$STATE/$file" || { rm -rf "$restore"; return 1; }
   done
@@ -1315,7 +1315,7 @@ valid_subscription_name() {
 subscription_set_action() {
   local url=$1 list=$2 field=$3 value=$4 status_file rc
   valid_subscription_action_url "$url" || { echo '[!] Invalid subscription URL.' >&2; return 1; }
-  case "$list" in block|allow) ;; *) echo '[!] Invalid subscription type.' >&2; return 1 ;; esac
+  case "$list" in block|allow|rewrite) ;; *) echo '[!] Invalid subscription type.' >&2; return 1 ;; esac
   case "$field" in
     enabled) case "$value" in true|false) ;; *) echo '[!] Invalid enabled state.' >&2; return 1 ;; esac ;;
     name) valid_subscription_name "$value" || { echo '[!] Invalid subscription name.' >&2; return 1; } ;;
@@ -1339,7 +1339,7 @@ subscription_set_action() {
 subscription_remove_action() {
   local url=$1 list=$2
   valid_subscription_action_url "$url" || { echo '[!] Invalid subscription URL.' >&2; return 1; }
-  case "$list" in block|allow) ;; *) echo '[!] Invalid subscription type.' >&2; return 1 ;; esac
+  case "$list" in block|allow|rewrite) ;; *) echo '[!] Invalid subscription type.' >&2; return 1 ;; esac
   post_remove_source "$url" "$list" || return 1
   echo '[+] abp-dns subscription removed; updates will not restore it automatically.'
 }
@@ -1348,6 +1348,7 @@ subscription_cleanup_action() {
   case "$source_url" in https://*) [ ${#source_url} -le 2048 ] || { echo '[!] Invalid source URL.' >&2; return 1; } ;; *) echo '[!] Invalid source URL.' >&2; return 1 ;; esac
   rm_filter=$(source_file "$source_url")
   post_remove_source "$rm_filter" block || return 1
+  post_remove_source "$rm_filter" rewrite || return 1
   echo '[+] Verified abp-dns subscription is removed.'
 }
 download_candidate() {
@@ -1469,10 +1470,10 @@ sync_sources() {
   if [ -s "$STATE/sources-pending-remove.txt" ]; then
     "$BB" awk -F '\t' '
       FILENAME == ARGV[1] { if ($0 != "") blocked[$0] = 1; next }
-      $1 == "source" && $5 == "enabled" && $4 != "shared" && !($4 in blocked) { print $4 "\t" $3 }
+      $1 == "source" && $5 == "enabled" && $4 != "shared" && !($4 in blocked) { print $4 "\t" $3 "\t" ($8 == "rewrite" ? "rewrite" : "block") }
     ' "$STATE/sources-pending-remove.txt" "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
   else
-    "$BB" awk -F '\t' '$1=="source" && $5=="enabled" && $4!="shared" { print $4 "\t" $3 }' "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
+    "$BB" awk -F '\t' '$1=="source" && $5=="enabled" && $4!="shared" { print $4 "\t" $3 "\t" ($8 == "rewrite" ? "rewrite" : "block") }' "$raw" > "$desired" || { rm -f "$raw" "$desired"; return 1; }
   fi
   rm -f "$raw"
   abp_mkdir_p "$work" "$AGH/bin/userfilters" || { rm -f "$desired"; return 1; }
@@ -1494,19 +1495,19 @@ sync_sources() {
       [ -n "$pending_rm_url" ] || continue
       rm_filter=$(source_file "$pending_rm_url")
       rm_present=0
-      filtering_is_enabled "$status_file" "$rm_filter" block >/dev/null 2>&1
-      rm_rc=$?
-      if [ "$rm_rc" -eq 0 ]; then
-        rm_present=1
-        if post_remove_source "$rm_filter" block; then
-          rm_present=0
-        else
-          echo "[!] 订阅删除补偿失败（仍保留删除记录，将在后续更新继续重试）：$pending_rm_url" >&2
+      for rm_kind in block rewrite; do
+        filtering_is_enabled "$status_file" "$rm_filter" "$rm_kind" >/dev/null 2>&1
+        rm_rc=$?
+        if [ "$rm_rc" -eq 0 ]; then
+          if ! post_remove_source "$rm_filter" "$rm_kind"; then
+            rm_present=1
+            echo "[!] 订阅删除补偿失败（仍保留删除记录，将在后续更新继续重试）：$pending_rm_url" >&2
+          fi
+        elif [ "$rm_rc" -ne 3 ]; then
+          rm_present=1
+          echo "[!] 无法确认 abp-dns 是否已移除订阅（保留删除记录）：$pending_rm_url" >&2
         fi
-      elif [ "$rm_rc" -ne 3 ]; then
-        rm_present=1
-        echo "[!] 无法确认 abp-dns 是否已移除订阅（保留删除记录）：$pending_rm_url" >&2
-      fi
+      done
       if [ "$rm_present" = 0 ]; then
         if ABP_CONFIG_LOCKED=1 "$BB" sh "$config" remove-source "$pending_rm_url" >/dev/null 2>&1; then
           remove_line "$applied_next" "$pending_rm_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
@@ -1518,17 +1519,18 @@ sync_sources() {
     done < "$work/pending-remove.rows"
     rm -f "$work/pending-remove.rows"
   fi
-  while IFS="$(printf '\t')" read -r url name; do
+  while IFS="$(printf '\t')" read -r url name list_kind; do
     [ -n "$url" ] || continue
+    [ "$list_kind" = rewrite ] || list_kind=block
     filter=$(source_file "$url")
     mode=''
     source_url=''
-    filter_enabled=$(filtering_is_enabled "$status_file" "$filter" block 2>/dev/null)
+    filter_enabled=$(filtering_is_enabled "$status_file" "$filter" "$list_kind" 2>/dev/null)
     rc=$?
     case "$rc" in
       0) mode=local ;;
       3)
-        filtering_is_enabled "$status_file" "$url" block >/dev/null 2>&1
+        filtering_is_enabled "$status_file" "$url" "$list_kind" >/dev/null 2>&1
         direct_rc=$?
         if [ "$direct_rc" -eq 0 ]; then
           if [ -f "$marker" ] || ! "$BB" grep -Fxq "$url" "$applied" 2>/dev/null; then
@@ -1567,7 +1569,7 @@ sync_sources() {
         continue
       fi
     elif [ "$mode" = migrate ]; then
-      filter_enabled=$(filtering_is_enabled "$status_file" "$source_url" block 2>/dev/null)
+      filter_enabled=$(filtering_is_enabled "$status_file" "$source_url" "$list_kind" 2>/dev/null)
       rc=$?
       if [ "$rc" -eq 3 ]; then continue; fi
       [ "$rc" -eq 0 ] || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
@@ -1581,29 +1583,30 @@ sync_sources() {
     key=$(source_cache_key "$url")
     temp="$work/$key.txt"
     download_rule_source "$url" "$temp" "$name" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 2; }
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$url" "$filter" "$name" "$temp" "$mode" "$source_url" >> "$entries" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$url" "$filter" "$name" "$temp" "$mode" "$list_kind" "$source_url" >> "$entries" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
   done < "$desired"
-  while IFS="$(printf '\t')" read -r url filter name temp mode source_url; do
+  while IFS="$(printf '\t')" read -r url filter name temp mode list_kind source_url; do
     [ -n "$url" ] || continue
+    [ "$list_kind" = rewrite ] || list_kind=block
     api GET /filtering/status 8 > "$fresh_status" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
     "$BOOTSTRAP" filtering-check-status < "$fresh_status" >/dev/null || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
     if [ "$mode" = migrate ]; then
-      filter_enabled=$(filtering_is_enabled "$fresh_status" "$source_url" block 2>/dev/null)
+      filter_enabled=$(filtering_is_enabled "$fresh_status" "$source_url" "$list_kind" 2>/dev/null)
       rc=$?
       if [ "$rc" -eq 3 ]; then continue; fi
       [ "$rc" -eq 0 ] || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
       if [ "$filter_enabled" != true ]; then continue; fi
       chmod 600 "$temp" && mv -f "$temp" "$filter" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
       echo "[进度] 迁移规则来源：$name"
-      post_filtering_copy_add "$fresh_status" "$source_url" "$filter" block || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
-      post_filtering_copy_set "$fresh_status" "$source_url" "$filter" block || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
-      post_remove_source "$source_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
+      post_filtering_copy_add "$fresh_status" "$source_url" "$filter" "$list_kind" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
+      post_filtering_copy_set "$fresh_status" "$source_url" "$filter" "$list_kind" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
+      post_remove_source "$source_url" "$list_kind" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
     elif [ "$mode" = create ]; then
-      filtering_is_enabled "$fresh_status" "$filter" block >/dev/null 2>&1
+      filtering_is_enabled "$fresh_status" "$filter" "$list_kind" >/dev/null 2>&1
       rc=$?
       if [ "$rc" -eq 3 ]; then
         # A removal made in abp-dns while the source was downloading wins.
-        filtering_is_enabled "$fresh_status" "$url" block >/dev/null 2>&1
+        filtering_is_enabled "$fresh_status" "$url" "$list_kind" >/dev/null 2>&1
         direct_rc=$?
         if [ "$direct_rc" -eq 0 ]; then remove_line "$pending_next" "$url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }; continue; fi
         [ "$direct_rc" -eq 3 ] || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
@@ -1613,7 +1616,7 @@ sync_sources() {
         [ "$allow_rc" -eq 3 ] || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
         chmod 600 "$temp" && mv -f "$temp" "$filter" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
         echo "[进度] 注册本地规则：$name"
-        post_filtering_add "$name" "$filter" block || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
+        post_filtering_add "$name" "$filter" "$list_kind" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
       elif [ "$rc" -eq 0 ]; then
         printf '%s\n' "$url" >> "$applied_next" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
         remove_line "$pending_next" "$url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
@@ -1622,7 +1625,7 @@ sync_sources() {
         rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1
       fi
     else
-      filter_enabled=$(filtering_is_enabled "$fresh_status" "$filter" block 2>/dev/null)
+      filter_enabled=$(filtering_is_enabled "$fresh_status" "$filter" "$list_kind" 2>/dev/null)
       rc=$?
       if [ "$rc" -eq 3 ]; then continue; fi
       [ "$rc" -eq 0 ] || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
@@ -1632,7 +1635,7 @@ sync_sources() {
       fi
       chmod 600 "$temp" && mv -f "$temp" "$filter" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
       echo "[进度] 更新本地规则：$name"
-      post_filtering_set "$fresh_status" "$filter" block refresh || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
+      post_filtering_set "$fresh_status" "$filter" "$list_kind" refresh || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
     fi
     printf '%s\n' "$url" >> "$applied_next" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
     remove_line "$pending_next" "$url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next"; return 1; }
@@ -1649,11 +1652,22 @@ sync_sources() {
     new_filter=$(source_file "$new_url")
     api GET /filtering/status 8 > "$fresh_status" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
     "$BOOTSTRAP" filtering-check-status < "$fresh_status" >/dev/null || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+    new_kind=block
     new_enabled=$(filtering_is_enabled "$fresh_status" "$new_filter" block 2>/dev/null)
     new_enabled_rc=$?
     if [ "$new_enabled_rc" -eq 3 ]; then
+      new_enabled=$(filtering_is_enabled "$fresh_status" "$new_filter" rewrite 2>/dev/null)
+      new_enabled_rc=$?
+      [ "$new_enabled_rc" -ne 0 ] || new_kind=rewrite
+    fi
+    if [ "$new_enabled_rc" -eq 3 ]; then
       new_enabled=$(filtering_is_enabled "$fresh_status" "$new_url" block 2>/dev/null)
       new_enabled_rc=$?
+    fi
+    if [ "$new_enabled_rc" -eq 3 ]; then
+      new_enabled=$(filtering_is_enabled "$fresh_status" "$new_url" rewrite 2>/dev/null)
+      new_enabled_rc=$?
+      [ "$new_enabled_rc" -ne 0 ] || new_kind=rewrite
     fi
     [ "$new_enabled_rc" -eq 3 ] && continue
     [ "$new_enabled_rc" -eq 0 ] || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
@@ -1663,14 +1677,21 @@ sync_sources() {
       continue
     fi
     old_filter=$(source_file "$old_url")
-    filtering_is_enabled "$fresh_status" "$old_filter" block >/dev/null 2>&1
+    old_kind=$new_kind
+    filtering_is_enabled "$fresh_status" "$old_filter" "$old_kind" >/dev/null 2>&1
     old_filter_rc=$?
+    if [ "$old_filter_rc" -eq 3 ]; then
+      other_kind=rewrite; [ "$old_kind" = rewrite ] && other_kind=block
+      filtering_is_enabled "$fresh_status" "$old_filter" "$other_kind" >/dev/null 2>&1
+      old_filter_rc=$?
+      [ "$old_filter_rc" -ne 0 ] || old_kind=$other_kind
+    fi
     if [ "$old_filter_rc" -eq 0 ]; then
-      post_remove_source "$old_filter" block || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
+      post_remove_source "$old_filter" "$old_kind" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
       remove_line "$applied_next" "$old_url" || { rm -rf "$work"; rm -f "$desired" "$entries" "$applied_next" "$pending_next" "$replace_pending_next"; return 1; }
       echo "[进度] 已替换模块本地订阅：$old_url"
     elif [ "$old_filter_rc" -eq 3 ]; then
-      filtering_is_enabled "$fresh_status" "$old_url" block >/dev/null 2>&1
+      filtering_is_enabled "$fresh_status" "$old_url" "$old_kind" >/dev/null 2>&1
       old_direct_rc=$?
       if [ "$old_direct_rc" -eq 0 ]; then
         echo "[提醒] 旧订阅由 abp-dns 直接管理，保留原订阅：$old_url"

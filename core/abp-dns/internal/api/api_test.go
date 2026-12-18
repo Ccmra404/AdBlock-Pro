@@ -1300,3 +1300,91 @@ func TestFilteringCheckHostMultiQType(t *testing.T) {
 		t.Fatalf("invalid qtype status = %d, want 400", status)
 	}
 }
+
+func TestRewriteFilterLifecycleAndCheckHost(t *testing.T) {
+	env := newTestEnv(t, nil)
+	dir := t.TempDir()
+	rewriteFile := filepath.Join(dir, "github-hosts.txt")
+	if err := os.WriteFile(rewriteFile, []byte("140.82.114.4 github.com\n140.82.114.5 blocked.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blockFile := filepath.Join(dir, "ads.txt")
+	if err := os.WriteFile(blockFile, []byte("||blocked.example^\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{
+		Name: "GitHub Hosts",
+		URL:  rewriteFile,
+		Kind: config.ListRewrite,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("add rewrite = %d: %s", status, raw)
+	}
+	var added map[string]any
+	if err := json.Unmarshal(raw, &added); err != nil {
+		t.Fatal(err)
+	}
+	if added["kind"] != config.ListRewrite || added["rules_count"].(float64) != 2 {
+		t.Fatalf("added rewrite = %+v", added)
+	}
+	if status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{
+		Name: "Block",
+		URL:  blockFile,
+	}); status != http.StatusOK {
+		t.Fatalf("add block = %d: %s", status, raw)
+	}
+
+	// Status exposes rewrite_filters separately.
+	status, raw = env.json(http.MethodGet, "/control/filtering/status", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d: %s", status, raw)
+	}
+	var st filteringStatusJSON
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.RewriteFilters) != 1 || st.RewriteFilters[0].RulesCount != 2 {
+		t.Fatalf("rewrite_filters = %+v", st.RewriteFilters)
+	}
+
+	// check_host reports Rewrite + ip_addrs for github.com, FilteredBlackList for blocked.example (block wins).
+	status, raw = env.json(http.MethodGet, "/control/filtering/check_host?name=github.com", nil)
+	if status != http.StatusOK {
+		t.Fatalf("check_host github.com = %d: %s", status, raw)
+	}
+	var ch checkHostResponse
+	if err := json.Unmarshal(raw, &ch); err != nil {
+		t.Fatal(err)
+	}
+	if ch.Reason != "Rewrite" || ch.Rule != "140.82.114.4 github.com" || ch.FilterID != st.RewriteFilters[0].ID || len(ch.IPAddrs) != 1 || ch.IPAddrs[0] != "140.82.114.4" {
+		t.Fatalf("check_host github.com = %+v", ch)
+	}
+
+	status, raw = env.json(http.MethodGet, "/control/filtering/check_host?name=blocked.example", nil)
+	if status != http.StatusOK {
+		t.Fatalf("check_host blocked.example = %d: %s", status, raw)
+	}
+	ch = checkHostResponse{}
+	if err := json.Unmarshal(raw, &ch); err != nil {
+		t.Fatal(err)
+	}
+	if ch.Reason != "FilteredBlackList" {
+		t.Fatalf("blocked.example must report FilteredBlackList, got %+v", ch)
+	}
+
+	// Disable and remove rewrite filter.
+	disabled := false
+	setReq := setFilterRequest{URL: rewriteFile, Kind: config.ListRewrite}
+	setReq.Data.Name = "GitHub Hosts v2"
+	setReq.Data.Enabled = &disabled
+	if status, raw := env.json(http.MethodPost, "/control/filtering/set_url", setReq); status != http.StatusOK {
+		t.Fatalf("set rewrite = %d: %s", status, raw)
+	}
+	if env.store.Engine().MatchRewrite("github.com").Matched {
+		t.Fatalf("disabled rewrite list must not match")
+	}
+	if status, raw := env.json(http.MethodPost, "/control/filtering/remove_url", filterURLRequest{URL: rewriteFile, Kind: config.ListRewrite}); status != http.StatusOK {
+		t.Fatalf("remove rewrite = %d: %s", status, raw)
+	}
+}

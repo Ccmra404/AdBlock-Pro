@@ -167,3 +167,48 @@ func TestFilteringNewAndRemoveBodiesUseJSONEncoding(t *testing.T) {
 		t.Fatalf("remove body did not preserve list type and URL: %+v", gotRemove)
 	}
 }
+
+func TestFilteringRewriteListBodiesAndCount(t *testing.T) {
+	status := `{"filters":[],"whitelist_filters":[],"rewrite_filters":[{"enabled":true,"url":"/local/github-hosts.txt","name":"GitHub Hosts"}]}`
+	count, err := countEnabledFilteringEntries(strings.NewReader(status))
+	if err != nil || count != 1 {
+		t.Fatalf("enabled count with rewrite = %d, err = %v", count, err)
+	}
+	var enabled bytes.Buffer
+	if err := writeFilteringEnabled([]string{"/local/github-hosts.txt", "rewrite"}, strings.NewReader(status), &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if enabled.String() != "true" {
+		t.Fatalf("rewrite enabled = %q, want true", enabled.String())
+	}
+	var add bytes.Buffer
+	if err := writeFilteringNewBody([]string{"GitHub Hosts", "/local/github-hosts.txt", "rewrite"}, &add); err != nil {
+		t.Fatal(err)
+	}
+	var gotAdd struct {
+		Name      string `json:"name"`
+		URL       string `json:"url"`
+		Whitelist bool   `json:"whitelist"`
+		Kind      string `json:"kind"`
+	}
+	if err := json.Unmarshal(add.Bytes(), &gotAdd); err != nil {
+		t.Fatal(err)
+	}
+	if gotAdd.Kind != "rewrite" || gotAdd.Whitelist {
+		t.Fatalf("rewrite new body = %+v", gotAdd)
+	}
+	var set bytes.Buffer
+	if err := writeFilteringSetBody([]string{"/local/github-hosts.txt", "rewrite", "enabled", "false"}, strings.NewReader(status), &set); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(set.String(), `"kind":"rewrite"`) {
+		t.Fatalf("rewrite set body missing kind: %s", set.String())
+	}
+	var rm bytes.Buffer
+	if err := writeFilteringRemoveBody([]string{"/local/github-hosts.txt", "rewrite"}, &rm); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rm.String(), `"kind":"rewrite"`) {
+		t.Fatalf("rewrite remove body missing kind: %s", rm.String())
+	}
+}

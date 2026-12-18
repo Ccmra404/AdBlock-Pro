@@ -102,16 +102,17 @@ function fixture(t, { sources, oldApplied = '', marker = true, pendingAdd, failD
     'const [command, ...args] = process.argv.slice(2);',
     'function readRaw() { return fs.readFileSync(0, "utf8"); }',
     'function die(message, code = 1) { console.error(message); process.exit(code); }',
-    'function status() { let value; try { value = JSON.parse(readRaw()); } catch { die("invalid status"); } if (!Array.isArray(value.filters) || !Array.isArray(value.whitelist_filters)) die("missing arrays"); for (const item of [...value.filters, ...value.whitelist_filters]) if (typeof item.url !== "string" || typeof item.name !== "string" || typeof item.enabled !== "boolean") die("invalid entry"); return value; }',
-    'function entries(which) { const value = status(); return which === "allow" ? value.whitelist_filters : which === "block" ? value.filters : die("invalid list"); }',
+    'function status() { let value; try { value = JSON.parse(readRaw()); } catch { die("invalid status"); } if (!Array.isArray(value.filters) || !Array.isArray(value.whitelist_filters)) die("missing arrays"); const rewrites = Array.isArray(value.rewrite_filters) ? value.rewrite_filters : []; for (const item of [...value.filters, ...value.whitelist_filters, ...rewrites]) if (typeof item.url !== "string" || typeof item.name !== "string" || typeof item.enabled !== "boolean") die("invalid entry"); return { ...value, rewrite_filters: rewrites }; }',
+    'function entries(which) { const value = status(); return which === "allow" ? value.whitelist_filters : which === "block" ? value.filters : which === "rewrite" ? value.rewrite_filters : die("invalid list"); }',
     'function find(url, which) { const item = entries(which).find(entry => entry.url === url); if (!item) die("not found", 3); return item; }',
+    'function withKind(obj, which) { if (which === "rewrite") obj.kind = "rewrite"; return obj; }',
     'if (command === "filtering-check-status") { status(); process.exit(0); }',
-    'if (command === "filtering-enabled-count") { const value = status(); process.stdout.write(String([...value.filters, ...value.whitelist_filters].filter(entry => entry.enabled).length)); process.exit(0); }',
+    'if (command === "filtering-enabled-count") { const value = status(); process.stdout.write(String([...value.filters, ...value.whitelist_filters, ...value.rewrite_filters].filter(entry => entry.enabled).length)); process.exit(0); }',
     'if (command === "filtering-is-enabled") { const [url, which] = args; process.stdout.write(String(find(url, which).enabled)); process.exit(0); }',
-    'if (command === "filtering-set-body") { const [url, which, field, value] = args; const item = find(url, which); const data = { name: item.name, url: item.url, enabled: item.enabled }; if (field === "enabled") data.enabled = value === "true"; if (field === "name") data.name = value; if (field === "url") data.url = value; if (!["refresh", "enabled", "name", "url"].includes(field)) die("bad field"); process.stdout.write(JSON.stringify({ url: item.url, whitelist: which === "allow", data })); process.exit(0); }',
-    'if (command === "filtering-copy-body" || command === "filtering-add-body") { const [source, target, which] = args; const item = find(source, which); process.stdout.write(JSON.stringify(command === "filtering-copy-body" ? { url: target, whitelist: which === "allow", data: { name: item.name, url: target, enabled: item.enabled } } : { name: item.name, url: target, whitelist: which === "allow" })); process.exit(0); }',
-    'if (command === "filtering-new-body") { const [name, url, which] = args; process.stdout.write(JSON.stringify({ name, url, whitelist: which === "allow" })); process.exit(0); }',
-    'if (command === "filtering-remove-body") { const [url, which] = args; process.stdout.write(JSON.stringify({ url, whitelist: which === "allow" })); process.exit(0); }',
+    'if (command === "filtering-set-body") { const [url, which, field, value] = args; const item = find(url, which); const data = { name: item.name, url: item.url, enabled: item.enabled }; if (field === "enabled") data.enabled = value === "true"; if (field === "name") data.name = value; if (field === "url") data.url = value; if (!["refresh", "enabled", "name", "url"].includes(field)) die("bad field"); process.stdout.write(JSON.stringify(withKind({ url: item.url, whitelist: which === "allow", data }, which))); process.exit(0); }',
+    'if (command === "filtering-copy-body" || command === "filtering-add-body") { const [source, target, which] = args; const item = find(source, which); process.stdout.write(JSON.stringify(withKind(command === "filtering-copy-body" ? { url: target, whitelist: which === "allow", data: { name: item.name, url: target, enabled: item.enabled } } : { name: item.name, url: target, whitelist: which === "allow" }, which))); process.exit(0); }',
+    'if (command === "filtering-new-body") { const [name, url, which] = args; process.stdout.write(JSON.stringify(withKind({ name, url, whitelist: which === "allow" }, which))); process.exit(0); }',
+    'if (command === "filtering-remove-body") { const [url, which] = args; process.stdout.write(JSON.stringify(withKind({ url, whitelist: which === "allow" }, which))); process.exit(0); }',
     'die("unknown command");',
   ].join('\n')); chmodSync(bootstrapJs, 0o755);
   writeFileSync(bootstrapShim, '#!/bin/sh\nexec "' + shellPath(process.execPath) + '" "' + shellPath(bootstrapJs) + '" "$@"\n'); chmodSync(bootstrapShim, 0o755);
@@ -634,4 +635,17 @@ test('sync_sources retries AGH removal for sources-pending-remove.txt and clears
   const third = f.run();
   assert.equal(third.status, 0, third.stderr + third.stdout);
   assert.equal(readFileSync(tombstonePath, 'utf8'), '');
+});
+
+test('sync_sources registers rewrite hosts subscriptions with kind=rewrite', t => {
+  const hostsFeed = 'https://hosts.example/github.txt';
+  const f = fixture(t, {
+    sources: `mode\tbalanced\nsource\tcustom\tGitHub Hosts\t${hostsFeed}\tenabled\tconfigured\tremovable\trewrite\n`,
+    pendingAdd: `${hostsFeed}\n`,
+  });
+  const res = f.run();
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  const calls = readFileSync(f.calls, 'utf8');
+  assert.match(calls, /POST\t\/filtering\/add_url\t.*"kind":"rewrite"/);
+  assert.match(calls, /"whitelist":false/);
 });

@@ -103,6 +103,7 @@ object AppDataParsers {
                 }
                 "source" -> {
                     if (cols.size >= 5) {
+                        val listType = if (cols.getOrNull(7)?.trim() == "rewrite") "rewrite" else "block"
                         items.add(
                             RuleSource(
                                 id = cols[1].trim(),
@@ -111,6 +112,7 @@ object AppDataParsers {
                                 enabled = cols[4].trim() == "enabled",
                                 kind = cols.getOrNull(5)?.trim().orEmpty(),
                                 removable = cols.getOrNull(6)?.trim() == "removable",
+                                listType = listType,
                             ),
                         )
                     }
@@ -152,7 +154,7 @@ object AppDataParsers {
                 ) {
                     continue
                 }
-                val sourceUrl = if (listType == "block") targetToSource[url].orEmpty() else ""
+                val sourceUrl = if (listType == "block" || listType == "rewrite") targetToSource[url].orEmpty() else ""
                 out.add(
                     ActiveSubscription(
                         id = jsonLong(obj, "id") ?: 0L,
@@ -171,6 +173,7 @@ object AppDataParsers {
         }
         readArray("filters", "block")
         readArray("whitelist_filters", "allow")
+        readArray("rewrite_filters", "rewrite")
         return out
     }
 
@@ -234,6 +237,8 @@ object AppDataParsers {
         val rule = jsonString(raw, "rule").ifBlank {
             extractArrayObjects(raw, "rules").firstOrNull()?.let { jsonString(it, "text") }.orEmpty()
         }
+        val ipAddrs = extractStringArray(raw, "ip_addrs")
+        val isRewritten = reason in setOf("Rewrite", "RewriteEtcHosts", "RewriteRule", "Rewritten")
         val (title, detail) = when (reason) {
             "FilteredBlackList" -> "已命中拦截规则" to "请查看命中规则，确认是否属于误拦截。"
             "NotFilteredWhiteList" -> "已命中放行规则" to "该域名已被本地过滤服务放行。"
@@ -241,6 +246,10 @@ object AppDataParsers {
             "FilteredSafeBrowsing" -> "安全浏览拦截" to "本地服务将该域名判定为安全风险。"
             "FilteredParental" -> "家长控制拦截" to "该域名被家长控制策略拦截。"
             "FilteredInvalid" -> "无效域名" to "本地服务未将该域名作为普通域名放行。"
+            "Rewrite", "RewriteEtcHosts", "RewriteRule", "Rewritten" -> "已命中 DNS 重写" to (
+                if (ipAddrs.isNotEmpty()) "重写目标：${ipAddrs.joinToString("、")}"
+                else "该域名已按 hosts 映射规则直接返回自定义 IP。"
+            )
             else -> reason to "本地过滤引擎已返回判定。"
         }
         return DomainCheckResult(
@@ -251,6 +260,7 @@ object AppDataParsers {
             matchedRule = rule,
             isBlocked = reason == "FilteredBlackList",
             isNotFound = reason == "NotFilteredNotFound",
+            isRewritten = isRewritten,
         )
     }
 

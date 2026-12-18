@@ -581,8 +581,8 @@ fun AdBlockProApp(
                         busyAction = busyAction,
                         onOpenCatalog = ::openCatalogSequential,
                         onRefreshCatalog = { loadCatalog(forceRefresh = true, silent = false) },
-                        onAddCustomSource = { url, name ->
-                            runAction("add_source", afterRefreshRules = true) { repository.addCustomSource(url, name) }
+                        onAddCustomSource = { url, name, listType ->
+                            runAction("add_source", afterRefreshRules = true) { repository.addCustomSource(url, name, listType) }
                         },
                         onToggleSubscription = { sub, enabled ->
                             runAction("sub_toggle", afterRefreshRules = true) { repository.toggleSubscription(sub, enabled) }

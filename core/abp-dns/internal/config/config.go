@@ -116,6 +116,13 @@ type QueryLog struct {
 	Size              int      `json:"size"`
 }
 
+// Subscription list kinds.
+const (
+	ListBlock   = "block"
+	ListAllow   = "allow"
+	ListRewrite = "rewrite"
+)
+
 // Config is the on-disk configuration.
 type Config struct {
 	Version          int          `json:"version"`
@@ -123,6 +130,7 @@ type Config struct {
 	FilteringEnabled bool         `json:"filtering_enabled"`
 	Filters          []FilterList `json:"filters"`
 	WhitelistFilters []FilterList `json:"whitelist_filters"`
+	RewriteFilters   []FilterList `json:"rewrite_filters"`
 	UserRules        []string     `json:"user_rules"`
 	QueryLog         QueryLog     `json:"querylog"`
 	ControlListen    string       `json:"control_listen"`
@@ -153,6 +161,7 @@ func Default() Config {
 		FilteringEnabled: true,
 		Filters:          []FilterList{},
 		WhitelistFilters: []FilterList{},
+		RewriteFilters:   []FilterList{},
 		UserRules:        []string{},
 		QueryLog: QueryLog{
 			Enabled:  false,
@@ -201,6 +210,9 @@ func Normalize(c *Config) {
 	if c.WhitelistFilters == nil {
 		c.WhitelistFilters = []FilterList{}
 	}
+	if c.RewriteFilters == nil {
+		c.RewriteFilters = []FilterList{}
+	}
 	if c.UserRules == nil {
 		c.UserRules = []string{}
 	}
@@ -236,6 +248,8 @@ func (c Config) Clone() Config {
 	copy(out.Filters, c.Filters)
 	out.WhitelistFilters = make([]FilterList, len(c.WhitelistFilters))
 	copy(out.WhitelistFilters, c.WhitelistFilters)
+	out.RewriteFilters = make([]FilterList, len(c.RewriteFilters))
+	copy(out.RewriteFilters, c.RewriteFilters)
 	out.UserRules = cloneStrings(c.UserRules)
 	out.QueryLog.Ignored = cloneStrings(c.QueryLog.Ignored)
 	return out
@@ -648,13 +662,38 @@ func (s *Store) SetFilteringEnabled(enabled bool) error {
 	})
 }
 
-// AddFilter appends a subscription list and returns it.
+func filterSlice(c *Config, kind string) (*[]FilterList, error) {
+	switch kind {
+	case "", ListBlock:
+		return &c.Filters, nil
+	case ListAllow:
+		return &c.WhitelistFilters, nil
+	case ListRewrite:
+		return &c.RewriteFilters, nil
+	default:
+		return nil, fmt.Errorf("config: unknown filter list kind %q", kind)
+	}
+}
+
+func kindFromWhitelist(whitelist bool) string {
+	if whitelist {
+		return ListAllow
+	}
+	return ListBlock
+}
+
+// AddFilter appends a block or allow subscription list and returns it.
 func (s *Store) AddFilter(name, rawURL string, whitelist bool) (FilterList, error) {
+	return s.AddFilterKind(name, rawURL, kindFromWhitelist(whitelist))
+}
+
+// AddFilterKind appends a subscription list of kind ("block", "allow", "rewrite").
+func (s *Store) AddFilterKind(name, rawURL, kind string) (FilterList, error) {
 	var added FilterList
 	err := s.Update(func(c *Config) error {
-		list := &c.Filters
-		if whitelist {
-			list = &c.WhitelistFilters
+		list, err := filterSlice(c, kind)
+		if err != nil {
+			return err
 		}
 		for _, f := range *list {
 			if f.URL == rawURL {
@@ -673,12 +712,17 @@ func (s *Store) AddFilter(name, rawURL string, whitelist bool) (FilterList, erro
 	return added, err
 }
 
-// RemoveFilter deletes a subscription list by URL.
+// RemoveFilter deletes a block or allow subscription list by URL.
 func (s *Store) RemoveFilter(rawURL string, whitelist bool) error {
+	return s.RemoveFilterKind(rawURL, kindFromWhitelist(whitelist))
+}
+
+// RemoveFilterKind deletes a subscription list of kind by URL.
+func (s *Store) RemoveFilterKind(rawURL, kind string) error {
 	return s.Update(func(c *Config) error {
-		list := &c.Filters
-		if whitelist {
-			list = &c.WhitelistFilters
+		list, err := filterSlice(c, kind)
+		if err != nil {
+			return err
 		}
 		for i, f := range *list {
 			if f.URL == rawURL {
@@ -699,10 +743,15 @@ type FilterUpdate struct {
 
 // UpdateFilter changes the metadata of the entry identified by rawURL.
 func (s *Store) UpdateFilter(rawURL string, whitelist bool, update FilterUpdate) error {
+	return s.UpdateFilterKind(rawURL, kindFromWhitelist(whitelist), update)
+}
+
+// UpdateFilterKind changes the metadata of an entry in the specified list kind.
+func (s *Store) UpdateFilterKind(rawURL, kind string, update FilterUpdate) error {
 	return s.Update(func(c *Config) error {
-		list := &c.Filters
-		if whitelist {
-			list = &c.WhitelistFilters
+		list, err := filterSlice(c, kind)
+		if err != nil {
+			return err
 		}
 		index := -1
 		for i, f := range *list {
@@ -777,17 +826,21 @@ type RefreshReport struct {
 	Failures map[string]string
 }
 
-// AddRemoteFilter registers a remote subscription, downloads the first copy
-// into the cache and rebuilds the rule engine. When the download fails the
-// configuration is left untouched, so no broken subscription is registered.
+// AddRemoteFilter registers a remote block/allow subscription.
 func (s *Store) AddRemoteFilter(ctx context.Context, name, rawURL string, whitelist bool) (FilterList, error) {
+	return s.AddRemoteFilterKind(ctx, name, rawURL, kindFromWhitelist(whitelist))
+}
+
+// AddRemoteFilterKind registers a remote subscription of kind ("block", "allow", "rewrite"),
+// downloads the first copy into the cache and rebuilds the rule engine.
+func (s *Store) AddRemoteFilterKind(ctx context.Context, name, rawURL, kind string) (FilterList, error) {
 	if s == nil {
 		return FilterList{}, errors.New("config: nil store")
 	}
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
 
-	if s.filterURLExists(rawURL, whitelist) {
+	if s.filterURLExistsKind(rawURL, kind) {
 		return FilterList{}, ErrFilterExists
 	}
 	s.mu.RLock()
@@ -807,9 +860,9 @@ func (s *Store) AddRemoteFilter(ctx context.Context, name, rawURL string, whitel
 	now := time.Now().UTC().Truncate(time.Second)
 	var added FilterList
 	err := s.Update(func(c *Config) error {
-		list := &c.Filters
-		if whitelist {
-			list = &c.WhitelistFilters
+		list, err := filterSlice(c, kind)
+		if err != nil {
+			return err
 		}
 		for _, item := range *list {
 			if item.URL == rawURL {
@@ -837,14 +890,14 @@ func (s *Store) AddRemoteFilter(ctx context.Context, name, rawURL string, whitel
 	return s.filterByID(added.ID), nil
 }
 
-func (s *Store) filterURLExists(rawURL string, whitelist bool) bool {
+func (s *Store) filterURLExistsKind(rawURL, kind string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	list := s.cfg.Filters
-	if whitelist {
-		list = s.cfg.WhitelistFilters
+	list, err := filterSlice(&s.cfg, kind)
+	if err != nil {
+		return false
 	}
-	for _, f := range list {
+	for _, f := range *list {
 		if f.URL == rawURL {
 			return true
 		}
@@ -854,7 +907,11 @@ func (s *Store) filterURLExists(rawURL string, whitelist bool) bool {
 
 func (s *Store) filterByID(id int64) FilterList {
 	snap := s.Snapshot()
-	for _, f := range append(append([]FilterList{}, snap.Filters...), snap.WhitelistFilters...) {
+	all := make([]FilterList, 0, len(snap.Filters)+len(snap.WhitelistFilters)+len(snap.RewriteFilters))
+	all = append(all, snap.Filters...)
+	all = append(all, snap.WhitelistFilters...)
+	all = append(all, snap.RewriteFilters...)
+	for _, f := range all {
 		if f.ID == id {
 			return f
 		}
@@ -862,12 +919,14 @@ func (s *Store) filterByID(id int64) FilterList {
 	return FilterList{}
 }
 
-// RefreshRemote downloads every enabled subscription of the selected kind and
-// atomically swaps in a freshly built rule engine afterwards. A subscription
-// whose download fails keeps its previous cache file. Local (absolute path)
-// subscriptions are not downloaded: they count as updated when the file is
-// readable. concurrency <= 0 uses 4 parallel downloads.
+// RefreshRemote downloads every enabled block/allow subscription and atomically
+// swaps in a freshly built rule engine afterwards.
 func (s *Store) RefreshRemote(ctx context.Context, whitelist bool, concurrency int) (RefreshReport, error) {
+	return s.RefreshRemoteKind(ctx, kindFromWhitelist(whitelist), concurrency)
+}
+
+// RefreshRemoteKind downloads every enabled subscription of kind ("block", "allow", "rewrite").
+func (s *Store) RefreshRemoteKind(ctx context.Context, kind string, concurrency int) (RefreshReport, error) {
 	if s == nil {
 		return RefreshReport{}, errors.New("config: nil store")
 	}
@@ -882,10 +941,11 @@ func (s *Store) RefreshRemote(ctx context.Context, whitelist bool, concurrency i
 	f := s.fetcher
 	s.mu.RUnlock()
 
-	target := snap.Filters
-	if whitelist {
-		target = snap.WhitelistFilters
+	targetPtr, err := filterSlice(&snap, kind)
+	if err != nil {
+		return RefreshReport{}, err
 	}
+	target := *targetPtr
 
 	report := RefreshReport{Failures: make(map[string]string)}
 	updatedIDs := make(map[int64]bool)
@@ -940,10 +1000,10 @@ func (s *Store) RefreshRemote(ctx context.Context, whitelist bool, concurrency i
 		return report, nil
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	err := s.Update(func(c *Config) error {
-		lists := &c.Filters
-		if whitelist {
-			lists = &c.WhitelistFilters
+	err = s.Update(func(c *Config) error {
+		lists, sliceErr := filterSlice(c, kind)
+		if sliceErr != nil {
+			return sliceErr
 		}
 		for i := range *lists {
 			if updatedIDs[(*lists)[i].ID] {
@@ -970,6 +1030,11 @@ func nextFilterID(c *Config) int64 {
 			max = f.ID
 		}
 	}
+	for _, f := range c.RewriteFilters {
+		if f.ID > max {
+			max = f.ID
+		}
+	}
 	if max < 1000 {
 		max = 1000
 	}
@@ -992,15 +1057,21 @@ func buildEngine(c *Config) (*rules.Engine, int, error) {
 		for i := range c.WhitelistFilters {
 			c.WhitelistFilters[i].Status = ""
 		}
+		for i := range c.RewriteFilters {
+			c.RewriteFilters[i].Status = ""
+		}
 		return nil, 0, nil
 	}
 	engine := rules.New()
 
 	for i := range c.Filters {
-		loadList(c, engine, &c.Filters[i], false)
+		loadList(c, engine, &c.Filters[i], ListBlock)
 	}
 	for i := range c.WhitelistFilters {
-		loadList(c, engine, &c.WhitelistFilters[i], true)
+		loadList(c, engine, &c.WhitelistFilters[i], ListAllow)
+	}
+	for i := range c.RewriteFilters {
+		loadList(c, engine, &c.RewriteFilters[i], ListRewrite)
 	}
 
 	if len(c.UserRules) > 0 {
@@ -1015,7 +1086,7 @@ func buildEngine(c *Config) (*rules.Engine, int, error) {
 // loadList loads one subscription file into engine and records what actually
 // happened. A list that cannot be read or parsed reports zero rules and a
 // status instead of the count of a previous, no longer active load.
-func loadList(c *Config, engine *rules.Engine, list *FilterList, whitelist bool) {
+func loadList(c *Config, engine *rules.Engine, list *FilterList, kind string) {
 	if !list.Enabled {
 		list.Status = ""
 		return
@@ -1032,9 +1103,12 @@ func loadList(c *Config, engine *rules.Engine, list *FilterList, whitelist bool)
 
 	listID := strconv.FormatInt(list.ID, 10)
 	var stats rules.LoadStats
-	if whitelist {
+	switch kind {
+	case ListAllow:
 		stats, err = loadAllowList(engine, listID, f)
-	} else {
+	case ListRewrite:
+		stats, err = engine.LoadRewriteList(listID, f)
+	default:
 		stats, err = engine.LoadList(listID, false, f)
 	}
 	if err != nil {

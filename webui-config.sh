@@ -21,6 +21,7 @@ HAGEZI_LIGHT=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adbloc
 HAGEZI_PRO_MINI=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt
 PROFILE_DIR=$DIR/profiles
 SOURCES_V2=$DIR/sources-v2.txt
+REWRITE_SOURCES=$DIR/rewrite-sources.txt
 SOURCE_NAMES=$DIR/source-names.tsv
 REMOVED_SOURCES=$DIR/removed-sources.txt
 PENDING_SOURCE_ADDS=$DIR/sources-pending-add.txt
@@ -428,6 +429,8 @@ case "$1" in
     name=$3
     case "$name" in light|balanced|strict|'') name=$(source_label "$2") ;; esac
     valid_source_name "$name" || { echo '[!] Source name must be 1–64 characters without control characters.' >&2; exit 1; }
+    kind=${4:-block}
+    case "$kind" in block|rewrite) ;; *) echo '[!] Source kind must be block or rewrite.' >&2; exit 1 ;; esac
     if ! is_builtin "$2" && ! "$BB" grep -Fxq "$2" "$DIR/custom-sources.txt" 2>/dev/null; then
       count=0
       if [ -f "$DIR/custom-sources.txt" ]; then
@@ -437,6 +440,11 @@ case "$1" in
       append_line "$DIR/custom-sources.txt" "$2" || exit 1
     fi
     save_source_names "$2" "$name" || exit 1
+    if [ "$kind" = rewrite ]; then
+      append_line "$REWRITE_SOURCES" "$2" || exit 1
+    else
+      remove_line "$REWRITE_SOURCES" "$2" || exit 1
+    fi
     append_line "$SOURCES_V2" "$2" || exit 1
     remove_line "$REMOVED_SOURCES" "$2" || exit 1
     remove_line "$PENDING_SOURCE_REMOVES" "$2" || exit 1
@@ -447,6 +455,7 @@ case "$1" in
     valid_source_ref "$2" || { echo '[!] Invalid rule source.' >&2; exit 1; }
     init_sources || exit 1
     remove_line "$SOURCES_V2" "$2" || exit 1
+    remove_line "$REWRITE_SOURCES" "$2" || exit 1
     remove_line "$PENDING_SOURCE_ADDS" "$2" || exit 1
     if [ "$2" != "$SHARED_SOURCE" ] && ! is_builtin "$2"; then
       remove_line "$DIR/custom-sources.txt" "$2" || exit 1
@@ -460,6 +469,7 @@ case "$1" in
         [ -n "$target_url" ] || continue
         if [ ! -f "$DIR/sources-applied.txt" ] || ! "$BB" grep -Fxq "$target_url" "$DIR/sources-applied.txt" 2>/dev/null; then
           remove_line "$SOURCES_V2" "$target_url" || { rm -f "$pending_targets_tmp"; exit 1; }
+          remove_line "$REWRITE_SOURCES" "$target_url" || { rm -f "$pending_targets_tmp"; exit 1; }
           remove_line "$PENDING_SOURCE_ADDS" "$target_url" || { rm -f "$pending_targets_tmp"; exit 1; }
           remove_line "$PENDING_SOURCE_REMOVES" "$target_url" || { rm -f "$pending_targets_tmp"; exit 1; }
           if [ "$target_url" != "$SHARED_SOURCE" ] && ! is_builtin "$target_url"; then
@@ -530,6 +540,10 @@ case "$1" in
         append_line "$PENDING_SOURCE_ADDS" "$3" || exit 1
       fi
     fi
+    if [ -f "$REWRITE_SOURCES" ] && "$BB" grep -Fxq "$2" "$REWRITE_SOURCES" 2>/dev/null; then
+      remove_line "$REWRITE_SOURCES" "$2" || exit 1
+      append_line "$REWRITE_SOURCES" "$3" || exit 1
+    fi
     echo "[+] Source URL updated to $(source_label "$3"); run a rule update to apply it."
     ;;
   source-name)
@@ -543,7 +557,7 @@ case "$1" in
       -v reward="$REWARD" -v awavenue="$AWAVENUE" -v goodbye="$GOODBYEADS" \
       -v antiad="$ANTIAD" -v adrules="$ADRULES" -v adguard="$ADGUARD" \
       -v hagezi_light="$HAGEZI_LIGHT" -v hagezi_pro_mini="$HAGEZI_PRO_MINI" -v shared="$SHARED_SOURCE" \
-      -v f_selected="$SOURCES_V2" -v f_custom="$DIR/custom-sources.txt" \
+      -v f_selected="$SOURCES_V2" -v f_custom="$DIR/custom-sources.txt" -v f_rewrite="$REWRITE_SOURCES" \
       -v f_removed="$REMOVED_SOURCES" -v f_names="$SOURCE_NAMES" \
       -v f_padd="$PENDING_SOURCE_ADDS" -v f_prep="$PENDING_SOURCE_REPLACES" -v f_prem="$PENDING_SOURCE_REMOVES" '
       function load_set(file, arr,   line) {
@@ -579,6 +593,7 @@ case "$1" in
         catalog[antiad] = 1; catalog[adguard] = 1; catalog[hagezi_light] = 1; catalog[hagezi_pro_mini] = 1
         load_set(f_custom, catalog)
         load_set(f_selected, selected)
+        load_set(f_rewrite, rewrites)
         for (u in selected) catalog[u] = 1
         load_set(f_removed, removed)
         load_names(f_names, names)
@@ -597,6 +612,7 @@ case "$1" in
           u = urls[i]
           enabled = (u in selected) ? "enabled" : "disabled"
           configured = (u in selected) ? "configured" : "catalog"
+          kind = (u in rewrites) ? "rewrite" : "block"
           if (u in defaults) {
             split(defaults[u], d, "\t")
             id = d[1]; label = d[2]
@@ -604,7 +620,7 @@ case "$1" in
             id = "custom"; label = "自定义规则源"
           }
           if ((u in names) && names[u] != "") label = names[u]
-          printf "source\t%s\t%s\t%s\t%s\t%s\tremovable\n", id, label, u, enabled, configured
+          printf "source\t%s\t%s\t%s\t%s\t%s\tremovable\t%s\n", id, label, u, enabled, configured, kind
         }
         while ((getline line < f_padd) > 0) {
           sub(/\r$/, "", line)

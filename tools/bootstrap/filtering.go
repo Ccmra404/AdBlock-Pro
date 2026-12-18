@@ -19,6 +19,7 @@ type filteringEntry struct {
 type filteringStatus struct {
 	Filters          json.RawMessage `json:"filters"`
 	WhitelistFilters json.RawMessage `json:"whitelist_filters"`
+	RewriteFilters   json.RawMessage `json:"rewrite_filters"`
 }
 
 func readFilteringStatus(r io.Reader, list string) ([]filteringEntry, error) {
@@ -40,11 +41,19 @@ func readFilteringStatus(r io.Reader, list string) ([]filteringEntry, error) {
 	if bytes.Equal(bytes.TrimSpace(status.WhitelistFilters), []byte("null")) {
 		status.WhitelistFilters = json.RawMessage("[]")
 	}
-	raw := status.Filters
-	if list == "allow" {
+	if len(status.RewriteFilters) == 0 || bytes.Equal(bytes.TrimSpace(status.RewriteFilters), []byte("null")) {
+		status.RewriteFilters = json.RawMessage("[]")
+	}
+	var raw json.RawMessage
+	switch list {
+	case "block":
+		raw = status.Filters
+	case "allow":
 		raw = status.WhitelistFilters
-	} else if list != "block" {
-		return nil, errors.New("filter list must be block or allow")
+	case "rewrite":
+		raw = status.RewriteFilters
+	default:
+		return nil, errors.New("filter list must be block, allow, or rewrite")
 	}
 	var entries []filteringEntry
 	if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
@@ -91,12 +100,16 @@ func countEnabledFilteringEntries(r io.Reader) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return countEnabled(filters) + countEnabled(allow), nil
+	rewrites, err := readFilteringStatus(bytes.NewReader(data), "rewrite")
+	if err != nil {
+		return 0, err
+	}
+	return countEnabled(filters) + countEnabled(allow) + countEnabled(rewrites), nil
 }
 
 func writeFilteringEnabled(args []string, r io.Reader, w io.Writer) error {
 	if len(args) != 2 {
-		return errors.New("usage: filtering-is-enabled URL block|allow")
+		return errors.New("usage: filtering-is-enabled URL block|allow|rewrite")
 	}
 	entries, err := readFilteringStatus(r, args[1])
 	if err != nil {
@@ -120,9 +133,13 @@ func countEnabled(entries []filteringEntry) int {
 	return count
 }
 
+func isValidFilterList(list string) bool {
+	return list == "block" || list == "allow" || list == "rewrite"
+}
+
 func writeFilteringSetBody(args []string, r io.Reader, w io.Writer) error {
 	if len(args) < 3 || len(args) > 4 {
-		return errors.New("usage: filtering-set-body URL block|allow refresh|enabled|name|url [VALUE]")
+		return errors.New("usage: filtering-set-body URL block|allow|rewrite refresh|enabled|name|url [VALUE]")
 	}
 	url, list, field := args[0], args[1], args[2]
 	value := ""
@@ -170,6 +187,9 @@ func writeFilteringSetBody(args []string, r io.Reader, w io.Writer) error {
 			"enabled": enabled,
 		},
 	}
+	if list == "rewrite" {
+		body["kind"] = "rewrite"
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -179,8 +199,8 @@ func writeFilteringSetBody(args []string, r io.Reader, w io.Writer) error {
 }
 
 func writeFilteringCopyBody(args []string, r io.Reader, w io.Writer) error {
-	if len(args) != 3 || args[2] != "block" && args[2] != "allow" {
-		return errors.New("usage: filtering-copy-body SOURCE_URL TARGET_URL block|allow")
+	if len(args) != 3 || !isValidFilterList(args[2]) {
+		return errors.New("usage: filtering-copy-body SOURCE_URL TARGET_URL block|allow|rewrite")
 	}
 	entries, err := readFilteringStatus(r, args[2])
 	if err != nil {
@@ -199,6 +219,9 @@ func writeFilteringCopyBody(args []string, r io.Reader, w io.Writer) error {
 			"enabled": *entry.Enabled,
 		},
 	}
+	if args[2] == "rewrite" {
+		body["kind"] = "rewrite"
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -208,8 +231,8 @@ func writeFilteringCopyBody(args []string, r io.Reader, w io.Writer) error {
 }
 
 func writeFilteringAddBody(args []string, r io.Reader, w io.Writer) error {
-	if len(args) != 3 || args[2] != "block" && args[2] != "allow" {
-		return errors.New("usage: filtering-add-body SOURCE_URL TARGET_URL block|allow")
+	if len(args) != 3 || !isValidFilterList(args[2]) {
+		return errors.New("usage: filtering-add-body SOURCE_URL TARGET_URL block|allow|rewrite")
 	}
 	entries, err := readFilteringStatus(r, args[2])
 	if err != nil {
@@ -224,6 +247,9 @@ func writeFilteringAddBody(args []string, r io.Reader, w io.Writer) error {
 		"url":       args[1],
 		"whitelist": args[2] == "allow",
 	}
+	if args[2] == "rewrite" {
+		body["kind"] = "rewrite"
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -233,13 +259,16 @@ func writeFilteringAddBody(args []string, r io.Reader, w io.Writer) error {
 }
 
 func writeFilteringNewBody(args []string, w io.Writer) error {
-	if len(args) != 3 || args[2] != "block" && args[2] != "allow" || args[0] == "" || args[1] == "" {
-		return errors.New("usage: filtering-new-body NAME URL block|allow")
+	if len(args) != 3 || !isValidFilterList(args[2]) || args[0] == "" || args[1] == "" {
+		return errors.New("usage: filtering-new-body NAME URL block|allow|rewrite")
 	}
 	body := map[string]any{
 		"name":      args[0],
 		"url":       args[1],
 		"whitelist": args[2] == "allow",
+	}
+	if args[2] == "rewrite" {
+		body["kind"] = "rewrite"
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -250,10 +279,13 @@ func writeFilteringNewBody(args []string, w io.Writer) error {
 }
 
 func writeFilteringRemoveBody(args []string, w io.Writer) error {
-	if len(args) != 2 || args[0] == "" || args[1] != "block" && args[1] != "allow" {
-		return errors.New("usage: filtering-remove-body URL block|allow")
+	if len(args) != 2 || args[0] == "" || !isValidFilterList(args[1]) {
+		return errors.New("usage: filtering-remove-body URL block|allow|rewrite")
 	}
 	body := map[string]any{"url": args[0], "whitelist": args[1] == "allow"}
+	if args[1] == "rewrite" {
+		body["kind"] = "rewrite"
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err

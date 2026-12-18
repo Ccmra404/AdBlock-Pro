@@ -628,8 +628,12 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 	nat64Probe := name == nat64ProbeName
 	canary := s.cfg.BlockDoHCanary && isDoHCanary(name)
 	var match rules.Result
+	var rewrite rules.RewriteResult
 	if engine != nil && !nat64Probe && !canary {
 		match = engine.Match(name, q.Qtype)
+		if match.Verdict != rules.VerdictBlock && isRewriteQType(q.Qtype) {
+			rewrite = engine.MatchRewrite(name)
+		}
 	}
 	event.Verdict = match.Verdict
 	event.Rule = match.Rule
@@ -647,6 +651,12 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 	case match.Verdict == rules.VerdictBlock:
 		event.Blocked = true
 		resp = s.blockedResponse(req, q)
+	case rewrite.Matched:
+		event.Blocked = false
+		event.Rule = rewrite.Rule
+		event.ListID = rewrite.ListID
+		event.Upstream = "rewrite"
+		resp = s.rewriteResponse(req, q, rewrite)
 	case upstreamClient == nil:
 		resp = new(dns.Msg)
 		resp.SetRcode(req, dns.RcodeServerFailure)
@@ -689,6 +699,51 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 		s.cfg.OnQuery(event)
 	}
 	return resp
+}
+
+const defaultRewriteTTL uint32 = 60
+
+func isRewriteQType(qtype uint16) bool {
+	switch qtype {
+	case dns.TypeA, dns.TypeAAAA, dns.TypeHTTPS, dns.TypeSVCB:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) rewriteResponse(req *dns.Msg, q dns.Question, rw rules.RewriteResult) *dns.Msg {
+	m := new(dns.Msg)
+	m.SetReply(req)
+	m.Authoritative = true
+	ttl := defaultRewriteTTL
+	if s.cfg.PerAppMode {
+		ttl = 0
+	}
+	switch q.Qtype {
+	case dns.TypeA:
+		for _, ip := range rw.IPv4 {
+			if ip4 := ip.To4(); ip4 != nil {
+				m.Answer = append(m.Answer, &dns.A{
+					Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
+					A:   ip4,
+				})
+			}
+		}
+	case dns.TypeAAAA:
+		for _, ip := range rw.IPv6 {
+			if ip16 := ip.To16(); ip16 != nil && ip.To4() == nil {
+				m.Answer = append(m.Answer, &dns.AAAA{
+					Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: ttl},
+					AAAA: ip16,
+				})
+			}
+		}
+	case dns.TypeHTTPS, dns.TypeSVCB:
+		// Authoritative NODATA prevents upstream HTTPS/SVCB ipv4hint/ipv6hint
+		// records from bypassing the local hosts IP rewrite.
+	}
+	return m
 }
 
 func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {

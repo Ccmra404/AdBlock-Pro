@@ -32,6 +32,7 @@ type filteringStatusJSON struct {
 	Interval         uint64       `json:"interval"`
 	Filters          []filterJSON `json:"filters"`
 	WhitelistFilters []filterJSON `json:"whitelist_filters"`
+	RewriteFilters   []filterJSON `json:"rewrite_filters"`
 	UserRules        []string     `json:"user_rules"`
 	// ActiveRulesCount is the number of rules in the running engine. It is
 	// the authoritative count: the per-filter rules_count is metadata that
@@ -66,6 +67,7 @@ func (s *Server) handleFilteringStatus(w http.ResponseWriter, r *http.Request) {
 		Interval:         1,
 		Filters:          filtersToJSON(cfg.Filters),
 		WhitelistFilters: filtersToJSON(cfg.WhitelistFilters),
+		RewriteFilters:   filtersToJSON(cfg.RewriteFilters),
 		UserRules:        append([]string{}, cfg.UserRules...),
 		ActiveRulesCount: s.opts.Store.RuleCount(),
 	})
@@ -112,10 +114,29 @@ func (s *Server) handleNativeFiltering(w http.ResponseWriter, r *http.Request) {
 	s.handleFilteringStatus(w, r)
 }
 
+func resolveListKind(kind string, whitelist bool) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "":
+		if whitelist {
+			return config.ListAllow, true
+		}
+		return config.ListBlock, true
+	case config.ListBlock:
+		return config.ListBlock, true
+	case config.ListAllow:
+		return config.ListAllow, true
+	case config.ListRewrite:
+		return config.ListRewrite, true
+	default:
+		return "", false
+	}
+}
+
 type addFilterRequest struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
 	Whitelist bool   `json:"whitelist"`
+	Kind      string `json:"kind"`
 }
 
 func (s *Server) handleFilteringAdd(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +155,11 @@ func (s *Server) handleFilteringAdd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "filter URL is invalid")
 		return
 	}
+	listKind, ok := resolveListKind(req.Kind, req.Whitelist)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "filter kind is invalid")
+		return
+	}
 
 	var (
 		added config.FilterList
@@ -142,9 +168,9 @@ func (s *Server) handleFilteringAdd(w http.ResponseWriter, r *http.Request) {
 	if config.IsRemoteURL(req.URL) {
 		// Remote subscriptions are downloaded before they are registered: the
 		// AdGuard Home contract is that a broken list is not added at all.
-		added, err = s.opts.Store.AddRemoteFilter(r.Context(), req.Name, req.URL, req.Whitelist)
+		added, err = s.opts.Store.AddRemoteFilterKind(r.Context(), req.Name, req.URL, listKind)
 	} else {
-		added, err = s.opts.Store.AddFilter(req.Name, req.URL, req.Whitelist)
+		added, err = s.opts.Store.AddFilterKind(req.Name, req.URL, listKind)
 	}
 	if err != nil {
 		if errors.Is(err, config.ErrFilterExists) {
@@ -174,7 +200,8 @@ func (s *Server) handleFilteringAdd(w http.ResponseWriter, r *http.Request) {
 		"name":         entry.Name,
 		"url":          entry.URL,
 		"enabled":      entry.Enabled,
-		"whitelist":    req.Whitelist,
+		"whitelist":    listKind == config.ListAllow,
+		"kind":         listKind,
 		"rules_count":  entry.RulesCount,
 		"last_updated": entry.LastUpdated,
 	})
@@ -183,6 +210,7 @@ func (s *Server) handleFilteringAdd(w http.ResponseWriter, r *http.Request) {
 type filterURLRequest struct {
 	URL       string `json:"url"`
 	Whitelist bool   `json:"whitelist"`
+	Kind      string `json:"kind"`
 }
 
 func (s *Server) handleFilteringRemove(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +223,12 @@ func (s *Server) handleFilteringRemove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "filter URL is required")
 		return
 	}
-	if err := s.opts.Store.RemoveFilter(req.URL, req.Whitelist); err != nil {
+	listKind, ok := resolveListKind(req.Kind, req.Whitelist)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "filter kind is invalid")
+		return
+	}
+	if err := s.opts.Store.RemoveFilterKind(req.URL, listKind); err != nil {
 		writeStoreError(w, err)
 		return
 	}
@@ -205,6 +238,7 @@ func (s *Server) handleFilteringRemove(w http.ResponseWriter, r *http.Request) {
 type setFilterRequest struct {
 	URL       string `json:"url"`
 	Whitelist bool   `json:"whitelist"`
+	Kind      string `json:"kind"`
 	Data      struct {
 		Name    string `json:"name"`
 		URL     string `json:"url"`
@@ -226,12 +260,17 @@ func (s *Server) handleFilteringSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "new filter URL is invalid")
 		return
 	}
+	listKind, ok := resolveListKind(req.Kind, req.Whitelist)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "filter kind is invalid")
+		return
+	}
 	update := config.FilterUpdate{
 		Name:    strings.TrimSpace(req.Data.Name),
 		URL:     strings.TrimSpace(req.Data.URL),
 		Enabled: req.Data.Enabled,
 	}
-	if err := s.opts.Store.UpdateFilter(req.URL, req.Whitelist, update); err != nil {
+	if err := s.opts.Store.UpdateFilterKind(req.URL, listKind, update); err != nil {
 		writeStoreError(w, err)
 		return
 	}
@@ -239,7 +278,8 @@ func (s *Server) handleFilteringSet(w http.ResponseWriter, r *http.Request) {
 }
 
 type refreshFilterRequest struct {
-	Whitelist *bool `json:"whitelist"`
+	Whitelist *bool  `json:"whitelist"`
+	Kind      string `json:"kind"`
 }
 
 // refreshConcurrency bounds parallel subscription downloads per refresh.
@@ -260,7 +300,12 @@ func (s *Server) handleFilteringRefresh(w http.ResponseWriter, r *http.Request) 
 	if req.Whitelist != nil {
 		whitelist = *req.Whitelist
 	}
-	report, err := s.opts.Store.RefreshRemote(r.Context(), whitelist, refreshConcurrency)
+	listKind, ok := resolveListKind(req.Kind, whitelist)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "filter kind is invalid")
+		return
+	}
+	report, err := s.opts.Store.RefreshRemoteKind(r.Context(), listKind, refreshConcurrency)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -325,6 +370,7 @@ type checkHostResponse struct {
 	Reason        string                      `json:"reason"`
 	Rule          string                      `json:"rule,omitempty"`
 	FilterID      int64                       `json:"filter_id,omitempty"`
+	IPAddrs       []string                    `json:"ip_addrs,omitempty"`
 	Rules         []checkHostRuleJSON         `json:"rules,omitempty"`
 	TypeResults   []checkHostTypeResultJSON   `json:"type_results,omitempty"`
 	OtherTypeRule *checkHostOtherTypeRuleJSON `json:"other_type_rule,omitempty"`
@@ -354,18 +400,43 @@ func checkHostReason(match rules.Result) (reason string, filterID int64) {
 	return reason, filterID
 }
 
-func buildCheckHostResponse(match rules.Result) checkHostResponse {
-	reason, id := checkHostReason(match)
-	resp := checkHostResponse{Reason: reason}
+func checkHostOutcome(engine *rules.Engine, name string, qtype uint16) (reason string, rule string, filterID int64, ipAddrs []string) {
+	match := engine.Match(name, qtype)
+	if match.Verdict == rules.VerdictBlock {
+		r, id := checkHostReason(match)
+		return r, match.Rule, id, nil
+	}
+	if qtype == dns.TypeA || qtype == dns.TypeAAAA || qtype == dns.TypeHTTPS || qtype == dns.TypeSVCB {
+		if rw := engine.MatchRewrite(name); rw.Matched {
+			var id int64
+			if parsed, err := strconv.ParseInt(rw.ListID, 10, 64); err == nil && parsed > 0 {
+				id = parsed
+			}
+			ips := make([]string, 0, len(rw.IPv4)+len(rw.IPv6))
+			for _, ip := range rw.IPv4 {
+				ips = append(ips, ip.String())
+			}
+			for _, ip := range rw.IPv6 {
+				ips = append(ips, ip.String())
+			}
+			return "Rewrite", rw.Rule, id, ips
+		}
+	}
+	r, id := checkHostReason(match)
+	return r, match.Rule, id, nil
+}
+
+func buildCheckHostResponseFromOutcome(reason, rule string, id int64, ipAddrs []string) checkHostResponse {
+	resp := checkHostResponse{Reason: reason, IPAddrs: ipAddrs}
 	if reason == "NotFilteredNotFound" {
 		return resp
 	}
-	rule := checkHostRuleJSON{Text: match.Rule, FilterListID: id}
+	entry := checkHostRuleJSON{Text: rule, FilterListID: id}
 	if id > 0 {
 		resp.FilterID = id
-		resp.Rule = match.Rule
+		resp.Rule = rule
 	}
-	resp.Rules = []checkHostRuleJSON{rule}
+	resp.Rules = []checkHostRuleJSON{entry}
 	return resp
 }
 
@@ -399,7 +470,8 @@ func (s *Server) handleFilteringCheckHost(w http.ResponseWriter, r *http.Request
 			writeJSON(w, http.StatusOK, checkHostResponse{QType: explicitQTypeName, Reason: "NotFilteredNotFound"})
 			return
 		}
-		resp := buildCheckHostResponse(engine.Match(name, explicitQType))
+		reason, rule, id, ips := checkHostOutcome(engine, name, explicitQType)
+		resp := buildCheckHostResponseFromOutcome(reason, rule, id, ips)
 		resp.QType = explicitQTypeName
 		writeJSON(w, http.StatusOK, resp)
 		return
@@ -415,25 +487,26 @@ func (s *Server) handleFilteringCheckHost(w http.ResponseWriter, r *http.Request
 	}
 
 	typeResults := make([]checkHostTypeResultJSON, 0, len(defaultCheckQTypes))
-	var matchA rules.Result
+	var reasonA, ruleA string
+	var idA int64
+	var ipsA []string
 	allNone := true
 	for _, qt := range defaultCheckQTypes {
-		m := engine.Match(name, qt.qtype)
+		reason, rule, id, ips := checkHostOutcome(engine, name, qt.qtype)
 		if qt.qtype == dns.TypeA {
-			matchA = m
+			reasonA, ruleA, idA, ipsA = reason, rule, id, ips
 		}
-		reason, id := checkHostReason(m)
 		if reason != "NotFilteredNotFound" {
 			allNone = false
 		}
 		typeResults = append(typeResults, checkHostTypeResultJSON{
 			QType:        qt.name,
 			Reason:       reason,
-			Rule:         m.Rule,
+			Rule:         rule,
 			FilterListID: id,
 		})
 	}
-	resp := buildCheckHostResponse(matchA)
+	resp := buildCheckHostResponseFromOutcome(reasonA, ruleA, idA, ipsA)
 	resp.TypeResults = typeResults
 	// qtype=0 ignores $dnstype filters; use it strictly as an auxiliary hint
 	// when A/AAAA/HTTPS all missed so non-standard types (e.g. TXT) remain

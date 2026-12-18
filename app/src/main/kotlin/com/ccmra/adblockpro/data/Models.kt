@@ -51,7 +51,7 @@ data class ActiveSubscription(
     val name: String,
     val url: String,
     val sourceUrl: String,
-    val listType: String, // "block" | "allow"
+    val listType: String, // "block" | "allow" | "rewrite"
     val enabled: Boolean,
     val rulesCount: Int?,
     val lastUpdated: String,
@@ -59,6 +59,7 @@ data class ActiveSubscription(
     val isLocalMirror: Boolean,
 ) {
     val rawAddress: String get() = sourceUrl.ifBlank { url }
+    val isRewrite: Boolean get() = listType == "rewrite"
 }
 
 /** One rule history snapshot (`id:count`) from `history=` in `bindhosts.sh --status`. */
@@ -251,9 +252,11 @@ data class RuleSource(
     val kind: String,
     val removable: Boolean,
     val rulesCount: Int? = null,
+    val listType: String = "block", // "block" | "rewrite"
 ) {
     val isCustom: Boolean get() = id == "custom"
     val isShared: Boolean get() = url == "shared" || id == "shared"
+    val isRewrite: Boolean get() = listType == "rewrite"
 }
 
 /** Parsed payload of `webui-config.sh list-sources`. */
@@ -317,6 +320,7 @@ data class DomainCheckResult(
     val matchedRule: String = "",
     val isBlocked: Boolean = false,
     val isNotFound: Boolean = false,
+    val isRewritten: Boolean = false,
 )
 
 /** Installed Android app info used by the Domain Observation & Live Query pickers. */
