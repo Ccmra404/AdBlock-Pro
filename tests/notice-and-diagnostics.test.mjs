@@ -232,7 +232,7 @@ test('notice.sh preserves newlines in body and falls back to jsDelivr mirrors wh
   const doc = jsonOut(r.stdout);
   assert.equal(doc.notices[0].body, '第一行\n第二行 含制表符');
 
-  // Override mock curl to fail raw.githubusercontent.com and succeed on gcore.jsdelivr.net
+  // Override mock curl to fail raw.githubusercontent.com and succeed on cdn.jsdelivr.net
   const mirrorCurl = path.join(f.dir, 'mock-bin', 'curl-mirror');
   writeFileSync(mirrorCurl, `#!/bin/sh
 printf '%s\\n' "$*" >> "$CURL_TRACE"
@@ -257,7 +257,7 @@ cp "$CURL_PAYLOAD" "$out"
   assert.deepEqual(mr.ids, ['multi-line']);
   const mirrorCalls = f.calls().slice(-2);
   assert.match(mirrorCalls[0], /raw\.githubusercontent\.com\/Ccmra404\/AdBlock-Pro\/main\/docs\/notice\.json/);
-  assert.match(mirrorCalls[1], /gcore\.jsdelivr\.net\/gh\/Ccmra404\/AdBlock-Pro@main\/docs\/notice\.json/);
+  assert.match(mirrorCalls[1], /cdn\.jsdelivr\.net\/gh\/Ccmra404\/AdBlock-Pro@main\/docs\/notice\.json/);
 });
 
 test('notice.sh history retains dismissed notices with read flags while hiding expired ones', t => {

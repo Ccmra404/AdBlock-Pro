@@ -44,6 +44,41 @@ class AppDataParsersTest {
     }
 
     @Test
+    fun parsesRewriteSubscriptionsSourcesAndDomainCheck() {
+        val json = """
+            {"enabled":true,"filters":[],"whitelist_filters":[],"rewrite_filters":[
+              {"id":9,"name":"GitHub Hosts","url":"/data/adb/adblockpro/bin/userfilters/adblock-pro-source-gh.txt","enabled":true,"rules_count":42,"last_updated":"2026-12-18T12:00:00Z","status":"ok"}
+            ]}
+        """.trimIndent()
+        val subs = AppDataParsers.parseActiveSubscriptions(
+            json,
+            mapOf("/data/adb/adblockpro/bin/userfilters/adblock-pro-source-gh.txt" to "https://hosts.example/github.txt"),
+        )
+        assertEquals(1, subs.size)
+        assertEquals("rewrite", subs[0].listType)
+        assertTrue(subs[0].isRewrite)
+        assertTrue(subs[0].isLocalMirror)
+        assertEquals("https://hosts.example/github.txt", subs[0].rawAddress)
+
+        val sources = AppDataParsers.parseRuleSources(
+            "mode\tbalanced\nsource\tcustom\tGitHub Hosts\thttps://hosts.example/github.txt\tenabled\tconfigured\tremovable\trewrite\n",
+        )
+        assertEquals(1, sources.sources.size)
+        assertEquals("rewrite", sources.sources[0].listType)
+        assertTrue(sources.sources[0].isRewrite)
+
+        val check = AppDataParsers.parseDomainCheck(
+            "github.com",
+            """{"reason":"Rewrite","rule":"140.82.114.4 github.com","filter_id":9,"ip_addrs":["140.82.114.4"]}""",
+        )
+        assertTrue(check.ok)
+        assertTrue(check.isRewritten)
+        assertFalse(check.isBlocked)
+        assertEquals("已命中 DNS 重写", check.verdictTitle)
+        assertTrue(check.detail.contains("140.82.114.4"))
+    }
+
+    @Test
     fun parsesDnsPolicyAndDomainCheck() {
         val policy = AppDataParsers.parseDnsPolicy(
             "available=1\nblock_mode=nxdomain\noptimistic_cache=on\nblock_doh_canary=on\nblock_dot_853=off\n",

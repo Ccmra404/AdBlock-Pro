@@ -103,7 +103,7 @@ fun RulesScreen(
     busyAction: String?,
     onOpenCatalog: () -> Unit,
     onRefreshCatalog: () -> Unit,
-    onAddCustomSource: (url: String, name: String) -> Unit,
+    onAddCustomSource: (url: String, name: String, listType: String) -> Unit,
     onToggleSubscription: (ActiveSubscription, Boolean) -> Unit,
     onRenameSubscription: (ActiveSubscription, String) -> Unit,
     onEditSubscriptionUrl: (oldUrl: String, newUrl: String) -> Unit,
@@ -143,6 +143,7 @@ fun RulesScreen(
 
     var customName by rememberSaveable { mutableStateOf("") }
     var customUrl by rememberSaveable { mutableStateOf("") }
+    var customListType by rememberSaveable { mutableStateOf("block") }
     var checkInput by rememberSaveable { mutableStateOf("") }
 
     var renameTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
@@ -369,7 +370,7 @@ fun RulesScreen(
                                     busy = busyAction != null,
                                     onAdd = {
                                         if (item.isShared) onOpenSharedRules()
-                                        else onAddCustomSource(item.url, item.name)
+                                        else onAddCustomSource(item.url, item.name, "block")
                                     },
                                 )
                                 if (idx < sortedCatalogItems.lastIndex) {
@@ -378,8 +379,18 @@ fun RulesScreen(
                             }
                         }
                     } else {
+                        DualSegmentedTabs(
+                            tabs = listOf("拦截规则", "DNS 映射 (hosts)"),
+                            selectedIndex = if (customListType == "rewrite") 1 else 0,
+                            onSelected = { customListType = if (it == 1) "rewrite" else "block" },
+                        )
+                        Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "仅支持添加 HTTPS 拦截订阅；加入后点击「全部更新」下载并生效。",
+                            text = if (customListType == "rewrite") {
+                                "支持标准 hosts 格式（IP + 域名），用于将域名重写到自定义 IP；拦截规则优先于映射，加入后点击「全部更新」生效。"
+                            } else {
+                                "支持 HTTPS 广告拦截订阅；加入后点击「全部更新」下载并生效。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.onCanvasSecondary,
                         )
@@ -387,20 +398,20 @@ fun RulesScreen(
                         DualTextField(
                             value = customName,
                             onValueChange = { customName = it },
-                            placeholder = "订阅名称（如：自定义广告规则）",
+                            placeholder = if (customListType == "rewrite") "订阅名称（如：GitHub Hosts）" else "订阅名称（如：自定义广告规则）",
                         )
                         Spacer(Modifier.height(8.dp))
                         DualTextField(
                             value = customUrl,
                             onValueChange = { customUrl = it },
-                            placeholder = "https://example.com/rules.txt",
+                            placeholder = if (customListType == "rewrite") "https://example.com/hosts" else "https://example.com/rules.txt",
                         )
                         Spacer(Modifier.height(12.dp))
                         DualPrimaryButton(
                             text = "添加到订阅列表",
                             enabled = customName.isNotBlank() && customUrl.trim().startsWith("https://") && busyAction == null,
                             onClick = {
-                                onAddCustomSource(customUrl.trim(), customName.trim())
+                                onAddCustomSource(customUrl.trim(), customName.trim(), customListType)
                                 customName = ""
                                 customUrl = ""
                             },
@@ -497,7 +508,12 @@ fun RulesScreen(
                         Text(
                             text = "${res.domain} · ${res.verdictTitle}",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (res.isBlocked) tokens.amber else if (res.ok) tokens.green else tokens.red,
+                            color = when {
+                                res.isBlocked -> tokens.amber
+                                res.isRewritten -> tokens.accent
+                                res.ok -> tokens.green
+                                else -> tokens.red
+                            },
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(res.detail, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
@@ -611,14 +627,16 @@ fun RulesScreen(
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = tokens.onAmberContainer,
                         )
+                        val sourceByUrl = sourcesSnapshot.sources.associateBy { it.url }
                         sourcesSnapshot.pendingAdds.forEach { url ->
+                            val pendingTag = if (sourceByUrl[url]?.isRewrite == true) "待下载（DNS 映射）" else "待下载"
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = "待下载：$url",
+                                    text = "$pendingTag：$url",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tokens.onAmberContainer,
                                     maxLines = 1,
@@ -749,8 +767,14 @@ fun RulesScreen(
             dismissText = "关闭",
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val detailType = when (sub.listType) {
+                    "allow" -> "放行订阅"
+                    "rewrite" -> "DNS 映射"
+                    else -> "拦截订阅"
+                }
+                val countUnit = if (sub.isRewrite) "条映射" else "条规则"
                 Text(
-                    text = "类型：${if (sub.listType == "allow") "放行订阅" else "拦截订阅"} · ${sub.rulesCount?.let { "${numberFmt.format(it)} 条规则" } ?: "待更新"}",
+                    text = "类型：$detailType · ${sub.rulesCount?.let { "${numberFmt.format(it)} $countUnit" } ?: "待更新"}",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
@@ -874,11 +898,20 @@ private fun SubscriptionRow(
     var menuOpen by remember { mutableStateOf(false) }
 
     val meta = buildList {
-        add(if (sub.listType == "allow") "放行订阅" else "拦截订阅")
+        add(
+            when (sub.listType) {
+                "allow" -> "放行订阅"
+                "rewrite" -> "DNS 映射"
+                else -> "拦截订阅"
+            },
+        )
         when (sub.status) {
             "cache_missing" -> add("缓存缺失，待更新")
             "parse_error" -> add("解析失败，请更新")
-            else -> sub.rulesCount?.let { add("${numberFmt.format(it)} 条规则") }
+            else -> sub.rulesCount?.let {
+                val unit = if (sub.isRewrite) "条映射" else "条规则"
+                add("${numberFmt.format(it)} $unit")
+            }
         }
         if (sub.lastUpdated.length >= 16) {
             add(sub.lastUpdated.substring(5, 16).replace('T', ' '))

@@ -887,3 +887,97 @@ func TestTPROXYHandlerPropagatesClientUIDAndZeroTTL(t *testing.T) {
 		t.Fatalf("event Proto = %q, want udp", got.Proto)
 	}
 }
+
+func TestDNSRewriteResponsesAndPrecedence(t *testing.T) {
+	eng := rules.New()
+	if _, err := eng.LoadRewriteList("2001", strings.NewReader(
+		"140.82.114.4 github.com\n"+
+			"140.82.114.3 github.com\n"+
+			"140.82.114.5 blocked-and-rewritten.example\n"+
+			"2606:4700::1 dual.example\n"+
+			"104.16.1.1 dual.example\n",
+	)); err != nil {
+		t.Fatal(err)
+	}
+	// Block rule must beat rewrite; allow rule lets rewrite still apply.
+	eng.AddRule("1001", false, "||blocked-and-rewritten.example^")
+	eng.AddRule("personal", true, "@@||github.com^")
+
+	var lastEvent QueryEvent
+	srv, err := New(Config{
+		ListenUDP: "127.0.0.1:0",
+		Engine:    eng,
+		OnQuery:   func(ev QueryEvent) { lastEvent = ev },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. A query on IPv4-only rewrite returns both A records with TTL 60.
+	reqA := new(dns.Msg)
+	reqA.SetQuestion("github.com.", dns.TypeA)
+	respA := srv.handle(reqA, nil, nil)
+	if respA == nil || respA.Rcode != dns.RcodeSuccess || !respA.Authoritative || len(respA.Answer) != 2 {
+		t.Fatalf("rewrite A response = %+v", respA)
+	}
+	if respA.Answer[0].(*dns.A).A.String() != "140.82.114.4" || respA.Answer[1].(*dns.A).A.String() != "140.82.114.3" {
+		t.Fatalf("rewrite A answers = %v", respA.Answer)
+	}
+	if respA.Answer[0].Header().Ttl != defaultRewriteTTL {
+		t.Fatalf("rewrite TTL = %d, want %d", respA.Answer[0].Header().Ttl, defaultRewriteTTL)
+	}
+	if lastEvent.Blocked || lastEvent.Upstream != "rewrite" || lastEvent.ListID != "2001" {
+		t.Fatalf("rewrite event = %+v", lastEvent)
+	}
+
+	// 2. AAAA and HTTPS queries on IPv4-only rewrite return authoritative NODATA (never bypass to upstream).
+	for _, qt := range []uint16{dns.TypeAAAA, dns.TypeHTTPS} {
+		req := new(dns.Msg)
+		req.SetQuestion("github.com.", qt)
+		resp := srv.handle(req, nil, nil)
+		if resp == nil || resp.Rcode != dns.RcodeSuccess || !resp.Authoritative || len(resp.Answer) != 0 {
+			t.Fatalf("rewrite qtype %d = %+v, want authoritative empty NOERROR", qt, resp)
+		}
+	}
+
+	// 3. TXT query is not rewritten (passes to upstream; nil upstream yields SERVFAIL).
+	reqTXT := new(dns.Msg)
+	reqTXT.SetQuestion("github.com.", dns.TypeTXT)
+	respTXT := srv.handle(reqTXT, nil, nil)
+	if respTXT == nil || respTXT.Rcode != dns.RcodeServerFailure {
+		t.Fatalf("TXT response = %+v, want upstream path (SERVFAIL with nil upstream)", respTXT)
+	}
+
+	// 4. Dual-stack rewrite answers AAAA with IPv6.
+	reqV6 := new(dns.Msg)
+	reqV6.SetQuestion("dual.example.", dns.TypeAAAA)
+	respV6 := srv.handle(reqV6, nil, nil)
+	if respV6 == nil || len(respV6.Answer) != 1 || respV6.Answer[0].(*dns.AAAA).AAAA.String() != "2606:4700::1" {
+		t.Fatalf("dual AAAA response = %+v", respV6)
+	}
+
+	// 5. Block rule beats rewrite rule.
+	reqBlk := new(dns.Msg)
+	reqBlk.SetQuestion("blocked-and-rewritten.example.", dns.TypeA)
+	respBlk := srv.handle(reqBlk, nil, nil)
+	if respBlk == nil || len(respBlk.Answer) != 1 || respBlk.Answer[0].(*dns.A).A.String() != "0.0.0.0" {
+		t.Fatalf("block precedence response = %+v, want 0.0.0.0", respBlk)
+	}
+	if !lastEvent.Blocked {
+		t.Fatalf("expected Blocked=true when block beats rewrite: %+v", lastEvent)
+	}
+
+	// 6. Per-app mode forces rewrite TTL to 0.
+	srvPerApp, err := New(Config{
+		ListenUDP:  "127.0.0.1:0",
+		PerAppMode: true,
+		Engine:     eng,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	respPerApp := srvPerApp.handle(reqA, nil, nil)
+	if respPerApp == nil || len(respPerApp.Answer) != 2 || respPerApp.Answer[0].Header().Ttl != 0 {
+		t.Fatalf("PerAppMode rewrite TTL = %+v, want 0", respPerApp)
+	}
+}

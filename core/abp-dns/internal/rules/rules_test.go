@@ -578,3 +578,60 @@ func TestCompactRawFidelityAndOverflowChaining(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRewriteListAndMatchRewrite(t *testing.T) {
+	e := New()
+	input := strings.Join([]string{
+		"# github-hosts sample",
+		"140.82.114.4 github.com www.github.com # inline comment",
+		"140.82.114.3 github.com",
+		"140.82.114.4 github.com", // duplicate IP should not double-count
+		"2606:4700::6810:84e5 dual.example",
+		"104.16.132.229 dual.example",
+		"0.0.0.0 blocked.example",      // block IP skipped in rewrite list
+		"127.0.0.1 localhost",          // loopback + localhost skipped
+		"::1 ip6-localhost",            // IPv6 loopback skipped
+		"224.0.0.1 multicast.example",  // multicast skipped
+		"not-an-ip invalid.example",    // invalid IP skipped
+		"140.82.114.4 *.wild.example",  // wildcard skipped
+		"140.82.114.4",                 // missing host skipped
+		"192.168.1.50 nas.home.arpa",   // LAN IPv4 allowed
+	}, "\n")
+
+	stats, err := e.LoadRewriteList("1009", strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Unique valid mappings:
+	// github.com (2 IPv4), www.github.com (1 IPv4), dual.example (1 IPv6 + 1 IPv4), nas.home.arpa (1 IPv4) = 6
+	if stats.Added != 6 {
+		t.Fatalf("stats.Added = %d, want 6 (%+v)", stats.Added, stats)
+	}
+	if e.RewriteLen() != 6 || e.Len() != 6 {
+		t.Fatalf("RewriteLen=%d Len=%d, want 6/6", e.RewriteLen(), e.Len())
+	}
+
+	gh := e.MatchRewrite("GitHub.com.")
+	if !gh.Matched || gh.ListID != "1009" || len(gh.IPv4) != 2 || len(gh.IPv6) != 0 {
+		t.Fatalf("MatchRewrite(github.com) = %+v", gh)
+	}
+	if gh.IPv4[0].String() != "140.82.114.4" || gh.IPv4[1].String() != "140.82.114.3" {
+		t.Fatalf("github.com IPv4 = %v", gh.IPv4)
+	}
+	if sub := e.MatchRewrite("api.github.com"); sub.Matched {
+		t.Fatalf("subdomain must not inherit exact hosts rewrite: %+v", sub)
+	}
+
+	dual := e.MatchRewrite("dual.example")
+	if !dual.Matched || len(dual.IPv4) != 1 || len(dual.IPv6) != 1 {
+		t.Fatalf("MatchRewrite(dual.example) = %+v", dual)
+	}
+	if e.MatchRewrite("blocked.example").Matched || e.MatchRewrite("localhost").Matched {
+		t.Fatalf("block/loopback hosts entries must be skipped in rewrite lists")
+	}
+
+	e.Clear()
+	if e.RewriteLen() != 0 || e.MatchRewrite("github.com").Matched {
+		t.Fatalf("Clear did not reset rewrites")
+	}
+}

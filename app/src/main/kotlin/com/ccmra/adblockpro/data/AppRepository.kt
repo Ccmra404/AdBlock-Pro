@@ -316,9 +316,10 @@ class AppRepository(
         else ActionResult(false, AppDataParsers.friendlyError(res.error))
     }
 
-    suspend fun addCustomSource(url: String, name: String): ActionResult = withContext(io) {
+    suspend fun addCustomSource(url: String, name: String, listType: String = "block"): ActionResult = withContext(io) {
         val trimmedUrl = url.trim()
         val trimmedName = name.trim()
+        val normalizedKind = if (listType == "rewrite") "rewrite" else "block"
         if (!trimmedUrl.startsWith("https://")) {
             return@withContext ActionResult(false, "订阅地址需以 https:// 开头")
         }
@@ -327,7 +328,7 @@ class AppRepository(
         }
         val eventId = System.currentTimeMillis().toString()
         val res = Shell.run(
-            "sh $WEBUI_JOB config add-source ${RootShell.quote(trimmedUrl)} ${RootShell.quote(trimmedName)} $eventId",
+            "sh $WEBUI_JOB config add-source ${RootShell.quote(trimmedUrl)} ${RootShell.quote(trimmedName)} $normalizedKind $eventId",
             8_000L,
         )
         if (res.ok) ActionResult(true, "已加入「$trimmedName」，点击「全部更新」下载并生效")

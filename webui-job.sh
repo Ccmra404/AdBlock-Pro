@@ -97,7 +97,7 @@ case "$1" in
    set-source) case "$4" in on|off) ;; *) exit 1;; esac; case "$5" in ''|light|balanced|strict) ;; *[!0-9]*) exit 1;; esac; [ ${#5} -le 20 ] || exit 1; case "$3" in shared) ;; https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac ;;
    subscription-set)
     case "$3" in https://*|http://*) [ ${#3} -le 2048 ] || exit 1 ;; /data/adb/adblockpro/bin/userfilters/adblock-pro-source-*.txt) ;; *) exit 1 ;; esac
-    case "$4" in block|allow) ;; *) exit 1 ;; esac
+    case "$4" in block|allow|rewrite) ;; *) exit 1 ;; esac
     case "$5" in
      enabled) case "$6" in true|false) ;; *) exit 1 ;; esac ;;
      name) name_bytes=$(printf '%s' "$6" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$6" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$6" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1 ;;
@@ -106,11 +106,11 @@ case "$1" in
     case "$7" in ''|*[!0-9]*) case "$7" in https://*) [ ${#7} -le 2048 ] || exit 1 ;; *) exit 1 ;; esac ;; *) [ ${#7} -le 20 ] || exit 1 ;; esac ;;
    subscription-remove)
     case "$3" in https://*|http://*) [ ${#3} -le 2048 ] || exit 1 ;; /data/adb/adblockpro/bin/userfilters/adblock-pro-source-*.txt) ;; *) exit 1 ;; esac
-    case "$4" in block|allow) ;; *) exit 1 ;; esac
+    case "$4" in block|allow|rewrite) ;; *) exit 1 ;; esac
     case "$5" in ''|*[!0-9]*) case "$5" in https://*) [ ${#5} -le 2048 ] || exit 1 ;; *) exit 1 ;; esac ;; *) [ ${#5} -le 20 ] || exit 1 ;; esac ;;
    subscription-cleanup)
     case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1 ;; esac ;;
-   add-source) case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; name_bytes=$(printf '%s' "$4" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$4" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$4" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1 ;;
+   add-source) case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; name_bytes=$(printf '%s' "$4" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$4" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$4" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1; case "$5" in ''|block|rewrite) ;; *[!0-9]*) exit 1;; esac; [ ${#5} -le 20 ] || exit 1 ;;
    rename-source) case "$3" in shared) ;; https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; name_bytes=$(printf '%s' "$4" | wc -c | tr -d '[:space:]'); [ "$name_bytes" -ge 1 ] && [ "$name_bytes" -le 192 ] || exit 1; name_lines=$(printf '%s' "$4" | wc -l | tr -d '[:space:]'); [ "$name_lines" -eq 0 ] || exit 1; clean_bytes=$(printf '%s' "$4" | "$BB" tr -d '[:cntrl:]' | wc -c | tr -d '[:space:]'); [ "$clean_bytes" -eq "$name_bytes" ] || exit 1 ;;
    edit-source) case "$3" in https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac; case "$4" in https://*) [ ${#4} -le 2048 ] || exit 1 ;; *) exit 1;; esac; case "$5" in ''|*[!0-9]*) exit 1;; esac; [ ${#5} -le 20 ] || exit 1 ;;
    set-source|remove-source) case "$3" in shared) ;; https://*) [ ${#3} -le 2048 ] || exit 1 ;; *) exit 1;; esac ;;
@@ -201,7 +201,9 @@ case "$1" in
      ;;
    import-personal)
     result=$(printf '%s' "$4" | "$BB" base64 -d | sh "$CONFIG" "$2" "$3" 2>&1); event_id=$5 ;;
-   add-source|app-filter-set) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
+   add-source)
+    case "$5" in block|rewrite) result=$(sh "$CONFIG" "$2" "$3" "$4" "$5" 2>&1); event_id=$6 ;; *) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;; esac ;;
+   app-filter-set) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    rename-source) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    edit-source) result=$(sh "$CONFIG" "$2" "$3" "$4" 2>&1); event_id=$5 ;;
    list-sources|rule-catalog) result=$(sh "$CONFIG" "$2" "$3" 2>&1); event_id='' ;;

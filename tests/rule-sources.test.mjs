@@ -80,7 +80,7 @@ function fixture(t, { light = '', balanced = '', strict = '', customSources = ''
     const r = run('list-sources', 'balanced');
     assert.equal(r.status, 0, r.stderr);
     const lines = r.stdout.trim().split('\n').map(x => x.split('\t'));
-    return lines.slice(1).map(row => ({ id: row[1], label: row[2], url: row[3], enabled: row[4], configured: row[5], removable: row[6] }));
+    return lines.slice(1).map(row => ({ id: row[1], label: row[2], url: row[3], enabled: row[4], configured: row[5], removable: row[6], listType: row[7] || 'block' }));
   };
   return { dir, run, list };
 }
@@ -169,7 +169,7 @@ test('subscription URLs can be changed without changing enabled state or losing 
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.equal(f.list().some(x => x.url === custom), false);
   assert.deepEqual(f.list().find(x => x.url === replacement), {
-    id: 'custom', label: '我的规则', url: replacement, enabled: 'enabled', configured: 'configured', removable: 'removable',
+    id: 'custom', label: '我的规则', url: replacement, enabled: 'enabled', configured: 'configured', removable: 'removable', listType: 'block',
   });
   assert.doesNotMatch(readFileSync(path.join(f.dir, 'sources-v2.txt'), 'utf8'), /example\.org/);
   assert.match(readFileSync(path.join(f.dir, 'sources-v2.txt'), 'utf8'), /mirror\.example/);
@@ -281,4 +281,22 @@ test('set-source on avoids re-queuing pending_add for already-applied sources', 
   assert.equal(readFileSync(path.join(f.dir, 'sources-pending-add.txt'), 'utf8').trim(), '');
   assert.equal(f.run('set-source', goodbye, 'on').status, 0);
   assert.equal(readFileSync(path.join(f.dir, 'sources-pending-add.txt'), 'utf8').trim(), goodbye);
+});
+
+test('rewrite hosts sources track listType across add, edit-source, list-sources, and remove', t => {
+  const f = fixture(t);
+  const hostsUrl = 'https://hosts.example/github.txt';
+  const nextHostsUrl = 'https://mirror.example/github.txt';
+  assert.equal(f.run('add-source', hostsUrl, 'GitHub Hosts', 'rewrite').status, 0);
+  const added = f.list().find(x => x.url === hostsUrl);
+  assert.equal(added?.listType, 'rewrite');
+  assert.equal(added?.enabled, 'enabled');
+
+  assert.equal(f.run('edit-source', hostsUrl, nextHostsUrl).status, 0);
+  assert.equal(f.list().find(x => x.url === nextHostsUrl)?.listType, 'rewrite');
+  assert.equal(f.list().some(x => x.url === hostsUrl), false);
+
+  assert.equal(f.run('remove-source', nextHostsUrl).status, 0);
+  assert.equal(f.list().some(x => x.url === nextHostsUrl), false);
+  assert.doesNotMatch(readFileSync(path.join(f.dir, 'rewrite-sources.txt'), 'utf8'), /mirror\.example/);
 });

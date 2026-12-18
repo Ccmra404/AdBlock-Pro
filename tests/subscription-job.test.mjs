@@ -99,3 +99,20 @@ test('webui-job.sh subscription-set enabled syncs module set-source on/off and p
   assert.equal(disableOk.status, 0, disableOk.stderr + disableOk.stdout);
   assert.equal(readFileSync(fOff.configLog, 'utf8').trim(), `set-source ${feed} off`);
 });
+
+test('webui-job.sh accepts rewrite subscriptions for add-source, subscription-set, and subscription-remove', t => {
+  const fAdd = fixture(t, { bindhostsRc: 0, configRc: 0 });
+  const addOk = fAdd.run('config', 'add-source', feed, 'GitHub Hosts', 'rewrite', '1797600001');
+  assert.equal(addOk.status, 0, addOk.stderr + addOk.stdout);
+  assert.equal(readFileSync(fAdd.configLog, 'utf8').trim(), `add-source ${feed} GitHub Hosts rewrite`);
+
+  const fSet = fixture(t, { bindhostsRc: 0, configRc: 0 });
+  const setOk = fSet.run('config', 'subscription-set', localFilter, 'rewrite', 'enabled', 'false', feed);
+  assert.equal(setOk.status, 0, setOk.stderr + setOk.stdout);
+  assert.equal(readFileSync(fSet.configLog, 'utf8').trim(), `set-source ${feed} off`);
+
+  const fRm = fixture(t, { bindhostsRc: 0, configRc: 0 });
+  const rmOk = fRm.run('config', 'subscription-remove', localFilter, 'rewrite', feed);
+  assert.equal(rmOk.status, 0, rmOk.stderr + rmOk.stdout);
+  assert.equal(readFileSync(fRm.configLog, 'utf8').trim(), `remove-source ${feed}`);
+});

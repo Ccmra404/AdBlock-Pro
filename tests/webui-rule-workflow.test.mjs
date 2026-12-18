@@ -1134,3 +1134,29 @@ test('log list translates debug output and strips redundant success prefixes whi
   assert.doesNotMatch(page, /diag_mem_pid|DNS filtering on|\[成功\]|Observation completed/);
   assert.doesNotMatch(page, /log-tag">成功</);
 });
+
+test('unified subscriptions surface rewrite_filters as DNS 映射 with original source mapping', () => {
+  const h = harness();
+  const local = '/data/adb/adblockpro/bin/userfilters/adblock-pro-source-gh.txt';
+  h.state.sources = [
+    { id: 'custom', label: 'GitHub Hosts', url: 'https://hosts.example/github.txt', enabled: 'enabled', listType: 'rewrite' },
+  ];
+  h.state.status = {
+    module_source_map: `https://hosts.example/github.txt\t${local}`,
+    dns_filter_json: {
+      filters: [],
+      whitelist_filters: [],
+      rewrite_filters: [
+        { id: 9, name: 'GitHub Hosts', url: local, enabled: true, rules_count: 18 },
+      ],
+    },
+  };
+  const unified = h.buildUnifiedSubscriptions();
+  const item = unified.items.find(x => x.list === 'rewrite');
+  assert.ok(item);
+  assert.equal(item.sourceUrl, 'https://hosts.example/github.txt');
+  assert.equal(item.origin, 'module');
+  const markup = h.externalSubscriptionsMarkup();
+  assert.match(markup, /DNS 映射/);
+  assert.match(markup, /18 条映射/);
+});

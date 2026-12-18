@@ -992,6 +992,7 @@ function buildUnifiedSubscriptions() {
   const listReadable = isFilterStatusReadable(status);
   const filters = Array.isArray(status?.filters) ? status.filters : [];
   const whitelistFilters = Array.isArray(status?.whitelist_filters) ? status.whitelist_filters : [];
+  const rewriteFilters = Array.isArray(status?.rewrite_filters) ? status.rewrite_filters : [];
   const moduleMap = new Map(String(state.status?.module_source_map || '').split('|').filter(Boolean).map(pair => {
     const split = pair.indexOf('\t');
     return split < 0 ? ['', ''] : [pair.slice(0, split), pair.slice(split + 1)];
@@ -1005,13 +1006,17 @@ function buildUnifiedSubscriptions() {
   const knownUrls = new Set();
   const matchedSourceUrls = new Set();
   if (listReadable) {
-    const rawFilters = [...filters.map(filter => ({ ...filter, list: 'block' })), ...whitelistFilters.map(filter => ({ ...filter, list: 'allow' }))].filter(filter => {
+    const rawFilters = [
+      ...filters.map(filter => ({ ...filter, list: 'block' })),
+      ...whitelistFilters.map(filter => ({ ...filter, list: 'allow' })),
+      ...rewriteFilters.map(filter => ({ ...filter, list: 'rewrite' })),
+    ].filter(filter => {
       const url = String(filter?.url || '');
       return url && !url.endsWith('/adblock-pro-user-rules.txt') && !url.endsWith('/adblock-pro-shared-app-rules.txt');
     });
     for (const filter of rawFilters) {
       const url = String(filter.url);
-      const isLocalMirror = filter.list === 'block' && originalByFilter.has(url);
+      const isLocalMirror = (filter.list === 'block' || filter.list === 'rewrite') && originalByFilter.has(url);
       const sourceUrl = isLocalMirror ? originalByFilter.get(url) : '';
       const rawAddress = sourceUrl || url;
       const sourceMeta = sourceUrl ? sourceByUrl.get(sourceUrl) : null;
@@ -1062,7 +1067,7 @@ function buildUnifiedSubscriptions() {
       registered: false,
       enabled: true,
       status: 'pending_add',
-      list: 'block',
+      list: sourceMeta?.listType === 'rewrite' ? 'rewrite' : 'block',
       name: sourceMeta?.label || url,
       rulesCount: null,
       lastUpdated: '',
@@ -1083,7 +1088,7 @@ function buildUnifiedSubscriptions() {
       registered: false,
       enabled: false,
       status: 'pending_remove',
-      list: 'block',
+      list: sourceMeta?.listType === 'rewrite' ? 'rewrite' : 'block',
       name: sourceMeta?.label || url,
       rulesCount: null,
       lastUpdated: '',
@@ -1144,11 +1149,11 @@ function externalSubscriptionsMarkup() {
     const statusClass = (item.status === 'pending_add' || item.status === 'pending_remove') ? 'yellow' : item.enabled ? 'accent' : '';
     const pending = item.status === 'pending_add' || item.status === 'pending_remove';
     const statusBadge = pending ? `<span class="tag ${statusClass}">${statusLabel}</span>` : '';
-    const typeLabel = item.list === 'allow' ? '放行订阅' : '拦截订阅';
+    const typeLabel = item.list === 'allow' ? '放行订阅' : item.list === 'rewrite' ? 'DNS 映射' : '拦截订阅';
     const metaParts = [typeLabel];
     const loadNote = subscriptionLoadNote(item);
     if (loadNote) metaParts.push(loadNote);
-    else if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} 条规则`);
+    else if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} ${item.list === 'rewrite' ? '条映射' : '条规则'}`);
     const updatedText = formatSubscriptionTime(item.lastUpdated);
     if (updatedText) metaParts.push(`更新于 ${updatedText}`);
     else if (item.status === 'pending_remove') metaParts.push(item.registered ? 'AdBlockPro DNS 尚未移除，待完成删除' : 'AdBlockPro DNS 已移除，待完成模块目录清理');
@@ -1180,7 +1185,7 @@ function subscriptionAddMarkup() {
   const { knownUrls } = buildUnifiedSubscriptions();
   const tabs = `<div class="btn-row sub-add-tabs" role="tablist" aria-label="添加订阅方式"><button type="button" class="btn ${state.subscriptionAddMode === 'catalog' ? 'btn-primary' : ''}" data-action="sub-add-mode" data-mode="catalog">推荐规则</button><button type="button" class="btn ${state.subscriptionAddMode === 'custom' ? 'btn-primary' : ''}" data-action="sub-add-mode" data-mode="custom">自定义 HTTPS</button><button type="button" class="btn btn-plain" data-action="sub-add-mode" data-mode="">收起</button></div>`;
   if (state.subscriptionAddMode === 'custom') {
-    return `<section id="subscription-add-panel" class="panel">${tabs}<p class="field-help">仅支持添加 HTTPS 拦截订阅；加入后需点击「全部更新」下载并生效。AdBlockPro DNS 中已有的放行订阅仍可在下方统一管理。</p><form id="source-form" class="sub-custom-form"><input class="field" name="name" maxlength="64" placeholder="订阅名称（如：自定义广告规则）" aria-label="来源名称" required><input class="field" name="url" type="url" placeholder="https://example.com/rules.txt" aria-label="HTTPS 订阅地址" autocapitalize="none" required><button class="btn btn-primary" type="submit">添加到订阅列表</button></form></section>`;
+    return `<section id="subscription-add-panel" class="panel">${tabs}<p class="field-help">支持添加 HTTPS 拦截订阅或 hosts 映射订阅（IP + 域名）；拦截规则优先于映射，加入后点击「全部更新」下载并生效。</p><form id="source-form" class="sub-custom-form"><select class="field" name="kind" aria-label="订阅类型"><option value="block">拦截规则订阅</option><option value="rewrite">DNS 映射订阅（hosts：IP + 域名）</option></select><input class="field" name="name" maxlength="64" placeholder="订阅名称（如：自定义广告规则 / GitHub Hosts）" aria-label="来源名称" required><input class="field" name="url" type="url" placeholder="https://example.com/rules.txt" aria-label="HTTPS 订阅地址" autocapitalize="none" required><button class="btn btn-primary" type="submit">添加到订阅列表</button></form></section>`;
   }
   const items = sortCatalogItems(state.catalog?.items || []);
   const rows = items.map(item => {
@@ -1245,6 +1250,7 @@ function domainCheckSourceLabel(filterListId) {
   const filters = [
     ...(Array.isArray(status?.filters) ? status.filters : []),
     ...(Array.isArray(status?.whitelist_filters) ? status.whitelist_filters : []),
+    ...(Array.isArray(status?.rewrite_filters) ? status.rewrite_filters : []),
   ];
   const match = filters.find(filter => {
     if (!filter || typeof filter !== 'object') return false;
@@ -1260,6 +1266,7 @@ function domainCheckSourceLabel(filterListId) {
 function domainCheckTypeStatusLabel(reason) {
   if (reason === 'FilteredBlackList') return '已拦截';
   if (reason === 'NotFilteredWhiteList') return '已放行';
+  if (reason === 'Rewrite' || reason === 'RewriteEtcHosts' || reason === 'RewriteRule') return '已重写';
   if (reason === 'NotFilteredNotFound') return '未命中';
   return '其他状态';
 }
@@ -3034,7 +3041,7 @@ async function loadSources() {
       if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取来源失败');
       const lines = (result.stdout || '').split(/\r?\n/).filter(Boolean);
       const rows = lines.map(line => line.split('\t'));
-      const sources = rows.filter(row => row[0] === 'source').map(row => ({ id: row[1], label: row[2], url: row[3], enabled: row[4], configured: row[5], removable: row[6] }));
+      const sources = rows.filter(row => row[0] === 'source').map(row => ({ id: row[1], label: row[2], url: row[3], enabled: row[4], configured: row[5], removable: row[6], listType: row[7] === 'rewrite' ? 'rewrite' : 'block' }));
       const pendingAdds = rows.filter(row => row[0] === 'pending_add' && row[1]).map(row => row[1]);
       const pendingReplaces = rows.filter(row => row[0] === 'pending_replace' && row[1] && row[2]).map(row => ({ oldUrl: row[1], newUrl: row[2] }));
       const pendingRemoves = rows.filter(row => row[0] === 'pending_remove' && row[1]).map(row => row[1]);
@@ -4833,9 +4840,9 @@ document.addEventListener('submit', async event => {
   if (form.id === 'ai-config-form') {
     event.preventDefault(); if (!state.aiBusy) { try { await saveAIConfig(form); } catch (e) { toast(e.message); } }
   } else if (form.id === 'source-form') {
-    event.preventDefault(); const data = new FormData(form); const name = data.get('name')?.toString().trim(); const url = data.get('url')?.toString().trim();
+    event.preventDefault(); const data = new FormData(form); const name = data.get('name')?.toString().trim(); const url = data.get('url')?.toString().trim(); const kind = data.get('kind')?.toString().trim() === 'rewrite' ? 'rewrite' : 'block';
     if (buildUnifiedSubscriptions().knownUrls.has(url)) { toast('该订阅地址已在列表中，请勿重复添加'); return; }
-    try { await runConfig('add-source', url, name); invalidateSources(); await loadSources(); form.reset(); state.subscriptionAddMode = ''; updateSourcesView(); toast('已添加到订阅列表；点击「全部更新」后生效'); } catch (e) { toast(e.message); }
+    try { await (kind === 'rewrite' ? runConfig('add-source', url, name, 'rewrite') : runConfig('add-source', url, name)); invalidateSources(); await loadSources(); form.reset(); state.subscriptionAddMode = ''; updateSourcesView(); toast('已添加到订阅列表；点击「全部更新」后生效'); } catch (e) { toast(e.message); }
   } else if (form.matches('.subscription-rename-form')) {
     event.preventDefault(); const key = form.dataset.subKey || `${form.dataset.list}:${form.dataset.url}`; const name = new FormData(form).get('name')?.toString().trim();
     const item = buildUnifiedSubscriptions().items.find(entry => entry.key === key);
