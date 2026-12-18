@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>功能路线投票 - AdBlock Pro</title>
+<meta name="description" content="参与 AdBlock Pro 后续版本功能路线投票，免登录匿名提交，帮助决定下一个版本优先推进的方向。">
+<meta name="robots" content="noindex,follow">
+<link rel="canonical" href="https://adblockpro.ccmra.top/vote/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/main.js"></script>
+<script src="../assets/vote.js" defer></script>
+</head><body>
+<a class="skip" href="#main">跳至正文</a>
+<header class="header"><nav class="wrap nav" aria-label="主导航"><a class="brand" href="../"><img src="../assets/logo.svg" width="39" height="39" alt="">AdBlock Pro</a><div class="navlinks"><a href="../">返回首页</a><a href="https://github.com/Ccmra404/AdBlock-Pro">GitHub</a><a href="https://github.com/Ccmra404/AdBlock-Pro/releases/latest">下载正式版</a></div><div class="tools"><label class="theme"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg><select id="theme-choice" aria-label="主题"><option value="system">系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label></div></nav></header>
+<main id="main" class="wrap vote-main">
+<section class="vote-head">
+  <span class="eyebrow" id="vote-eyebrow">功能路线投票</span>
+  <h1 id="vote-title">功能路线投票</h1>
+  <p class="lead" id="vote-subtitle">免登录匿名提交 · 不收集设备识别信息</p>
+  <p class="vote-meta" id="vote-meta" hidden></p>
+</section>
+
+<section class="vote-card" id="vote-card" aria-live="polite">
+  <div id="vote-loading" class="vote-state">正在加载当前投票…</div>
+  <div id="vote-error" class="vote-state" hidden>
+    <p id="vote-error-text">暂时无法连接投票服务，请稍后重试。</p>
+    <button type="button" class="btn vote-retry" id="vote-retry">重新加载</button>
+  </div>
+  <div id="vote-empty" class="vote-state" hidden>当前暂无进行中的功能投票，欢迎关注项目更新或前往 GitHub 反馈建议。</div>
+
+  <div id="vote-body" hidden>
+    <div id="vote-banner" class="vote-banner" hidden>
+      <span class="vote-banner-check" aria-hidden="true">✓</span>
+      <span id="vote-banner-text">已收到你的投票，感谢参与！当前实时结果如下：</span>
+    </div>
+    <div id="vote-options" class="vote-options" role="group" aria-labelledby="vote-title"></div>
+    <div id="vote-note-wrap" class="vote-note-wrap">
+      <label for="vote-note" class="vote-note-label">还有其他想做的功能？（选填，限 120 字）</label>
+      <div class="vote-note-box">
+        <textarea id="vote-note" rows="2" maxlength="120" placeholder="例如：希望桌面小组件显示今日拦截数，或补某个 App 的规则…"></textarea>
+        <span id="vote-note-count" class="vote-note-count">0 / 120</span>
+      </div>
+    </div>
+    <p id="vote-inline-err" class="vote-inline-err" hidden></p>
+    <div id="vote-actions" class="vote-actions">
+      <button type="button" id="vote-submit" class="btn main vote-submit" disabled>请先选择至少 1 项</button>
+    </div>
+  </div>
+</section>
+
+<p class="vote-privacy">本页不植入广告或统计追踪；同网络每期仅计 1 次有效投票，结果仅用于后续版本排期参考。</p>
+
+<section id="vote-archives" class="vote-archives" hidden>
+  <details>
+    <summary id="vote-archives-summary">往期投票归档</summary>
+    <div id="vote-archives-list" class="vote-archives-list"></div>
+  </details>
+</section>
+</main>
+<footer class="footer"><div class="wrap footrow"><span>AdBlock Pro · Ccmra404 · GPL-3.0</span><div class="footlinks"><a href="../">项目官网</a><a href="https://github.com/Ccmra404/AdBlock-Pro">GitHub</a><a href="https://github.com/Ccmra404/AdBlock-Pro/issues">问题反馈</a><a href="https://github.com/Ccmra404/AdBlock-Pro/releases">更新日志</a><a href="../support/">支持项目维护</a></div></div></footer>
+</body></html>
