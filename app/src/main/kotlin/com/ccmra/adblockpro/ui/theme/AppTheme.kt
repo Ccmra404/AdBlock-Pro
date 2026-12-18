@@ -422,8 +422,8 @@ private fun buildAppTokens(
             red = if (isDark) Color(0xFFF2B8B5) else Color(0xFFC62828),
             redContainer = if (isDark) Color(0xFF471E1C) else Color(0xFFFDECEB),
             onRedContainer = if (isDark) Color(0xFFF9DEDC) else Color(0xFF6E1111),
-            divider = m3.outlineVariant.copy(alpha = 0.45f),
-            iconWell = m3.surfaceContainerHigh,
+            divider = m3.outlineVariant.copy(alpha = if (miuix) 0.25f else 0.45f),
+            iconWell = if (miuix) m3.primaryContainer.copy(alpha = if (isDark) 0.65f else 0.78f) else m3.surfaceContainerHigh,
             navBar = if (miuix) (if (isDark) Color(0xFF222226).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.92f)) else m3.surfaceContainer,
         )
     }
@@ -486,8 +486,8 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
         red = Color(0xFFC62828),
         redContainer = Color(0xFFFDECEB),
         onRedContainer = Color(0xFF7B1515),
-        divider = if (miuix) Color(0x0A000000) else Color(0x10000000),
-        iconWell = if (miuix && accent != AccentPalette.MONO) accentContainer else Color(0xFFF0F1F4),
+        divider = if (miuix) Color(0x0D000000) else Color(0x10000000),
+        iconWell = if (miuix && accent != AccentPalette.MONO) accentContainer.copy(alpha = 0.80f) else Color(0xFFF1F2F5),
         navBar = if (miuix) Color.White.copy(alpha = 0.92f) else when (accent) {
             AccentPalette.BLUE -> Color(0xFFE6ECF6)
             AccentPalette.PURPLE -> Color(0xFFECE8F4)
@@ -555,8 +555,8 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
         red = Color(0xFFF2B8B5),
         redContainer = Color(0xFF471E1C),
         onRedContainer = Color(0xFFF9DEDC),
-        divider = Color(0x14FFFFFF),
-        iconWell = if (miuix && accent != AccentPalette.MONO) accentContainer else Color(0xFF26272B),
+        divider = Color(0x12FFFFFF),
+        iconWell = if (miuix && accent != AccentPalette.MONO) accentContainer.copy(alpha = 0.72f) else Color(0xFF28282D),
         navBar = if (miuix) Color(0xFF222226).copy(alpha = 0.92f) else when (accent) {
             AccentPalette.BLUE -> Color(0xFF161A21)
             AccentPalette.PURPLE -> Color(0xFF1A1820)

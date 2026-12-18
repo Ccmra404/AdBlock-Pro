@@ -1408,15 +1408,15 @@ private fun MiuixFloatingBottomBar(
 ) {
     val tokens = LocalAppTokens.current
     val isDark = LocalIsDarkTheme.current
-    val activePillBg = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.065f)
-    val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+    val activePillBg = if (isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.055f)
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp),
+            .height(62.dp),
         shape = CircleShape,
         color = tokens.navBar,
-        border = BorderStroke(0.8.dp, borderColor),
+        border = BorderStroke(0.75.dp, borderColor),
         shadowElevation = if (isDark) 10.dp else 8.dp,
         tonalElevation = 0.dp,
     ) {
@@ -1428,7 +1428,14 @@ private fun MiuixFloatingBottomBar(
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = currentTab == tab
-                val contentColor = if (selected) tokens.onCanvas else tokens.onCanvasSecondary
+                val contentColor = if (selected) tokens.accent else tokens.onCanvasSecondary
+                val shortLabel = when (tab) {
+                    MainTab.HOME -> "总览"
+                    MainTab.RULES -> "规则"
+                    MainTab.LISTS -> "名单"
+                    MainTab.SETTINGS -> "设置"
+                    MainTab.LOGS -> "日志"
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -1447,7 +1454,7 @@ private fun MiuixFloatingBottomBar(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = tab.label,
+                        text = shortLabel,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 10.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
@@ -1584,15 +1591,16 @@ private fun TopBarCircleAction(
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val isDark = LocalIsDarkTheme.current
     if (isMiuix) {
         Surface(
             modifier = Modifier
-                .size(38.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .springClickable(pressedScale = 0.9f, onClick = onClick),
             shape = CircleShape,
             color = tokens.card,
-            shadowElevation = 0.dp,
+            shadowElevation = if (isDark) 0.dp else 1.5.dp,
             tonalElevation = 0.dp,
         ) {
             Box(contentAlignment = Alignment.Center) {

@@ -84,6 +84,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -459,17 +460,30 @@ fun DualSheenCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
+    val isDark = LocalIsDarkTheme.current
     if (style == UiStyle.MIUIX) {
-        // Authentic HyperOS borderless smooth-corner MiuixCard with fused radar-shield ripples
+        // Authentic HyperOS borderless smooth-corner MiuixCard with subtle top sheen & live radar ripples
         MiuixCard(
             modifier = modifier.fillMaxWidth(),
-            cornerRadius = 19.dp,
+            cornerRadius = 22.dp,
             colors = MiuixCardDefaults.defaultColors(
                 color = containerColor,
                 contentColor = LocalAppTokens.current.onCanvas,
             ),
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = if (isDark) 0.045f else 0.55f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
                 if (watermarkTint != null) {
                     HeroShieldWatermark(
                         tint = watermarkTint,
@@ -477,7 +491,7 @@ fun DualSheenCard(
                         pulsing = pulsing,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .size(154.dp),
+                            .size(156.dp),
                     )
                 }
                 Column(
@@ -542,8 +556,15 @@ fun DualGroupedSection(
     val tokens = LocalAppTokens.current
     if (style == UiStyle.MIUIX) {
         DualCard(modifier = modifier, cornerRadius = 19.dp) {
-            items.forEach { rowContent ->
+            items.forEachIndexed { idx, rowContent ->
                 rowContent()
+                if (idx < items.lastIndex) {
+                    MiuixHorizontalDivider(
+                        modifier = Modifier.padding(start = 64.dp, end = 18.dp),
+                        thickness = 0.5.dp,
+                        color = tokens.divider,
+                    )
+                }
             }
         }
     } else {
@@ -660,12 +681,12 @@ fun DualIconWell(
     icon: ImageVector,
     tint: Color = LocalAppTokens.current.accent,
     containerColor: Color = LocalAppTokens.current.iconWell,
-    size: Dp = 38.dp,
+    size: Dp = 36.dp,
 ) {
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(11.dp))
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
@@ -673,7 +694,7 @@ fun DualIconWell(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(19.dp),
         )
     }
 }
@@ -729,13 +750,19 @@ fun DualSwitchRow(
 ) {
     val tokens = LocalAppTokens.current
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        // Authentic HyperOS settings: clean text-only rows without left icon boxes.
         MiuixSuperSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             title = title,
             summary = summary,
             enabled = enabled,
+            leftAction = icon?.let { ic ->
+                {
+                    Box(modifier = Modifier.padding(end = 12.dp)) {
+                        DualIconWell(icon = ic)
+                    }
+                }
+            },
         )
     } else {
         Row(
@@ -793,16 +820,24 @@ fun DualArrowRow(
     onClick: (() -> Unit)? = null,
 ) {
     val tokens = LocalAppTokens.current
-    val iconTint = if (danger) tokens.red else tokens.onCanvasSecondary
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val iconTint = if (danger) tokens.red else if (isMiuix) tokens.accent else tokens.onCanvasSecondary
+    val iconBg = if (danger) tokens.redContainer else tokens.iconWell
     val titleColor = if (danger) tokens.red else if (enabled) tokens.onCanvas else tokens.onCanvasSecondary
 
-    if (LocalUiStyle.current == UiStyle.MIUIX && showArrow && !danger && !dropdownIndicator) {
-        // Authentic HyperOS settings: clean text-only rows without left icon boxes.
+    if (isMiuix && showArrow && !danger && !dropdownIndicator) {
         MiuixSuperArrow(
             title = title,
             summary = summary,
             enabled = enabled,
             onClick = onClick,
+            leftAction = icon?.let { ic ->
+                {
+                    Box(modifier = Modifier.padding(end = 12.dp)) {
+                        DualIconWell(icon = ic, tint = iconTint, containerColor = iconBg)
+                    }
+                }
+            },
             rightActions = {
                 if (!trailingText.isNullOrBlank()) {
                     Text(
@@ -816,7 +851,6 @@ fun DualArrowRow(
             },
         )
     } else {
-        val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -824,17 +858,22 @@ fun DualArrowRow(
                     if (onClick != null) Modifier.springClickable(enabled = enabled, pressedScale = 0.985f, onClick = onClick)
                     else Modifier,
                 )
-                .padding(horizontal = if (isMiuix) 18.dp else 16.dp, vertical = if (isMiuix) 15.dp else 14.dp),
+                .padding(horizontal = 16.dp, vertical = if (isMiuix) 14.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (icon != null && !isMiuix) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(21.dp),
-                )
-                Spacer(Modifier.width(15.dp))
+            if (icon != null) {
+                if (isMiuix) {
+                    DualIconWell(icon = icon, tint = iconTint, containerColor = iconBg)
+                    Spacer(Modifier.width(12.dp))
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(21.dp),
+                    )
+                    Spacer(Modifier.width(15.dp))
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
