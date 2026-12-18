@@ -57,7 +57,7 @@ DISMISSED=$CACHE_DIR/dismissed
 EMPTY='{"schema_version":1,"notices":[]}'
 
 usage() {
-  printf 'usage: %s [list|refresh|dismiss <id>]\n' "${0##*/}"
+  printf 'usage: %s [list|refresh|history|history-refresh|dismiss <id>]\n' "${0##*/}"
 }
 
 # Read one scalar key from settings.conf without executing the file.
@@ -162,8 +162,8 @@ cache_usable_file() {
 # module version, expiry, dismissed ids and schema rules. Anything malformed
 # is dropped instead of being forwarded to the UI.
 filter_notices() {
-  local file=$1 version_code=$2 now=$3
-  "$BB" awk -v ver="$version_code" -v now="$now" -v dismissed_file="$DISMISSED" '
+  local file=$1 version_code=$2 now=$3 include_dismissed=${4:-0}
+  "$BB" awk -v ver="$version_code" -v now="$now" -v dismissed_file="$DISMISSED" -v include_dismissed="$include_dismissed" '
     function fail() { bad = 1 }
     function skipws(   c) {
       while (pos <= len) {
@@ -306,11 +306,12 @@ filter_notices() {
       }
       return 1
     }
-    function render(   out) {
+    function render(is_read,   out) {
       out = "{\"id\":\"" json_escape(n_id) "\",\"type\":\"" n_type "\",\"title\":\"" json_escape(n_title) "\""
       if (has_body) out = out ",\"body\":\"" json_escape(n_body) "\""
       if (has_url) out = out ",\"url\":\"" json_escape(n_url) "\""
       out = out ",\"priority\":\"" (n_priority == "high" ? "high" : "normal") "\""
+      if (include_dismissed == 1) out = out ",\"read\":" (is_read ? "true" : "false")
       if (has_min) out = out ",\"min_version_code\":" (n_min + 0)
       if (has_max) out = out ",\"max_version_code\":" (n_max + 0)
       if (has_exp) out = out ",\"expires_at\":\"" n_exp "\""
@@ -364,16 +365,18 @@ filter_notices() {
       }
       if (bad) return
       if (!valid_notice()) return
-      if (n_id in dismissed) return
+      is_read = (n_id in dismissed) ? 1 : 0
+      if (is_read && include_dismissed != 1) return
       if (n_id in seen) return
       if (ver >= 0) {
         if (has_min && (n_min + 0) > ver) return
         if (has_max && (n_max + 0) < ver) return
       }
       seen[n_id] = 1
-      if (count >= 3) return
+      limit = (include_dismissed == 1) ? 10 : 3
+      if (count >= limit) return
       count++
-      rendered[count] = render()
+      rendered[count] = render(is_read)
     }
     function pnotices(   c) {
       skipws()
@@ -444,6 +447,7 @@ filter_notices() {
 
 list_notices() {
   force=${1:-0}
+  include_dismissed=${2:-0}
   if notice_disabled; then
     printf '%s\n' "$EMPTY"
     return 0
@@ -454,7 +458,7 @@ list_notices() {
   cache_usable || { printf '%s\n' "$EMPTY"; return 0; }
   version_code=$(read_version_code 2>/dev/null) || version_code=-1
   case "$version_code" in ''|*[!0-9]*) version_code=-1 ;; esac
-  filter_notices "$CACHE_JSON" "$version_code" "$(now_epoch)"
+  filter_notices "$CACHE_JSON" "$version_code" "$(now_epoch)" "$include_dismissed"
 }
 
 dismiss_notice() {
@@ -469,13 +473,15 @@ dismiss_notice() {
 }
 
 case "${1:-list}" in
-  list) list_notices 0 ;;
-  refresh) list_notices 1 ;;
+  list) list_notices 0 0 ;;
+  refresh) list_notices 1 0 ;;
+  history) list_notices 0 1 ;;
+  history-refresh) list_notices 1 1 ;;
   dismiss)
     shift
     [ $# -ge 1 ] || { usage >&2; exit 2; }
     dismiss_notice "$1" || { printf '[AdBlock Pro] invalid notice id.\n' >&2; exit 2; }
-    list_notices 0
+    list_notices 0 0
     ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

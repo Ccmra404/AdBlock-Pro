@@ -591,6 +591,7 @@ object AppDataParsers {
                 body = jsonString(obj, "body"),
                 url = jsonString(obj, "url"),
                 priority = jsonString(obj, "priority").ifEmpty { "normal" },
+                isRead = Regex("\"read\"\\s*:\\s*true\\b").containsMatchIn(obj),
             )
         }
     }

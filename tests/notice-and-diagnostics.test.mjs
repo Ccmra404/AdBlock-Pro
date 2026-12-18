@@ -260,6 +260,21 @@ cp "$CURL_PAYLOAD" "$out"
   assert.match(mirrorCalls[1], /gcore\.jsdelivr\.net\/gh\/Ccmra404\/AdBlock-Pro@main\/docs\/notice\.json/);
 });
 
+test('notice.sh history retains dismissed notices with read flags while hiding expired ones', t => {
+  const f = noticeFixture(t);
+  f.payload(payload([
+    { id: 'unread-1', type: 'poll', title: '未读投票', priority: 'high' },
+    { id: 'read-1', type: 'maintenance', title: '已读维护' },
+    { id: 'expired-1', type: 'maintenance', title: '已过期', expires_at: iso(NOW - 10) },
+  ]));
+  f.dismissed('read-1\n');
+  assert.deepEqual(f.run(['list']).ids, ['unread-1']);
+  const hist = f.run(['history']);
+  assert.equal(hist.status, 0, hist.stderr);
+  const items = jsonOut(hist.stdout).notices;
+  assert.deepEqual(items.map(i => [i.id, i.read]), [['unread-1', false], ['read-1', true]]);
+});
+
 // ------------------------------------------------------------ diagnostics ----
 
 function diagFixture(t) {
