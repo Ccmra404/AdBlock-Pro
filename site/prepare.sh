@@ -3,11 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
-mkdir -p "$out/en" "$out/support" "$out/assets/screenshots" "$out/assets/support"
+mkdir -p "$out/en" "$out/support" "$out/vote" "$out/assets/screenshots" "$out/assets/support"
 cp site/index.html site/404.html site/sitemap.xml site/.nojekyll site/CNAME site/googleaed750363f94e8f2.html "$out/"
 cp site/en/index.html "$out/en/"
 cp site/support/index.html "$out/support/"
-cp site/assets/style.css site/assets/main.js docs/assets/logo.svg docs/assets/social-preview.svg "$out/assets/"
+cp site/vote/index.html "$out/vote/"
+cp site/assets/style.css site/assets/main.js site/assets/vote.js docs/assets/logo.svg docs/assets/social-preview.svg "$out/assets/"
 cp docs/assets/support/alipay.jpg docs/assets/support/wechat.png "$out/assets/support/"
 for img in overview.png rules-dark.png app-filter-tproxy.png dns-policy.png; do
   cp "docs/assets/screenshots/$img" "$out/assets/screenshots/"
