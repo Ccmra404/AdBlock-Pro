@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ccmra.adblockpro.data.BundledCompanionUpdate
 import com.ccmra.adblockpro.data.DnsPolicyInfo
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.ui.AccentPalette
@@ -81,6 +82,7 @@ fun SettingsScreen(
     dnsPolicyLoading: Boolean,
     busyAction: String?,
     availableRemoteVersion: String = "",
+    bundledCompanionUpdate: BundledCompanionUpdate? = null,
     onChangeStyle: (UiStyle) -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
     onChangeAccent: (AccentPalette) -> Unit,
@@ -96,6 +98,7 @@ fun SettingsScreen(
     onRestartCore: () -> Unit,
     onEmergencyDisableTakeover: () -> Unit,
     onCheckUpdate: () -> Unit,
+    onInstallBundledCompanion: () -> Unit = {},
     onOpenExternalUrl: (String) -> Unit,
     onOpenWebTool: (WebToolSection) -> Unit,
     modifier: Modifier = Modifier,
@@ -371,16 +374,29 @@ fun SettingsScreen(
         item(key = "sec_about") {
             DualSectionTitle("关于")
             DualGroupedSection(
-                items = listOf(
-                    {
+                items = buildList {
+                    add {
                         DualArrowRow(
                             title = "AdBlock Pro 项目",
                             summary = "作者 Ccmra404 · ${module?.moduleVersion?.ifBlank { "GitHub 仓库" } ?: "GitHub 仓库"}",
                             icon = Icons.Rounded.Info,
                             onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
                         )
-                    },
-                    {
+                    }
+                    if (bundledCompanionUpdate?.hasUpdate == true) {
+                        add {
+                            DualArrowRow(
+                                title = "更新伴侣 App",
+                                summary = "检测到模块内置新版 APK，无需代理一键覆盖升级",
+                                trailingText = "一键更新",
+                                trailingColor = tokens.accent,
+                                icon = Icons.Rounded.SystemUpdate,
+                                enabled = idle,
+                                onClick = onInstallBundledCompanion,
+                            )
+                        }
+                    }
+                    add {
                         val hasNew = availableRemoteVersion.isNotBlank() &&
                             availableRemoteVersion != module?.moduleVersion
                         DualArrowRow(
@@ -396,8 +412,8 @@ fun SettingsScreen(
                             enabled = idle,
                             onClick = onCheckUpdate,
                         )
-                    },
-                ),
+                    }
+                },
             )
             Spacer(Modifier.height(10.dp))
             DualCard(insidePadding = PaddingValues(16.dp)) {

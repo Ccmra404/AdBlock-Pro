@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ccmra.adblockpro.data.AppDataParsers
+import com.ccmra.adblockpro.data.BundledCompanionUpdate
 import com.ccmra.adblockpro.data.ModuleStatus
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.data.TopDomainStat
@@ -88,12 +89,14 @@ fun HomeScreen(
     overviewLoading: Boolean = false,
     hasIpv6Dns: Boolean = false,
     topBlocked: List<TopDomainStat> = emptyList(),
+    bundledCompanionUpdate: BundledCompanionUpdate? = null,
     busyAction: String?,
     isWide: Boolean,
     onRefresh: () -> Unit,
     onToggleFiltering: (Boolean) -> Unit,
     onDisablePrivateDns: () -> Unit,
     onEnableIpv6Smart: () -> Unit = {},
+    onInstallBundledCompanion: () -> Unit = {},
     onQuickAllowDomain: (String) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onRunDiagnose: () -> Unit,
@@ -434,6 +437,48 @@ fun HomeScreen(
                             text = "拦截排行 ›",
                             icon = Icons.Rounded.BarChart,
                             onClick = { showTopBlockedModal = true },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (bundledCompanionUpdate?.hasUpdate == true) {
+            item(key = "bundled_companion_update") {
+                DualCard(
+                    containerColor = tokens.accentContainer,
+                    borderColor = tokens.accent.copy(alpha = 0.24f),
+                    insidePadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Update,
+                            contentDescription = null,
+                            tint = tokens.onAccentContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "伴侣 App 有内置新版",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.onAccentContainer,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "模块内已打包新版伴侣 APK，无需代理一键覆盖升级。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onAccentContainer.copy(alpha = 0.86f),
+                            )
+                        }
+                        FilterPillButton(
+                            label = "一键更新",
+                            selected = true,
+                            enabled = busyAction == null,
+                            onClick = onInstallBundledCompanion,
                         )
                     }
                 }

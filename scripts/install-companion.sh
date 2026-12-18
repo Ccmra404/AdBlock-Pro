@@ -1,6 +1,18 @@
 #!/system/bin/sh
 # Install the bundled companion APK from the module root without -g.
 umask 022
+trap '' HUP PIPE
+
+TMP_APK=''
+trap 'rm -f "${TMP_APK:-}"' EXIT
+
+move_to_system_cgroup() {
+  echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+  [ -f /dev/memcg/system/cgroup.procs ] && echo $$ > /dev/memcg/system/cgroup.procs 2>/dev/null || true
+  [ -f /dev/cpuctl/system/cgroup.procs ] && echo $$ > /dev/cpuctl/system/cgroup.procs 2>/dev/null || true
+  [ -f /dev/cpuset/system-background/cgroup.procs ] && echo $$ > /dev/cpuset/system-background/cgroup.procs 2>/dev/null || true
+  [ -f /dev/blkio/cgroup.procs ] && echo $$ > /dev/blkio/cgroup.procs 2>/dev/null || true
+}
 
 MOD_DIR=${0%/*}/..
 APK=''
@@ -15,6 +27,20 @@ if [ -z "$APK" ]; then
   printf '{"ok":false,"error":"missing","message":"模块内未包含伴侣 App 安装包"}\n'
   exit 0
 fi
+
+# When invoked from inside the running companion App itself, pm install -r kills
+# the caller mid-replace; detach into the system cgroup so install & cleanup finish.
+if [ "${1:-}" = "--detach" ]; then
+  if command -v nohup >/dev/null 2>&1; then
+    nohup /system/bin/sh "$0" --worker </dev/null >/dev/null 2>&1 &
+  else
+    /system/bin/sh "$0" --worker </dev/null >/dev/null 2>&1 &
+  fi
+  printf '{"ok":true,"detached":true,"message":"正在后台更新伴侣 App，更新期间应用会自动关闭，几秒后重新打开即可"}\n'
+  exit 0
+fi
+
+move_to_system_cgroup
 
 OUT=''
 RC=1
@@ -41,6 +67,7 @@ if [ "$RC" -ne 0 ] || ! printf '%s' "$OUT" | grep -qi 'Success'; then
         RC=$?
       fi
       rm -f "$TMP_APK"
+      TMP_APK=''
       ;;
   esac
 fi

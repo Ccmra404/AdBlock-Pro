@@ -119,11 +119,13 @@ async function detectCompanionApp() {
   };
   try {
     const raw = await exec(
+      `md=${MODULE_DIR}; ` +
+      `if [ -d /data/adb/modules_update/bindhosts_personal ] && [ ! -f /data/adb/modules_update/bindhosts_personal/remove ] && [ ! -f /data/adb/modules_update/bindhosts_personal/disable ]; then md=/data/adb/modules_update/bindhosts_personal; fi; ` +
       `pm path ${COMPANION_PKG} 2>/dev/null || true; ` +
       `iv=$(dumpsys package ${COMPANION_PKG} 2>/dev/null | sed -n 's/.*versionCode=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1); ` +
       `[ -n "$iv" ] && echo "__ABP_INSTALLED_VER=$iv" || true; ` +
-      `{ [ -s ${MODULE_DIR}/AdBlock-Pro.apk ] || [ -s ${MODULE_DIR}/bin/companion.apk ]; } && echo __ABP_BUNDLED__ || true; ` +
-      `bv=$(cat ${MODULE_DIR}/companion.version 2>/dev/null | tr -d '\\r'); ` +
+      `{ [ -s "$md/AdBlock-Pro.apk" ] || [ -s "$md/bin/companion.apk" ]; } && echo __ABP_BUNDLED__ || true; ` +
+      `bv=$(cat "$md/companion.version" 2>/dev/null | tr -d '\\r'); ` +
       `case "$bv" in ''|*[!0-9]*) ;; *) echo "__ABP_BUNDLED_VER=$bv" ;; esac`
     );
     const out = execOutcome(raw);
@@ -158,7 +160,12 @@ async function installCompanionApp() {
   pageFragments.delete('manage');
   render();
   try {
-    const raw = await exec('sh /data/adb/modules/bindhosts_personal/scripts/install-companion.sh');
+    const detachFlag = standaloneHost() ? ' --detach' : '';
+    const raw = await exec(
+      `md=${MODULE_DIR}; ` +
+      `if [ -d /data/adb/modules_update/bindhosts_personal ] && [ ! -f /data/adb/modules_update/bindhosts_personal/remove ] && [ ! -f /data/adb/modules_update/bindhosts_personal/disable ]; then md=/data/adb/modules_update/bindhosts_personal; fi; ` +
+      `sh "$md/scripts/install-companion.sh"${detachFlag}`
+    );
     const out = execOutcome(raw);
     const lastLine = out.stdout.trim().split('\n').filter(Boolean).pop() || '';
     let res = null;
@@ -173,7 +180,11 @@ async function installCompanionApp() {
       state.companionInstalled = true;
       state.companionUpdateAvailable = false;
       if (state.companionBundledVersion > 0) state.companionInstalledVersion = state.companionBundledVersion;
-      toast(isUpdate ? '伴侣 App 已更新' : (typeof res.message === 'string' && res.message ? res.message : '伴侣 App 已安装'));
+      if (res.detached === true && typeof res.message === 'string' && res.message) {
+        toast(res.message);
+      } else {
+        toast(isUpdate ? '伴侣 App 已更新' : (typeof res.message === 'string' && res.message ? res.message : '伴侣 App 已安装'));
+      }
     } else if (res.error === 'missing') {
       state.companionBundled = false;
       state.companionUpdateAvailable = false;

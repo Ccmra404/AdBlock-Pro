@@ -2,6 +2,7 @@ package com.ccmra.adblockpro.data
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.util.Base64
 import com.ccmra.adblockpro.web.RootShell
 import kotlinx.coroutines.CoroutineDispatcher
@@ -59,6 +60,59 @@ class AppRepository(
             }
         }
         null
+    }
+
+    /** Checks whether the active module (preferring pending modules_update) bundles a newer companion APK. */
+    suspend fun checkBundledCompanionUpdate(context: Context): BundledCompanionUpdate? = withContext(io) {
+        val installedCode = try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
+            else @Suppress("DEPRECATION") info.versionCode.toLong()
+        } catch (_: Exception) {
+            return@withContext null
+        }
+        if (installedCode <= 0L) return@withContext null
+        val cmd = """
+            md=/data/adb/modules/bindhosts_personal
+            if [ -d /data/adb/modules_update/bindhosts_personal ] && [ ! -f /data/adb/modules_update/bindhosts_personal/remove ] && [ ! -f /data/adb/modules_update/bindhosts_personal/disable ]; then
+              md=/data/adb/modules_update/bindhosts_personal
+            fi
+            if [ -s "${'$'}md/scripts/install-companion.sh" ] && { [ -s "${'$'}md/AdBlock-Pro.apk" ] || [ -s "${'$'}md/bin/companion.apk" ]; }; then
+              bv=$(cat "${'$'}md/companion.version" 2>/dev/null | tr -d ' \r\n')
+              case "${'$'}bv" in ''|*[!0-9]*) ;; *) printf '%s\t%s\n' "${'$'}bv" "${'$'}md/scripts/install-companion.sh" ;; esac
+            fi
+        """.trimIndent()
+        val res = Shell.run(cmd, 3_000L)
+        if (!res.ok) return@withContext null
+        val line = res.stdout.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+            ?: return@withContext BundledCompanionUpdate(installedVersionCode = installedCode)
+        val parts = line.split('\t', limit = 2)
+        val bundledCode = parts.getOrNull(0)?.toLongOrNull() ?: 0L
+        val script = parts.getOrNull(1)?.takeIf { it in ALLOWED_COMPANION_SCRIPTS }.orEmpty()
+        BundledCompanionUpdate(
+            installedVersionCode = installedCode,
+            bundledVersionCode = bundledCode,
+            scriptPath = script,
+        )
+    }
+
+    /** Launches detached self-upgrade via the module's audited `install-companion.sh --detach`. */
+    suspend fun installBundledCompanion(scriptPath: String): ActionResult = withContext(io) {
+        if (scriptPath !in ALLOWED_COMPANION_SCRIPTS) {
+            return@withContext ActionResult(false, "伴侣安装脚本路径无效")
+        }
+        val res = Shell.run("sh $scriptPath --detach", 8_000L)
+        if (!res.ok) {
+            return@withContext ActionResult(false, AppDataParsers.friendlyError(res.error.ifBlank { "启动伴侣更新失败" }))
+        }
+        val lastLine = res.stdout.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty()
+        val ok = Regex("\"ok\"\\s*:\\s*true").containsMatchIn(lastLine)
+        val msg = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(lastLine)?.groupValues?.get(1).orEmpty()
+        if (ok) {
+            ActionResult(true, msg.ifBlank { "正在后台更新伴侣 App，更新期间应用会自动关闭，几秒后重新打开即可" })
+        } else {
+            ActionResult(false, msg.ifBlank { "安装脚本返回异常，请手动安装" })
+        }
     }
 
     suspend fun loadQueryLogEnabled(): Boolean? = withContext(io) {
@@ -971,6 +1025,10 @@ private const val CURL = "/data/adb/adblockpro/bin/curl"
 private const val CURL_ARGS =
     "--unix-socket /data/adb/adblockpro/run/abp-dns.sock --max-time 2 -fsS"
 private const val API = "http://localhost/api/v1"
+private val ALLOWED_COMPANION_SCRIPTS = setOf(
+    "/data/adb/modules/bindhosts_personal/scripts/install-companion.sh",
+    "/data/adb/modules_update/bindhosts_personal/scripts/install-companion.sh",
+)
 private const val CORE_STATUS_FALLBACK_CMD = "$CURL $CURL_ARGS $API/status"
 private const val EXTENDED_MODULE_STATUS_CMD =
     "sh $BINDHOSTS_SCRIPT --status 2>/dev/null || exit 1; " +
