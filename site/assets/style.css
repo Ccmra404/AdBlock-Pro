@@ -11,6 +11,7 @@
 .vote-state{text-align:center;padding:28px 12px;color:var(--muted);font-size:14px}
 .vote-retry{margin-top:14px;cursor:pointer;background:var(--soft);color:var(--ink);border-color:var(--line)}
 .vote-banner{display:flex;align-items:center;gap:8px;padding:10px 14px;margin-bottom:14px;border-radius:14px;background:var(--soft);border:1px solid var(--line);font-size:13px;color:var(--ink);font-weight:600}
+[hidden]{display:none!important}
 .vote-banner-check{width:20px;height:20px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--primary);color:var(--on);font-size:12px}
 .vote-options{display:flex;flex-direction:column;gap:10px}
 .vote-opt{position:relative;width:100%;text-align:left;padding:14px 16px;border-radius:16px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;overflow:hidden;transition:border-color .15s,background .15s}
