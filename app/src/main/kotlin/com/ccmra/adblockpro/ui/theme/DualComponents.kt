@@ -1,5 +1,6 @@
 package com.ccmra.adblockpro.ui.theme
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -1535,15 +1536,15 @@ fun DualConfirmDialog(
                             MiuixTextButton(
                                 text = dismissText,
                                 onClick = requestDismiss,
-                                enabled = dismissable,
+                                enabled = dismissable && !dismissing,
                                 modifier = Modifier.weight(1f),
                                 cornerRadius = 14.dp,
                             )
                         }
                         MiuixTextButton(
                             text = confirmText,
-                            onClick = onConfirm,
-                            enabled = confirmEnabled,
+                            onClick = { if (!dismissing) onConfirm() },
+                            enabled = confirmEnabled && !dismissing,
                             colors = MiuixButtonDefaults.textButtonColorsPrimary(),
                             modifier = Modifier.weight(1f),
                             cornerRadius = 14.dp,
@@ -1552,6 +1553,8 @@ fun DualConfirmDialog(
                 }
             }
         }
+        // Preempt MiuixSuperDialog's unconditional PredictiveBackHandler when dismissal is locked.
+        BackHandler(enabled = !dismissable) {}
     } else {
         var visible by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { visible = true }
@@ -1608,18 +1611,18 @@ fun DualConfirmDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (!dismissText.isNullOrBlank()) {
-                                    TextButton(onClick = requestDismiss, enabled = dismissable) {
+                                    TextButton(onClick = requestDismiss, enabled = dismissable && !dismissing) {
                                         Text(
                                             text = dismissText,
-                                            color = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.45f),
+                                            color = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.45f),
                                         )
                                     }
                                 }
-                                TextButton(onClick = onConfirm, enabled = confirmEnabled) {
+                                TextButton(onClick = { if (!dismissing) onConfirm() }, enabled = confirmEnabled && !dismissing) {
                                     Text(
                                         text = confirmText,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (confirmEnabled) tokens.accent else tokens.onCanvasSecondary.copy(alpha = 0.45f),
+                                        color = if (confirmEnabled && !dismissing) tokens.accent else tokens.onCanvasSecondary.copy(alpha = 0.45f),
                                     )
                                 }
                             }
@@ -1668,15 +1671,16 @@ fun DualSheetModal(
             show = show,
             title = title,
             backgroundColor = tokens.canvas,
+            allowDismiss = dismissable,
             rightAction = {
                 IconButton(
                     onClick = requestDismiss,
-                    enabled = dismissable,
+                    enabled = dismissable && !dismissing,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "关闭",
-                        tint = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                        tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
                     )
                 }
             },
@@ -1774,12 +1778,12 @@ fun DualSheetModal(
                                     }
                                     IconButton(
                                         onClick = requestDismiss,
-                                        enabled = dismissable,
+                                        enabled = dismissable && !dismissing,
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = "关闭",
-                                            tint = if (dismissable) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                                            tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
                                         )
                                     }
                                 }

@@ -105,7 +105,7 @@ fun RulesScreen(
     onAddCustomSource: (url: String, name: String) -> Unit,
     onToggleSubscription: (ActiveSubscription, Boolean) -> Unit,
     onRenameSubscription: (ActiveSubscription, String) -> Unit,
-    onEditSubscriptionUrl: (ActiveSubscription, String) -> Unit,
+    onEditSubscriptionUrl: (oldUrl: String, newUrl: String) -> Unit,
     onRemoveSubscription: (ActiveSubscription) -> Unit,
     onUpdateRules: () -> Unit,
     onCheckDomain: (String) -> Unit,
@@ -146,9 +146,12 @@ fun RulesScreen(
 
     var renameTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
     var renameDraft by remember { mutableStateOf("") }
-    var editUrlTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
+    var editUrlOld by remember { mutableStateOf<String?>(null) }
     var editUrlDraft by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
+    val pendingReplaceByOld = remember(sourcesSnapshot.pendingReplaces) {
+        sourcesSnapshot.pendingReplaces.toMap()
+    }
     var detailTarget by remember { mutableStateOf<ActiveSubscription?>(null) }
     var rollbackTarget by remember { mutableStateOf<RuleHistoryEntry?>(null) }
 
@@ -552,8 +555,10 @@ fun RulesScreen(
                                 },
                                 onEditUrl = if (sub.sourceUrl.startsWith("https://")) {
                                     {
-                                        editUrlTarget = sub
-                                        editUrlDraft = sub.sourceUrl
+                                        // Follow chained pending replaces (A -> B -> C) before --update runs.
+                                        val currentUrl = pendingReplaceByOld[sub.sourceUrl] ?: sub.sourceUrl
+                                        editUrlOld = currentUrl
+                                        editUrlDraft = currentUrl
                                     }
                                 } else {
                                     null
@@ -687,17 +692,24 @@ fun RulesScreen(
         }
     }
 
-    editUrlTarget?.let { sub ->
+    editUrlOld?.let { oldUrl ->
         val trimmedUrl = editUrlDraft.trim()
-        val canSave = trimmedUrl.startsWith("https://") && trimmedUrl != sub.sourceUrl && trimmedUrl.length <= 2048
+        val authority = trimmedUrl.removePrefix("https://").substringBefore('/').substringBefore('?').substringBefore('#')
+        val canSave = trimmedUrl.startsWith("https://") &&
+            trimmedUrl.length in 12..2048 &&
+            authority.isNotEmpty() &&
+            !authority.contains('@') &&
+            trimmedUrl.none { it.isWhitespace() || it.code < 0x20 || it in "|\"'`" } &&
+            !trimmedUrl.contains("$(") &&
+            trimmedUrl != oldUrl
         DualConfirmDialog(
             title = "修改订阅链接",
-            onDismiss = { editUrlTarget = null },
+            onDismiss = { editUrlOld = null },
             confirmText = "保存",
             confirmEnabled = canSave,
             onConfirm = {
-                editUrlTarget = null
-                onEditSubscriptionUrl(sub, trimmedUrl)
+                editUrlOld = null
+                onEditSubscriptionUrl(oldUrl, trimmedUrl)
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -708,7 +720,7 @@ fun RulesScreen(
                 )
                 DualTextField(
                     value = editUrlDraft,
-                    onValueChange = { editUrlDraft = it },
+                    onValueChange = { editUrlDraft = it.replace("\r", "").replace("\n", "") },
                     placeholder = "https://example.com/rules.txt",
                     singleLine = false,
                     minLines = 2,

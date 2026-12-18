@@ -519,8 +519,8 @@ fun AdBlockProApp(
                         onRenameSubscription = { sub, newName ->
                             runAction("sub_rename", afterRefreshRules = true) { repository.renameSubscription(sub, newName) }
                         },
-                        onEditSubscriptionUrl = { sub, newUrl ->
-                            runAction("sub_edit_url", afterRefreshRules = true) { repository.editSubscriptionUrl(sub, newUrl) }
+                        onEditSubscriptionUrl = { oldUrl, newUrl ->
+                            runAction("sub_edit_url", afterRefreshRules = true) { repository.editSubscriptionUrl(oldUrl, newUrl) }
                         },
                         onRemoveSubscription = { sub ->
                             runAction("sub_remove", afterRefreshRules = true) { repository.removeSubscription(sub) }
