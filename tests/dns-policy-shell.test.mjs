@@ -147,3 +147,26 @@ test('a failed restart restores the previous policy and tries the old configurat
   assert.deepEqual(readFileSync(f.toolLog, 'utf8').trim().split(/\r?\n/), ['stop', 'start', 'start']);
   assert.equal(existsSync(path.join(f.dir, 'state')), false);
 });
+
+test('aaaa_policy defaults off, persists nodata_all, and is preserved by legacy 4-arg apply', t => {
+  const f = fixture(t);
+  let r = f.run('info');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^aaaa_policy=off$/m);
+
+  r = f.run('apply', 'ip', 'on', 'off', 'off', 'nodata_all');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readJson(f).dns.aaaa_policy, 'nodata_all');
+  assert.match(f.run('info').stdout, /^aaaa_policy=nodata_all$/m);
+
+  // Legacy 4-argument caller must not wipe an existing nodata_all value.
+  r = f.run('apply', 'nxdomain', 'on', 'off', 'off');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readJson(f).dns.block_mode, 'nxdomain');
+  assert.equal(readJson(f).dns.aaaa_policy, 'nodata_all');
+
+  // Invalid value must fail closed without mutating config.
+  r = f.run('apply', 'ip', 'on', 'off', 'off', 'suppress_blocked');
+  assert.notEqual(r.status, 0);
+  assert.equal(readJson(f).dns.aaaa_policy, 'nodata_all');
+});
