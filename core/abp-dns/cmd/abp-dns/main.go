@@ -331,6 +331,10 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	aaaaPolicy, err := aaaaPolicyFrom(cfg.DNS.AAAAPolicy)
+	if err != nil {
+		return err
+	}
 
 	srv, err := server.New(server.Config{
 		ListenUDP:      cfg.DNS.ListenUDP,
@@ -341,6 +345,7 @@ func run(args []string) error {
 		Upstream:       client,
 		Engine:         store.Engine(),
 		BlockMode:      bm,
+		AAAAPolicy:     aaaaPolicy,
 		PerAppMode:     perAppMode,
 		ClientUID:      clientUIDLookup(perAppMode),
 		OnQuery: func(ev server.QueryEvent) {
@@ -613,6 +618,17 @@ func blockModeFrom(raw string) (server.BlockMode, error) {
 		return server.BlockModeRefused, nil
 	default:
 		return "", fmt.Errorf("unknown block mode %q", raw)
+	}
+}
+
+func aaaaPolicyFrom(raw string) (server.AAAAPolicy, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "off":
+		return server.AAAAPolicyOff, nil
+	case "nodata_all":
+		return server.AAAAPolicyNoDataAll, nil
+	default:
+		return "", fmt.Errorf("unknown aaaa policy %q", raw)
 	}
 }
 

@@ -52,6 +52,8 @@ const (
 	BlockModeIP       = "ip"
 	BlockModeNXDOMAIN = "nxdomain"
 	BlockModeRefused  = "refused"
+	AAAAPolicyOff       = "off"
+	AAAAPolicyNoDataAll = "nodata_all"
 )
 
 // DNS holds the listener and resolver settings.
@@ -70,6 +72,10 @@ type DNS struct {
 	Fallback       []string `json:"fallback_dns"`
 	UpstreamMode   string   `json:"upstream_mode"`
 	BlockMode      string   `json:"block_mode,omitempty"`
+	// AAAAPolicy controls pure-DNS AAAA handling without touching ip6tables.
+	// Supported values: "" / "off" (default) and "nodata_all" (returns empty
+	// authoritative NOERROR for non-blocked, non-NAT64 AAAA queries).
+	AAAAPolicy string `json:"aaaa_policy,omitempty"`
 	CacheSize      int      `json:"cache_size,omitempty"`
 	// OptimisticCache keeps serving expired cache entries for a short grace
 	// window while refreshing them in the background. Missing defaults to
@@ -191,6 +197,9 @@ func Normalize(c *Config) {
 	}
 	if c.DNS.BlockMode == "" {
 		c.DNS.BlockMode = BlockModeIP
+	}
+	if c.DNS.AAAAPolicy == "" {
+		c.DNS.AAAAPolicy = AAAAPolicyOff
 	}
 	if c.DNS.CacheSize == 0 {
 		c.DNS.CacheSize = 4096
@@ -346,6 +355,11 @@ func ValidateDNS(d DNS) error {
 	case "", BlockModeIP, BlockModeNXDOMAIN, BlockModeRefused:
 	default:
 		return fmt.Errorf("config: unknown block mode %q", d.BlockMode)
+	}
+	switch d.AAAAPolicy {
+	case "", AAAAPolicyOff, AAAAPolicyNoDataAll:
+	default:
+		return fmt.Errorf("config: unknown aaaa policy %q", d.AAAAPolicy)
 	}
 	for kind, servers := range [][]string{d.Upstream, d.Bootstrap, d.Fallback} {
 		if len(servers) > 8 {

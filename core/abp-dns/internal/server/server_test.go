@@ -981,3 +981,72 @@ func TestDNSRewriteResponsesAndPrecedence(t *testing.T) {
 		t.Fatalf("PerAppMode rewrite TTL = %+v, want 0", respPerApp)
 	}
 }
+
+func TestAAAAPolicyNoDataAll(t *testing.T) {
+	eng := rules.New()
+	eng.AddRule("1001", false, "||ads.example^")
+	if _, err := eng.LoadRewriteList("2001", strings.NewReader("2606:4700::1 rewrite.example\n")); err != nil {
+		t.Fatal(err)
+	}
+	var lastEvent QueryEvent
+	srv, err := New(Config{
+		ListenUDP:  "127.0.0.1:0",
+		AAAAPolicy: AAAAPolicyNoDataAll,
+		Engine:     eng,
+		OnQuery:    func(ev QueryEvent) { lastEvent = ev },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Allowed AAAA returns authoritative empty NOERROR (NODATA) without upstream.
+	reqAAAA := new(dns.Msg)
+	reqAAAA.SetQuestion("ok.example.", dns.TypeAAAA)
+	resp := srv.handle(reqAAAA, nil, nil)
+	if resp == nil || resp.Rcode != dns.RcodeSuccess || !resp.Authoritative || len(resp.Answer) != 0 {
+		t.Fatalf("AAAA nodata_all = %+v, want authoritative empty NOERROR", resp)
+	}
+	if lastEvent.Blocked || lastEvent.Upstream != "aaaa_policy" {
+		t.Fatalf("event = %+v, want Blocked=false Upstream=aaaa_policy", lastEvent)
+	}
+
+	// 2. Blocked AAAA keeps block verdict and :: answer.
+	reqBlocked := new(dns.Msg)
+	reqBlocked.SetQuestion("ads.example.", dns.TypeAAAA)
+	respBlocked := srv.handle(reqBlocked, nil, nil)
+	if respBlocked == nil || len(respBlocked.Answer) != 1 || respBlocked.Answer[0].(*dns.AAAA).AAAA.String() != "::" {
+		t.Fatalf("blocked AAAA = %+v, want ::", respBlocked)
+	}
+	if !lastEvent.Blocked {
+		t.Fatalf("expected Blocked=true for blocked AAAA: %+v", lastEvent)
+	}
+
+	// 3. Explicit AAAA rewrite wins over nodata_all.
+	reqRewrite := new(dns.Msg)
+	reqRewrite.SetQuestion("rewrite.example.", dns.TypeAAAA)
+	respRewrite := srv.handle(reqRewrite, nil, nil)
+	if respRewrite == nil || len(respRewrite.Answer) != 1 || respRewrite.Answer[0].(*dns.AAAA).AAAA.String() != "2606:4700::1" {
+		t.Fatalf("rewrite AAAA = %+v, want 2606:4700::1", respRewrite)
+	}
+
+	// 4. Non-AAAA (A) and RFC 7050 NAT64 probe bypass nodata_all (SERVFAIL with nil upstream).
+	for _, tc := range []struct {
+		name  string
+		qtype uint16
+	}{
+		{"ok.example.", dns.TypeA},
+		{nat64ProbeName + ".", dns.TypeAAAA},
+	} {
+		req := new(dns.Msg)
+		req.SetQuestion(tc.name, tc.qtype)
+		r := srv.handle(req, nil, nil)
+		if r == nil || r.Rcode != dns.RcodeServerFailure {
+			t.Fatalf("%s/%d = %+v, want SERVFAIL (upstream path)", tc.name, tc.qtype, r)
+		}
+	}
+
+	// 5. Invalid policy rejected at construction.
+	if _, err := New(Config{ListenUDP: "127.0.0.1:0", AAAAPolicy: "suppress_blocked"}); err == nil {
+		t.Fatal("expected unknown aaaa policy error")
+	}
+}
