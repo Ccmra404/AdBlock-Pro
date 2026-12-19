@@ -28,7 +28,9 @@ per_app_tproxy=${per_app_tproxy:-off}
 DEV_NET_TUN=${ABP_DEV_TUN:-/dev/net/tun}
 TPROXY_CHAIN=ADGUARD_TPROXY_DNS
 TPROXY_TABLE=236
-TPROXY_MARK=0x1
+# High bit outside Android netd's low 20 fwmark bits (0x000FFFFF, where 0x20000
+# is protectedFromVpn) and distinct from abp-dns DefaultBypassMark (0x20000000).
+TPROXY_MARK=0x10000000
 # On-demand NFQUEUE SNI observation (experimental, default OFF). The chain is
 # only installed while the user explicitly starts SNI observation, so normal
 # DNS filtering never depends on the nfnetlink_queue kernel module.
