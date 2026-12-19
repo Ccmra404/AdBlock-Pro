@@ -1,0 +1,35 @@
+package querylog
+
+import "testing"
+
+func TestUnblockedSDKCountsExclusionsAndReset(t *testing.T) {
+	l := New(8)
+	// Intentionally keep ring buffer disabled: aggregate counters still run.
+	l.Add(Entry{QName: "api-access.pangolin-sdk-toutiao1.com.", Verdict: VerdictAllowed})
+	l.Add(Entry{QName: "sdk.sigmob.cn", Verdict: VerdictAllowed})
+	l.Add(Entry{QName: "sdk.sigmob.cn", Verdict: VerdictAllowed})
+	// Excluded cases:
+	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictBlocked})
+	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictAllowed, Rule: "@@||ugdtimg.com^"})
+	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictAllowed, Upstream: "rewrite"})
+	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictAllowed, Upstream: "aaaa_policy"})
+	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictAllowed, Source: "sni"})
+	l.Add(Entry{QName: "api.github.com", Verdict: VerdictAllowed})
+
+	got := l.UnblockedSDKCounts()
+	if got["csj"] != 1 || got["sigmob"] != 2 || len(got) != 2 {
+		t.Fatalf("UnblockedSDKCounts = %v, want {csj:1 sigmob:2}", got)
+	}
+	// Returned map must be a defensive copy.
+	got["sigmob"] = 999
+	if l.UnblockedSDKCounts()["sigmob"] != 2 {
+		t.Fatal("UnblockedSDKCounts returned an aliased map")
+	}
+
+	if err := l.ResetStats(""); err != nil {
+		t.Fatalf("ResetStats: %v", err)
+	}
+	if after := l.UnblockedSDKCounts(); after != nil {
+		t.Fatalf("expected nil after ResetStats, got %v", after)
+	}
+}

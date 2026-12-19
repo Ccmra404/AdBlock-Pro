@@ -126,6 +126,7 @@ type Log struct {
 
 	queried        map[string]uint64
 	blockedDomains map[string]uint64
+	unblockedSDK   map[string]uint64
 }
 
 // New creates a log with the given ring capacity. A capacity <= 0 selects
@@ -138,6 +139,7 @@ func New(capacity int) *Log {
 		buf:            make([]Entry, capacity),
 		queried:        make(map[string]uint64),
 		blockedDomains: make(map[string]uint64),
+		unblockedSDK:   make(map[string]uint64),
 	}
 }
 
@@ -197,6 +199,9 @@ func (l *Log) Add(e Entry) bool {
 	if l.blockedDomains == nil {
 		l.blockedDomains = make(map[string]uint64)
 	}
+	if l.unblockedSDK == nil {
+		l.unblockedSDK = make(map[string]uint64)
+	}
 	// Per-domain counters feed /control/stats and stay active even when the
 	// query log itself is disabled or the domain is ignored.
 	if name := normalizeDomain(e.QName); name != "" {
@@ -205,6 +210,10 @@ func (l *Log) Add(e Entry) bool {
 		if e.Verdict == VerdictBlocked {
 			l.blockedDomains[name]++
 			trimDomainCounters(l.blockedDomains)
+		} else if isCountableUnblockedSDK(e) {
+			if cat := matchSDKCategory(name); cat != "" {
+				l.unblockedSDK[cat]++
+			}
 		}
 	}
 	if e.DurationMS > 0 {
@@ -406,6 +415,7 @@ func (l *Log) ensureCurrentWeekLocked() {
 	// week keep showing up in the current week's top lists.
 	clear(l.queried)
 	clear(l.blockedDomains)
+	clear(l.unblockedSDK)
 	l.week = cur
 	l.dirty = true
 }
@@ -535,6 +545,7 @@ func (l *Log) resetStats(path string, write func(string, persistedStats) error) 
 	l.durationSum = 0
 	clear(l.queried)
 	clear(l.blockedDomains)
+	clear(l.unblockedSDK)
 	l.week = isoWeekNow()
 	// The zeroed counters are not on disk yet: stay dirty until a write
 	// succeeds, whatever path this call got (an empty path used to record the
