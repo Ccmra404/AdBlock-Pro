@@ -804,13 +804,18 @@ func TestQueryLogHTTP(t *testing.T) {
 	}
 	var second queryLogResponse
 	env.mustJSON(http.MethodGet, "/control/querylog?limit=1&older_than="+first.Oldest, nil, &second)
-	if len(second.Data) != 1 || second.Data[0].Question.Name != "ok.example" {
+	if len(second.Data) != 1 || second.Data[0].Question.Name != "github.com" {
 		t.Fatalf("second page = %+v", second.Data)
 	}
+	var third queryLogResponse
+	env.mustJSON(http.MethodGet, "/control/querylog?limit=1&older_than="+second.Oldest, nil, &third)
+	if len(third.Data) != 1 || third.Data[0].Question.Name != "ok.example" {
+		t.Fatalf("third page = %+v", third.Data)
+	}
 	var empty queryLogResponse
-	env.mustJSON(http.MethodGet, "/control/querylog?older_than="+second.Oldest, nil, &empty)
+	env.mustJSON(http.MethodGet, "/control/querylog?older_than="+third.Oldest, nil, &empty)
 	if len(empty.Data) != 0 {
-		t.Fatalf("third page = %+v", empty.Data)
+		t.Fatalf("fourth page = %+v", empty.Data)
 	}
 
 	var qlc queryLogConfigJSON
