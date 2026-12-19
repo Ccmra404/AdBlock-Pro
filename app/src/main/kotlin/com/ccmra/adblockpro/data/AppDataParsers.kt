@@ -59,20 +59,19 @@ object AppDataParsers {
      * then by descending hit count and domain name.
      */
     fun sortObservationDomains(items: List<ObservationDomain>): List<ObservationDomain> =
-        items.sortedWith(
-            compareBy<ObservationDomain>(
-                { item ->
-                    when {
-                        !item.isBlocked && matchSdkHint(item.domain) != null -> 0
-                        item.isWhitelisted -> 1
-                        !item.isBlocked -> 2
-                        else -> 3
-                    }
-                },
-                { -it.count },
-                { it.domain },
-            ),
-        )
+        items.map { item ->
+            val tier = when {
+                !item.isBlocked && !item.isWhitelisted && matchSdkHint(item.domain) != null -> 0
+                item.isWhitelisted -> 1
+                !item.isBlocked -> 2
+                else -> 3
+            }
+            item to tier
+        }.sortedWith(
+            compareBy<Pair<ObservationDomain, Int>> { it.second }
+                .thenByDescending { it.first.count }
+                .thenBy { it.first.domain },
+        ).map { it.first }
 
     /** Parses `top_blocked_domains` and `top_queried_domains` from `GET /api/v1/stats`. */
     fun parseTopDomains(body: String): TopDomainsSnapshot {

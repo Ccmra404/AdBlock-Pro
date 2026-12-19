@@ -220,7 +220,7 @@ fun ObserveAndListsScreen(
     LaunchedEffect(observationResults) {
         val valid = observationResults.map { it.domain }.toSet()
         selectedObservedDomains = selectedObservedDomains.intersect(valid)
-        if (observationResults.isEmpty()) observationFilter = ObservationFilter.ALL
+        observationFilter = ObservationFilter.ALL
     }
 
     LaunchedEffect(aiResults, aiMode) {
@@ -689,8 +689,16 @@ fun ObserveAndListsScreen(
                         val rankedResults = remember(observationResults) {
                             AppDataParsers.sortObservationDomains(observationResults)
                         }
-                        val suspectCount = remember(rankedResults) {
-                            rankedResults.count { !it.isBlocked && AppDataParsers.matchSdkHint(it.domain) != null }
+                        val sdkHints = remember(rankedResults) {
+                            buildMap {
+                                rankedResults.forEach { item ->
+                                    AppDataParsers.matchSdkHint(item.domain)?.let { put(item.domain, it) }
+                                }
+                            }
+                        }
+                        val isSuspect: (ObservationDomain) -> Boolean = { !it.isBlocked && !it.isWhitelisted && it.domain in sdkHints }
+                        val suspectCount = remember(rankedResults, sdkHints) {
+                            rankedResults.count(isSuspect)
                         }
                         val unblockedCount = remember(rankedResults) {
                             rankedResults.count { !it.isBlocked }
@@ -698,15 +706,19 @@ fun ObserveAndListsScreen(
                         val blockedCount = remember(rankedResults) {
                             rankedResults.count { it.isBlocked }
                         }
-                        val filteredResults = remember(rankedResults, observationFilter) {
+                        val filteredResults = remember(rankedResults, observationFilter, sdkHints) {
                             when (observationFilter) {
                                 ObservationFilter.ALL -> rankedResults
-                                ObservationFilter.SUSPECT -> rankedResults.filter { !it.isBlocked && AppDataParsers.matchSdkHint(it.domain) != null }
+                                ObservationFilter.SUSPECT -> rankedResults.filter(isSuspect)
                                 ObservationFilter.ALLOWED -> rankedResults.filter { !it.isBlocked }
                                 ObservationFilter.BLOCKED -> rankedResults.filter { it.isBlocked }
                             }
                         }
                         val visibleResults = filteredResults.take(50)
+                        val visibleDomainSet = remember(visibleResults) { visibleResults.map { it.domain }.toSet() }
+                        val hiddenSelectedCount = remember(selectedObservedDomains, visibleDomainSet) {
+                            selectedObservedDomains.count { it !in visibleDomainSet }
+                        }
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = fieldBg,
@@ -726,7 +738,11 @@ fun ObserveAndListsScreen(
                                     )
                                     if (selectedObservedDomains.isNotEmpty()) {
                                         Text(
-                                            text = "已选 ${selectedObservedDomains.size}",
+                                            text = if (hiddenSelectedCount > 0) {
+                                                "已选 ${selectedObservedDomains.size}（筛选外 $hiddenSelectedCount）"
+                                            } else {
+                                                "已选 ${selectedObservedDomains.size}"
+                                            },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = tokens.accent,
                                         )
@@ -786,12 +802,23 @@ fun ObserveAndListsScreen(
                                         enabled = visibleResults.isNotEmpty(),
                                         onClick = {
                                             selectedObservedDomains = if (visibleResults.isNotEmpty() && visibleResults.all { it.domain in selectedObservedDomains }) {
-                                                selectedObservedDomains - visibleResults.map { it.domain }.toSet()
+                                                selectedObservedDomains - visibleDomainSet
                                             } else {
-                                                (selectedObservedDomains + visibleResults.map { it.domain }).take(50).toSet()
+                                                (visibleResults.map { it.domain } + selectedObservedDomains).distinct().take(50).toSet()
                                             }
                                         },
                                     )
+                                    if (hiddenSelectedCount > 0) {
+                                        FilterPillButton(
+                                            label = "清空已选",
+                                            selected = false,
+                                            onClick = { selectedObservedDomains = emptySet() },
+                                        )
+                                    }
+                                    val selectedBlocked = remember(selectedObservedDomains, rankedResults) {
+                                        val blockedSet = rankedResults.filter { it.isBlocked }.map { it.domain }.toSet()
+                                        selectedObservedDomains.intersect(blockedSet)
+                                    }
                                     val hasBlockedTargets = visibleResults.any { it.isBlocked }
                                     FilterPillButton(
                                         label = "AI 分析 (${selectedObservedDomains.size})",
@@ -806,9 +833,9 @@ fun ObserveAndListsScreen(
                                     FilterPillButton(
                                         label = "误杀排查",
                                         selected = false,
-                                        enabled = !aiRunning && (selectedObservedDomains.isNotEmpty() || hasBlockedTargets),
+                                        enabled = !aiRunning && (selectedBlocked.isNotEmpty() || hasBlockedTargets),
                                         onClick = {
-                                            val targets = selectedObservedDomains.ifEmpty {
+                                            val targets = selectedBlocked.ifEmpty {
                                                 visibleResults.filter { it.isBlocked }.map { it.domain }.toSet()
                                             }
                                             if (targets.isNotEmpty() && !aiRunning) {
@@ -830,6 +857,7 @@ fun ObserveAndListsScreen(
                                     val checked = item.domain in selectedObservedDomains
                                     TimedObservationRow(
                                         item = item,
+                                        sdkHint = sdkHints[item.domain],
                                         selected = checked,
                                         busy = busyAction != null,
                                         onToggleSelect = { next ->
@@ -1214,6 +1242,7 @@ private fun aiVerdictBadge(
 @Composable
 private fun TimedObservationRow(
     item: ObservationDomain,
+    sdkHint: String? = null,
     selected: Boolean,
     busy: Boolean,
     onToggleSelect: (Boolean) -> Unit,
@@ -1221,7 +1250,7 @@ private fun TimedObservationRow(
     onAllow: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    val sdk = remember(item.domain) { AppDataParsers.matchSdkHint(item.domain) }
+    val sdk = sdkHint
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1252,7 +1281,7 @@ private fun TimedObservationRow(
                     contentColor = tokens.onAccentContainer,
                 )
             }
-            if (!item.isBlocked && sdk != null) {
+            if (!item.isBlocked && !item.isWhitelisted && sdk != null) {
                 StatusPill(
                     text = "疑似漏拦",
                     containerColor = tokens.amberContainer,
