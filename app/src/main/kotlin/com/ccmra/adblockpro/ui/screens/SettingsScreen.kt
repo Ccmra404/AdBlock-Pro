@@ -627,6 +627,19 @@ private fun DnsPolicyDialog(
                                 onCheckedChange = { draft = draft.copy(blockHttpDns = it) },
                             )
                         },
+                        {
+                            DualSwitchRow(
+                                title = "纯 DNS 抑制 AAAA",
+                                summary = if (draft.aaaaPolicySupported) {
+                                    "兼容第三方代理（零 ip6tables 干扰），可能影响纯 IPv6 站点"
+                                } else {
+                                    "需要更新模块核心后方可启用"
+                                },
+                                checked = draft.aaaaPolicy == "nodata_all",
+                                enabled = draft.aaaaPolicySupported,
+                                onCheckedChange = { draft = draft.copy(aaaaPolicy = if (it) "nodata_all" else "off") },
+                            )
+                        },
                     ),
                 )
             }
