@@ -120,17 +120,23 @@ class QueryLogParserTest {
               "data": [
                 {"question": {"name": "", "type": "A"}, "reason": "FilteredBlackList"},
                 "not-an-object",
-                {"question": {"name": "allow.example.com", "type": "A"}, "reason": "FilteredWhiteList", "client_uid": -5}
+                {"question": {"name": "allow.example.com", "type": "A"}, "reason": "FilteredWhiteList", "client_uid": -5},
+                {"question": {"name": "allow2.example.com", "type": "A"}, "reason": "NotFilteredWhiteList", "rule": "@@||allow2.example.com^", "filterId": 12},
+                {"question": {"name": "safe.example.com", "type": "A"}, "reason": "filteredsafesearch"}
               ]
             }
         """.trimIndent()
 
         val entries = QueryLogParser.parse(raw)
-        assertEquals(1, entries.size)
+        assertEquals(3, entries.size)
         assertEquals("allow.example.com", entries[0].domain)
+        assertTrue(entries[0].whitelisted)
         assertFalse(entries[0].blocked)
         assertFalse(entries[0].rewritten)
         assertEquals(0, entries[0].clientUid)
+        assertTrue(entries[1].whitelisted && !entries[1].blocked)
+        assertEquals(12L, entries[1].filterId)
+        assertFalse(entries[2].blocked)
     }
 
     @Test
