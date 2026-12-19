@@ -19,6 +19,10 @@ data class QueryLogEntry(
 ) {
     val rewritten: Boolean
         get() = reason in REWRITE_REASONS
+
+    val whitelisted: Boolean
+        get() = reason.startsWith("FilteredWhiteList", ignoreCase = true) ||
+            reason.startsWith("NotFilteredWhiteList", ignoreCase = true)
 }
 
 private val REWRITE_REASONS = setOf("Rewrite", "RewriteEtcHosts", "RewriteRule", "Rewritten")
@@ -61,7 +65,11 @@ object QueryLogParser {
 
         val qtype = question?.string("type").orEmpty()
         val reason = obj.string("reason")
-        val blocked = reason.startsWith("Filtered") && !reason.startsWith("FilteredWhiteList")
+        val whitelisted = reason.startsWith("FilteredWhiteList", ignoreCase = true) ||
+            reason.startsWith("NotFilteredWhiteList", ignoreCase = true)
+        val blocked = !reason.equals("FilteredSafeSearch", ignoreCase = true) &&
+            !whitelisted &&
+            reason.startsWith("Filtered", ignoreCase = true)
         val rule = obj.string("rule").ifEmpty { firstRuleText(obj.fields["rules"]) }
         val filterId = obj.long("filterId").takeIf { it > 0L } ?: firstFilterListId(obj.fields["rules"])
         val cname = obj.string("cname").trim().trimEnd('.')

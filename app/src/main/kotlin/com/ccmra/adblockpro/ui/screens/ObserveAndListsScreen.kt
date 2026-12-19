@@ -1710,6 +1710,7 @@ private fun LiveQueryCompactRow(
             val pillLabel = when {
                 entry.blocked -> "已拦截"
                 entry.rewritten -> "已重写"
+                entry.whitelisted -> "白名单"
                 else -> "已放行"
             }
             val pillBg = when {
@@ -1731,7 +1732,7 @@ private fun LiveQueryCompactRow(
         val meta = buildList {
             if (!appLabel.isNullOrBlank()) add(appLabel)
             else if (entry.clientUid > 0) add("UID ${entry.clientUid}")
-            if (entry.rewritten && entry.rule.isNotBlank()) add(entry.rule)
+            if ((entry.rewritten || entry.whitelisted) && entry.rule.isNotBlank()) add(entry.rule)
             if (sdk != null) add("疑似 $sdk")
             if (entry.qtype.isNotBlank()) add(entry.qtype)
             if (entry.elapsedMs.isNotBlank()) add("${entry.elapsedMs} ms")
@@ -1786,6 +1787,7 @@ private fun QueryDetailModal(
     val statusLabel = when {
         entry.blocked -> "已拦截"
         entry.rewritten -> "已重写"
+        entry.whitelisted -> "白名单"
         else -> "已放行"
     }
     val statusBg = when {
