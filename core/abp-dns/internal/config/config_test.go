@@ -409,6 +409,7 @@ func TestValidateDNS(t *testing.T) {
 		Fallback:     []string{"tls://dns.example:853"},
 		UpstreamMode: ModeParallel,
 		BlockMode:    BlockModeRefused,
+		AAAAPolicy:   AAAAPolicyNoDataAll,
 	}
 	if err := ValidateDNS(valid); err != nil {
 		t.Fatalf("valid DNS rejected: %v", err)
@@ -417,6 +418,7 @@ func TestValidateDNS(t *testing.T) {
 		"no upstream":     {Upstream: []string{}},
 		"bad mode":        {Upstream: []string{"223.5.5.5:53"}, UpstreamMode: "round_robin"},
 		"bad block":       {Upstream: []string{"223.5.5.5:53"}, BlockMode: "drop"},
+		"bad aaaa policy": {Upstream: []string{"223.5.5.5:53"}, AAAAPolicy: "suppress_blocked"},
 		"loopback":        {Upstream: []string{"127.0.0.1:53"}},
 		"self port":       {Upstream: []string{"0.0.0.0:53"}},
 		"bad port":        {Upstream: []string{"223.5.5.5:99999"}},
