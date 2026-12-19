@@ -322,6 +322,7 @@ object AppDataParsers {
             blockDot853 = map["block_dot_853"] == "on",
             blockHttpDns = httpdnsBlocked || map["block_httpdns"] == "on",
             ipv6DnsMode = normalizedV6,
+            aaaaPolicy = map["aaaa_policy"]?.takeIf { it in setOf("off", "nodata_all") } ?: "off",
         )
     }
 
