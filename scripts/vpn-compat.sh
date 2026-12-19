@@ -17,7 +17,7 @@ fi
 # Pure read-only queries bypass the transition lock so WebUI/App helpers stay
 # responsive while a slow start is still holding it.
 case "$1" in
-  netproxy-status|current-wifi-ssid) readonly_query=1 ;;
+  netproxy-status|current-wifi-ssid|proxy-conflict) readonly_query=1 ;;
   *) readonly_query=0 ;;
 esac
 if [ "$readonly_query" != 1 ] && [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ]; then
@@ -191,21 +191,230 @@ netproxy_status() {
   case "$status" in tun|ebpf|ebpf_direct|stopped) printf '%s\n' "$status" ;; *) echo unknown ;; esac
 }
 
-detect_tproxy() {
-  local cmd out
-  for cmd in iptables ip6tables; do
-    command -v "$cmd" >/dev/null 2>&1 || continue
-    out=$("$cmd" -w 2 -t mangle -S 2>/dev/null) || continue
-    printf '%s\n' "$out" | "$BB" grep -Ev '^-A ADGUARD_TPROXY_DNS ' | "$BB" grep -Eq -- '-j TPROXY([[:space:]]|$)' && return 0
+netfilter_cmds() {
+  local cmd resolved fam key seen='
+'
+  for cmd in iptables iptables-legacy iptables-nft ip6tables ip6tables-legacy ip6tables-nft; do
+    resolved=$(command -v "$cmd" 2>/dev/null) || continue
+    [ -n "$resolved" ] || continue
+    # Multi-call binaries (e.g. xtables-multi / Android ip6tables -> iptables)
+    # share one inode and dispatch on argv[0]; dedupe per address family.
+    case "$cmd" in ip6tables*) fam=v6 ;; *) fam=v4 ;; esac
+    if "$BB" readlink -f "$resolved" >/dev/null 2>&1; then
+      resolved=$("$BB" readlink -f "$resolved" 2>/dev/null || printf '%s' "$resolved")
+    elif command -v readlink >/dev/null 2>&1; then
+      resolved=$(readlink -f "$resolved" 2>/dev/null || printf '%s' "$resolved")
+    fi
+    key="$fam:$resolved"
+    case "$seen" in *"
+$key
+"*) continue ;; esac
+    seen="$seen$key
+"
+    printf '%s\n' "$cmd"
   done
+}
+
+# Match active rules reachable from OUTPUT or PREROUTING while excluding
+# module-owned chains, negated port tests, and comment strings.
+# Note: native nftables rules created via `nft` are invisible to *-nft -S.
+detect_tproxy() {
+  local cmds=$1 cmd out seen_cmd=0 seen_ok=0
+  [ -n "$cmds" ] || cmds=$(netfilter_cmds)
+  for cmd in $cmds; do
+    seen_cmd=1
+    out=$("$cmd" -w 1 -t mangle -S 2>/dev/null) || continue
+    seen_ok=1
+    printf '%s\n' "$out" | "$BB" awk '
+      function strip_comments(line, out, pos, rest, endq) {
+        out = ""
+        while ((pos = index(line, "\"")) > 0) {
+          out = out substr(line, 1, pos - 1) " "
+          rest = substr(line, pos + 1)
+          while ((endq = index(rest, "\"")) > 0 && endq > 1 && substr(rest, endq - 1, 1) == "\\") {
+            rest = substr(rest, endq + 1)
+          }
+          if (endq == 0) return out
+          line = substr(rest, endq + 1)
+        }
+        return out line
+      }
+      function has_target(line, target, n, tok, i) {
+        n = split(line, tok, /[[:space:]]+/)
+        for (i = 1; i < n; i++) {
+          if ((tok[i] == "-j" || tok[i] == "--jump") && tok[i + 1] == target) return 1
+        }
+        return 0
+      }
+      function jump_target(line, n, tok, i) {
+        n = split(line, tok, /[[:space:]]+/)
+        for (i = 1; i < n; i++) {
+          if (tok[i] == "-j" || tok[i] == "--jump" || tok[i] == "-g" || tok[i] == "--goto") return tok[i + 1]
+        }
+        return ""
+      }
+      {
+        sub(/\r$/, "")
+        if ($1 != "-A") next
+        chain = $2
+        if (chain == "ADGUARD_TPROXY_DNS") next
+        line = strip_comments($0)
+        rc++
+        rchain[rc] = chain
+        rline[rc] = line
+        tgt = jump_target(line)
+        if (tgt != "" && tgt != "ADGUARD_TPROXY_DNS") {
+          ec++
+          efrom[ec] = chain
+          eto[ec] = tgt
+        }
+      }
+      END {
+        reach["OUTPUT"] = 1
+        reach["PREROUTING"] = 1
+        changed = 1
+        while (changed) {
+          changed = 0
+          for (i = 1; i <= ec; i++) {
+            if ((efrom[i] in reach) && !(eto[i] in reach)) {
+              reach[eto[i]] = 1
+              changed = 1
+            }
+          }
+        }
+        for (i = 1; i <= rc; i++) {
+          if ((rchain[i] in reach) && has_target(rline[i], "TPROXY")) exit 0
+        }
+        exit 1
+      }
+    ' && return 0
+  done
+  [ "$seen_cmd" -eq 1 ] && [ "$seen_ok" -eq 0 ] && return 2
   return 1
 }
 
+# Detect third-party NAT port-53 REDIRECT/DNAT rules reachable from OUTPUT or
+# PREROUTING across default, legacy and nftables backends.
+# Return codes: 0 active, 1 absent, 2 unknown (no backend readable).
+detect_nat_dns_hijack() {
+  local cmds=$1 cmd out seen_cmd=0 seen_ok=0
+  [ -n "$cmds" ] || cmds=$(netfilter_cmds)
+  for cmd in $cmds; do
+    seen_cmd=1
+    out=$("$cmd" -w 1 -t nat -S 2>/dev/null) || continue
+    seen_ok=1
+    printf '%s\n' "$out" | "$BB" awk '
+      function strip_comments(line, out, pos, rest, endq) {
+        out = ""
+        while ((pos = index(line, "\"")) > 0) {
+          out = out substr(line, 1, pos - 1) " "
+          rest = substr(line, pos + 1)
+          while ((endq = index(rest, "\"")) > 0 && endq > 1 && substr(rest, endq - 1, 1) == "\\") {
+            rest = substr(rest, endq + 1)
+          }
+          if (endq == 0) return out
+          line = substr(rest, endq + 1)
+        }
+        return out line
+      }
+      function matches_port_53(line, n, tok, i, spec, m, parts, j, r, lo, hi) {
+        n = split(line, tok, /[[:space:]]+/)
+        for (i = 1; i < n; i++) {
+          if (tok[i] == "--dport" || tok[i] == "--dports") {
+            if (i > 1 && tok[i - 1] == "!") continue
+            spec = tok[i + 1]
+            m = split(spec, parts, ",")
+            for (j = 1; j <= m; j++) {
+              if (parts[j] == "53") return 1
+              if (parts[j] ~ /^[0-9]+:[0-9]+$/) {
+                split(parts[j], r, ":")
+                lo = r[1] + 0; hi = r[2] + 0
+                if (lo <= 53 && hi >= 53) return 1
+              }
+            }
+          }
+        }
+        return 0
+      }
+      function has_nat_target(line, n, tok, i) {
+        n = split(line, tok, /[[:space:]]+/)
+        for (i = 1; i < n; i++) {
+          if ((tok[i] == "-j" || tok[i] == "--jump") && (tok[i + 1] == "REDIRECT" || tok[i + 1] == "DNAT")) return 1
+        }
+        return 0
+      }
+      function jump_target(line, n, tok, i) {
+        n = split(line, tok, /[[:space:]]+/)
+        for (i = 1; i < n; i++) {
+          if (tok[i] == "-j" || tok[i] == "--jump" || tok[i] == "-g" || tok[i] == "--goto") return tok[i + 1]
+        }
+        return ""
+      }
+      function is_own_chain(c) {
+        return c == "ADGUARD_REDIRECT_DNS" || c == "ADGUARD_REDIRECT_DNS6" || c == "ADGUARD_HOTSPOT_DNS"
+      }
+      {
+        sub(/\r$/, "")
+        if ($1 != "-A") next
+        chain = $2
+        if (is_own_chain(chain) || chain == "POSTROUTING" || chain == "INPUT") next
+        line = strip_comments($0)
+        rc++
+        rchain[rc] = chain
+        rline[rc] = line
+        tgt = jump_target(line)
+        if (tgt != "" && !is_own_chain(tgt)) {
+          ec++
+          efrom[ec] = chain
+          eto[ec] = tgt
+        }
+      }
+      END {
+        reach["OUTPUT"] = 1
+        reach["PREROUTING"] = 1
+        changed = 1
+        while (changed) {
+          changed = 0
+          for (i = 1; i <= ec; i++) {
+            if ((efrom[i] in reach) && !(eto[i] in reach)) {
+              reach[eto[i]] = 1
+              changed = 1
+            }
+          }
+        }
+        for (i = 1; i <= rc; i++) {
+          if ((rchain[i] in reach) && matches_port_53(rline[i]) && has_nat_target(rline[i])) exit 0
+        }
+        exit 1
+      }
+    ' && return 0
+  done
+  [ "$seen_cmd" -eq 1 ] && [ "$seen_ok" -eq 0 ] && return 2
+  return 1
+}
+
+proxy_conflict() {
+  local cmds tp rc
+  cmds=$(netfilter_cmds)
+  detect_tproxy "$cmds"; tp=$?
+  [ "$tp" != 0 ] || { echo tproxy; return 0; }
+  detect_nat_dns_hijack "$cmds"; rc=$?
+  [ "$rc" != 0 ] || { echo nat_dns; return 0; }
+  if [ "$tp" -eq 2 ] && [ "$rc" -eq 2 ]; then
+    echo unknown
+  else
+    echo none
+  fi
+}
+
 detect_proxy() {
-  local tunnel np_status
+  local tunnel np_status cmds
   detect_tunnel; tunnel=$?
   [ "$tunnel" != 0 ] || { pause_reason=vpn; return 0; }
-  if detect_tproxy; then
+  cmds=$(netfilter_cmds)
+  # Treat single-table read failures (e.g. kernels without mangle) as absent
+  # here to avoid permanently pausing DNS takeover when no tunnel is active.
+  if detect_tproxy "$cmds" || detect_nat_dns_hijack "$cmds"; then
     pause_reason=vpn
     return 0
   fi
@@ -791,6 +1000,7 @@ refresh() {
 
 case "$1" in
   netproxy-status) netproxy_status ;;
+  proxy-conflict) proxy_conflict ;;
   current-wifi-ssid) current_wifi_ssid ;;
   detect)
     detect_proxy; rc=$?
@@ -802,5 +1012,5 @@ case "$1" in
   set-mode) set_mode "$2" ;;
   set-takeover) set_takeover "$2" ;;
   refresh) refresh ;;
-  *) echo "Usage: $0 {detect|netproxy-status|current-wifi-ssid|start-guard|start-redirect|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {detect|proxy-conflict|netproxy-status|current-wifi-ssid|start-guard|start-redirect|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
 esac

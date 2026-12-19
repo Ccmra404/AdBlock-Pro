@@ -96,7 +96,7 @@ esac
       throw error;
     }
   };
-  return { run, setNetProxyStatus: value => writeFileSync(netproxyStatus, value + '\n'),
+  return { root, run, setNetProxyStatus: value => writeFileSync(netproxyStatus, value + '\n'),
     setEnableFailure: enabled => { failEnable = enabled; },
     state: name => readIfPresent(path.join(state, name)).trim(), writeState: (name, value) => writeFileSync(path.join(state, name), value), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
 }
@@ -503,4 +503,190 @@ test('watch heals orphaned resume_wait or vpn state when vpn-compat is off', t =
     assert.equal(f.state('vpn-compat-state'), '');
     assert.equal(f.firewall(), '1');
   }
+});
+
+function runWithMockNetfilter(f, rules, ...args) {
+  const bin = path.join(f.root, 'nf-bin');
+  mkdirSync(bin, { recursive: true });
+  for (const [cmd, tables] of Object.entries(rules)) {
+    const script = path.join(bin, cmd);
+    const mangle = (tables.mangle ?? '').replace(/'/g, "'\\''");
+    const nat = (tables.nat ?? '').replace(/'/g, "'\\''");
+    writeFileSync(script, `#!/bin/sh
+table=''
+prev=''
+for a in "$@"; do
+  if [ "$prev" = '-t' ]; then table=$a; fi
+  prev=$a
+done
+case "$table" in
+  mangle) printf '%s\\n' '${mangle}' ;;
+  nat) printf '%s\\n' '${nat}' ;;
+  *) exit 1 ;;
+esac
+`);
+    chmodSync(script, 0o755);
+  }
+  return spawnSync('bash', [shellPath(fileURLToPath(helper)), ...args], {
+    encoding: 'utf8',
+    timeout: 10000,
+    env: {
+      ...process.env,
+      PATH: bin + path.delimiter + process.env.PATH,
+      BB: shellPath(path.join(f.root, 'busybox')),
+      ABP_HISTORY_LOG_SCRIPT: shellPath(historyLogger),
+      ABP_DNS_TRANSITION_LOCKED: '1',
+      ABP_AGH_DIR: shellPath(path.join(f.root, 'agh')),
+      ABP_STATE_DIR: shellPath(path.join(f.root, 'state')),
+      ABP_MODULE_DIR: shellPath(path.join(f.root, 'module')),
+      ABP_SYS_CLASS_NET: shellPath(path.join(f.root, 'net')),
+      ABP_PROC_ROOT: shellPath(path.join(f.root, 'proc')),
+      ABP_NETPROXY_DIR: shellPath(path.join(f.root, 'netproxy')),
+      NETPROXY_STATUS: shellPath(path.join(f.root, 'netproxy-status')),
+    },
+  });
+}
+
+test('detects third-party TPROXY on iptables-legacy and ignores own ADGUARD_TPROXY_DNS chain', t => {
+  const f = fixture(t, { interfaces: [] });
+  const ownOnly = runWithMockNetfilter(f, {
+    'iptables-legacy': { mangle: '-A ADGUARD_TPROXY_DNS -p udp --dport 53 -j TPROXY --on-port 5591' },
+  }, 'proxy-conflict');
+  assert.equal(ownOnly.status, 0, ownOnly.stderr);
+  assert.equal(ownOnly.stdout.trim(), 'none');
+
+  const hit = runWithMockNetfilter(f, {
+    'iptables-legacy': { mangle: '-A PREROUTING -j BOX_LOCAL\n-A BOX_LOCAL -p udp -j TPROXY --on-port 1536 --tproxy-mark 0x1/0x1' },
+  }, 'proxy-conflict');
+  assert.equal(hit.status, 0, hit.stderr);
+  assert.equal(hit.stdout.trim(), 'tproxy');
+
+  const orphan = runWithMockNetfilter(f, {
+    'iptables-legacy': { mangle: '-A BOX_ORPHAN -p udp -j TPROXY --on-port 1536 --tproxy-mark 0x1/0x1' },
+  }, 'proxy-conflict');
+  assert.equal(orphan.status, 0, orphan.stderr);
+  assert.equal(orphan.stdout.trim(), 'none');
+
+  const detect = runWithMockNetfilter(f, {
+    'iptables-legacy': { mangle: '-A PREROUTING -j BOX_LOCAL\n-A BOX_LOCAL -p udp -j TPROXY --on-port 1536 --tproxy-mark 0x1/0x1' },
+  }, 'detect');
+  assert.equal(detect.stdout.trim(), 'active');
+});
+
+test('detects third-party NAT port-53 REDIRECT/DNAT and ignores own chains, POSTROUTING, negated, commented, orphan, and port 5353', t => {
+  const f = fixture(t, { interfaces: [] });
+  const ignored = runWithMockNetfilter(f, {
+    ip6tables: {
+      nat: [
+        '-A OUTPUT -j ADGUARD_REDIRECT_DNS6',
+        '-A ADGUARD_REDIRECT_DNS6 -p udp --dport 53 -j DNAT --to-destination [::1]:5591',
+        '-A ADGUARD_REDIRECT_DNS -p udp --dport 53 -j REDIRECT --to-ports 5591',
+        '-A ADGUARD_HOTSPOT_DNS -p udp --dport 53 -j REDIRECT --to-ports 5591',
+        '-A POSTROUTING -p udp --dport 53 -j DNAT --to-destination 1.1.1.1:53',
+        '-A OUTPUT -p udp --dport 5353 -j REDIRECT --to-ports 1053',
+        '-A OUTPUT -p udp ! --dport 53 -j REDIRECT --to-ports 1053',
+        '-A OUTPUT -m comment --comment "--dport 53 -j REDIRECT" -j RETURN',
+        '-A BOX_ORPHAN -p udp --dport 53 -j REDIRECT --to-ports 1053',
+      ].join('\n'),
+    },
+  }, 'proxy-conflict');
+  assert.equal(ignored.status, 0, ignored.stderr);
+  assert.equal(ignored.stdout.trim(), 'none');
+
+  const hitRedirect = runWithMockNetfilter(f, {
+    ip6tables: { nat: '-A OUTPUT -j CLASH_DNS_LOCAL\n-A CLASH_DNS_LOCAL -p udp -m udp --dport 53 -j REDIRECT --to-ports 1053' },
+  }, 'proxy-conflict');
+  assert.equal(hitRedirect.status, 0, hitRedirect.stderr);
+  assert.equal(hitRedirect.stdout.trim(), 'nat_dns');
+
+  const hitDnat = runWithMockNetfilter(f, {
+    iptables: { nat: '-A OUTPUT -j BOX_DNS\n-A BOX_DNS -p tcp -m multiport --dports 853,53 -j DNAT --to-destination 127.0.0.1:1053' },
+  }, 'detect');
+  assert.equal(hitDnat.status, 0, hitDnat.stderr);
+  assert.equal(hitDnat.stdout.trim(), 'active');
+
+  const hitRange = runWithMockNetfilter(f, {
+    iptables: { nat: '-A PREROUTING -p udp -m multiport --dports 50:60 -j REDIRECT --to-ports 1053' },
+  }, 'proxy-conflict');
+  assert.equal(hitRange.status, 0, hitRange.stderr);
+  assert.equal(hitRange.stdout.trim(), 'nat_dns');
+});
+
+test('dedupes multi-call binaries per address family so shared iptables/ip6tables still checks IPv6', t => {
+  const f = fixture(t, { interfaces: [] });
+  const bin = path.join(f.root, 'multicall-bin');
+  mkdirSync(bin, { recursive: true });
+  const sharedReadlink = path.join(bin, 'readlink');
+  writeFileSync(sharedReadlink, '#!/bin/sh\nprintf "%s\\n" "/system/bin/xtables-multi"\n');
+  chmodSync(sharedReadlink, 0o755);
+  const v4 = path.join(bin, 'iptables');
+  writeFileSync(v4, '#!/bin/sh\nexit 0\n');
+  chmodSync(v4, 0o755);
+  const v6 = path.join(bin, 'ip6tables');
+  writeFileSync(v6, `#!/bin/sh
+table=''
+prev=''
+for a in "$@"; do
+  if [ "$prev" = '-t' ]; then table=$a; fi
+  prev=$a
+done
+if [ "$table" = 'nat' ]; then
+  printf '%s\\n' '-A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 1053'
+fi
+exit 0
+`);
+  chmodSync(v6, 0o755);
+  // Make busybox readlink -f also return the shared multi-call binary path.
+  const bb = path.join(f.root, 'busybox');
+  writeFileSync(bb, readFileSync(bb, 'utf8').replace('case "$1" in', 'case "$1" in\n  readlink) printf "%s\\n" "/system/bin/xtables-multi" ;;'));
+  chmodSync(bb, 0o755);
+  const res = spawnSync('bash', [shellPath(fileURLToPath(helper)), 'proxy-conflict'], {
+    encoding: 'utf8',
+    timeout: 10000,
+    env: {
+      ...process.env,
+      PATH: bin + path.delimiter + process.env.PATH,
+      BB: shellPath(bb),
+      ABP_HISTORY_LOG_SCRIPT: shellPath(historyLogger),
+      ABP_DNS_TRANSITION_LOCKED: '1',
+      ABP_AGH_DIR: shellPath(path.join(f.root, 'agh')),
+      ABP_STATE_DIR: shellPath(path.join(f.root, 'state')),
+      ABP_MODULE_DIR: shellPath(path.join(f.root, 'module')),
+      ABP_SYS_CLASS_NET: shellPath(path.join(f.root, 'net')),
+      ABP_PROC_ROOT: shellPath(path.join(f.root, 'proc')),
+      ABP_NETPROXY_DIR: shellPath(path.join(f.root, 'netproxy')),
+      NETPROXY_STATUS: shellPath(path.join(f.root, 'netproxy-status')),
+    },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), 'nat_dns');
+});
+
+test('proxy-conflict returns unknown when all netfilter backends fail to read', t => {
+  const f = fixture(t, { interfaces: [] });
+  const bin = path.join(f.root, 'fail-bin');
+  mkdirSync(bin, { recursive: true });
+  const bad = path.join(bin, 'iptables');
+  writeFileSync(bad, '#!/bin/sh\nexit 1\n');
+  chmodSync(bad, 0o755);
+  const res = spawnSync('bash', [shellPath(fileURLToPath(helper)), 'proxy-conflict'], {
+    encoding: 'utf8',
+    timeout: 10000,
+    env: {
+      ...process.env,
+      PATH: bin + path.delimiter + process.env.PATH,
+      BB: shellPath(path.join(f.root, 'busybox')),
+      ABP_HISTORY_LOG_SCRIPT: shellPath(historyLogger),
+      ABP_DNS_TRANSITION_LOCKED: '1',
+      ABP_AGH_DIR: shellPath(path.join(f.root, 'agh')),
+      ABP_STATE_DIR: shellPath(path.join(f.root, 'state')),
+      ABP_MODULE_DIR: shellPath(path.join(f.root, 'module')),
+      ABP_SYS_CLASS_NET: shellPath(path.join(f.root, 'net')),
+      ABP_PROC_ROOT: shellPath(path.join(f.root, 'proc')),
+      ABP_NETPROXY_DIR: shellPath(path.join(f.root, 'netproxy')),
+      NETPROXY_STATUS: shellPath(path.join(f.root, 'netproxy-status')),
+    },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), 'unknown');
 });
