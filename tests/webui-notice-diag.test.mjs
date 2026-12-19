@@ -228,6 +228,29 @@ test('acknowledging dismisses through the Root shell and advances the queue', as
   assert.equal(h.pending.length, 0, 'malformed ids never reach the shell');
 });
 
+test('bell click opens notice history modal with read and unread entries plus refresh action', async () => {
+  const h = harness();
+  h.state.notices = [];
+  h.openNoticeFromBell();
+  assert.equal(h.noticeDialog.open, true);
+  assert.match(h.noticeDialog.innerHTML, /公告与历史通知/);
+  const call = h.pending.shift();
+  assert.equal(call.command, `${h.COMMAND} --notice history`);
+  call.resolve({
+    errno: 0,
+    stdout: noticeJson([
+      { id: 'n-unread', type: 'poll', title: '未读投票', url: 'https://example.invalid/poll', read: false },
+      { id: 'n-read', type: 'maintenance', title: '已读维护', body: '已结束', read: true },
+    ]),
+  });
+  await tick();
+  assert.match(h.noticeDialog.innerHTML, /未读投票/);
+  assert.match(h.noticeDialog.innerHTML, /已读维护/);
+  assert.match(h.noticeDialog.innerHTML, /data-action="notice-history-refresh"/);
+  assert.equal(h.state.notices.length, 1);
+  assert.equal(h.noticeDot.hidden, false);
+});
+
 test('the dimmed backdrop closes without dismissing while an external link persists read state', async () => {
   const h = harness();
   h.state.notices = [{ id: 'n3', type: 'maintenance', title: '待读公告' }];
