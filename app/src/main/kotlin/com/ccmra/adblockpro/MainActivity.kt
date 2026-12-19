@@ -123,14 +123,22 @@ class MainActivity : ComponentActivity() {
                         stage = StartupGuideStage.WaitingForRoot,
                         detectedManager = detectedManager,
                         onPrimaryAction = {},
-                        onOpenManager = { RootManagerDetector.openManager(this, it) },
+                        onOpenManager = { manager ->
+                            if (!RootManagerDetector.openManager(this, manager)) {
+                                detectedManager = RootManagerDetector.detect(this)
+                            }
+                        },
                         onOpenOfficialDocs = ::openOfficialSite,
                     )
                     is LaunchState.Failed -> StartupGuideScreen(
                         stage = StartupGuideStage.Failed(state.reason),
                         detectedManager = detectedManager,
                         onPrimaryAction = { startPreflight(showWaitingImmediately = true) },
-                        onOpenManager = { RootManagerDetector.openManager(this, it) },
+                        onOpenManager = { manager ->
+                            if (!RootManagerDetector.openManager(this, manager)) {
+                                detectedManager = RootManagerDetector.detect(this)
+                            }
+                        },
                         onOpenOfficialDocs = ::openOfficialSite,
                     )
                     LaunchState.Ready -> AdBlockProApp(
@@ -163,8 +171,8 @@ class MainActivity : ComponentActivity() {
         refreshActiveNetwork()
         statusNotificationEnabled = StatusNotificationManager.isEnabled(this) &&
             StatusNotificationManager.hasPermission(this)
-        StatusNotificationManager.refresh(this)
         if (launchState == LaunchState.Ready) {
+            StatusNotificationManager.refresh(this)
             foregroundTick++
         } else {
             // Read-only PackageManager refresh only; never auto-trigger `su` on resume.
@@ -174,8 +182,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         unregisterPrivateDnsWatch()
-        AdBlockWidgetProvider.requestRefresh(this)
-        StatusNotificationManager.refresh(this)
+        if (launchState == LaunchState.Ready) {
+            AdBlockWidgetProvider.requestRefresh(this)
+            StatusNotificationManager.refresh(this)
+        }
         super.onStop()
     }
 

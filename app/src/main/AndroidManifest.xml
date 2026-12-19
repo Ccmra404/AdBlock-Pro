@@ -19,7 +19,8 @@
       except the local 127.0.0.1 loopback. Module status, takeover and the
       legacy fallback still go through su + the Unix socket.
 
-      QUERY_ALL_PACKAGES only feeds the WebUI's app picker (window.ksu.listPackages);
+      QUERY_ALL_PACKAGES feeds the app picker (window.ksu.listPackages) and read-only
+      detection of installed Root managers in StartupGuideScreen;
       ACCESS_NETWORK_STATE only reads the default link's Private DNS flag locally.
       POST_NOTIFICATIONS only backs the optional, event-driven status card, which
       is off by default. The app still has no location or storage permission.

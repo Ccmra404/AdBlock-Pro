@@ -8,15 +8,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +71,8 @@ import com.ccmra.adblockpro.ui.theme.ModalPresentation
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.web.RootManagerInfo
 import com.ccmra.adblockpro.web.StartupFailure
+import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
 
 internal const val OFFICIAL_SITE_URL = "https://adblockpro.ccmra.top/"
 
@@ -408,66 +416,69 @@ internal fun StartupGuideScreen(
     }
 
     val hasBottomDock = spec.primaryActionRes != null || spec.secondaryDocsActionRes != null
+    val heroContainerColor = if (style == UiStyle.MIUIX) tokens.heroBg else tokens.card
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(tokens.canvas)
-            .statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Column(
-            modifier = Modifier
+    val screenContent: @Composable () -> Unit = {
+        Box(
+            modifier = modifier
                 .fillMaxSize()
-                .widthIn(max = 520.dp),
+                .background(tokens.canvas)
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+            contentAlignment = Alignment.TopCenter,
         ) {
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .fillMaxSize()
+                    .widthIn(max = 520.dp),
             ) {
-                // 1. Left-aligned editorial heading with brand eyebrow
-                Column(modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_tile),
-                            contentDescription = null,
-                            tint = tokens.accent,
-                            modifier = Modifier.size(16.dp),
-                        )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    // 1. Left-aligned editorial heading with brand eyebrow
+                    Column(modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_tile),
+                                contentDescription = null,
+                                tint = tokens.accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.startup_brand_name),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            text = stringResource(R.string.startup_brand_name),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.onCanvasSecondary,
+                            text = stringResource(spec.headingRes),
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 25.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.5).sp,
+                            ),
+                            color = tokens.onCanvas,
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = stringResource(spec.headingRes),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 25.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp,
-                        ),
-                        color = tokens.onCanvas,
-                    )
-                }
 
-                // 2. Hero status card with watermark + semantic pill + 3-node stepper
-                DualSheenCard(
-                    containerColor = tokens.heroBg,
-                    borderColor = heroBorder,
-                    insidePadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
-                    watermarkTint = watermarkTint,
-                    watermarkKind = spec.watermarkKind,
-                    pulsing = spec.pulsing,
-                ) {
+                    // 2. Hero status card with watermark + semantic pill + 3-node stepper
+                    DualSheenCard(
+                        containerColor = heroContainerColor,
+                        borderColor = heroBorder,
+                        insidePadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+                        watermarkTint = watermarkTint,
+                        watermarkKind = spec.watermarkKind,
+                        pulsing = spec.pulsing,
+                    ) {
                     StatusPill(
                         text = stringResource(spec.pillRes),
                         containerColor = pillBg,
@@ -625,48 +636,71 @@ internal fun StartupGuideScreen(
                 }
             } else {
                 Spacer(Modifier.navigationBarsPadding())
+                }
             }
         }
     }
 
-    if (showHelpSheet && spec.sheetTitleRes != null && spec.sheetItems.isNotEmpty()) {
-        DualSheetModal(
-            title = stringResource(spec.sheetTitleRes),
-            onDismiss = { showHelpSheet = false },
-            dismissable = true,
-            presentation = ModalPresentation.SHEET,
-            footer = {
-                DualTonalButton(
-                    text = stringResource(R.string.startup_sheet_ack),
-                    onClick = { showHelpSheet = false },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                spec.sheetItems.forEach { item ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(tokens.cardHigh)
-                            .padding(horizontal = 13.dp, vertical = 11.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            text = stringResource(item.titleRes),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.onCanvas,
-                        )
-                        Text(
-                            text = stringResource(item.bodyRes),
-                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                            color = tokens.onCanvasSecondary,
-                        )
+    val helpSheet: @Composable () -> Unit = {
+        if (showHelpSheet && spec.sheetTitleRes != null && spec.sheetItems.isNotEmpty()) {
+            DualSheetModal(
+                title = stringResource(spec.sheetTitleRes),
+                onDismiss = { showHelpSheet = false },
+                dismissable = true,
+                presentation = ModalPresentation.SHEET,
+                footer = {
+                    DualTonalButton(
+                        text = stringResource(R.string.startup_sheet_ack),
+                        onClick = { showHelpSheet = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    spec.sheetItems.forEach { item ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(tokens.card)
+                                .padding(horizontal = 13.dp, vertical = 11.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = stringResource(item.titleRes),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.onCanvas,
+                            )
+                            Text(
+                                text = stringResource(item.bodyRes),
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (style == UiStyle.MIUIX) {
+        // MiuixSuperBottomSheet must render inside MiuixScaffold so it attaches to MiuixPopupHost.
+        MiuixScaffold(
+            containerColor = tokens.canvas,
+            popupHost = { MiuixPopupUtils.MiuixPopupHost() },
+        ) {
+            screenContent()
+            helpSheet()
+        }
+    } else {
+        screenContent()
+        helpSheet()
     }
 }
 
