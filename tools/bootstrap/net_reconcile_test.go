@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -35,7 +36,7 @@ func TestNetReconcileRedirectPlanAndApply(t *testing.T) {
 	}
 	all := strings.Join(joined, "\n")
 	for _, want := range []string{
-		"iptables -w 64 -t nat -N ADGUARD_REDIRECT_DNS",
+		"iptables -w 4 -t nat -N ADGUARD_REDIRECT_DNS",
 		"-m owner --uid-owner root --gid-owner net_raw -j RETURN",
 		"-m owner --uid-owner 10123 -j RETURN",
 		"-d 10.0.0.0/8 -j RETURN",
@@ -83,14 +84,51 @@ func TestNetReconcileTProxyUsesHighBitMarkAndRollsBackOnFailure(t *testing.T) {
 	}
 }
 
+func TestNetReconcileRemovesDuplicateJumpsAndFailsOnMissingBinary(t *testing.T) {
+	spec, err := parseReconcileArgs([]string{"off"})
+	if err != nil {
+		t.Fatalf("parseReconcileArgs: %v", err)
+	}
+	plan, err := buildReconcilePlan(spec)
+	if err != nil {
+		t.Fatalf("buildReconcilePlan: %v", err)
+	}
+	jumps := 3
+	err = applyReconcilePlan(context.Background(), plan, func(_ context.Context, args []string) error {
+		line := strings.Join(args, " ")
+		if strings.Contains(line, "-t nat -D OUTPUT -j ADGUARD_REDIRECT_DNS") {
+			if jumps > 0 {
+				jumps--
+				return nil
+			}
+			return errors.New("not found")
+		}
+		return nil
+	})
+	if err != nil || jumps != 0 {
+		t.Fatalf("expected all duplicate jumps removed, err=%v remaining=%d", err, jumps)
+	}
+
+	err = applyReconcilePlan(context.Background(), plan, func(_ context.Context, _ []string) error {
+		return exec.ErrNotFound
+	})
+	if err == nil {
+		t.Fatal("expected error when binary is missing in off mode")
+	}
+}
+
 func TestNetReconcileRejectsBadArgsAndSupportsPlanJSON(t *testing.T) {
 	for _, bad := range [][]string{
 		{},
 		{"--mode", "magic"},
 		{"redirect", "--redir-port", "70000"},
 		{"redirect", "--exclude-uid", "abc"},
+		{"redirect", "--exclude-uid", "4294967295"},
 		{"redirect", "--ignore-dest", "2001:db8::/32"},
+		{"redirect", "--ignore-dest", "::ffff:192.0.2.1"},
 		{"redirect", "--adg-user", "root;id"},
+		{"redirect", "--adg-user", "-j"},
+		{"tproxy", "--exclude-uid", "10123"},
 		{"redirect", "--unknown"},
 	} {
 		if _, err := parseReconcileArgs(bad); err == nil {
