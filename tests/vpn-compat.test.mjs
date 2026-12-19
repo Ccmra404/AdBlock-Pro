@@ -690,3 +690,56 @@ test('proxy-conflict returns unknown when all netfilter backends fail to read', 
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stdout.trim(), 'unknown');
 });
+
+test('prefers adblock-bootstrap proxy-conflict when available and falls back to shell on error or invalid output', t => {
+  const f = fixture(t, { interfaces: [] });
+  const bootstrap = path.join(f.root, 'agh/bin/adblock-bootstrap');
+  const marker = path.join(f.root, 'iptables-called');
+  const bin = path.join(f.root, 'fallback-bin');
+  mkdirSync(bin, { recursive: true });
+  const ipt = path.join(bin, 'iptables');
+  writeFileSync(ipt, `#!/bin/sh\necho 1 >> "${shellPath(marker)}"\nprintf '%s\\n' '-A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 1053'\n`);
+  chmodSync(ipt, 0o755);
+
+  const runWithHelper = (helperScript, ...args) => {
+    writeFileSync(bootstrap, helperScript);
+    chmodSync(bootstrap, 0o755);
+    return spawnSync('bash', [shellPath(fileURLToPath(helper)), ...args], {
+      encoding: 'utf8',
+      timeout: 10000,
+      env: {
+        ...process.env,
+        PATH: bin + path.delimiter + process.env.PATH,
+        BB: shellPath(path.join(f.root, 'busybox')),
+        ABP_HISTORY_LOG_SCRIPT: shellPath(historyLogger),
+        ABP_DNS_TRANSITION_LOCKED: '1',
+        ABP_AGH_DIR: shellPath(path.join(f.root, 'agh')),
+        ABP_STATE_DIR: shellPath(path.join(f.root, 'state')),
+        ABP_MODULE_DIR: shellPath(path.join(f.root, 'module')),
+        ABP_SYS_CLASS_NET: shellPath(path.join(f.root, 'net')),
+        ABP_PROC_ROOT: shellPath(path.join(f.root, 'proc')),
+        ABP_NETPROXY_DIR: shellPath(path.join(f.root, 'netproxy')),
+        NETPROXY_STATUS: shellPath(path.join(f.root, 'netproxy-status')),
+      },
+    });
+  };
+
+  // Go helper returns none -> trust it without invoking shell iptables fallback.
+  const goNone = runWithHelper('#!/bin/sh\n[ "$1" = proxy-conflict ] && { echo none; exit 0; }\nexit 1\n', 'proxy-conflict');
+  assert.equal(goNone.status, 0, goNone.stderr);
+  assert.equal(goNone.stdout.trim(), 'none');
+  assert.equal(f.state('__missing__'), '');
+  assert.throws(() => readFileSync(marker, 'utf8'));
+
+  // Go helper returns tproxy -> detect returns active without invoking shell iptables.
+  const goActive = runWithHelper('#!/bin/sh\n[ "$1" = proxy-conflict ] && { echo tproxy; exit 0; }\nexit 1\n', 'detect');
+  assert.equal(goActive.status, 0, goActive.stderr);
+  assert.equal(goActive.stdout.trim(), 'active');
+  assert.throws(() => readFileSync(marker, 'utf8'));
+
+  // Go helper returns invalid output -> falls back to shell iptables.
+  const badOut = runWithHelper('#!/bin/sh\n[ "$1" = proxy-conflict ] && { echo garbage; exit 0; }\nexit 1\n', 'proxy-conflict');
+  assert.equal(badOut.status, 0, badOut.stderr);
+  assert.equal(badOut.stdout.trim(), 'nat_dns');
+  assert.match(readFileSync(marker, 'utf8'), /1/);
+});
