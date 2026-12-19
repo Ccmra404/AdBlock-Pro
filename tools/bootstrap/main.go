@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -74,6 +75,24 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println(status)
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "proxy-conflict" && len(os.Args) <= 3 {
+		if len(os.Args) == 3 && os.Args[2] != "--json" {
+			fmt.Fprintln(os.Stderr, "usage: adblock-bootstrap proxy-conflict [--json]")
+			os.Exit(2)
+		}
+		res := probeProxyConflict()
+		if len(os.Args) == 3 {
+			enc, err := json.Marshal(res)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println(string(enc))
+		} else {
+			fmt.Println(res.Kind)
+		}
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "ai" {
