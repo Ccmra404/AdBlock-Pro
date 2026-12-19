@@ -670,7 +670,10 @@ fun AdBlockProApp(
                         queryLogResult = queryLogResult,
                         queryLogEnabled = queryLogEnabled,
                         subscriptionNames = remember(snapshot?.module?.subscriptions) {
-                            snapshot?.module?.subscriptions?.associate { it.id to it.name }.orEmpty()
+                            snapshot?.module?.subscriptions
+                                ?.filter { it.id > 0L }
+                                ?.associate { it.id to it.name }
+                                .orEmpty()
                         },
                         onShowMessage = ::showMessage,
                         queryLoading = queryLoading,

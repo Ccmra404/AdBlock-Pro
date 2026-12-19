@@ -183,6 +183,44 @@ class QueryLogParserTest {
     }
 
     @Test
+    fun `handles invalid filterId, overflow, float, and non-string metadata safely`() {
+        val raw = """
+            {
+              "oldest": "",
+              "data": [
+                {
+                  "question": {"name": "fallback.example.com", "type": "A"},
+                  "reason": "FilteredBlackList",
+                  "filterId": -3,
+                  "rules": [
+                    {"text": "bad", "filter_list_id": 0},
+                    {"text": "neg", "filter_list_id": -9},
+                    {"text": "good", "filter_list_id": "1234567890123"}
+                  ],
+                  "upstream": 123,
+                  "client_proto": true,
+                  "time": "2026-12-19T12:00:00Z"
+                },
+                {
+                  "question": {"name": "overflow.example.com", "type": "A"},
+                  "reason": "FilteredBlackList",
+                  "filterId": 99999999999999999999999,
+                  "rules": [{"text": "float", "filter_list_id": 12.5}],
+                  "time": "2026-12-19T12:00:00Z"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val entries = QueryLogParser.parse(raw)
+        assertEquals(2, entries.size)
+        assertEquals(1234567890123L, entries[0].filterId)
+        assertEquals("", entries[0].upstream)
+        assertEquals("", entries[0].clientProto)
+        assertEquals(0L, entries[1].filterId)
+    }
+
+    @Test
     fun `handles empty data and rejects malformed json safely`() {
         assertEquals(emptyList<QueryLogEntry>(), QueryLogParser.parse("""{"oldest":"","data":[]}"""))
         assertEquals(emptyList<QueryLogEntry>(), QueryLogParser.parse("""{"oldest":"","data":null}"""))

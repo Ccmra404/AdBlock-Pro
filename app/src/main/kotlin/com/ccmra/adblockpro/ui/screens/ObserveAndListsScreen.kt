@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -221,6 +222,18 @@ fun ObserveAndListsScreen(
 
     LaunchedEffect(aiResults, aiMode) {
         selectedAiDomains = emptySet()
+    }
+
+    LaunchedEffect(aiRunning) {
+        if (aiRunning && observeMode != 0) {
+            observeMode = 0
+        }
+    }
+
+    LaunchedEffect(isActiveTab) {
+        if (!isActiveTab) {
+            detailQueryTarget = null
+        }
     }
 
     LaunchedEffect(openSharedRulesTrigger) {
@@ -1130,8 +1143,9 @@ fun ObserveAndListsScreen(
         QueryDetailModal(
             entry = entry,
             app = appsByUid[entry.clientUid],
-            subscriptionName = subscriptionNames[entry.filterId],
+            subscriptionName = entry.filterId.takeIf { it > 0L }?.let(subscriptionNames::get),
             aiRunning = aiRunning,
+            observationRunning = observationRunning,
             busy = busyAction != null,
             onCopy = { label, value ->
                 onShowMessage("已复制$label：$value")
@@ -1146,7 +1160,6 @@ fun ObserveAndListsScreen(
             },
             onAiAnalyze = {
                 detailQueryTarget = null
-                observeMode = 0
                 onRequestAiAnalysis(listOf(entry.domain), entry.blocked)
             },
             onDismiss = { detailQueryTarget = null },
@@ -1620,7 +1633,7 @@ private fun LiveQueryCompactRow(
                 color = bg,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1638,6 +1651,7 @@ private fun QueryDetailModal(
     app: InstalledAppInfo?,
     subscriptionName: String?,
     aiRunning: Boolean,
+    observationRunning: Boolean,
     busy: Boolean,
     onCopy: (label: String, value: String) -> Unit,
     onBlock: () -> Unit,
@@ -1669,7 +1683,7 @@ private fun QueryDetailModal(
         else -> "未归属 / 系统"
     }
     val sourceDisplay = when {
-        !subscriptionName.isNullOrBlank() -> subscriptionName
+        entry.filterId > 0L && !subscriptionName.isNullOrBlank() -> subscriptionName
         entry.filterId > 0L -> "规则表 #${entry.filterId}"
         else -> ""
     }
@@ -1679,10 +1693,7 @@ private fun QueryDetailModal(
         if (entry.status.isNotBlank()) add(entry.status)
         if (entry.elapsedMs.isNotBlank()) add("${entry.elapsedMs} ms")
     }.joinToString(" · ")
-    val timeDisplay = entry.time
-        .replace('T', ' ')
-        .substringBefore('.')
-        .trimEnd('Z')
+    val timeDisplay = remember(entry.time) { formatQueryTimestamp(entry.time) }
 
     DualSheetModal(
         title = "查询详情",
@@ -1691,7 +1702,9 @@ private fun QueryDetailModal(
         footer = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterPillButton(
@@ -1715,7 +1728,7 @@ private fun QueryDetailModal(
                     FilterPillButton(
                         label = if (entry.blocked) "AI 误杀排查" else "AI 判定",
                         selected = false,
-                        enabled = !aiRunning,
+                        enabled = !aiRunning && !busy && !observationRunning,
                         onClick = onAiAnalyze,
                     )
                 }
@@ -1739,7 +1752,10 @@ private fun QueryDetailModal(
         },
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 360.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -1782,6 +1798,15 @@ private fun QueryDetailModal(
             }
         }
     }
+}
+
+private fun formatQueryTimestamp(raw: String): String {
+    if (raw.isBlank()) return ""
+    return runCatching {
+        java.time.Instant.parse(raw)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US))
+    }.getOrElse { raw }
 }
 
 @Composable
