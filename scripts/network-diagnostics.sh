@@ -75,8 +75,20 @@ case "$netproxy" in
 esac
 printf 'diag_netproxy=%s\n[网络] NetProxy：%s。\n' "$netproxy" "$text"
 
+tproxy_mode=unknown
+if [ -r "$AGH_DIR/settings.conf" ]; then
+  tproxy_mode=$("$BB" awk -F= '$1 == "per_app_dns_mode" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$AGH_DIR/settings.conf" 2>/dev/null | "$BB" tail -n 1)
+  case "$tproxy_mode" in redirect|tproxy) ;; *) tproxy_mode=unknown ;; esac
+fi
+tproxy_rules=unknown
+if [ "$tproxy_mode" = tproxy ]; then
+  if ip_out=$("$BB" timeout 2 ip rule show 2>/dev/null) || ip_out=$("$BB" timeout 2 "$BB" ip rule show 2>/dev/null); then
+    tproxy_rules=$(printf '%s\n' "$ip_out" | "$BB" awk '/lookup 236/ { n++ } END { print n+0 }')
+    case "$tproxy_rules" in ''|*[!0-9]*) tproxy_rules=unknown ;; esac
+  fi
+fi
 ipv4=$("$BB" timeout 4 "$BB" sh "$AGH_DIR/scripts/iptables.sh" diagnose-ipv4 2>/dev/null) || ipv4=''
-printf '%s\n' "$ipv4" | "$BB" awk -F= '
+printf '%s\n' "$ipv4" | "$BB" awk -F= -v tproxy_mode="$tproxy_mode" -v tproxy_rules="$tproxy_rules" '
   { count[$1]++; if (NF==2) data[$1]=$2 }
   function value(key, pattern) { return count[key]==1 && data[key] ~ pattern ? data[key] : "unknown" }
   function pos_label(state) {
@@ -99,7 +111,13 @@ printf '%s\n' "$ipv4" | "$BB" awk -F= '
     print "diag_ipv4_output_position=" pos
     print "diag_ipv4_owner_bypass_pkts=" owner
     print "diag_ipv4_redirect_pkts=" redir
-    print "[IPv4] iptables 后端：" (backend=="unknown" ? "无法确认" : backend) "；nat OUTPUT 位置：" pos_label(pos) "；owner 放行计数：" count_label(owner) "；53 端口重定向计数：" count_label(redir) "。"
+    if (pos=="absent" && tproxy_mode=="tproxy" && tproxy_rules ~ /^[1-9][0-9]*$/) {
+      print "diag_ipv4_tproxy_rules=" tproxy_rules
+      print "[IPv4] 分应用 TPROXY 接管：已挂载（table 236，" tproxy_rules " 条策略规则）；iptables 后端：" (backend=="unknown" ? "无法确认" : backend) "。"
+    } else {
+      if (tproxy_mode=="tproxy") print "diag_ipv4_tproxy_rules=" (tproxy_rules ~ /^[0-9]+$/ ? tproxy_rules : "unknown")
+      print "[IPv4] iptables 后端：" (backend=="unknown" ? "无法确认" : backend) "；nat OUTPUT 位置：" pos_label(pos) "；owner 放行计数：" count_label(owner) "；53 端口重定向计数：" count_label(redir) "。"
+    }
     if (pos=="not_first")
       print "[提醒] nat OUTPUT 中存在位于本模块之前的规则，系统 DNS 可能在进入本模块前已被放行或接管。"
     if ((pos=="first" || pos=="not_first") && redir=="0")

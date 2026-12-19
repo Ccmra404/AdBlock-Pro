@@ -904,8 +904,13 @@ logs_found=0
   private_dns=$(settings get global private_dns_mode 2>/dev/null)
   case "$private_dns" in hostname) private_dns=custom_set ;; off|opportunistic) ;; *) private_dns=unknown ;; esac
   printf 'private_dns_mode=%s\n' "$private_dns"
-  nat_rules=$("$BB" iptables -t nat -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')
-  mangle_rules=$("$BB" iptables -t mangle -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')
+  if command -v iptables >/dev/null 2>&1; then
+    nat_rules=$(iptables -t nat -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')
+    mangle_rules=$(iptables -t mangle -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')
+  else
+    nat_rules=$("$BB" iptables -t nat -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')
+    mangle_rules=$("$BB" iptables -t mangle -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')
+  fi
   case "$nat_rules" in ''|*[!0-9]*) nat_rules=0 ;; esac
   case "$mangle_rules" in ''|*[!0-9]*) mangle_rules=0 ;; esac
   printf 'module_nat_chain_rules=%s\nmodule_mangle_chain_rules=%s\n' "$nat_rules" "$mangle_rules"
@@ -954,6 +959,17 @@ logs_found=0
   case "$tproxy_mode" in redirect|tproxy) ;; *) tproxy_mode=unknown ;; esac
   dot_mode=$("$BB" awk -F= '$1 == "block_dot_853" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
   case "$dot_mode" in ''|*[!A-Za-z0-9_-]*) dot_mode=unknown ;; esac
+  httpdns_mode=$("$BB" awk -F= '$1 == "block_httpdns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  case "$httpdns_mode" in on|off) ;; *) httpdns_mode=unknown ;; esac
+  doh_canary_mode=$("$BB" awk -F= '$1 == "block_doh_canary" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  case "$doh_canary_mode" in on|off|true|false) ;; *) doh_canary_mode=unknown ;; esac
+  ipv6_cfg_enable=$("$BB" awk -F= '$1 == "enable_ipv6_dns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  ipv6_cfg_block=$("$BB" awk -F= '$1 == "block_ipv6_dns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  if [ "$ipv6_cfg_enable" = true ]; then ipv6_mode=redirect
+  elif [ "$ipv6_cfg_block" = true ]; then ipv6_mode=block
+  elif [ "$ipv6_cfg_enable" = false ] || [ "$ipv6_cfg_block" = false ]; then ipv6_mode=off
+  else ipv6_mode=unknown
+  fi
   subs_total=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/sources-v2.txt" 2>/dev/null)
   case "$subs_total" in ''|*[!0-9]*) subs_total=0 ;; esac
   subs_enabled=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/sources-applied.txt" 2>/dev/null)
@@ -963,6 +979,7 @@ logs_found=0
   wl_count=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/whitelist.txt" 2>/dev/null)
   case "$wl_count" in ''|*[!0-9]*) wl_count=0 ;; esac
   printf 'tproxy_mode=%s\ndns_policy_block_dot_853=%s\n' "$tproxy_mode" "$dot_mode"
+  printf 'dns_policy_block_httpdns=%s\ndns_policy_block_doh_canary=%s\ndns_policy_ipv6_mode=%s\n' "$httpdns_mode" "$doh_canary_mode" "$ipv6_mode"
   printf 'subscriptions_enabled=%s\nsubscriptions_total=%s\n' "$subs_enabled" "$subs_total"
   printf 'blacklist_entries=%s\nwhitelist_entries=%s\n' "$bl_count" "$wl_count"
 } > "$stage/summary-facts.txt" 2>/dev/null
