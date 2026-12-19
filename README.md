@@ -102,7 +102,7 @@
 ## 安装与校验
 
 > **安装包说明**：请在 [GitHub Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest) 下载 `AdBlock-Pro-<版本>-arm64.zip`（附 `.sha256` 校验文件），或使用维护者提供的 [OpenList 镜像](https://pan.112589.xyz/本地文件/AdBlock-Pro)。
-> **不要**刷入 GitHub 自动生成的 `Source code.zip`（缺少运行配置与初始化工具）；旧版带 `debug` 标记的构建仅用于诊断；当前 Debug ZIP 自动发布已暂缓。
+> **不要**刷入 GitHub 自动生成的 `Source code.zip`（缺少运行配置与初始化工具）；旧版带 `debug` 标记的构建仅用于诊断；当前 Debug ZIP 自动发布已暂缓。若安装时报错 **`curl is required for the local DNS management API.`**，说明下载了 **≤ `v0.13.0` 过期旧包**（`v0.13.1` 起已内置 `bin/curl`），请改从官方 Releases 或官网重新下载最新版。
 
 1. 确认设备为 **Android ARM64**，已安装 **KernelSU**、**Magisk** 或 **APatch**（具备完整 BusyBox 与 IPv4 `iptables`，未对所有机型与 ROM 完成全量适配）。
 2. 在 Root 管理器刷入 `AdBlock-Pro-<版本>-arm64.zip` 并重启。
