@@ -1501,35 +1501,30 @@ function dnsPolicyMarkup() {
   const p = state.dnsPolicyDraft || { block_mode: 'ip', optimistic_cache: 'on', block_doh_canary: 'off', block_dot_853: 'off' };
   const available = Boolean(state.dnsPolicyLoaded && info?.available);
   const disabled = Boolean(state.dnsPolicyBusy || state.busy || !available);
-  const modes = [['ip', '0.0.0.0（默认）'], ['nxdomain', 'NXDOMAIN'], ['refused', 'REFUSED']];
-  const ipv6Modes = [['off', '关闭（默认）'], ['redirect', '智能双栈（推荐）'], ['block', '阻断回退']];
+  const modes = [['ip', '0.0.0.0'], ['nxdomain', 'NXDOMAIN'], ['refused', 'REFUSED']];
+  const ipv6Modes = [['off', '关闭'], ['redirect', '智能双栈'], ['block', '阻断回退']];
   const ipv6Mode = ['off', 'redirect', 'block'].includes(state.status?.ipv6_dns_mode) ? state.status.ipv6_dns_mode : 'off';
+  const ipv6Summary = ipv6Mode === 'redirect'
+    ? '支持 IPv6 NAT 时重定向，纯 IPv6 自动放行不断网'
+    : ipv6Mode === 'block'
+      ? '拒绝 IPv6 53 端口强制回退 IPv4，纯 IPv6 勿用'
+      : '保持系统 IPv6 原样；双栈漏拦时建议选智能双栈';
   const httpdnsOn = state.status?.block_httpdns === 'on';
+  const modeSelect = `<select class="field policy-inline-select" data-policy-field="block_mode" aria-label="拦截返回模式">${modes.map(([value, label]) => `<option value="${value}" ${p.block_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
+  const ipv6Select = `<select class="field policy-inline-select" data-ipv6-mode aria-label="IPv6 DNS 双栈接管">${ipv6Modes.map(([value, label]) => `<option value="${value}" ${ipv6Mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   return `<section class="panel settings-subpage dns-policy-page">
-    <div class="panel-head"><div><h2 class="section-title">拦截与缓存策略</h2><p class="section-sub">作用于本机 DNS 引擎；保存后会短暂重启解析服务。打开即自动读取，切换开关后立即应用。</p></div><button type="button" class="btn" data-action="dns-policy-close">收起</button></div>
+    <div class="panel-head"><div><h2 class="section-title">拦截与缓存策略</h2><p class="section-sub">调整响应模式、乐观缓存与防加密 DNS 绕过，切换后立即应用</p></div><button type="button" class="btn" data-action="dns-policy-close">收起</button></div>
     ${state.dnsPolicyBusy ? '<p class="field-help" role="status">正在读取 DNS 引擎策略…</p>' : ''}
     ${state.dnsPolicyLoaded && info && !info.available ? '<p class="notice warn">当前无法读取 abp-dns.json，策略修改已停用；请先确认 DNS 核心已正确安装。</p>' : ''}
     <fieldset class="dns-policy-fields" ${disabled ? 'disabled' : ''}>
-      <label class="dns-policy-field">拦截响应模式
-        <select class="field" data-policy-field="block_mode" aria-label="拦截响应模式">${modes.map(([value, label]) => `<option value="${value}" ${p.block_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>
-        <span class="field-help">命中拦截规则时返回的响应；0.0.0.0 兼容性最好，NXDOMAIN / REFUSED 更严格，个别应用可能提示网络错误。</span>
-      </label>
       <div class="rows m3-group dns-policy-rows">
-        ${row('refresh', '乐观缓存', '过期缓存先秒回，后台静默刷新', toggle('policy-optimistic', p.optimistic_cache === 'on', '乐观缓存'))}
+        ${row('shield', '拦截返回模式', '命中拦截规则时返回的 DNS 响应类型', modeSelect)}
+        ${row('globe', 'IPv6 DNS 双栈接管', ipv6Summary, ipv6Select)}
+        ${row('refresh', '乐观缓存', '命中过期缓存时先返回再异步刷新，降低解析延迟', toggle('policy-optimistic', p.optimistic_cache === 'on', '乐观缓存'))}
+        ${row('shield', '拦截 DoH Canary / DDR', '阻止浏览器与应用探测并自动升级到内置 DoH', toggle('policy-canary', p.block_doh_canary === 'on', '拦截 DoH Canary / DDR'))}
+        ${row('globe', '阻断 DoT 853 端口', '防止应用绕过本地 DNS 直连外部 853 端口；VPN 时自动暂停', toggle('policy-block-dot', p.block_dot_853 === 'on', '阻断 DoT 853 端口'))}
+        ${row('shield', 'HTTPDNS 快速降级', '阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS', toggle('httpdns', httpdnsOn, 'HTTPDNS 快速降级'))}
       </div>
-      <details class="more-help dns-policy-bypass">
-        <summary>防加密 DNS 绕过</summary>
-        <p class="field-help">阻断应用或系统绕过本模块的 DoT / DoH / HTTPDNS 请求；开启前请确认必要服务不依赖加密 DNS。</p>
-        <div class="rows m3-group">
-          ${row('globe', '阻断 DoT（853）', '可能影响使用 DoT 的应用；VPN 运行时自动暂停', toggle('policy-block-dot', p.block_dot_853 === 'on', '阻断 DoT 853'))}
-          ${row('shield', '拦截 DoH Canary', '可能导致 Firefox DoH、iCloud 私人中继不可用', toggle('policy-canary', p.block_doh_canary === 'on', '拦截 DoH Canary'))}
-          ${row('shield', 'HTTPDNS 快速降级', '阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS；VPN 运行时自动暂停', toggle('httpdns', httpdnsOn, 'HTTPDNS 快速降级'))}
-        </div>
-        <label class="dns-policy-field" style="margin-top:10px">IPv6 DNS 双栈接管
-          <select class="field" data-ipv6-mode aria-label="IPv6 DNS 双栈接管">${ipv6Modes.map(([value, label]) => `<option value="${value}" ${ipv6Mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>
-          <span class="field-help">智能双栈支持 IPv6 NAT 时重定向到本地核心，不支持时仅在有 IPv4 路由下回退，纯 IPv6 网络自动放行不断网。</span>
-        </label>
-      </details>
     </fieldset>
     <div id="dns-policy-feedback" aria-live="polite">${dnsPolicyFeedbackMarkup()}</div>
   </section>`;
@@ -2615,7 +2610,7 @@ function aiSettingsMarkup() {
   if (!state.aiSettingsOpen) return '';
   const c = state.aiConfig;
   const saved = c?.configured ? `<div class="notice ai-config-status" role="status"><span><b>当前配置已保存</b><br>接口：${esc(c.endpoint)}<br>模型：${esc(c.model)}<br>API 密钥：${c.has_key === false ? '未设置' : '已保存（不回显）'}</span></div>` : '<div class="notice ai-config-status" role="status">尚未配置 AI 接口。</div>';
-  const settings = state.aiSettingsOpen ? `<form id="ai-config-form" class="ai-form"><label>服务商预设<select class="field" id="ai-provider-preset"><option value="">选择后填入接口地址</option><option value="deepseek">DeepSeek</option><option value="siliconflow">硅基流动</option><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="ollama">Ollama（本机）</option></select></label><label>接口地址<input class="field" name="endpoint" type="url" required maxlength="2048" value="${esc(c?.endpoint || 'https://api.deepseek.com/chat/completions')}" placeholder="https://…/v1/chat/completions"></label><label>模型名称<input class="field" name="model" required maxlength="120" value="${esc(c?.model || 'deepseek-flash')}" placeholder="服务商提供的模型 ID"></label><label>API 密钥<input class="field" name="key" type="password" maxlength="4096" autocomplete="new-password" placeholder="${c?.configured ? '留空保留原密钥；换接口需重新填写' : '在本机填写，不要发到聊天或 GitHub'}"></label><p class="field-help">填写模型 ID；本机或局域网 IP 可用 HTTP，密钥可留空。公网接口需使用 HTTPS 和密钥。请求会发送所选域名到配置的服务。</p><div class="btn-row"><button class="btn btn-primary" ${state.aiBusy ? 'disabled' : ''}>保存配置</button><button class="btn" type="button" data-action="ai-deepseek" ${state.aiBusy ? 'disabled' : ''}>填入 DeepSeek 预设</button><button class="btn btn-danger" type="button" data-action="ai-clear" ${!c?.configured || state.aiBusy ? 'disabled' : ''}>删除密钥与配置</button></div></form>` : '';
+  const settings = state.aiSettingsOpen ? `<form id="ai-config-form" class="ai-form"><label>服务商预设<select class="field" id="ai-provider-preset"><option value="">选择后填入接口地址</option><option value="deepseek">DeepSeek</option><option value="siliconflow">硅基流动</option><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="ollama">Ollama（本机）</option></select></label><label>接口地址<input class="field" name="endpoint" type="url" required maxlength="2048" value="${esc(c?.endpoint || 'https://api.deepseek.com/chat/completions')}" placeholder="https://…/v1/chat/completions"></label><label>模型名称<input class="field" name="model" required maxlength="120" value="${esc(c?.model || 'deepseek-flash')}" placeholder="服务商提供的模型 ID"></label><label>API 密钥<input class="field" name="key" type="password" maxlength="4096" autocomplete="new-password" placeholder="${c?.configured ? '留空保留原密钥；换接口需重新填写' : '在本机填写，不要发到聊天或 GitHub'}"></label><p class="field-help">填写模型 ID；本机或局域网 IP 可用 HTTP，密钥可留空。公网接口需使用 HTTPS 和密钥。请求会发送所选域名到配置的服务。</p><div class="btn-row dns-primary-actions"><button class="btn btn-primary" ${state.aiBusy ? 'disabled' : ''}>保存配置</button><button class="btn" type="button" data-action="ai-deepseek" ${state.aiBusy ? 'disabled' : ''}>填入 DeepSeek 预设</button></div><div class="btn-row dns-secondary-actions"><button class="btn btn-danger" type="button" data-action="ai-clear" ${!c?.configured || state.aiBusy ? 'disabled' : ''}>删除密钥与配置</button></div></form>` : '';
   return `<section class="panel ai-settings"><div class="panel-head"><div><h2 class="section-title">AI 接口设置</h2><p class="section-sub">配置一次，在名单页分析或误杀排查选中的域名</p></div><button type="button" class="btn" data-action="ai-settings-close">收起</button></div>${saved}${settings}<p class="field-help">密钥不会回显；留空保存时保留原密钥。保存后返回「名单 → 域名观察」操作。不会自动发送域名或调用付费接口。</p></section>`;
 }
 function renderAISettings() {

@@ -49,28 +49,28 @@ const toggleInput = (name, checked) => ({
   dataset: { toggle: name }, checked, disabled: false, closest: () => null,
 });
 
-test('Settings expose block mode, optimistic cache and the collapsible DoH bypass controls', () => {
+test('Settings expose all six DNS policy controls directly in App order without nested collapse', () => {
   const h = harness();
   h.state.dnsPolicyOpen = true;
   const settings = h.managePage();
   assert.match(settings, /拦截与缓存策略/);
   assert.match(settings, /data-action="dns-policy-open"/);
-  assert.match(settings, /拦截响应模式/);
+  assert.match(settings, /拦截返回模式/);
   assert.match(settings, /data-policy-field="block_mode"/);
   assert.match(settings, /0\.0\.0\.0/);
   assert.match(settings, /NXDOMAIN/);
   assert.match(settings, /REFUSED/);
-  assert.match(settings, /data-toggle="policy-optimistic" checked/);
-  assert.match(settings, /乐观缓存/);
-  assert.match(settings, /<details class="more-help dns-policy-bypass"/);
-  assert.match(settings, /data-toggle="policy-block-dot"/);
-  assert.match(settings, /data-toggle="policy-canary"/);
-  assert.match(settings, /阻断 DoT（853）/);
-  assert.match(settings, /拦截 DoH Canary/);
-  assert.match(settings, /data-toggle="httpdns"/);
-  assert.match(settings, /HTTPDNS 快速降级/);
   assert.match(settings, /data-ipv6-mode/);
   assert.match(settings, /IPv6 DNS 双栈接管/);
+  assert.match(settings, /data-toggle="policy-optimistic" checked/);
+  assert.match(settings, /乐观缓存/);
+  assert.doesNotMatch(settings, /<details class="more-help dns-policy-bypass"/);
+  assert.match(settings, /data-toggle="policy-canary"/);
+  assert.match(settings, /拦截 DoH Canary \/ DDR/);
+  assert.match(settings, /data-toggle="policy-block-dot"/);
+  assert.match(settings, /阻断 DoT 853 端口/);
+  assert.match(settings, /data-toggle="httpdns"/);
+  assert.match(settings, /HTTPDNS 快速降级/);
   assert.match(settings, /<div id="dns-policy-panel"><section class="panel settings-subpage dns-policy-page">/);
 });
 

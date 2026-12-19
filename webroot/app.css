@@ -289,6 +289,9 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .dns-preset-row{margin-bottom:4px}
 .dns-primary-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
 .dns-secondary-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--outline-variant)}
+.policy-inline-select{width:auto;min-width:112px;max-width:146px;flex:none;min-height:38px;padding:7px 30px 7px 12px;font-size:.8125rem;font-weight:500}
+.dns-policy-rows .rowitem{gap:12px}
+@media(max-width:380px){.policy-inline-select{min-width:96px;max-width:124px;padding:7px 26px 7px 10px}}
 .backup-danger-zone{margin-top:14px;padding-top:12px;border-top:1px solid var(--outline-variant)}
 .backup-danger-title{margin:0 0 6px 4px;font-size:.75rem;font-weight:600;color:var(--error)}
 .top-blocked-dialog{width:min(90vw,372px);max-width:100%}
