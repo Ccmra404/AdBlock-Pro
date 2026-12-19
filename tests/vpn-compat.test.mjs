@@ -96,7 +96,7 @@ esac
       throw error;
     }
   };
-  return { run, setNetProxyStatus: value => writeFileSync(netproxyStatus, value + '\n'),
+  return { root, run, setNetProxyStatus: value => writeFileSync(netproxyStatus, value + '\n'),
     setEnableFailure: enabled => { failEnable = enabled; },
     state: name => readIfPresent(path.join(state, name)).trim(), writeState: (name, value) => writeFileSync(path.join(state, name), value), firewall: () => readFileSync(fwState, 'utf8').trim(), calls: () => readIfPresent(calls), history: () => readIfPresent(path.join(agh, 'history.log')), description: () => readIfPresent(description), descriptionCalls: () => readIfPresent(descriptionCalls) };
 }
@@ -503,4 +503,95 @@ test('watch heals orphaned resume_wait or vpn state when vpn-compat is off', t =
     assert.equal(f.state('vpn-compat-state'), '');
     assert.equal(f.firewall(), '1');
   }
+});
+
+function runWithMockNetfilter(f, rules, ...args) {
+  const bin = path.join(f.root, 'nf-bin');
+  mkdirSync(bin, { recursive: true });
+  for (const [cmd, tables] of Object.entries(rules)) {
+    const script = path.join(bin, cmd);
+    const mangle = (tables.mangle ?? '').replace(/'/g, "'\\''");
+    const nat = (tables.nat ?? '').replace(/'/g, "'\\''");
+    writeFileSync(script, `#!/bin/sh
+table=''
+prev=''
+for a in "$@"; do
+  if [ "$prev" = '-t' ]; then table=$a; fi
+  prev=$a
+done
+case "$table" in
+  mangle) printf '%s\\n' '${mangle}' ;;
+  nat) printf '%s\\n' '${nat}' ;;
+  *) exit 1 ;;
+esac
+`);
+    chmodSync(script, 0o755);
+  }
+  return spawnSync('bash', [shellPath(fileURLToPath(helper)), ...args], {
+    encoding: 'utf8',
+    timeout: 10000,
+    env: {
+      ...process.env,
+      PATH: bin + path.delimiter + process.env.PATH,
+      BB: shellPath(path.join(f.root, 'busybox')),
+      ABP_HISTORY_LOG_SCRIPT: shellPath(historyLogger),
+      ABP_DNS_TRANSITION_LOCKED: '1',
+      ABP_AGH_DIR: shellPath(path.join(f.root, 'agh')),
+      ABP_STATE_DIR: shellPath(path.join(f.root, 'state')),
+      ABP_MODULE_DIR: shellPath(path.join(f.root, 'module')),
+      ABP_SYS_CLASS_NET: shellPath(path.join(f.root, 'net')),
+      ABP_PROC_ROOT: shellPath(path.join(f.root, 'proc')),
+      ABP_NETPROXY_DIR: shellPath(path.join(f.root, 'netproxy')),
+      NETPROXY_STATUS: shellPath(path.join(f.root, 'netproxy-status')),
+    },
+  });
+}
+
+test('detects third-party TPROXY on iptables-legacy and ignores own ADGUARD_TPROXY_DNS chain', t => {
+  const f = fixture(t, { interfaces: [] });
+  const ownOnly = runWithMockNetfilter(f, {
+    'iptables-legacy': { mangle: '-A ADGUARD_TPROXY_DNS -p udp --dport 53 -j TPROXY --on-port 5591' },
+  }, 'proxy-conflict');
+  assert.equal(ownOnly.status, 0, ownOnly.stderr);
+  assert.equal(ownOnly.stdout.trim(), 'none');
+
+  const hit = runWithMockNetfilter(f, {
+    'iptables-legacy': { mangle: '-A BOX_LOCAL -p udp -j TPROXY --on-port 1536 --tproxy-mark 0x1/0x1' },
+  }, 'proxy-conflict');
+  assert.equal(hit.status, 0, hit.stderr);
+  assert.equal(hit.stdout.trim(), 'tproxy');
+
+  const detect = runWithMockNetfilter(f, {
+    'iptables-legacy': { mangle: '-A BOX_LOCAL -p udp -j TPROXY --on-port 1536 --tproxy-mark 0x1/0x1' },
+  }, 'detect');
+  assert.equal(detect.stdout.trim(), 'active');
+});
+
+test('detects third-party NAT port-53 REDIRECT/DNAT and ignores own chains, POSTROUTING, and port 5353', t => {
+  const f = fixture(t, { interfaces: [] });
+  const ignored = runWithMockNetfilter(f, {
+    ip6tables: {
+      nat: [
+        '-A ADGUARD_REDIRECT_DNS6 -p udp --dport 53 -j DNAT --to-destination [::1]:5591',
+        '-A ADGUARD_REDIRECT_DNS -p udp --dport 53 -j REDIRECT --to-ports 5591',
+        '-A ADGUARD_HOTSPOT_DNS -p udp --dport 53 -j REDIRECT --to-ports 5591',
+        '-A POSTROUTING -p udp --dport 53 -j DNAT --to-destination 1.1.1.1:53',
+        '-A OUTPUT -p udp --dport 5353 -j REDIRECT --to-ports 1053',
+      ].join('\n'),
+    },
+  }, 'proxy-conflict');
+  assert.equal(ignored.status, 0, ignored.stderr);
+  assert.equal(ignored.stdout.trim(), 'none');
+
+  const hitRedirect = runWithMockNetfilter(f, {
+    ip6tables: { nat: '-A CLASH_DNS_LOCAL -p udp -m udp --dport 53 -j REDIRECT --to-ports 1053' },
+  }, 'proxy-conflict');
+  assert.equal(hitRedirect.status, 0, hitRedirect.stderr);
+  assert.equal(hitRedirect.stdout.trim(), 'nat_dns');
+
+  const hitDnat = runWithMockNetfilter(f, {
+    iptables: { nat: '-A BOX_DNS -p tcp -m multiport --dports 53,853 -j DNAT --to-destination 127.0.0.1:1053' },
+  }, 'detect');
+  assert.equal(hitDnat.status, 0, hitDnat.stderr);
+  assert.equal(hitDnat.stdout.trim(), 'active');
 });

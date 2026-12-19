@@ -17,7 +17,7 @@ fi
 # Pure read-only queries bypass the transition lock so WebUI/App helpers stay
 # responsive while a slow start is still holding it.
 case "$1" in
-  netproxy-status|current-wifi-ssid) readonly_query=1 ;;
+  netproxy-status|current-wifi-ssid|proxy-conflict) readonly_query=1 ;;
   *) readonly_query=0 ;;
 esac
 if [ "$readonly_query" != 1 ] && [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ]; then
@@ -191,21 +191,84 @@ netproxy_status() {
   case "$status" in tun|ebpf|ebpf_direct|stopped) printf '%s\n' "$status" ;; *) echo unknown ;; esac
 }
 
-detect_tproxy() {
-  local cmd out
-  for cmd in iptables ip6tables; do
-    command -v "$cmd" >/dev/null 2>&1 || continue
-    out=$("$cmd" -w 2 -t mangle -S 2>/dev/null) || continue
-    printf '%s\n' "$out" | "$BB" grep -Ev '^-A ADGUARD_TPROXY_DNS ' | "$BB" grep -Eq -- '-j TPROXY([[:space:]]|$)' && return 0
+netfilter_cmds() {
+  local cmd resolved seen=' '
+  for cmd in iptables iptables-legacy iptables-nft ip6tables ip6tables-legacy ip6tables-nft; do
+    resolved=$(command -v "$cmd" 2>/dev/null) || continue
+    [ -n "$resolved" ] || continue
+    if command -v readlink >/dev/null 2>&1; then
+      resolved=$(readlink -f "$resolved" 2>/dev/null || printf '%s' "$resolved")
+    fi
+    case "$seen" in *" $resolved "*) continue ;; esac
+    seen="$seen$resolved "
+    printf '%s\n' "$cmd"
   done
+}
+
+# Return codes: 0 active, 1 absent, 2 unknown (no backend readable).
+detect_tproxy() {
+  local cmd out seen_cmd=0 seen_ok=0
+  for cmd in $(netfilter_cmds); do
+    seen_cmd=1
+    out=$("$cmd" -w 2 -t mangle -S 2>/dev/null) || continue
+    seen_ok=1
+    printf '%s\n' "$out" | "$BB" awk '
+      $1 == "-A" && $2 != "ADGUARD_TPROXY_DNS" &&
+      $0 ~ /[[:space:]](-j|--jump)[[:space:]]+TPROXY([[:space:]]|$)/ {
+        found = 1; exit 0
+      }
+      END { exit found ? 0 : 1 }
+    ' && return 0
+  done
+  [ "$seen_cmd" -eq 1 ] && [ "$seen_ok" -eq 0 ] && return 2
   return 1
+}
+
+# Detect third-party NAT port-53 REDIRECT/DNAT rules (e.g. box/clash/sing-box
+# redirect or mixed modes) across default, legacy and nftables backends.
+# Return codes: 0 active, 1 absent, 2 unknown (no backend readable).
+detect_nat_dns_hijack() {
+  local cmd out seen_cmd=0 seen_ok=0
+  for cmd in $(netfilter_cmds); do
+    seen_cmd=1
+    out=$("$cmd" -w 2 -t nat -S 2>/dev/null) || continue
+    seen_ok=1
+    printf '%s\n' "$out" | "$BB" awk '
+      $1 == "-A" &&
+      $2 != "ADGUARD_REDIRECT_DNS" &&
+      $2 != "ADGUARD_REDIRECT_DNS6" &&
+      $2 != "ADGUARD_HOTSPOT_DNS" &&
+      $2 != "POSTROUTING" &&
+      $2 != "INPUT" &&
+      $0 ~ /(^|[[:space:]])(--dport|--dports)[[:space:]]+53([[:space:],]|$)/ &&
+      $0 ~ /[[:space:]](-j|--jump)[[:space:]]+(REDIRECT|DNAT)([[:space:]]|$)/ {
+        found = 1; exit 0
+      }
+      END { exit found ? 0 : 1 }
+    ' && return 0
+  done
+  [ "$seen_cmd" -eq 1 ] && [ "$seen_ok" -eq 0 ] && return 2
+  return 1
+}
+
+proxy_conflict() {
+  local tp rc
+  detect_tproxy; tp=$?
+  [ "$tp" != 0 ] || { echo tproxy; return 0; }
+  detect_nat_dns_hijack; rc=$?
+  [ "$rc" != 0 ] || { echo nat_dns; return 0; }
+  if [ "$tp" -eq 2 ] || [ "$rc" -eq 2 ]; then
+    echo unknown
+  else
+    echo none
+  fi
 }
 
 detect_proxy() {
   local tunnel np_status
   detect_tunnel; tunnel=$?
   [ "$tunnel" != 0 ] || { pause_reason=vpn; return 0; }
-  if detect_tproxy; then
+  if detect_tproxy || detect_nat_dns_hijack; then
     pause_reason=vpn
     return 0
   fi
@@ -791,6 +854,7 @@ refresh() {
 
 case "$1" in
   netproxy-status) netproxy_status ;;
+  proxy-conflict) proxy_conflict ;;
   current-wifi-ssid) current_wifi_ssid ;;
   detect)
     detect_proxy; rc=$?
@@ -802,5 +866,5 @@ case "$1" in
   set-mode) set_mode "$2" ;;
   set-takeover) set_takeover "$2" ;;
   refresh) refresh ;;
-  *) echo "Usage: $0 {detect|netproxy-status|current-wifi-ssid|start-guard|start-redirect|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {detect|proxy-conflict|netproxy-status|current-wifi-ssid|start-guard|start-redirect|watch|set-mode on|off|set-takeover on|off|refresh}" >&2; exit 2 ;;
 esac

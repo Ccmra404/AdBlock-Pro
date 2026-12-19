@@ -75,6 +75,20 @@ case "$netproxy" in
 esac
 printf 'diag_netproxy=%s\n[网络] NetProxy：%s。\n' "$netproxy" "$text"
 
+proxy_conflict=$("$BB" sh "$AGH_DIR/scripts/vpn-compat.sh" proxy-conflict 2>/dev/null) || proxy_conflict=unknown
+case "$proxy_conflict" in
+  tproxy) conflict_text='检测到第三方 TPROXY 规则' ;;
+  nat_dns) conflict_text='检测到第三方 53 端口 NAT 劫持规则' ;;
+  none) conflict_text='未检测到第三方 TPROXY/53 劫持规则' ;;
+  *) proxy_conflict=unknown; conflict_text='暂时无法确认' ;;
+esac
+printf 'diag_third_party_proxy=%s\n[网络] 第三方透明代理：%s。\n' "$proxy_conflict" "$conflict_text"
+case "$proxy_conflict" in
+  tproxy|nat_dns)
+    printf '[提醒] 检测到其他代理规则（%s）；若同时开启 IPv6 DNS 接管或关闭 VPN 自动避让，可能产生回环或断网。\n' "$conflict_text"
+    ;;
+esac
+
 tproxy_mode=unknown
 if [ -r "$AGH_DIR/settings.conf" ]; then
   tproxy_mode=$("$BB" awk -F= '$1 == "per_app_dns_mode" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$AGH_DIR/settings.conf" 2>/dev/null | "$BB" tail -n 1)

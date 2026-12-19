@@ -63,6 +63,15 @@ case "$3" in
 esac
 `);
   command('dumpsys', 'printf \'%s\\n\' "dumpsys $*" >> "$QUERY_TRACE"\n[ "$*" = "connectivity --short" ] || exit 77\n[ "$FAIL_VPN" != 1 ] || exit 1\ncat "$VPN_FILE"\n');
+  writeFileSync(path.join(runtime, 'scripts/vpn-compat.sh'), [
+    '#!/bin/sh',
+    'case "$1" in',
+    '  netproxy-status) printf "%s\\n" "${NETPROXY_MOCK-not_installed}" ;;',
+    '  proxy-conflict) printf "%s\\n" "${PROXY_CONFLICT_MOCK-none}" ;;',
+    '  *) exit 77 ;;',
+    'esac',
+    '',
+  ].join('\n'));
   writeFileSync(path.join(runtime, 'scripts/iptables.sh'), [
     '#!/bin/sh',
     'case "$1" in',
@@ -196,4 +205,19 @@ test('TPROXY mode reports table 236 policy rules instead of alarming absent nat 
   assert.equal(res.diag_ipv4_tproxy_rules, '2');
   assert.match(res.text, /分应用 TPROXY 接管：已挂载（table 236，2 条策略规则）/);
   assert.doesNotMatch(res.text, /nat OUTPUT 位置：未挂载/);
+});
+
+test('reports third-party TPROXY and NAT port-53 hijack conflicts with warnings', t => {
+  const f = fixture(t);
+  const none = f.run({ PROXY_CONFLICT_MOCK: 'none' });
+  assert.equal(none.diag_third_party_proxy, 'none');
+  assert.doesNotMatch(none.text, /检测到其他代理规则/);
+
+  const tproxy = f.run({ PROXY_CONFLICT_MOCK: 'tproxy' });
+  assert.equal(tproxy.diag_third_party_proxy, 'tproxy');
+  assert.match(tproxy.text, /检测到其他代理规则（检测到第三方 TPROXY 规则）/);
+
+  const natDns = f.run({ PROXY_CONFLICT_MOCK: 'nat_dns' });
+  assert.equal(natDns.diag_third_party_proxy, 'nat_dns');
+  assert.match(natDns.text, /检测到其他代理规则（检测到第三方 53 端口 NAT 劫持规则）/);
 });
