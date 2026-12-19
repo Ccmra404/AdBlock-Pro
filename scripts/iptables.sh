@@ -27,6 +27,9 @@ HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 per_app_tproxy=${per_app_tproxy:-off}
 DEV_NET_TUN=${ABP_DEV_TUN:-/dev/net/tun}
 TPROXY_CHAIN=ADGUARD_TPROXY_DNS
+# Dedicated probe chain keeps a capability test from failing when
+# ADGUARD_TPROXY_DNS already exists across a soft reboot.
+TPROXY_PROBE_CHAIN=ADGUARD_TPROXY_PROBE
 TPROXY_TABLE=236
 # High bit outside Android netd's low 20 fwmark bits (0x000FFFFF, where 0x20000
 # is protectedFromVpn) and distinct from abp-dns DefaultBypassMark (0x20000000).
@@ -326,18 +329,21 @@ enable_iptables_chain() {
 tproxy_capable() {
   command -v ip >/dev/null 2>&1 || return 1
   [ -e "$DEV_NET_TUN" ] || return 1
+  # Clear any leftover probe chain from an interrupted check first.
+  $iptables_w -t mangle -F "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1 || true
+  $iptables_w -t mangle -X "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1 || true
   # The mangle table must know the TPROXY target.
-  if ! $iptables_w -t mangle -N "$TPROXY_CHAIN" >/dev/null 2>&1; then
+  if ! $iptables_w -t mangle -N "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1; then
     return 1
   fi
-  if ! $iptables_w -t mangle -A "$TPROXY_CHAIN" -p udp --dport 53 \
+  if ! $iptables_w -t mangle -A "$TPROXY_PROBE_CHAIN" -p udp --dport 53 \
       -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" >/dev/null 2>&1; then
-    $iptables_w -t mangle -F "$TPROXY_CHAIN" >/dev/null 2>&1
-    $iptables_w -t mangle -X "$TPROXY_CHAIN" >/dev/null 2>&1
+    $iptables_w -t mangle -F "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1
+    $iptables_w -t mangle -X "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1
     return 1
   fi
-  $iptables_w -t mangle -F "$TPROXY_CHAIN" >/dev/null 2>&1
-  $iptables_w -t mangle -X "$TPROXY_CHAIN" >/dev/null 2>&1
+  $iptables_w -t mangle -F "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1
+  $iptables_w -t mangle -X "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1
   # uidrange + dport policy rules carry locally generated queries. Android's
   # iproute2 cannot add them, so the core adds them over NETLINK_ROUTE; probe
   # that path through the installed binary. Without the binary the rules will
