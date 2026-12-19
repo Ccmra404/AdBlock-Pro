@@ -40,6 +40,23 @@ var (
 		"POSTROUTING":           true,
 		"INPUT":                 true,
 	}
+	builtinTargets = map[string]bool{
+		"ACCEPT":     true,
+		"DROP":       true,
+		"QUEUE":      true,
+		"RETURN":     true,
+		"REJECT":     true,
+		"TPROXY":     true,
+		"REDIRECT":   true,
+		"DNAT":       true,
+		"SNAT":       true,
+		"MASQUERADE": true,
+		"MARK":       true,
+		"CONNMARK":   true,
+		"LOG":        true,
+		"NFLOG":      true,
+		"NFQUEUE":    true,
+	}
 )
 
 type netfilterBackend struct {
@@ -88,12 +105,15 @@ func discoverNetfilterBackends(
 		if strings.HasPrefix(name, "ip6tables") {
 			family = "v6"
 		}
-		resolved := p
+		resolved := filepath.Clean(p)
 		if evalSymlinks != nil {
 			if r, err := evalSymlinks(p); err == nil && r != "" {
-				resolved = r
+				resolved = filepath.Clean(r)
 			}
 		}
+		// Note: separate xtables-legacy-multi / xtables-nft-multi binaries have
+		// distinct resolved paths; a single argv[0] wrapper merging legacy and
+		// nft behind one inode is deduplicated per family here.
 		key := family + ":" + resolved
 		if seen[key] {
 			continue
@@ -117,6 +137,9 @@ func detectProxyConflict(
 	for _, b := range backends {
 		out, err := run(ctx, b.path, "-w", "1", "-t", "mangle", "-S")
 		if err != nil {
+			if ctx.Err() != nil {
+				return proxyConflictResult{Kind: conflictUnknown}
+			}
 			continue
 		}
 		seenOK = true
@@ -133,6 +156,9 @@ func detectProxyConflict(
 	for _, b := range backends {
 		out, err := run(ctx, b.path, "-w", "1", "-t", "nat", "-S")
 		if err != nil {
+			if ctx.Err() != nil {
+				return proxyConflictResult{Kind: conflictUnknown}
+			}
 			continue
 		}
 		seenOK = true
@@ -146,7 +172,7 @@ func detectProxyConflict(
 		}
 	}
 
-	if !seenOK {
+	if ctx.Err() != nil || !seenOK {
 		return proxyConflictResult{Kind: conflictUnknown}
 	}
 	return proxyConflictResult{Kind: conflictNone}
@@ -179,7 +205,7 @@ func findReachableRule(
 			continue
 		}
 		rules = append(rules, parsedRule{chain: chain, tokens: tokens[2:]})
-		if tgt := jumpTarget(tokens[2:]); tgt != "" && !blockedJumpChains[tgt] && !skipChains[tgt] {
+		if tgt := jumpTarget(tokens[2:]); tgt != "" && !builtinTargets[tgt] && !blockedJumpChains[tgt] && !skipChains[tgt] {
 			edges[chain] = append(edges[chain], tgt)
 		}
 	}
@@ -255,6 +281,9 @@ func tokenizeIptablesRule(line string) []string {
 			continue
 		}
 		if raw[j] == "" {
+			// Keep a harmless placeholder so adjacent `!` negation stays bound
+			// to its original flag instead of shifting onto the next token.
+			out = append(out, "\x00")
 			continue
 		}
 		out = append(out, raw[j])

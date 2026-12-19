@@ -77,8 +77,8 @@ func main() {
 		fmt.Println(status)
 		return
 	}
-	if len(os.Args) >= 2 && os.Args[1] == "proxy-conflict" && len(os.Args) <= 3 {
-		if len(os.Args) == 3 && os.Args[2] != "--json" {
+	if len(os.Args) >= 2 && os.Args[1] == "proxy-conflict" {
+		if len(os.Args) > 3 || (len(os.Args) == 3 && os.Args[2] != "--json") {
 			fmt.Fprintln(os.Stderr, "usage: adblock-bootstrap proxy-conflict [--json]")
 			os.Exit(2)
 		}

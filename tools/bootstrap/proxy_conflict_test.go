@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -130,4 +131,65 @@ func TestDetectProxyConflictRules(t *testing.T) {
 			t.Fatalf("got %+v, want none", res)
 		}
 	})
+
+	t.Run("returns unknown when context expires after an earlier successful read", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		calls := 0
+		res := detectProxyConflict(ctx, backends, func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+			calls++
+			if calls == 1 {
+				return []byte("-A OUTPUT -j ACCEPT\n"), nil
+			}
+			cancel()
+			return nil, ctx.Err()
+		})
+		if res.Kind != conflictUnknown {
+			t.Fatalf("got %+v, want unknown on canceled ctx", res)
+		}
+	})
+
+	t.Run("handles jump cycles, goto, builtin targets, priority, and json omitempty", func(t *testing.T) {
+		res := detectProxyConflict(context.Background(), backends, func(_ context.Context, bin string, args ...string) ([]byte, error) {
+			if bin == "/bin/iptables" && len(args) >= 4 && args[3] == "mangle" {
+				return []byte(
+					"-A OUTPUT -j MARK --set-mark 0x1\r\n" +
+						"-A PREROUTING -g LOOP_A\r\n" +
+						"-A LOOP_A -j LOOP_B\r\n" +
+						"-A LOOP_B -j LOOP_A\r\n" +
+						"-A LOOP_B -p udp --dport ! 53 -j LOG --log-prefix \"TPROXY\"\r\n" +
+						"-A LOOP_B -p udp -j TPROXY --on-port 1536\r\n",
+				), nil
+			}
+			return []byte("-A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 1053\n"), nil
+		})
+		if res.Kind != conflictTProxy || res.Chain != "LOOP_B" {
+			t.Fatalf("got %+v, want tproxy on LOOP_B", res)
+		}
+		raw, err := json.Marshal(proxyConflictResult{Kind: conflictNone})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(raw) != `{"kind":"none"}` {
+			t.Fatalf("json = %s, want {\"kind\":\"none\"}", raw)
+		}
+	})
+}
+
+func TestTokenizeIptablesRuleEdgeCases(t *testing.T) {
+	got := tokenizeIptablesRule(`-A OUTPUT -m comment --comment "a \"b\"\\" -p udp ! --dport 53 -m log --log-prefix "TPROXY" -j RETURN`)
+	if isTProxyRule(got) {
+		t.Fatalf("comment/log-prefix must not trigger TPROXY: %+v", got)
+	}
+	if matchPort53(got) {
+		t.Fatalf("negated port 53 must not match: %+v", got)
+	}
+	oldNeg := tokenizeIptablesRule(`-A OUTPUT -p udp --dport ! 53 -j REDIRECT --to-ports 1053`)
+	if isNatDNSHijackRule(oldNeg) {
+		t.Fatalf("legacy --dport ! 53 must not match: %+v", oldNeg)
+	}
+	trailingBackslash := tokenizeIptablesRule(`-A OUTPUT -m comment --comment "end\`)
+	if isTProxyRule(trailingBackslash) {
+		t.Fatalf("unexpected match on trailing backslash: %+v", trailingBackslash)
+	}
 }
