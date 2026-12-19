@@ -249,6 +249,32 @@ class AppDataParsersTest {
     }
 
     @Test
+    fun treatsWhitelistedObservationAsUnblockedAndRanksSuspectDomainsFirst() {
+        val items = listOf(
+            ObservationDomain("blocked.gdt.qq.com", 9, "FilteredBlackList", "10", "||gdt.qq.com^", "dns"),
+            ObservationDomain("api.example.com", 20, "NotFilteredNotFound", "", "", "dns"),
+            ObservationDomain("allow.example.com", 2, "FilteredWhiteList", "1", "@@||allow.example.com^", "dns"),
+            ObservationDomain("sdk.e.qq.com", 1, "NotFilteredNotFound", "", "", "dns"),
+            ObservationDomain("api-access.pangolin-sdk-toutiao1.com", 5, "NotFilteredNotFound", "", "", "dns"),
+        )
+        assertTrue(items[2].isWhitelisted)
+        assertFalse(items[2].isBlocked)
+        assertTrue(items[0].isBlocked)
+
+        val ranked = AppDataParsers.sortObservationDomains(items).map { it.domain }
+        assertEquals(
+            listOf(
+                "api-access.pangolin-sdk-toutiao1.com",
+                "sdk.e.qq.com",
+                "allow.example.com",
+                "api.example.com",
+                "blocked.gdt.qq.com",
+            ),
+            ranked,
+        )
+    }
+
+    @Test
     fun parsesSharedRulesAndUpdateCheckAndRuleSourcesPendingReplace() {
         val sharedRaw = "revision=20261217\nupdated_at=1797500000\ndomain\tads.example.com\ndomain\tbad line\ndomain\ttracker.test.cn\n"
         assertEquals(listOf("ads.example.com", "tracker.test.cn"), AppDataParsers.parseSharedRules(sharedRaw))

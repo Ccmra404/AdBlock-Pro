@@ -109,8 +109,12 @@ data class ObservationDomain(
     val ruleText: String,
     val source: String,
 ) {
+    val isWhitelisted: Boolean
+        get() = reason.startsWith("FilteredWhiteList", ignoreCase = true)
+
     val isBlocked: Boolean
         get() = reason != "FilteredSafeSearch" &&
+            !isWhitelisted &&
             (reason.startsWith("Filtered", ignoreCase = true) ||
                 ((filterId.toLongOrNull() ?: 0L) > 0L && !reason.startsWith("NotFiltered", ignoreCase = true)))
 }
