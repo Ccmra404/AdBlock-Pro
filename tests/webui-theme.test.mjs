@@ -110,51 +110,51 @@ function triggerOptionClick(h, key, value) {
   });
 }
 
-test('defaults are system theme, Material style, mono white accent and 14px font scale', () => {
+test('defaults are system theme, single Miuix style, mono white accent and 14px font scale', () => {
   const h = harness({ media: createMedia(true) });
   assert.equal(h.state.themeMode, 'system');
   assert.equal(h.state.theme, 'dark');
-  assert.equal(h.state.uiStyle, 'material');
+  assert.equal(h.state.uiStyle, 'miuix');
   assert.equal(h.state.accent, 'mono');
   assert.equal(h.state.fontScale, '14');
   assert.equal(h.state.openAppearanceMenu, '');
   h.applyTheme();
   assert.equal(h.document.documentElement.dataset.theme, 'dark');
-  assert.equal(h.document.documentElement.dataset.uiStyle, 'material');
+  assert.equal(h.document.documentElement.dataset.uiStyle, 'miuix');
   assert.equal(h.document.documentElement.dataset.accent, 'mono');
   assert.equal(h.document.documentElement.dataset.fontScale, '14');
   assert.equal(h.meta.content, '#0e0e10');
-  assert.equal(h.appearanceValues.uiStyle.textContent, 'Material');
   assert.equal(h.appearanceValues.themeMode.textContent, '跟随系统');
   assert.equal(h.appearanceValues.accent.textContent, '极简白');
   assert.equal(h.appearanceValues.fontScale.textContent, '14');
   assert.equal(h.accentDot.dataset.swatch, 'mono');
 });
 
-test('legacy and invalid stored appearance values migrate to supported defaults', () => {
+test('legacy and invalid stored appearance values migrate to supported single-theme defaults', () => {
   assert.equal(harness({ storedFontScale: 'compact' }).state.fontScale, '14');
   assert.equal(harness({ storedFontScale: 'standard' }).state.fontScale, '16');
   assert.equal(harness({ storedFontScale: 'large' }).state.fontScale, '16');
   assert.equal(harness({ storedFontScale: 'xlarge' }).state.fontScale, '16');
   assert.equal(harness({ storedFontScale: '18' }).state.fontScale, '16');
   assert.equal(harness({ storedFontScale: 'huge' }).state.fontScale, '14');
-  assert.equal(harness({ storedUiStyle: 'unknown' }).state.uiStyle, 'material');
+  assert.equal(harness({ storedUiStyle: 'unknown' }).state.uiStyle, 'miuix');
+  assert.equal(harness({ storedUiStyle: 'material' }).state.uiStyle, 'miuix');
   assert.equal(harness({ storedAccent: 'sepia' }).state.accent, 'mono');
   assert.equal(harness({ storedAccent: 'purple' }).state.accent, 'purple');
   assert.equal(harness({ storedAccent: 'mono' }).state.accent, 'mono');
 });
 
-test('settings page renders four single-line dropdown triggers with current values', () => {
+test('settings page renders three single-line Miuix dropdown triggers without style switcher', () => {
   const h = harness({ storedAccent: 'blue', storedFontScale: '16', media: createMedia(false) });
   h.applyTheme();
   const html = h.managePage();
   assert.match(html, /<h2 class="section-title group-title">外观与个性化<\/h2>/);
   assert.match(html, /<div class="action-list m3-group">/);
-  assert.equal((html.match(/data-appearance-trigger="/g) || []).length, 4);
-  for (const key of ['uiStyle', 'themeMode', 'accent', 'fontScale']) {
+  assert.equal((html.match(/data-appearance-trigger="/g) || []).length, 3);
+  assert.doesNotMatch(html, /data-appearance-trigger="uiStyle"/);
+  for (const key of ['themeMode', 'accent', 'fontScale']) {
     assert.match(html, new RegExp(`class="action-row dropdown-row" data-appearance-trigger="${key}" aria-haspopup="listbox" aria-expanded="false"`));
   }
-  assert.match(html, /data-appearance-trigger="uiStyle"[\s\S]*?<strong>界面风格<\/strong><small>选择应用的界面风格<\/small>/);
   assert.match(html, /data-appearance-trigger="themeMode"[\s\S]*?<strong>外观模式<\/strong><small>浅色、深色或跟随系统<\/small>/);
   assert.match(html, /data-appearance-trigger="accent"[\s\S]*?<strong>主题色<\/strong><small>自定义界面强调色<\/small>/);
   assert.match(html, /data-appearance-trigger="fontScale"[\s\S]*?<strong>字号大小<\/strong><small>调整界面文字显示尺寸<\/small>/);
@@ -163,29 +163,24 @@ test('settings page renders four single-line dropdown triggers with current valu
   assert.doesNotMatch(html, /appearance-disclosure|data-appearance-summary|name="theme-accent"/);
 });
 
-test('mono accent uses the light page tone and near-black theme-color and wins over UI style', () => {
+test('single Miuix theme uses harmonized porcelain light and pure-black dark chrome colors', () => {
   const h = harness({ storedAccent: 'mono', media: createMedia(false) });
   h.applyTheme();
   assert.equal(h.state.accent, 'mono');
-  assert.equal(h.meta.content, '#f4f5f7');
+  assert.equal(h.meta.content, '#f3f4f6');
   assert.equal(h.accentDot.dataset.swatch, 'mono');
 
   h.setThemeMode('dark');
   assert.equal(h.meta.content, '#0e0e10');
 
-  h.setUiStyle('miuix');
-  assert.equal(h.meta.content, '#0e0e10', 'mono accent overrides Miuix chrome colour');
-  h.setThemeMode('light');
-  assert.equal(h.meta.content, '#f4f5f7');
+  h.setUiStyle('material');
+  assert.equal(h.state.uiStyle, 'miuix', 'WebUI stays locked to single Miuix theme');
+  assert.equal(h.meta.content, '#0e0e10');
 
   h.setAccent('purple');
-  assert.equal(h.meta.content, '#f7f7f7', 'Miuix light chrome colour applies after leaving mono');
-  h.setThemeMode('dark');
   assert.equal(h.meta.content, '#000000');
-  h.setUiStyle('material');
-  assert.equal(h.meta.content, '#141318');
   h.setThemeMode('light');
-  assert.equal(h.meta.content, '#f4f5f7');
+  assert.equal(h.meta.content, '#f3f4f6');
 });
 
 test('top bar shortcut still toggles an explicit theme and reflects it in the dropdown value', async () => {
@@ -203,7 +198,7 @@ test('top bar shortcut still toggles an explicit theme and reflects it in the dr
   assert.equal(h.storage.get('abp-theme'), 'light');
   assert.equal(h.document.documentElement.dataset.theme, 'light');
   assert.equal(h.appearanceValues.themeMode.textContent, '浅色');
-  assert.equal(h.meta.content, '#f4f5f7');
+  assert.equal(h.meta.content, '#f3f4f6');
 
   media.dispatch(true);
   assert.equal(h.state.theme, 'light', 'explicit choice must ignore later system changes');
@@ -260,16 +255,6 @@ test('dropdown triggers open menus, options apply values, close the menu, and up
   assert.equal(h.accentDot.dataset.swatch, 'mono');
   assert.equal(h.meta.content, '#0e0e10', 'menu selection keeps the resolved dark theme');
 
-  h.openAppearanceMenu('uiStyle');
-  const styleMenu = h.appearanceMenuMarkup();
-  assert.match(styleMenu, /aria-selected="true"[^>]*data-value="material"/);
-  assert.match(styleMenu, /data-value="miuix"/);
-  h.selectAppearanceOption('uiStyle', 'miuix');
-  assert.equal(h.state.uiStyle, 'miuix');
-  assert.equal(h.storage.get('abp-ui-style'), 'miuix');
-  assert.equal(h.appearanceValues.uiStyle.textContent, 'Miuix');
-  assert.equal(h.meta.content, '#0e0e10', 'mono still controls theme-color with Miuix');
-
   h.openAppearanceMenu('fontScale');
   const sizeMenu = h.appearanceMenuMarkup();
   assert.equal((sizeMenu.match(/data-appearance-option="fontScale"/g) || []).length, 5);
@@ -303,7 +288,7 @@ test('clicking triggers and options through delegated events opens and selects m
   assert.equal(h.appearanceValues.accent.textContent, '绿色');
   assert.equal(h.accentDot.dataset.swatch, 'green');
 
-  h.openAppearanceMenu('uiStyle');
+  h.openAppearanceMenu('accent');
   const scrim = { dataset: {} };
   await h.handlers.click[0]({ target: { closest: selector => selector === '[data-appearance-scrim]' ? scrim : null } });
   assert.equal(h.state.openAppearanceMenu, '', 'scrim click closes the menu');

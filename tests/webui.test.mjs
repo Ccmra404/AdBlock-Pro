@@ -69,7 +69,7 @@ function harness() {
   });
   vm.runInContext(source, context);
   const methods = vm.runInContext(
-    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, abandonPendingJob, retryPendingJob, forceAbandonPendingJob, jobBannerMarkup, summaryText, memoryView, homePage, managePage, setBusy, nextJobId, progress, startJob, startObservation, domainCheckMarkup })', context);
+    '({ state, refreshStatus, syncStatusView, loadSources, loadList, loadLogs, monitorJob, abandonPendingJob, retryPendingJob, forceAbandonPendingJob, jobBannerMarkup, summaryText, memoryView, homePage, rulesPage, managePage, setBusy, nextJobId, progress, startJob, startObservation, domainCheckMarkup })', context);
   return { ...methods, pending, controls, timers, handlers, serviceRows, heroDescription, hero, heroSymbol, heroTitle, heroBadge, heroStat, heroStatValue, heroChips, context };
 }
 const status = (state, mode = 'balanced') =>
@@ -1276,4 +1276,38 @@ test('domain check keeps concise markup when A/AAAA/HTTPS agree and breaks down 
   assert.match(aux, /\|txt\.example\^\$dnstype=TXT/);
   assert.match(aux, /来源：List A/);
   assert.match(aux, /加入个人拦截名单/);
+});
+
+test('App-aligned layout polish: overview top-blocked chip, rules tool placement, and backup danger zone', () => {
+  const h = harness();
+  h.state.status = {
+    state: 'active',
+    filtering_enabled: 'true',
+    dns_takeover: 'on',
+    dns_redirect: '1',
+    dns_core_running: '1',
+    blocked: '12345',
+    private_dns_mode: 'hostname',
+    dns_stats_json: {
+      num_dns_queries: 1000,
+      num_blocked_filtering: 250,
+      avg_processing_time: 0.018,
+      top_blocked_domains: [{ 'ad.gdt.qq.com': 42 }],
+    },
+  };
+  const home = h.homePage();
+  assert.match(home, /data-action="top-blocked-open"[^>]*>拦截排行 ›/);
+  assert.doesNotMatch(home, /响应 \d+ms/);
+  assert.ok(home.indexOf('private-dns') < home.indexOf('class="panel hero"'), 'private DNS banner precedes hero');
+
+  h.state.subscriptionAddMode = 'custom';
+  const rules = h.rulesPage();
+  assert.ok(rules.indexOf('id="rules-more-host"') < rules.indexOf('id="external-subscriptions"'), 'more tools open above subscriptions');
+  assert.match(rules, /data-action="sub-custom-kind" data-kind="rewrite"/);
+
+  h.state.backupOpen = true;
+  const settings = h.managePage();
+  const dangerIdx = settings.indexOf('class="backup-danger-zone"');
+  assert.ok(dangerIdx > 0);
+  assert.ok(settings.indexOf('data-action="restore-defaults"') > dangerIdx, 'restore-defaults sits inside danger zone');
 });
