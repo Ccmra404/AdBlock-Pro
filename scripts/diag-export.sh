@@ -985,31 +985,43 @@ logs_found=0
   # Aggregate category counts only from /control/stats over local UDS (never query logs or domains).
   sdk_counts=unavailable
   sdk_sock=${ABP_CONTROL_SOCK:-$AGH/run/abp-dns.sock}
-  sdk_curl=${ABP_CURL_BIN:-}
+  sdk_curl=${ABP_CURL:-${ABP_CURL_BIN:-}}
+  if [ -n "$sdk_curl" ] && [ ! -x "$sdk_curl" ]; then sdk_curl=''; fi
   if [ -z "$sdk_curl" ] && [ -x "$AGH/bin/curl" ]; then sdk_curl=$AGH/bin/curl; fi
+  if [ -z "$sdk_curl" ] && [ -x /system/bin/curl ]; then sdk_curl=/system/bin/curl; fi
   if [ -z "$sdk_curl" ] && command -v curl >/dev/null 2>&1; then sdk_curl=$(command -v curl); fi
   if [ -S "$sdk_sock" ] && [ -n "$sdk_curl" ]; then
-    sdk_raw=$("$BB" timeout 3 "$sdk_curl" --unix-socket "$sdk_sock" --noproxy '*' --silent --fail --connect-timeout 1 --max-time 2 http://localhost/control/stats 2>/dev/null)
-    if [ -n "$sdk_raw" ]; then
+    if sdk_raw=$("$BB" timeout 3 "$sdk_curl" --unix-socket "$sdk_sock" --noproxy '*' --silent --fail --connect-timeout 1 --max-time 2 http://localhost/control/stats 2>/dev/null) && [ -n "$sdk_raw" ]; then
       sdk_parsed=$(printf '%s' "$sdk_raw" | "$BB" awk '
-        {
-          if (match($0, /"unblocked_sdk_counts"[[:space:]]*:[[:space:]]*\{[^}]*\}/)) {
-            seg = substr($0, RSTART, RLENGTH)
-            sub(/.*\{/, "", seg); sub(/\}.*/, "", seg)
-            out = ""
+        BEGIN { buf = "" }
+        { buf = buf $0 }
+        END {
+          if (buf !~ /^[[:space:]]*\{.*\}[[:space:]]*$/) { print "unavailable"; exit }
+          if (match(buf, /"unblocked_sdk_counts"[[:space:]]*:[[:space:]]*\{[^}]*\}/)) {
+            seg = substr(buf, RSTART, RLENGTH)
+            sub(/.*\{/, "", seg); sub(/}.*/, "", seg)
+            out = ""; trunc = 0
             n = split(seg, items, ",")
             for (i = 1; i <= n; i++) {
               item = items[i]
               gsub(/[[:space:]"]/, "", item)
               if (item ~ /^[a-z0-9_]+:[0-9]+$/) {
-                out = (out == "" ? item : out "," item)
+                cand = (out == "" ? item : out "," item)
+                # Keep full summary line safely under diag-log-redaction 240-char invariant.
+                if (length(cand) <= 190) {
+                  out = cand
+                } else {
+                  trunc = 1
+                }
               }
             }
-            print (out == "" ? "none" : out)
-            found = 1
+            if (out == "") print "none"
+            else if (trunc) print out ",more"
+            else print out
+          } else {
+            print "none"
           }
         }
-        END { if (!found) print "none" }
       ' 2>/dev/null)
       [ -n "$sdk_parsed" ] && sdk_counts=$sdk_parsed
     fi
