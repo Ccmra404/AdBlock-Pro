@@ -10,6 +10,7 @@ const policy = (overrides = {}) => [
   'optimistic_cache=on',
   'block_doh_canary=off',
   'block_dot_853=off',
+  'aaaa_policy=off',
   ...Object.entries(overrides).map(([key, value]) => `${key}=${value}`),
 ].join('\n');
 function harness() {
@@ -301,4 +302,27 @@ test('a failed submission restores the previous toggle state', async () => {
   assert.equal(h.state.dnsPolicyDraft.optimistic_cache, 'on');
   assert.equal(input.checked, true);
   assert.match(h.toast.textContent, /已有后台任务/);
+});
+
+test('older 4-field modules keep 4-part payloads without exposing aaaa toggle', async () => {
+  const h = harness();
+  const pendingLoad = h.loadDNSPolicy();
+  h.pending[0].resolve({
+    errno: 0,
+    stdout: 'available=1\nblock_mode=ip\noptimistic_cache=on\nblock_doh_canary=off\nblock_dot_853=off\n',
+  });
+  await pendingLoad;
+  assert.equal(h.state.dnsPolicyInfo.aaaa_policy_supported, false);
+  assert.equal(h.dnsPolicyPayload(), 'ip:on:off:off');
+  assert.doesNotMatch(h.dnsPolicyMarkup(), /data-toggle="policy-aaaa"/);
+});
+
+test('failed policy-aaaa submission restores nodata_all/off state', async () => {
+  const h = harness();
+  await load(h);
+  vm.runInContext('startJob = async () => { throw new Error("保存失败"); };', h.context);
+  const input = toggleInput('policy-aaaa', true);
+  await h.change(input);
+  assert.equal(h.state.dnsPolicyDraft.aaaa_policy, 'off');
+  assert.equal(input.checked, false);
 });
