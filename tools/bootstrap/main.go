@@ -77,6 +77,16 @@ func main() {
 		fmt.Println(status)
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "watchdog" {
+		if err := runWatchdog(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			if errors.Is(err, errWatchdogUsage) {
+				os.Exit(2)
+			}
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "proxy-conflict" {
 		if len(os.Args) > 3 || (len(os.Args) == 3 && os.Args[2] != "--json") {
 			fmt.Fprintln(os.Stderr, "usage: adblock-bootstrap proxy-conflict [--json]")
