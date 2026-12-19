@@ -39,6 +39,17 @@ const (
 	BlockModeRefused BlockMode = "refused"
 )
 
+// AAAAPolicy controls pure-DNS AAAA suppression without touching ip6tables.
+type AAAAPolicy string
+
+const (
+	// AAAAPolicyOff forwards AAAA queries normally (default).
+	AAAAPolicyOff AAAAPolicy = "off"
+	// AAAAPolicyNoDataAll returns authoritative empty NOERROR for allowed,
+	// non-rewritten, non-NAT64 AAAA queries.
+	AAAAPolicyNoDataAll AAAAPolicy = "nodata_all"
+)
+
 const (
 	// nat64ProbeName is the RFC 7050 NAT64 prefix-discovery name.
 	nat64ProbeName = "ipv4only.arpa"
@@ -129,6 +140,8 @@ type Config struct {
 	Engine *rules.Engine
 	// BlockMode defaults to BlockModeIP.
 	BlockMode BlockMode
+	// AAAAPolicy defaults to AAAAPolicyOff.
+	AAAAPolicy AAAAPolicy
 	// BlockIPv4 is returned for blocked A queries (default 0.0.0.0).
 	BlockIPv4 net.IP
 	// BlockIPv6 is returned for blocked AAAA queries (default ::).
@@ -197,6 +210,14 @@ func New(cfg Config) (*Server, error) {
 	case BlockModeIP, BlockModeNXDOMAIN, BlockModeRefused:
 	default:
 		return nil, fmt.Errorf("server: unknown block mode %q", cfg.BlockMode)
+	}
+	if cfg.AAAAPolicy == "" {
+		cfg.AAAAPolicy = AAAAPolicyOff
+	}
+	switch cfg.AAAAPolicy {
+	case AAAAPolicyOff, AAAAPolicyNoDataAll:
+	default:
+		return nil, fmt.Errorf("server: unknown aaaa policy %q", cfg.AAAAPolicy)
 	}
 	if cfg.BlockIPv4 == nil {
 		cfg.BlockIPv4 = net.IPv4zero
@@ -657,6 +678,15 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 		event.ListID = rewrite.ListID
 		event.Upstream = "rewrite"
 		resp = s.rewriteResponse(req, q, rewrite)
+	case s.cfg.AAAAPolicy == AAAAPolicyNoDataAll && q.Qtype == dns.TypeAAAA && !nat64Probe:
+		// Pure-DNS AAAA suppression avoids ip6tables conflicts when coexisting
+		// with third-party proxies. Blocked queries keep their block verdict,
+		// explicit rewrites win, and RFC 7050 ipv4only.arpa is never suppressed.
+		event.Blocked = false
+		event.Upstream = "aaaa_policy"
+		resp = new(dns.Msg)
+		resp.SetReply(req)
+		resp.Authoritative = true
 	case upstreamClient == nil:
 		resp = new(dns.Msg)
 		resp.SetRcode(req, dns.RcodeServerFailure)
