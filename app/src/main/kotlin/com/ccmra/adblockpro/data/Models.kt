@@ -12,6 +12,7 @@ data class CoreStatus(
     val queriesBlocked: Long,
     val avgDurationMs: Double,
     val queryLogEnabled: Boolean? = null,
+    val apiVersion: Int? = null,
 ) {
     val blockRate: Double
         get() = if (queriesTotal <= 0L) 0.0 else queriesBlocked.toDouble() / queriesTotal.toDouble()

@@ -9,7 +9,11 @@ import (
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
 )
 
+// APIVersion identifies the control API contract shared between abp-dns and clients.
+const APIVersion = 1
+
 type statusResponse struct {
+	APIVersion        int      `json:"api_version"`
 	DNSAddresses      []string `json:"dns_addresses"`
 	DNSPort           int      `json:"dns_port"`
 	HTTPPort          int      `json:"http_port"`
@@ -26,6 +30,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	host, port := splitHostPort(cfg.DNS.ListenUDP, 53)
 	_, httpPort := splitHostPort(s.opts.Listen, 3000)
 	writeJSON(w, http.StatusOK, statusResponse{
+		APIVersion:        APIVersion,
 		DNSAddresses:      []string{host},
 		DNSPort:           port,
 		HTTPPort:          httpPort,
@@ -39,16 +44,18 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type healthResponse struct {
-	Status  string `json:"status"`
-	Engine  string `json:"engine"`
-	Version string `json:"version"`
+	APIVersion int    `json:"api_version"`
+	Status     string `json:"status"`
+	Engine     string `json:"engine"`
+	Version    string `json:"version"`
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, healthResponse{Status: "ok", Engine: EngineName, Version: s.opts.Version})
+	writeJSON(w, http.StatusOK, healthResponse{APIVersion: APIVersion, Status: "ok", Engine: EngineName, Version: s.opts.Version})
 }
 
 type nativeStatusResponse struct {
+	APIVersion       int             `json:"api_version"`
 	Engine           string          `json:"engine"`
 	DisplayName      string          `json:"display_name"`
 	Version          string          `json:"version"`
@@ -81,6 +88,7 @@ func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
 	cfg := s.opts.Store.Snapshot()
 	stats := s.opts.QueryLog.Stats()
 	writeJSON(w, http.StatusOK, nativeStatusResponse{
+		APIVersion:       APIVersion,
 		Engine:           EngineName,
 		DisplayName:      DisplayName,
 		Version:          s.opts.Version,

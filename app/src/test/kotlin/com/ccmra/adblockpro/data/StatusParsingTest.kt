@@ -113,6 +113,11 @@ class CoreStatusParserTest {
         assertEquals(1024L, status.queriesTotal)
         assertEquals(256L, status.queriesBlocked)
         assertEquals(12.5, status.avgDurationMs, 0.0001)
+        assertNull(status.apiVersion)
+        assertEquals(
+            1,
+            CoreStatusParser.parse("""{"display_name":"AdBlockPro DNS","api_version":1,"queries":{"total":0}}""")!!.apiVersion,
+        )
     }
 
     @Test
