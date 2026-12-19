@@ -65,6 +65,9 @@ class QueryLogParserTest {
         assertEquals("2026-12-16T12:00:05.123456Z", blocked.time)
         assertEquals("dns", blocked.source)
         assertEquals("NOERROR", blocked.status)
+        assertEquals(10001L, blocked.filterId)
+        assertEquals("udp", blocked.clientProto)
+        assertEquals("", blocked.upstream)
 
         val allowed = payload.entries[1]
         assertEquals("api.github.com", allowed.domain)
@@ -75,6 +78,9 @@ class QueryLogParserTest {
         assertEquals("", allowed.cname)
         assertEquals(10504, allowed.clientUid)
         assertEquals("12", allowed.elapsedMs)
+        assertEquals(0L, allowed.filterId)
+        assertEquals("tls://1.1.1.1:853", allowed.upstream)
+        assertEquals("", allowed.clientProto)
 
         val sni = payload.entries[2]
         assertEquals("sni.example.org", sni.domain)
@@ -150,6 +156,30 @@ class QueryLogParserTest {
         assertTrue(entries[0].rewritten)
         assertFalse(entries[0].blocked)
         assertEquals("140.82.114.4 github.com", entries[0].rule)
+        assertEquals(7L, entries[0].filterId)
+        assertEquals("rewrite", entries[0].upstream)
+    }
+
+    @Test
+    fun `prefers top-level filterId over rules array`() {
+        val raw = """
+            {
+              "oldest": "",
+              "data": [
+                {
+                  "question": {"name": "ad.example.net", "type": "A"},
+                  "reason": "FilteredBlackList",
+                  "filterId": 42,
+                  "rules": [{"text": "||ad.example.net^", "filter_list_id": 99}],
+                  "time": "2026-12-19T12:00:00Z"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val entries = QueryLogParser.parse(raw)
+        assertEquals(1, entries.size)
+        assertEquals(42L, entries[0].filterId)
     }
 
     @Test

@@ -13,6 +13,9 @@ data class QueryLogEntry(
     val time: String,
     val source: String,
     val status: String = "",
+    val filterId: Long = 0L,
+    val upstream: String = "",
+    val clientProto: String = "",
 ) {
     val rewritten: Boolean
         get() = reason in REWRITE_REASONS
@@ -60,12 +63,15 @@ object QueryLogParser {
         val reason = obj.string("reason")
         val blocked = reason.startsWith("Filtered") && !reason.startsWith("FilteredWhiteList")
         val rule = obj.string("rule").ifEmpty { firstRuleText(obj.fields["rules"]) }
+        val filterId = obj.long("filterId").takeIf { it > 0L } ?: firstFilterListId(obj.fields["rules"])
         val cname = obj.string("cname").trim().trimEnd('.')
         val clientUid = obj.int("client_uid").coerceAtLeast(0)
         val elapsedMs = obj.stringOrNumber("elapsedMs")
         val time = obj.string("time")
         val source = obj.string("source")
         val status = obj.string("status")
+        val upstream = obj.string("upstream")
+        val clientProto = obj.string("client_proto")
 
         return QueryLogEntry(
             domain = domain,
@@ -79,6 +85,9 @@ object QueryLogParser {
             time = time,
             source = source,
             status = status,
+            filterId = filterId,
+            upstream = upstream,
+            clientProto = clientProto,
         )
     }
 
@@ -89,6 +98,15 @@ object QueryLogParser {
             if (text.isNotEmpty()) return text
         }
         return ""
+    }
+
+    private fun firstFilterListId(node: JsonValue?): Long {
+        val arr = node as? JsonValue.Arr ?: return 0L
+        for (item in arr.items) {
+            val id = (item as? JsonValue.Obj)?.long("filter_list_id") ?: 0L
+            if (id > 0L) return id
+        }
+        return 0L
     }
 }
 
@@ -106,6 +124,12 @@ private sealed interface JsonValue {
             is Num -> v.raw.toIntOrNull() ?: 0
             is Str -> v.value.toIntOrNull() ?: 0
             else -> 0
+        }
+
+        fun long(key: String): Long = when (val v = fields[key]) {
+            is Num -> v.raw.toLongOrNull() ?: 0L
+            is Str -> v.value.toLongOrNull() ?: 0L
+            else -> 0L
         }
     }
 

@@ -72,7 +72,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -158,9 +160,11 @@ fun ObserveAndListsScreen(
     personalListsError: String? = null,
     sharedRules: List<String>,
     sharedRulesError: String? = null,
+    subscriptionNames: Map<Long, String> = emptyMap(),
     openSharedRulesTrigger: Int = 0,
     isActiveTab: Boolean = true,
     busyAction: String?,
+    onShowMessage: (String) -> Unit = {},
     onRefreshApps: () -> Unit,
     onStartTimedObservation: (pkg: String, durationSec: Int, sni: Boolean) -> Unit,
     onClearAppCache: (pkg: String, label: String) -> Unit,
@@ -194,6 +198,7 @@ fun ObserveAndListsScreen(
     var showObserveAppPicker by remember { mutableStateOf(false) }
     var showLiveAppPicker by remember { mutableStateOf(false) }
     var clearCacheTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var detailQueryTarget by remember { mutableStateOf<QueryLogEntry?>(null) }
 
     var selectedObservedDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedAiDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -798,6 +803,7 @@ fun ObserveAndListsScreen(
                         onToggleQueryLogEnabled = onToggleQueryLogEnabled,
                         onQuickBlock = { onAddPersonalDomain(true, it) },
                         onQuickAllow = { onAddPersonalDomain(false, it) },
+                        onInspectEntry = { detailQueryTarget = it },
                     )
                 }
             }
@@ -1119,6 +1125,33 @@ fun ObserveAndListsScreen(
             )
         }
     }
+
+    detailQueryTarget?.let { entry ->
+        QueryDetailModal(
+            entry = entry,
+            app = appsByUid[entry.clientUid],
+            subscriptionName = subscriptionNames[entry.filterId],
+            aiRunning = aiRunning,
+            busy = busyAction != null,
+            onCopy = { label, value ->
+                onShowMessage("已复制$label：$value")
+            },
+            onBlock = {
+                detailQueryTarget = null
+                onAddPersonalDomain(true, entry.domain)
+            },
+            onAllow = {
+                detailQueryTarget = null
+                onAddPersonalDomain(false, entry.domain)
+            },
+            onAiAnalyze = {
+                detailQueryTarget = null
+                observeMode = 0
+                onRequestAiAnalysis(listOf(entry.domain), entry.blocked)
+            },
+            onDismiss = { detailQueryTarget = null },
+        )
+    }
 }
 
 private fun aiVerdictBadge(
@@ -1239,6 +1272,7 @@ private fun LiveStreamSection(
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onQuickBlock: (String) -> Unit,
     onQuickAllow: (String) -> Unit,
+    onInspectEntry: (QueryLogEntry) -> Unit,
 ) {
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
@@ -1500,6 +1534,7 @@ private fun LiveStreamSection(
                                 busy = busyAction != null,
                                 onBlock = { onQuickBlock(entry.domain) },
                                 onAllow = { onQuickAllow(entry.domain) },
+                                onInspect = { onInspectEntry(entry) },
                             )
                             if (idx < minOf(filtered.size, 30) - 1) DualDivider()
                         }
@@ -1517,10 +1552,17 @@ private fun LiveQueryCompactRow(
     busy: Boolean,
     onBlock: () -> Unit,
     onAllow: () -> Unit,
+    onInspect: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
     val sdk = remember(entry.domain) { AppDataParsers.matchSdkHint(entry.domain) }
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onInspect)
+            .padding(vertical = 8.dp),
+    ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = entry.domain,
@@ -1587,6 +1629,175 @@ private fun LiveQueryCompactRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QueryDetailModal(
+    entry: QueryLogEntry,
+    app: InstalledAppInfo?,
+    subscriptionName: String?,
+    aiRunning: Boolean,
+    busy: Boolean,
+    onCopy: (label: String, value: String) -> Unit,
+    onBlock: () -> Unit,
+    onAllow: () -> Unit,
+    onAiAnalyze: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val clipboard = LocalClipboardManager.current
+    val sdk = remember(entry.domain) { AppDataParsers.matchSdkHint(entry.domain) }
+    val statusLabel = when {
+        entry.blocked -> "已拦截"
+        entry.rewritten -> "已重写"
+        else -> "已放行"
+    }
+    val statusBg = when {
+        entry.blocked -> tokens.redContainer
+        entry.rewritten -> tokens.accentContainer
+        else -> tokens.greenContainer
+    }
+    val statusFg = when {
+        entry.blocked -> tokens.onRedContainer
+        entry.rewritten -> tokens.onAccentContainer
+        else -> tokens.onGreenContainer
+    }
+    val appDisplay = when {
+        app != null -> "${app.label}（${app.packageName}）"
+        entry.clientUid > 0 -> "UID ${entry.clientUid}"
+        else -> "未归属 / 系统"
+    }
+    val sourceDisplay = when {
+        !subscriptionName.isNullOrBlank() -> subscriptionName
+        entry.filterId > 0L -> "规则表 #${entry.filterId}"
+        else -> ""
+    }
+    val protoDisplay = buildList {
+        if (entry.qtype.isNotBlank()) add(entry.qtype)
+        if (entry.clientProto.isNotBlank()) add(entry.clientProto.uppercase(Locale.US))
+        if (entry.status.isNotBlank()) add(entry.status)
+        if (entry.elapsedMs.isNotBlank()) add("${entry.elapsedMs} ms")
+    }.joinToString(" · ")
+    val timeDisplay = entry.time
+        .replace('T', ' ')
+        .substringBefore('.')
+        .trimEnd('Z')
+
+    DualSheetModal(
+        title = "查询详情",
+        subtitle = entry.domain,
+        onDismiss = onDismiss,
+        footer = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterPillButton(
+                        label = "复制域名",
+                        selected = false,
+                        onClick = {
+                            clipboard.setText(AnnotatedString(entry.domain))
+                            onCopy("域名", entry.domain)
+                        },
+                    )
+                    if (entry.rule.isNotBlank()) {
+                        FilterPillButton(
+                            label = "复制规则",
+                            selected = false,
+                            onClick = {
+                                clipboard.setText(AnnotatedString(entry.rule))
+                                onCopy("规则", entry.rule)
+                            },
+                        )
+                    }
+                    FilterPillButton(
+                        label = if (entry.blocked) "AI 误杀排查" else "AI 判定",
+                        selected = false,
+                        enabled = !aiRunning,
+                        onClick = onAiAnalyze,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DualTonalButton(
+                        text = "关闭",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DualPrimaryButton(
+                        text = if (entry.blocked) "放行此域名" else "拦截此域名",
+                        enabled = !busy,
+                        onClick = if (entry.blocked) onAllow else onBlock,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatusPill(text = statusLabel, containerColor = statusBg, contentColor = statusFg)
+                if (entry.reason.isNotBlank()) {
+                    Text(
+                        text = entry.reason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                }
+            }
+            DetailMetaRow(label = "归属应用", value = appDisplay)
+            if (sdk != null) {
+                DetailMetaRow(label = "SDK 识别", value = "疑似 $sdk")
+            }
+            if (entry.rule.isNotBlank()) {
+                DetailMetaRow(label = "命中规则", value = entry.rule)
+            }
+            if (sourceDisplay.isNotBlank()) {
+                DetailMetaRow(label = "规则来源", value = sourceDisplay)
+            }
+            if (entry.cname.isNotBlank()) {
+                DetailMetaRow(label = "CNAME", value = entry.cname)
+            }
+            if (protoDisplay.isNotBlank()) {
+                DetailMetaRow(label = "查询信息", value = protoDisplay)
+            }
+            if (entry.upstream.isNotBlank()) {
+                DetailMetaRow(label = "解析路径", value = entry.upstream)
+            }
+            if (entry.source.isNotBlank()) {
+                DetailMetaRow(label = "记录来源", value = entry.source)
+            }
+            if (timeDisplay.isNotBlank()) {
+                DetailMetaRow(label = "时间", value = timeDisplay)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailMetaRow(label: String, value: String) {
+    val tokens = LocalAppTokens.current
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tokens.onCanvasSecondary,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = tokens.onCanvas,
+        )
     }
 }
 
