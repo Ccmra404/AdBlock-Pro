@@ -1398,3 +1398,31 @@ func TestRewriteFilterLifecycleAndCheckHost(t *testing.T) {
 		t.Fatalf("remove rewrite = %d: %s", status, raw)
 	}
 }
+
+func TestQueryLogWhiteListReason(t *testing.T) {
+	env := newTestEnv(t, nil)
+	enabled := true
+	if err := env.store.SetQueryLog(config.QueryLogUpdate{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	env.qlog.Configure(querylog.Settings{Enabled: true})
+	env.addEntry(querylog.Entry{
+		Time:     time.Now(),
+		QName:    "allow.example",
+		QType:    dns.TypeA,
+		Verdict:  querylog.VerdictAllowed,
+		Rule:     "@@||allow.example^",
+		ListID:   "12",
+		RCode:    dns.RcodeSuccess,
+		Upstream: "load_balance 223.5.5.5:53",
+	})
+	var page queryLogResponse
+	env.mustJSON(http.MethodGet, "/control/querylog?limit=5", nil, &page)
+	if len(page.Data) != 1 {
+		t.Fatalf("data = %d, want 1", len(page.Data))
+	}
+	got := page.Data[0]
+	if got.Reason != "NotFilteredWhiteList" || got.FilterID != 12 || got.Rule != "@@||allow.example^" {
+		t.Fatalf("whitelist entry = %+v", got)
+	}
+}
