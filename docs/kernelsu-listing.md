@@ -12,7 +12,7 @@ AdBlock Pro is a local DNS ad-blocking, per-app filtering, and domain-analysis m
 - **VPN / TUN & Proxy Compatibility**: Automatically detects active L3 TUN (including custom interface names via `tun_flags`, excluding L2 TAP), `wg*` / `utun*` / `tailscale*` interfaces, and NetProxy `TUN` or non-`Direct` `eBPF` modes to pause DNS takeover without stopping the core; verified `NetProxy eBPF + Direct` mode can coexist when no tunnel interface is active.
 - **Domain Observation & Multi-Type Check**: Observe recent DNS queries for a target app (with optional SNI observation), inspect rule matches across `A` / `AAAA` / `HTTPS` with subscription source names, and add domains to personal allow/block lists or prepare a user-confirmed GitHub Issue candidate for community shared rules.
 - **Optional AI-Assisted Classification**: Configure an OpenAI-compatible endpoint (such as DeepSeek, OpenAI, OpenRouter, or local Ollama) to classify user-selected observed domains before manual confirmation. No domains are sent without explicit user action, and personal/shared lists are never modified automatically.
-- **Modern WebUI & Backup**: Material / Miuix interface styles, minimal-white default theme with light/dark/system modes and multi-level font scaling, unified subscription catalog, block/cache policy, operation logs, and verified configuration backup/restore.
+- **Modern WebUI & Backup**: Unified Miuix-style interface with a minimal-white default theme, light/dark/system modes, multi-level font scaling, unified subscription catalog, block/cache policy, operation logs, and verified configuration backup/restore.
 
 ## Requirements & Boundaries
 
