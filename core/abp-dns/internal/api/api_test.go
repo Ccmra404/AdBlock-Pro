@@ -193,7 +193,7 @@ func TestStatusAndNative(t *testing.T) {
 
 	var status statusResponse
 	env.mustJSON(http.MethodGet, "/control/status", nil, &status)
-	if status.Engine != EngineName || status.Version != "test" || !status.Running {
+	if status.APIVersion != APIVersion || status.Engine != EngineName || status.Version != "test" || !status.Running {
 		t.Fatalf("status = %+v", status)
 	}
 	if len(status.DNSAddresses) != 1 || status.DNSPort == 0 {
@@ -205,7 +205,7 @@ func TestStatusAndNative(t *testing.T) {
 
 	var native nativeStatusResponse
 	env.mustJSON(http.MethodGet, "/api/v1/status", nil, &native)
-	if native.Engine != EngineName || native.CacheEntries != 7 {
+	if native.APIVersion != APIVersion || native.Engine != EngineName || native.CacheEntries != 7 {
 		t.Fatalf("native = %+v", native)
 	}
 	if native.DisplayName != DisplayName {

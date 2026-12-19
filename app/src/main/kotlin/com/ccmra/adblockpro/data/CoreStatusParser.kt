@@ -29,6 +29,7 @@ object CoreStatusParser {
             queriesBlocked = integer(queries, "blocked") ?: 0L,
             avgDurationMs = number(queries, "avg_duration_ms") ?: 0.0,
             queryLogEnabled = boolean(body, "querylog_enabled"),
+            apiVersion = integer(body, "api_version")?.toInt(),
         )
     }
 
