@@ -1448,6 +1448,11 @@ fun FeedbackModal(
     var description by remember { mutableStateOf("") }
     var contact by remember { mutableStateOf("") }
     var includeDiag by remember { mutableStateOf(true) }
+    var attachSuspects by remember { mutableStateOf(false) }
+    var suspectLoading by remember { mutableStateOf(false) }
+    var suspectError by remember { mutableStateOf<String?>(null) }
+    var suspectCandidates by remember { mutableStateOf<List<AppDataParsers.SuspectDomainCandidate>>(emptyList()) }
+    var selectedSuspectDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var previewOpen by remember { mutableStateOf(false) }
     var previewBusy by remember { mutableStateOf(false) }
@@ -1463,6 +1468,16 @@ fun FeedbackModal(
 
     val cleanDesc = description.trim()
     val descValid = cleanDesc.length >= 6 && cleanDesc.toByteArray(Charsets.UTF_8).size >= 6
+    val selectedSuspectList = remember(attachSuspects, kind, suspectCandidates, selectedSuspectDomains) {
+        if (kind == "ad_leak" && attachSuspects) {
+            suspectCandidates.filter { it.domain in selectedSuspectDomains }.take(10)
+        } else {
+            emptyList()
+        }
+    }
+    val effectiveDescription = remember(description, selectedSuspectList) {
+        AppDataParsers.appendSuspectDomains(description, selectedSuspectList)
+    }
 
     fun invalidatePreview() {
         previewText = ""
@@ -1487,11 +1502,13 @@ fun FeedbackModal(
                                 error = null
                                 exportPath = null
                                 try {
-                                    val reply = repository.submitFeedback(kind, description, contact, includeDiag)
+                                    val reply = repository.submitFeedback(kind, effectiveDescription, contact, includeDiag)
                                     if (reply.ok && reply.id.isNotBlank()) {
                                         receiptId = reply.id
                                         description = ""
                                         contact = ""
+                                        attachSuspects = false
+                                        selectedSuspectDomains = emptySet()
                                         invalidatePreview()
                                         previewOpen = false
                                         onShowMessage("反馈已提交：${reply.id}")
@@ -1512,7 +1529,7 @@ fun FeedbackModal(
                                 exporting = true
                                 error = null
                                 try {
-                                    val reply = repository.exportFeedbackBundle(kind, description, contact, includeDiag)
+                                    val reply = repository.exportFeedbackBundle(kind, effectiveDescription, contact, includeDiag)
                                     if (reply.ok && reply.path.isNotBlank()) {
                                         exportPath = reply.path
                                         onShowMessage("诊断包已导出：${reply.path}")
@@ -1694,6 +1711,117 @@ fun FeedbackModal(
                     readOnly = submitting,
                 )
 
+                // Opt-in suspect unblocked domains (方案 B): default unchecked, kept physically
+                // separate from the sanitized diagnostic archive (`diag-export.sh`).
+                if (kind == "ad_leak") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(tokens.cardHigh.copy(alpha = 0.55f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val toggleSuspects: (Boolean) -> Unit = { checked ->
+                            attachSuspects = checked
+                            invalidatePreview()
+                            if (checked && suspectCandidates.isEmpty() && !suspectLoading) {
+                                scope.launch {
+                                    suspectLoading = true
+                                    suspectError = null
+                                    try {
+                                        val res = repository.loadQueryLog(limit = 200)
+                                        if (res.ok) {
+                                            suspectCandidates = AppDataParsers.selectSuspectUnblockedDomains(res.entries, limit = 10)
+                                        } else {
+                                            suspectError = res.error.ifBlank { "无法读取本地查询日志" }
+                                        }
+                                    } finally {
+                                        suspectLoading = false
+                                    }
+                                }
+                            } else if (!checked) {
+                                selectedSuspectDomains = emptySet()
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            DualCheckbox(
+                                checked = attachSuspects,
+                                enabled = !submitting,
+                                onCheckedChange = toggleSuspects,
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(enabled = !submitting) { toggleSuspects(!attachSuspects) },
+                            ) {
+                                Text(
+                                    text = "附带我挑选的疑似漏拦域名（最多 10 条）",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = tokens.onCanvas,
+                                )
+                                Text(
+                                    text = "默认不附带，勾选后仅以明文追加到反馈说明中，不写入脱敏诊断包",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.onCanvasSecondary,
+                                )
+                            }
+                        }
+                        if (attachSuspects) {
+                            when {
+                                suspectLoading -> Text(
+                                    text = "正在扫描最近 200 条本地查询…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.onCanvasSecondary,
+                                )
+                                !suspectError.isNullOrBlank() -> Text(
+                                    text = suspectError!!,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.red,
+                                )
+                                suspectCandidates.isEmpty() -> Text(
+                                    text = "近期未发现匹配已知广告 SDK 特征的放行域名",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.onCanvasSecondary,
+                                )
+                                else -> {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        suspectCandidates.forEach { item ->
+                                            val chosen = item.domain in selectedSuspectDomains
+                                            FilterPillButton(
+                                                label = "${item.domain} · x${item.count}",
+                                                selected = chosen,
+                                                onClick = {
+                                                    selectedSuspectDomains = if (chosen) {
+                                                        selectedSuspectDomains - item.domain
+                                                    } else if (selectedSuspectDomains.size < 10) {
+                                                        selectedSuspectDomains + item.domain
+                                                    } else {
+                                                        selectedSuspectDomains
+                                                    }
+                                                    invalidatePreview()
+                                                },
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "已勾选 ${selectedSuspectList.size} / 10 条（点「预览」可查看最终提交内容）",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.onCanvasSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Compact, low-emphasis privacy/diagnostics attachment row (industry standard:
                 // secondary option uses Checkbox + inline preview link so it never competes with
                 // the main text input or primary submit CTA).
@@ -1747,7 +1875,7 @@ fun FeedbackModal(
                                             previewBusy = true
                                             previewError = null
                                             try {
-                                                val (txt, err) = repository.previewFeedback(kind, description, contact, includeDiag)
+                                                val (txt, err) = repository.previewFeedback(kind, effectiveDescription, contact, includeDiag)
                                                 if (err != null) {
                                                     previewError = err
                                                 } else {

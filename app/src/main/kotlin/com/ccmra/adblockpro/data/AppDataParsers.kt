@@ -73,6 +73,62 @@ object AppDataParsers {
                 .thenBy { it.first.domain },
         ).map { it.first }
 
+    /**
+     * Collects allowed, non-whitelisted, non-rewritten query-log entries matching
+     * built-in ad/analytics SDK signatures so the user can explicitly pick up to
+     * [limit] suspect domains to attach to an `ad_leak` feedback submission.
+     */
+    data class SuspectDomainCandidate(
+        val domain: String,
+        val sdkHint: String,
+        val count: Int,
+    )
+
+    fun selectSuspectUnblockedDomains(
+        entries: List<QueryLogEntry>,
+        limit: Int = 10,
+    ): List<SuspectDomainCandidate> {
+        if (limit <= 0) return emptyList()
+        val counts = LinkedHashMap<String, Pair<String, Int>>()
+        for (entry in entries) {
+            if (entry.blocked || entry.whitelisted || entry.rewritten) continue
+            val domain = normalizeDomain(entry.domain)
+            if (domain.isEmpty()) continue
+            val hint = matchSdkHint(domain) ?: continue
+            val prev = counts[domain]
+            counts[domain] = hint to ((prev?.second ?: 0) + 1)
+        }
+        return counts.entries
+            .map { (domain, pair) -> SuspectDomainCandidate(domain, pair.first, pair.second) }
+            .sortedWith(compareByDescending<SuspectDomainCandidate> { it.count }.thenBy { it.domain })
+            .take(limit)
+    }
+
+    /**
+     * Appends user-selected suspect unblocked domains as a separate plain-text
+     * section in the feedback description (never mixed into the sanitized diagnostic bundle).
+     */
+    fun appendSuspectDomains(
+        description: String,
+        selected: List<SuspectDomainCandidate>,
+        maxItems: Int = 10,
+        maxChars: Int = 2000,
+    ): String {
+        val base = description.trim()
+        val picked = selected.take(maxItems.coerceAtLeast(0))
+        if (picked.isEmpty()) return base
+        val block = buildString {
+            append("[疑似漏拦域名（用户手动勾选）]\n")
+            picked.forEach { item ->
+                append("- ").append(item.domain).append(" (").append(item.sdkHint)
+                if (item.count > 0) append(", x").append(item.count)
+                append(")\n")
+            }
+        }.trimEnd()
+        val combined = if (base.isEmpty()) block else "$base\n\n$block"
+        return if (combined.length <= maxChars) combined else combined.take(maxChars)
+    }
+
     /** Parses `top_blocked_domains` and `top_queried_domains` from `GET /api/v1/stats`. */
     fun parseTopDomains(body: String): TopDomainsSnapshot {
         if (body.isBlank()) return TopDomainsSnapshot()

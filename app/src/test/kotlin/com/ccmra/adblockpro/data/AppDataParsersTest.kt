@@ -365,4 +365,41 @@ class AppDataParsersTest {
         assertEquals("快手联盟", AppDataParsers.matchSdkHint("p1.adukwai.com"))
         assertEquals(null, AppDataParsers.matchSdkHint("api.github.com"))
     }
+
+    @Test
+    fun selectsAndFormatsSuspectUnblockedDomains() {
+        fun entry(domain: String, blocked: Boolean = false, reason: String = "NotFilteredNotFound") =
+            QueryLogEntry(
+                domain = domain,
+                qtype = "A",
+                blocked = blocked,
+                reason = reason,
+                rule = "",
+                cname = "",
+                clientUid = 10123,
+                elapsedMs = "2",
+                time = "",
+                source = "dns",
+            )
+        val entries = listOf(
+            entry("SDK.Sigmob.CN."),
+            entry("sdk.sigmob.cn"),
+            entry("adsmind.ugdtimg.com"),
+            entry("blocked.sigmob.cn", blocked = true, reason = "FilteredBlackList"),
+            entry("allow.sigmob.cn", blocked = false, reason = "NotFilteredWhiteList"),
+            entry("rw.sigmob.cn", blocked = false, reason = "Rewrite"),
+            entry("api.github.com"),
+        )
+        val picked = AppDataParsers.selectSuspectUnblockedDomains(entries, limit = 10)
+        assertEquals(2, picked.size)
+        assertEquals("sdk.sigmob.cn", picked[0].domain)
+        assertEquals(2, picked[0].count)
+        assertEquals("adsmind.ugdtimg.com", picked[1].domain)
+        assertEquals(1, picked[1].count)
+
+        assertEquals("打开京东仍弹开屏", AppDataParsers.appendSuspectDomains("打开京东仍弹开屏", emptyList()))
+        val formatted = AppDataParsers.appendSuspectDomains("打开京东仍弹开屏", picked)
+        assertTrue(formatted.contains("[疑似漏拦域名（用户手动勾选）]"))
+        assertTrue(formatted.contains("- sdk.sigmob.cn (Sigmob 聚合广告, x2)"))
+    }
 }
