@@ -93,7 +93,7 @@ object AppDataParsers {
         for (entry in entries) {
             if (entry.blocked || entry.whitelisted || entry.rewritten) continue
             val domain = normalizeDomain(entry.domain)
-            if (domain.isEmpty()) continue
+            if (domain.isEmpty() || domain.any { it <= ' ' } || !domain.contains('.')) continue
             val hint = matchSdkHint(domain) ?: continue
             val prev = counts[domain]
             counts[domain] = hint to ((prev?.second ?: 0) + 1)
@@ -105,8 +105,8 @@ object AppDataParsers {
     }
 
     /**
-     * Appends user-selected suspect unblocked domains as a separate plain-text
-     * section in the feedback description (never mixed into the sanitized diagnostic bundle).
+     * Appends whole user-selected suspect domain lines within [maxChars] without
+     * splitting UTF-16 surrogate pairs or emitting a partial header/domain line.
      */
     fun appendSuspectDomains(
         description: String,
@@ -114,19 +114,36 @@ object AppDataParsers {
         maxItems: Int = 10,
         maxChars: Int = 2000,
     ): String {
-        val base = description.trim()
+        val budget = maxChars.coerceAtLeast(0)
+        if (budget == 0) return ""
+        val base = trimSafeUtf16(description.trim(), budget)
         val picked = selected.take(maxItems.coerceAtLeast(0))
         if (picked.isEmpty()) return base
-        val block = buildString {
-            append("[疑似漏拦域名（用户手动勾选）]\n")
-            picked.forEach { item ->
-                append("- ").append(item.domain).append(" (").append(item.sdkHint)
+        val header = "[疑似漏拦域名（用户手动勾选）]"
+        val prefix = if (base.isEmpty()) header else "$base\n\n$header"
+        if (prefix.length >= budget) return base
+        val out = StringBuilder(prefix)
+        var added = 0
+        for (item in picked) {
+            val line = buildString {
+                append('\n').append("- ").append(item.domain).append(" (").append(item.sdkHint)
                 if (item.count > 0) append(", x").append(item.count)
-                append(")\n")
+                append(')')
             }
-        }.trimEnd()
-        val combined = if (base.isEmpty()) block else "$base\n\n$block"
-        return if (combined.length <= maxChars) combined else combined.take(maxChars)
+            if (out.length + line.length > budget) break
+            out.append(line)
+            added++
+        }
+        return if (added > 0) out.toString() else base
+    }
+
+    private fun trimSafeUtf16(s: String, maxChars: Int): String {
+        if (s.length <= maxChars) return s
+        var end = maxChars
+        if (end > 0 && s[end - 1].isHighSurrogate()) {
+            end--
+        }
+        return s.substring(0, end)
     }
 
     /** Parses `top_blocked_domains` and `top_queried_domains` from `GET /api/v1/stats`. */

@@ -385,9 +385,12 @@ class AppDataParsersTest {
             entry("SDK.Sigmob.CN."),
             entry("sdk.sigmob.cn"),
             entry("adsmind.ugdtimg.com"),
+            entry("bad domain.sigmob.cn"),
             entry("blocked.sigmob.cn", blocked = true, reason = "FilteredBlackList"),
             entry("allow.sigmob.cn", blocked = false, reason = "NotFilteredWhiteList"),
+            entry("allow2.sigmob.cn", blocked = false, reason = "filteredwhitelist"),
             entry("rw.sigmob.cn", blocked = false, reason = "Rewrite"),
+            entry("rw2.sigmob.cn", blocked = false, reason = "RewriteRule"),
             entry("api.github.com"),
         )
         val picked = AppDataParsers.selectSuspectUnblockedDomains(entries, limit = 10)
@@ -396,10 +399,27 @@ class AppDataParsersTest {
         assertEquals(2, picked[0].count)
         assertEquals("adsmind.ugdtimg.com", picked[1].domain)
         assertEquals(1, picked[1].count)
+        assertTrue(AppDataParsers.selectSuspectUnblockedDomains(entries, limit = 0).isEmpty())
+        assertEquals(1, AppDataParsers.selectSuspectUnblockedDomains(entries, limit = 1).size)
 
         assertEquals("打开京东仍弹开屏", AppDataParsers.appendSuspectDomains("打开京东仍弹开屏", emptyList()))
+        assertEquals("", AppDataParsers.appendSuspectDomains("abc", picked, maxChars = 0))
+        val blankBase = AppDataParsers.appendSuspectDomains("   ", picked)
+        assertTrue(blankBase.startsWith("[疑似漏拦域名（用户手动勾选）]"))
         val formatted = AppDataParsers.appendSuspectDomains("打开京东仍弹开屏", picked)
         assertTrue(formatted.contains("[疑似漏拦域名（用户手动勾选）]"))
         assertTrue(formatted.contains("- sdk.sigmob.cn (Sigmob 聚合广告, x2)"))
+        val zeroCount = AppDataParsers.appendSuspectDomains(
+            "x",
+            listOf(AppDataParsers.SuspectDomainCandidate("sdk.sigmob.cn", "Sigmob 聚合广告", 0)),
+        )
+        assertTrue(!zeroCount.contains("x0"))
+        // Whole-line budget never emits a partial header or domain line.
+        val fullBase = "a".repeat(1995)
+        assertEquals(fullBase, AppDataParsers.appendSuspectDomains(fullBase, picked, maxChars = 2000))
+        // High surrogate at the truncation boundary must not be left dangling.
+        val withEmoji = "a".repeat(1999) + "\uD83D\uDE00"
+        val trimmed = AppDataParsers.appendSuspectDomains(withEmoji, emptyList(), maxChars = 2000)
+        assertEquals(1999, trimmed.length)
     }
 }

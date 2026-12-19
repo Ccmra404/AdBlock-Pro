@@ -1450,12 +1450,14 @@ fun FeedbackModal(
     var includeDiag by remember { mutableStateOf(true) }
     var attachSuspects by remember { mutableStateOf(false) }
     var suspectLoading by remember { mutableStateOf(false) }
+    var suspectLoadToken by remember { mutableStateOf(0) }
     var suspectError by remember { mutableStateOf<String?>(null) }
     var suspectCandidates by remember { mutableStateOf<List<AppDataParsers.SuspectDomainCandidate>>(emptyList()) }
     var selectedSuspectDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var previewOpen by remember { mutableStateOf(false) }
     var previewBusy by remember { mutableStateOf(false) }
+    var previewRequestId by remember { mutableStateOf(0) }
     var previewText by remember { mutableStateOf("") }
     var previewError by remember { mutableStateOf<String?>(null) }
 
@@ -1480,6 +1482,8 @@ fun FeedbackModal(
     }
 
     fun invalidatePreview() {
+        previewRequestId++
+        previewBusy = false
         previewText = ""
         previewError = null
         previewOpen = false
@@ -1529,7 +1533,9 @@ fun FeedbackModal(
                                 exporting = true
                                 error = null
                                 try {
-                                    val reply = repository.exportFeedbackBundle(kind, effectiveDescription, contact, includeDiag)
+                                    // Keep offline diagnostic archive (`user-note.txt` inside zip/tar.gz)
+                                    // free of selected suspect domains to match the privacy disclosure.
+                                    val reply = repository.exportFeedbackBundle(kind, description, contact, includeDiag)
                                     if (reply.ok && reply.path.isNotBlank()) {
                                         exportPath = reply.path
                                         onShowMessage("诊断包已导出：${reply.path}")
@@ -1665,6 +1671,13 @@ fun FeedbackModal(
                             selected = kind == id,
                             onClick = {
                                 kind = id
+                                if (id != "ad_leak") {
+                                    suspectLoadToken++
+                                    suspectLoading = false
+                                    attachSuspects = false
+                                    selectedSuspectDomains = emptySet()
+                                    suspectError = null
+                                }
                                 invalidatePreview()
                             },
                         )
@@ -1678,7 +1691,7 @@ fun FeedbackModal(
                 ) {
                     Text("发生了什么（至少 6 字）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
                     Text(
-                        text = "${description.length} / 2000",
+                        text = "${effectiveDescription.length} / 2000",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.onCanvasSecondary,
                     )
@@ -1724,23 +1737,29 @@ fun FeedbackModal(
                     ) {
                         val toggleSuspects: (Boolean) -> Unit = { checked ->
                             attachSuspects = checked
+                            suspectError = null
                             invalidatePreview()
-                            if (checked && suspectCandidates.isEmpty() && !suspectLoading) {
+                            if (checked && !suspectLoading) {
+                                val reqToken = ++suspectLoadToken
                                 scope.launch {
                                     suspectLoading = true
-                                    suspectError = null
                                     try {
                                         val res = repository.loadQueryLog(limit = 200)
+                                        if (reqToken != suspectLoadToken || !attachSuspects) return@launch
                                         if (res.ok) {
                                             suspectCandidates = AppDataParsers.selectSuspectUnblockedDomains(res.entries, limit = 10)
                                         } else {
                                             suspectError = res.error.ifBlank { "无法读取本地查询日志" }
                                         }
                                     } finally {
-                                        suspectLoading = false
+                                        if (reqToken == suspectLoadToken) {
+                                            suspectLoading = false
+                                        }
                                     }
                                 }
                             } else if (!checked) {
+                                suspectLoadToken++
+                                suspectLoading = false
                                 selectedSuspectDomains = emptySet()
                             }
                         }
@@ -1751,13 +1770,13 @@ fun FeedbackModal(
                         ) {
                             DualCheckbox(
                                 checked = attachSuspects,
-                                enabled = !submitting,
+                                enabled = !submitting && !exporting,
                                 onCheckedChange = toggleSuspects,
                             )
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable(enabled = !submitting) { toggleSuspects(!attachSuspects) },
+                                    .clickable(enabled = !submitting && !exporting) { toggleSuspects(!attachSuspects) },
                             ) {
                                 Text(
                                     text = "附带我挑选的疑似漏拦域名（最多 10 条）",
@@ -1765,7 +1784,7 @@ fun FeedbackModal(
                                     color = tokens.onCanvas,
                                 )
                                 Text(
-                                    text = "默认不附带，勾选后仅以明文追加到反馈说明中，不写入脱敏诊断包",
+                                    text = "默认不附带，勾选后仅以明文追加到在线反馈说明中，不写入脱敏诊断包",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = tokens.onCanvasSecondary,
                                 )
@@ -1784,7 +1803,7 @@ fun FeedbackModal(
                                     color = tokens.red,
                                 )
                                 suspectCandidates.isEmpty() -> Text(
-                                    text = "近期未发现匹配已知广告 SDK 特征的放行域名",
+                                    text = "近期未发现匹配已知广告 SDK 特征的放行域名（若已关闭查询日志也会为空）",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = tokens.onCanvasSecondary,
                                 )
@@ -1799,6 +1818,7 @@ fun FeedbackModal(
                                                 label = "${item.domain} · x${item.count}",
                                                 selected = chosen,
                                                 onClick = {
+                                                    if (submitting || exporting) return@FilterPillButton
                                                     selectedSuspectDomains = if (chosen) {
                                                         selectedSuspectDomains - item.domain
                                                     } else if (selectedSuspectDomains.size < 10) {
@@ -1811,10 +1831,15 @@ fun FeedbackModal(
                                             )
                                         }
                                     }
+                                    val omitted = selectedSuspectList.count { !effectiveDescription.contains("- ${it.domain} ") }
                                     Text(
-                                        text = "已勾选 ${selectedSuspectList.size} / 10 条（点「预览」可查看最终提交内容）",
+                                        text = if (omitted > 0) {
+                                            "已勾选 ${selectedSuspectList.size} / 10 条（因 2000 字上限，有 $omitted 条未写入）"
+                                        } else {
+                                            "已勾选 ${selectedSuspectList.size} / 10 条（点「预览」可查看最终提交内容）"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.onCanvasSecondary,
+                                        color = if (omitted > 0) tokens.amber else tokens.onCanvasSecondary,
                                     )
                                 }
                             }
@@ -1871,18 +1896,22 @@ fun FeedbackModal(
                                 .clickable {
                                     previewOpen = !previewOpen
                                     if (previewOpen && descValid && previewText.isBlank() && !previewBusy) {
+                                        val reqId = ++previewRequestId
                                         scope.launch {
                                             previewBusy = true
                                             previewError = null
                                             try {
                                                 val (txt, err) = repository.previewFeedback(kind, effectiveDescription, contact, includeDiag)
+                                                if (reqId != previewRequestId) return@launch
                                                 if (err != null) {
                                                     previewError = err
                                                 } else {
                                                     previewText = txt
                                                 }
                                             } finally {
-                                                previewBusy = false
+                                                if (reqId == previewRequestId) {
+                                                    previewBusy = false
+                                                }
                                             }
                                         }
                                     }
