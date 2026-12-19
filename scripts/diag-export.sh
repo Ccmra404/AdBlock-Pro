@@ -982,6 +982,39 @@ logs_found=0
   printf 'dns_policy_block_httpdns=%s\ndns_policy_block_doh_canary=%s\ndns_policy_ipv6_mode=%s\n' "$httpdns_mode" "$doh_canary_mode" "$ipv6_mode"
   printf 'subscriptions_enabled=%s\nsubscriptions_total=%s\n' "$subs_enabled" "$subs_total"
   printf 'blacklist_entries=%s\nwhitelist_entries=%s\n' "$bl_count" "$wl_count"
+  # Aggregate category counts only from /control/stats over local UDS (never query logs or domains).
+  sdk_counts=unavailable
+  sdk_sock=${ABP_CONTROL_SOCK:-$AGH/run/abp-dns.sock}
+  sdk_curl=${ABP_CURL_BIN:-}
+  if [ -z "$sdk_curl" ] && [ -x "$AGH/bin/curl" ]; then sdk_curl=$AGH/bin/curl; fi
+  if [ -z "$sdk_curl" ] && command -v curl >/dev/null 2>&1; then sdk_curl=$(command -v curl); fi
+  if [ -S "$sdk_sock" ] && [ -n "$sdk_curl" ]; then
+    sdk_raw=$("$BB" timeout 3 "$sdk_curl" --unix-socket "$sdk_sock" --noproxy '*' --silent --fail --connect-timeout 1 --max-time 2 http://localhost/control/stats 2>/dev/null)
+    if [ -n "$sdk_raw" ]; then
+      sdk_parsed=$(printf '%s' "$sdk_raw" | "$BB" awk '
+        {
+          if (match($0, /"unblocked_sdk_counts"[[:space:]]*:[[:space:]]*\{[^}]*\}/)) {
+            seg = substr($0, RSTART, RLENGTH)
+            sub(/.*\{/, "", seg); sub(/\}.*/, "", seg)
+            out = ""
+            n = split(seg, items, ",")
+            for (i = 1; i <= n; i++) {
+              item = items[i]
+              gsub(/[[:space:]"]/, "", item)
+              if (item ~ /^[a-z0-9_]+:[0-9]+$/) {
+                out = (out == "" ? item : out "," item)
+              }
+            }
+            print (out == "" ? "none" : out)
+            found = 1
+          }
+        }
+        END { if (!found) print "none" }
+      ' 2>/dev/null)
+      [ -n "$sdk_parsed" ] && sdk_counts=$sdk_parsed
+    fi
+  fi
+  printf 'unblocked_sdk_counts=%s\n' "$sdk_counts"
 } > "$stage/summary-facts.txt" 2>/dev/null
 
 # 6c. Redacted log tails, staged separately so the summary can shrink only
