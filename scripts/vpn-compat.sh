@@ -393,8 +393,24 @@ detect_nat_dns_hijack() {
   return 1
 }
 
+# Prefer the bounded Go detector (immune to BusyBox timeout/awk quirks).
+# Fall back to shell probing when the helper is absent or older than #252.
+probe_bootstrap_proxy_conflict() {
+  local bin="$AGH_DIR/bin/adblock-bootstrap" out
+  [ -x "$bin" ] || return 1
+  out=$("$bin" proxy-conflict 2>/dev/null) || return 1
+  case "$out" in
+    tproxy|nat_dns|none|unknown) printf '%s\n' "$out"; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 proxy_conflict() {
-  local cmds tp rc
+  local helper_out cmds tp rc
+  if helper_out=$(probe_bootstrap_proxy_conflict); then
+    printf '%s\n' "$helper_out"
+    return 0
+  fi
   cmds=$(netfilter_cmds)
   detect_tproxy "$cmds"; tp=$?
   [ "$tp" != 0 ] || { echo tproxy; return 0; }
@@ -408,15 +424,21 @@ proxy_conflict() {
 }
 
 detect_proxy() {
-  local tunnel np_status cmds
+  local tunnel np_status helper_out cmds
   detect_tunnel; tunnel=$?
   [ "$tunnel" != 0 ] || { pause_reason=vpn; return 0; }
-  cmds=$(netfilter_cmds)
-  # Treat single-table read failures (e.g. kernels without mangle) as absent
-  # here to avoid permanently pausing DNS takeover when no tunnel is active.
-  if detect_tproxy "$cmds" || detect_nat_dns_hijack "$cmds"; then
-    pause_reason=vpn
-    return 0
+  if helper_out=$(probe_bootstrap_proxy_conflict); then
+    case "$helper_out" in
+      tproxy|nat_dns) pause_reason=vpn; return 0 ;;
+    esac
+  else
+    cmds=$(netfilter_cmds)
+    # Treat single-table read failures (e.g. kernels without mangle) as absent
+    # here to avoid permanently pausing DNS takeover when no tunnel is active.
+    if detect_tproxy "$cmds" || detect_nat_dns_hijack "$cmds"; then
+      pause_reason=vpn
+      return 0
+    fi
   fi
   np_status=$(netproxy_status)
   case "$np_status" in
