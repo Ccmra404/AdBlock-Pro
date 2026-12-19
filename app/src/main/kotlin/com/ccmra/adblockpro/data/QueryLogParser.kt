@@ -13,7 +13,12 @@ data class QueryLogEntry(
     val time: String,
     val source: String,
     val status: String = "",
-)
+) {
+    val rewritten: Boolean
+        get() = reason in REWRITE_REASONS
+}
+
+private val REWRITE_REASONS = setOf("Rewrite", "RewriteEtcHosts", "RewriteRule", "Rewritten")
 
 /** Parsed payload of `GET /api/v1/querylog`. */
 data class QueryLogPayload(

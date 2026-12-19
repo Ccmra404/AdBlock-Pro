@@ -121,6 +121,7 @@ private enum class VerdictFilter(val label: String) {
     ALL("全部"),
     BLOCKED("已拦截"),
     ALLOWED("未拦截"),
+    REWRITTEN("已重写"),
 }
 
 /**
@@ -1251,6 +1252,7 @@ private fun LiveStreamSection(
                 VerdictFilter.ALL -> true
                 VerdictFilter.BLOCKED -> e.blocked
                 VerdictFilter.ALLOWED -> !e.blocked
+                VerdictFilter.REWRITTEN -> e.rewritten
             }
             if (!okVerdict) return@filter false
             if (q.isEmpty()) return@filter true
@@ -1415,7 +1417,9 @@ private fun LiveStreamSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val hasRewritten = entries.any { it.rewritten }
             VerdictFilter.entries.forEach { f ->
+                if (f == VerdictFilter.REWRITTEN && !hasRewritten && verdict != f) return@forEach
                 FilterPillButton(label = f.label, selected = verdict == f, onClick = { onVerdictChange(f) })
             }
             FilterPillButton(
@@ -1527,15 +1531,31 @@ private fun LiveQueryCompactRow(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
+            val pillLabel = when {
+                entry.blocked -> "已拦截"
+                entry.rewritten -> "已重写"
+                else -> "已放行"
+            }
+            val pillBg = when {
+                entry.blocked -> tokens.redContainer
+                entry.rewritten -> tokens.accentContainer
+                else -> tokens.greenContainer
+            }
+            val pillFg = when {
+                entry.blocked -> tokens.onRedContainer
+                entry.rewritten -> tokens.onAccentContainer
+                else -> tokens.onGreenContainer
+            }
             StatusPill(
-                text = if (entry.blocked) "已拦截" else "已放行",
-                containerColor = if (entry.blocked) tokens.redContainer else tokens.greenContainer,
-                contentColor = if (entry.blocked) tokens.onRedContainer else tokens.onGreenContainer,
+                text = pillLabel,
+                containerColor = pillBg,
+                contentColor = pillFg,
             )
         }
         val meta = buildList {
             if (!appLabel.isNullOrBlank()) add(appLabel)
             else if (entry.clientUid > 0) add("UID ${entry.clientUid}")
+            if (entry.rewritten && entry.rule.isNotBlank()) add(entry.rule)
             if (sdk != null) add("疑似 $sdk")
             if (entry.qtype.isNotBlank()) add(entry.qtype)
             if (entry.elapsedMs.isNotBlank()) add("${entry.elapsedMs} ms")
