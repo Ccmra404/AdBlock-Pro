@@ -203,6 +203,20 @@ test('per-app TPROXY installs the mangle chain and leaves policy rules to abp-dn
   assert(!f.ipLog().includes(' dport '), 'no iprule dport syntax may be used: ' + f.ipLog());
 });
 
+test('re-enabling TPROXY across a soft reboot does not fall back to REDIRECT', t => {
+  const f = fixture(t);
+  const probe = f.makeBinary('abp-dns', '#!/bin/sh\nexit 0\n');
+  let r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ABP_DNS_BIN: probe });
+  assert.equal(r.status, 0, r.stderr);
+  // Second enable with ADGUARD_TPROXY_DNS already present in mangle.
+  r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ABP_DNS_BIN: probe });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert.deepEqual(state['mangle:PREROUTING'], ['-j ADGUARD_TPROXY_DNS']);
+  assert.equal(state['mangle:ADGUARD_TPROXY_PROBE'], undefined);
+  assert.equal(state['nat:ADGUARD_REDIRECT_DNS'], undefined);
+});
+
 test('default mode still uses nat REDIRECT', t => {
   const f = fixture(t);
   const r = f.run('enable');

@@ -38,8 +38,8 @@ type watchdogFuseState struct {
 	Reason    string    `json:"reason,omitempty"`
 	ExitCode  int       `json:"exit_code"`
 	Stderr    string    `json:"stderr_tail,omitempty"`
-	Failures  int       `json:"failures,omitempty"`
-	TrippedAt time.Time `json:"tripped_at,omitempty"`
+	Failures  int        `json:"failures,omitempty"`
+	TrippedAt *time.Time `json:"tripped_at,omitempty"`
 }
 
 // tailBuffer retains only the last max bytes written, keeping RSS bounded
@@ -152,13 +152,14 @@ func runWatchdogLoop(ctx context.Context, statePath string, deps watchdogDeps) (
 		now := deps.Now()
 		count, tripped, backoff := tracker.record(now)
 		if tripped {
+			trippedAt := now.UTC()
 			state := watchdogFuseState{
 				Tripped:   true,
 				Reason:    fmt.Sprintf("core exited %d times within %s", count, watchdogWindow),
 				ExitCode:  exitCode,
 				Stderr:    trimStderrTail(stderrTail),
 				Failures:  count,
-				TrippedAt: now.UTC(),
+				TrippedAt: &trippedAt,
 			}
 			var failOpenErr error
 			if deps.FailOpen != nil {
