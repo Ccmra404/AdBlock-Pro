@@ -75,7 +75,7 @@ case "$netproxy" in
 esac
 printf 'diag_netproxy=%s\n[网络] NetProxy：%s。\n' "$netproxy" "$text"
 
-proxy_conflict=$("$BB" sh "$AGH_DIR/scripts/vpn-compat.sh" proxy-conflict 2>/dev/null) || proxy_conflict=unknown
+proxy_conflict=$("$BB" timeout 4 "$BB" sh "$AGH_DIR/scripts/vpn-compat.sh" proxy-conflict 2>/dev/null) || proxy_conflict=unknown
 case "$proxy_conflict" in
   tproxy) conflict_text='检测到第三方 TPROXY 规则' ;;
   nat_dns) conflict_text='检测到第三方 53 端口 NAT 劫持规则' ;;

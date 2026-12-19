@@ -220,4 +220,8 @@ test('reports third-party TPROXY and NAT port-53 hijack conflicts with warnings'
   const natDns = f.run({ PROXY_CONFLICT_MOCK: 'nat_dns' });
   assert.equal(natDns.diag_third_party_proxy, 'nat_dns');
   assert.match(natDns.text, /检测到其他代理规则（检测到第三方 53 端口 NAT 劫持规则）/);
+
+  const unknown = f.run({ PROXY_CONFLICT_MOCK: 'garbage' });
+  assert.equal(unknown.diag_third_party_proxy, 'unknown');
+  assert.doesNotMatch(unknown.text, /检测到其他代理规则/);
 });
