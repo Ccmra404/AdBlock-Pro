@@ -1284,6 +1284,7 @@ test('App-aligned layout polish: overview top-blocked chip, rules tool placement
     state: 'active',
     filtering_enabled: 'true',
     dns_takeover: 'on',
+    vpn_compat: 'on',
     dns_redirect: '1',
     dns_core_running: '1',
     blocked: '12345',
@@ -1310,4 +1311,7 @@ test('App-aligned layout polish: overview top-blocked chip, rules tool placement
   const dangerIdx = settings.indexOf('class="backup-danger-zone"');
   assert.ok(dangerIdx > 0);
   assert.ok(settings.indexOf('data-action="restore-defaults"') > dangerIdx, 'restore-defaults sits inside danger zone');
+  assert.doesNotMatch(settings, /settings-warning/, 'VPN warning stays hidden while VPN compat is on');
+  h.state.status.vpn_compat = 'off';
+  assert.match(h.managePage(), /settings-warning/, 'VPN warning appears when VPN compat is off');
 });

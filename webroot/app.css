@@ -385,6 +385,11 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .notice-action:active{background:var(--primary-container)}
 .notice-action-muted{color:var(--muted);font-weight:500}
 .notice-action-primary{color:var(--primary);font-weight:700}
+.notice-history-list{display:grid;gap:10px}
+.notice-history-item{display:grid;gap:6px;padding:12px 14px;border-radius:16px;background:var(--surface-high)}
+.notice-history-meta{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.notice-history-title{margin:0;font-size:.9375rem;font-weight:650;line-height:1.4;color:var(--ink)}
+.notice-history-links{display:flex;justify-content:flex-end}
 
 /* Settings: a single feedback entry opens the dedicated modal sheet. */
 .diag-path{margin:.25rem 0 0;overflow-wrap:anywhere}
@@ -449,6 +454,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 
 /* 5-tab UX polish */
 .settings-stack :is(#trusted-wifi-panel,#dns-settings-panel,#ai-settings-panel,#app-filter-panel,#dns-policy-panel,#backup-panel):empty{display:none}
+#vpn-compat-warn-host:empty{display:none}
 .dns-policy-page{display:grid;gap:.5rem;margin-top:var(--space-3)}
 .dns-policy-page>.section-title{margin-bottom:0}
 .dns-policy-page .dns-policy-fields{margin-top:.25rem}

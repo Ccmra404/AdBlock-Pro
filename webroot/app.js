@@ -677,7 +677,7 @@ const NOTICE_MAX = 3;
 const NOTICE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HTTPS_URL = /^https:\/\/[^\s"'`<>]+$/;
 
-function parseNoticeList(stdout) {
+function parseNoticeList(stdout, max = NOTICE_MAX) {
   const lines = String(stdout ?? '').trim().split(/\r?\n/).filter(Boolean);
   const last = lines[lines.length - 1] || '';
   let doc;
@@ -698,8 +698,9 @@ function parseNoticeList(stdout) {
       body: typeof item.body === 'string' && item.body.length <= 1000 ? item.body : '',
       url: typeof item.url === 'string' && item.url.length <= 300 ? item.url : '',
       priority: item.priority === 'high' ? 'high' : 'normal',
+      read: item.read === true,
     });
-    if (notices.length >= NOTICE_MAX) break;
+    if (notices.length >= max) break;
   }
   return notices;
 }
@@ -752,6 +753,7 @@ function openNoticeModal(index = 0) {
 }
 function closeNoticeModal() {
   state.noticeOpen = false;
+  state.noticeHistoryMode = false;
   state.noticeIndex = 0;
   const dialog = $('#notice-modal');
   if (!dialog) return;
@@ -759,9 +761,37 @@ function closeNoticeModal() {
   else dialog.open = false;
   dialog.innerHTML = '';
 }
+function noticeHistoryModalMarkup() {
+  const list = Array.isArray(state.noticeHistory) ? state.noticeHistory : [];
+  const loading = Boolean(state.noticeHistoryLoading);
+  const body = loading && !list.length
+    ? '<p class="notice-text">正在读取历史公告…</p>'
+    : !list.length
+      ? '<p class="notice-text">暂无公告记录，可点击下方「刷新」重新拉取。</p>'
+      : `<div class="notice-history-list">${list.map(item => {
+          const hasLink = HTTPS_URL.test(String(item.url ?? ''));
+          const linkLabel = item.type === 'poll' ? '前往参与 ↗' : '查看详情 ↗';
+          const statusTag = item.read ? '<span class="tag">已读</span>' : '<span class="tag accent">未读</span>';
+          return `<article class="notice-history-item">
+            <div class="notice-history-meta"><span class="notice-eyebrow"><span class="notice-eyebrow-dot" aria-hidden="true"></span>${esc(noticeKindLabel(item))}</span>${statusTag}</div>
+            <h3 class="notice-history-title">${esc(item.title)}</h3>
+            ${item.body ? `<p class="notice-text">${esc(item.body)}</p>` : ''}
+            ${hasLink ? `<div class="notice-history-links"><button type="button" class="notice-action notice-action-primary" data-action="notice-history-link" data-url="${esc(item.url)}" data-notice-id="${esc(item.id)}">${linkLabel}</button></div>` : ''}
+          </article>`;
+        }).join('')}</div>`;
+  return `<div class="notice-card notice-history-card"><header class="notice-head"><span class="notice-eyebrow"><span class="notice-eyebrow-dot" aria-hidden="true"></span>公告与历史通知</span><button type="button" class="notice-action notice-action-muted" data-action="notice-history-refresh"${loading ? ' disabled' : ''}>${loading ? '刷新中…' : '刷新'}</button></header><div class="notice-body">${body}</div><footer class="notice-actions"><button type="button" class="notice-action notice-action-primary" data-action="notice-history-close">关闭</button></footer></div>`;
+}
 function renderNoticeModal() {
   const dialog = $('#notice-modal');
   if (!dialog) return;
+  if (state.noticeHistoryMode) {
+    dialog.innerHTML = noticeHistoryModalMarkup();
+    if (state.noticeOpen && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.open = true;
+    }
+    return;
+  }
   if (!state.notices.length) { closeNoticeModal(); return; }
   state.noticeIndex = Math.max(0, Math.min(state.noticeIndex, state.notices.length - 1));
   dialog.innerHTML = noticeModalMarkup();
@@ -777,9 +807,33 @@ function maybeAutoOpenNotice() {
   state.noticeAutoOpened = true;
   openNoticeModal(index);
 }
+let noticeHistoryRequestId = 0;
+async function loadNoticeHistory(force = false) {
+  const requestId = ++noticeHistoryRequestId;
+  state.noticeHistoryLoading = true;
+  if (state.noticeOpen && state.noticeHistoryMode) renderNoticeModal();
+  try {
+    const result = await exec(`${COMMAND} --notice ${force ? 'history-refresh' : 'history'}`);
+    if (requestId !== noticeHistoryRequestId) return;
+    if (Number(result?.errno) === 0) {
+      const items = parseNoticeList(result.stdout, 10);
+      state.noticeHistory = items;
+      state.notices = items.filter(item => !item.read).slice(0, NOTICE_MAX);
+      syncNoticeBell();
+    }
+  } catch {
+    if (requestId === noticeHistoryRequestId && !Array.isArray(state.noticeHistory)) state.noticeHistory = [];
+  } finally {
+    if (requestId === noticeHistoryRequestId) state.noticeHistoryLoading = false;
+  }
+  if (requestId === noticeHistoryRequestId && state.noticeOpen && state.noticeHistoryMode) renderNoticeModal();
+}
 function openNoticeFromBell() {
-  if (!state.notices.length) { toast('暂无新公告'); return; }
-  openNoticeModal(0);
+  state.noticeHistoryMode = true;
+  state.noticeOpen = true;
+  if (!Array.isArray(state.noticeHistory)) state.noticeHistory = state.notices.map(item => ({ ...item, read: false }));
+  renderNoticeModal();
+  void loadNoticeHistory(false);
 }
 function handleNoticeBackdrop(event) {
   const dialog = $('#notice-modal');
@@ -809,9 +863,11 @@ async function loadNotices(force = false) {
 async function dismissNotice(id) {
   if (!NOTICE_ID.test(String(id ?? ''))) return false;
   const previous = state.notices;
+  const previousHistory = Array.isArray(state.noticeHistory) ? state.noticeHistory : null;
   state.notices = state.notices.filter(item => item.id !== id);
+  if (previousHistory) state.noticeHistory = previousHistory.map(item => (item.id === id ? { ...item, read: true } : item));
   syncNoticeBell();
-  if (state.notices.length) renderNoticeModal();
+  if (state.noticeHistoryMode || state.notices.length) renderNoticeModal();
   else if (state.noticeOpen) {
     const dialog = $('#notice-modal');
     if (dialog) dialog.innerHTML = '';
@@ -819,9 +875,10 @@ async function dismissNotice(id) {
   try {
     const result = await exec(`${COMMAND} --notice dismiss ${shellArg(id)}`);
     if (Number(result?.errno) === 0) state.notices = parseNoticeList(result.stdout);
-    else { state.notices = previous; toast('忽略公告失败，请稍后重试'); }
+    else { state.notices = previous; if (previousHistory) state.noticeHistory = previousHistory; toast('忽略公告失败，请稍后重试'); }
   } catch {
     state.notices = previous;
+    if (previousHistory) state.noticeHistory = previousHistory;
     toast('忽略公告失败，请稍后重试');
   }
   syncNoticeBell();
@@ -2240,6 +2297,11 @@ async function removeTrustedWifi(name) {
   await saveTrustedWifi(state.trustedWifiList.filter(item => item !== target), `已移除「${target}」`);
 }
 
+function vpnCompatWarnMarkup(s) {
+  return s && s.vpn_compat === 'off'
+    ? `<div class="notice warn settings-warning">${icon('info')}<span>已关闭 VPN/TUN 自动兼容，开启代理时可能影响联网。</span></div>`
+    : '';
+}
 function managePage() {
   const s = state.status;
   return `${heading('设置')}
@@ -2254,7 +2316,7 @@ function managePage() {
           ${statusNotificationAvailable() ? row('bell', '通知栏状态卡片', '可选，事件驱动零后台耗电', toggle('status-notification', statusNotificationEnabled(), '通知栏状态卡片')) : ''}
         </div>
         <div id="trusted-wifi-panel">${trustedWifiMarkup()}</div>
-        <div class="notice warn settings-warning">${icon('info')}<span>关闭自动兼容可能影响代理联网。</span></div>
+        <div id="vpn-compat-warn-host">${vpnCompatWarnMarkup(s)}</div>
         <details class="more-help"><summary>VPN/TUN 自动兼容说明</summary><p>VPN/TUN 自动兼容默认开启。检测到 TUN/WireGuard 接口、NetProxy TUN 或非 Direct 模式的 NetProxy eBPF 会旁路本模块的整机 DNS 接管，核心继续运行；仅已验证的 NetProxy eBPF（Direct）且无活动 TUN/WireGuard 接口时保持共存。代理停止稳定约 15 秒后恢复。分应用 VPN 也会旁路；启用 IPv6 DNS 接管/阻断时，对应规则会临时移除再重建。即使代理仍在运行，关闭自动兼容也会立即按 DNS 接管开关恢复重定向。私人 DNS 和应用内 DoH/DoT 仍可能绕过模块。</p></details>
       </section>
       <section>
@@ -2903,6 +2965,11 @@ function syncStatusView() {
     const ipv6Select = $('[data-ipv6-mode]');
     if (ipv6Select && !state.busy && !ipv6Select.disabled && document.activeElement !== ipv6Select) {
       ipv6Select.value = s?.ipv6_dns_mode || 'off';
+    }
+    const vpnWarnHost = $('#vpn-compat-warn-host');
+    if (vpnWarnHost) {
+      const nextWarn = vpnCompatWarnMarkup(s);
+      if (vpnWarnHost.innerHTML !== nextWarn) vpnWarnHost.innerHTML = nextWarn;
     }
   } else if (state.page === 'rules') {
     setText('[data-rule-count]', loadedRuleCount(s));
@@ -4404,6 +4471,17 @@ document.addEventListener('click', async event => {
     case 'notice-bell': openNoticeFromBell(); break;
     case 'notice-ack': void acknowledgeNotice(button.dataset.noticeId || ''); break;
     case 'notice-link': void followNotice(button.dataset.noticeId || ''); break;
+    case 'notice-history-refresh': void loadNoticeHistory(true); break;
+    case 'notice-history-close': closeNoticeModal(); break;
+    case 'notice-history-link': {
+      const url = button.dataset.url || '';
+      const id = button.dataset.noticeId || '';
+      if (id && state.notices.some(n => n.id === id)) void dismissNotice(id);
+      if (HTTPS_URL.test(url)) {
+        openExternalUrl(url, '公告链接', { notice: true }).catch(() => toast('无法打开公告链接'));
+      }
+      break;
+    }
     case 'feedback-open': openFeedbackSheet(); break;
     case 'feedback-close': closeFeedbackSheet(); break;
     case 'feedback-reset': resetFeedbackForm(); break;
