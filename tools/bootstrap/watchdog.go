@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,9 +8,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -21,10 +24,11 @@ const (
 	watchdogFailOpenTimeout = 20 * time.Second
 )
 
+// Backoffs applied after failure 1 and failure 2 within the 5-minute window;
+// failure 3 immediately trips the fail-open fuse without sleeping or retrying.
 var watchdogBackoffs = []time.Duration{
 	2 * time.Second,
 	5 * time.Second,
-	15 * time.Second,
 }
 
 var errWatchdogUsage = errors.New("usage: adblock-bootstrap watchdog <status|reset|run> --state PATH [--json] [--fail-open-cmd CMD] [-- core-cmd...]")
@@ -32,10 +36,54 @@ var errWatchdogUsage = errors.New("usage: adblock-bootstrap watchdog <status|res
 type watchdogFuseState struct {
 	Tripped   bool      `json:"tripped"`
 	Reason    string    `json:"reason,omitempty"`
-	ExitCode  int       `json:"exit_code,omitempty"`
+	ExitCode  int       `json:"exit_code"`
 	Stderr    string    `json:"stderr_tail,omitempty"`
 	Failures  int       `json:"failures,omitempty"`
 	TrippedAt time.Time `json:"tripped_at,omitempty"`
+}
+
+// tailBuffer retains only the last max bytes written, keeping RSS bounded
+// regardless of how long or noisy a supervised process is.
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func newTailBuffer(max int) *tailBuffer {
+	return &tailBuffer{max: max}
+}
+
+func (tb *tailBuffer) Write(p []byte) (int, error) {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	if tb.max <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= tb.max {
+		tb.buf = append(tb.buf[:0], p[len(p)-tb.max:]...)
+		return len(p), nil
+	}
+	overflow := len(tb.buf) + len(p) - tb.max
+	if overflow > 0 {
+		tb.buf = append(tb.buf[:0], tb.buf[overflow:]...)
+	}
+	tb.buf = append(tb.buf, p...)
+	return len(p), nil
+}
+
+func (tb *tailBuffer) String() string {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	raw := bytesTrimLeftInvalidUTF8(tb.buf)
+	return strings.TrimSpace(strings.ReplaceAll(string(raw), "\r\n", "\n"))
+}
+
+func bytesTrimLeftInvalidUTF8(b []byte) []byte {
+	for len(b) > 0 && !utf8.RuneStart(b[0]) {
+		b = b[1:]
+	}
+	return b
 }
 
 type failureTracker struct {
@@ -81,9 +129,10 @@ type watchdogDeps struct {
 }
 
 // runWatchdogLoop supervises the core process with a 5-minute / 3-failure
-// sliding window and exponential backoff (2s -> 5s -> 15s). On the 3rd failure
-// within the window it executes strict fail-open cleanup, persists the fuse
-// state JSON, and exits without periodic auto-retry.
+// sliding window and backoff (2s -> 5s -> trip). Any unexpected exit (including
+// exit code 0 when ctx was not cancelled) counts toward the fuse window.
+// On the 3rd failure within the window it executes strict fail-open cleanup,
+// persists the fuse state JSON, and exits without periodic auto-retry.
 func runWatchdogLoop(ctx context.Context, statePath string, deps watchdogDeps) (watchdogFuseState, error) {
 	if deps.Now == nil {
 		deps.Now = time.Now
@@ -100,7 +149,8 @@ func runWatchdogLoop(ctx context.Context, statePath string, deps watchdogDeps) (
 		if ctx.Err() != nil {
 			return watchdogFuseState{}, nil
 		}
-		count, tripped, backoff := tracker.record(deps.Now())
+		now := deps.Now()
+		count, tripped, backoff := tracker.record(now)
 		if tripped {
 			state := watchdogFuseState{
 				Tripped:   true,
@@ -108,7 +158,7 @@ func runWatchdogLoop(ctx context.Context, statePath string, deps watchdogDeps) (
 				ExitCode:  exitCode,
 				Stderr:    trimStderrTail(stderrTail),
 				Failures:  count,
-				TrippedAt: deps.Now().UTC(),
+				TrippedAt: now.UTC(),
 			}
 			var failOpenErr error
 			if deps.FailOpen != nil {
@@ -136,26 +186,53 @@ func runWatchdogLoop(ctx context.Context, statePath string, deps watchdogDeps) (
 func trimStderrTail(raw string) string {
 	s := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
 	if len(s) > watchdogMaxStderr {
-		s = s[len(s)-watchdogMaxStderr:]
+		s = string(bytesTrimLeftInvalidUTF8([]byte(s[len(s)-watchdogMaxStderr:])))
 	}
 	return s
 }
 
 func writeFuseState(path string, state watchdogFuseState) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	data, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".watchdog-fuse-*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
 		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }
@@ -192,6 +269,14 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+func watchdogShellPath() string {
+	const androidSh = "/system/bin/sh"
+	if _, err := os.Stat(androidSh); err == nil {
+		return androidSh
+	}
+	return "sh"
 }
 
 func runWatchdog(args []string, stdout io.Writer) error {
@@ -239,6 +324,9 @@ func runWatchdog(args []string, stdout io.Writer) error {
 	}
 	switch action {
 	case "status":
+		if failOpenCmd != "" || len(coreArgs) > 0 {
+			return fmt.Errorf("%w: status does not accept --fail-open-cmd or core command", errWatchdogUsage)
+		}
 		state, err := readFuseState(statePath)
 		if err != nil {
 			return err
@@ -258,6 +346,9 @@ func runWatchdog(args []string, stdout io.Writer) error {
 		_, err = fmt.Fprintln(stdout, "ok")
 		return err
 	case "reset":
+		if failOpenCmd != "" || len(coreArgs) > 0 {
+			return fmt.Errorf("%w: reset does not accept --fail-open-cmd or core command", errWatchdogUsage)
+		}
 		if err := clearFuseState(statePath); err != nil {
 			return err
 		}
@@ -271,11 +362,32 @@ func runWatchdog(args []string, stdout io.Writer) error {
 		if len(coreArgs) == 0 {
 			return fmt.Errorf("%w: core command required after --", errWatchdogUsage)
 		}
-		state, err := runWatchdogLoop(context.Background(), statePath, watchdogDeps{
-			RunCore: func(ctx context.Context) (int, string) {
-				cmd := exec.CommandContext(ctx, coreArgs[0], coreArgs[1:]...)
-				var stderr bytes.Buffer
-				cmd.Stderr = &stderr
+		existing, err := readFuseState(statePath)
+		if err != nil {
+			return err
+		}
+		if existing.Tripped {
+			if asJSON {
+				if enc, merr := json.Marshal(existing); merr == nil {
+					_, _ = fmt.Fprintln(stdout, string(enc))
+				}
+			}
+			return fmt.Errorf("watchdog fuse is tripped (%s); run reset before restarting", existing.Reason)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		state, err := runWatchdogLoop(ctx, statePath, watchdogDeps{
+			RunCore: func(cctx context.Context) (int, string) {
+				cmd := exec.CommandContext(cctx, coreArgs[0], coreArgs[1:]...)
+				cmd.Cancel = func() error {
+					if cmd.Process == nil {
+						return os.ErrProcessDone
+					}
+					return cmd.Process.Signal(syscall.SIGTERM)
+				}
+				cmd.WaitDelay = 3 * time.Second
+				stderr := newTailBuffer(watchdogMaxStderr)
+				cmd.Stderr = stderr
 				runErr := cmd.Run()
 				code := 0
 				if runErr != nil {
@@ -288,23 +400,31 @@ func runWatchdog(args []string, stdout io.Writer) error {
 				}
 				return code, stderr.String()
 			},
-			FailOpen: func(ctx context.Context) error {
+			FailOpen: func(fctx context.Context) error {
 				if failOpenCmd == "" {
+					fmt.Fprintln(os.Stderr, "watchdog: warning: --fail-open-cmd not set; skipping rule cleanup")
 					return nil
 				}
-				cmd := exec.CommandContext(ctx, "sh", "-c", failOpenCmd)
-				return cmd.Run()
+				cmd := exec.CommandContext(fctx, watchdogShellPath(), "-c", failOpenCmd)
+				cmd.WaitDelay = 1 * time.Second
+				tail := newTailBuffer(watchdogMaxStderr)
+				cmd.Stdout = tail
+				cmd.Stderr = tail
+				if ferr := cmd.Run(); ferr != nil {
+					if msg := tail.String(); msg != "" {
+						return fmt.Errorf("%w: %s", ferr, msg)
+					}
+					return ferr
+				}
+				return nil
 			},
 		})
-		if err != nil {
-			return err
-		}
 		if state.Tripped && asJSON {
-			enc, err := json.Marshal(state)
-			if err != nil {
-				return err
+			if enc, merr := json.Marshal(state); merr == nil {
+				_, _ = fmt.Fprintln(stdout, string(enc))
 			}
-			_, err = fmt.Fprintln(stdout, string(enc))
+		}
+		if err != nil {
 			return err
 		}
 		if state.Tripped {

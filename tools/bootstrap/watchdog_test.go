@@ -34,6 +34,18 @@ func TestFailureTrackerWindowAndBackoff(t *testing.T) {
 	}
 }
 
+func TestTailBufferBoundsMemoryAndUTF8(t *testing.T) {
+	tb := newTailBuffer(8)
+	_, _ = tb.Write([]byte("hello世界"))
+	got := tb.String()
+	if len(got) > 8 {
+		t.Fatalf("tail len = %d, want <= 8 (%q)", len(got), got)
+	}
+	if !strings.HasSuffix(got, "界") {
+		t.Fatalf("tail = %q, want suffix 界", got)
+	}
+}
+
 func TestWatchdogLoopTripsFailOpenAndPersistsState(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "watchdog-fuse.json")
@@ -76,6 +88,15 @@ func TestWatchdogLoopTripsFailOpenAndPersistsState(t *testing.T) {
 	got, err := readFuseState(statePath)
 	if err != nil || !got.Tripped || got.ExitCode != 137 || got.Failures != 3 {
 		t.Fatalf("persisted state = (%+v, %v)", got, err)
+	}
+
+	// Relaunching `watchdog run` while tripped must refuse without executing core.
+	var runBuf bytes.Buffer
+	if err := runWatchdog([]string{"run", "--state", statePath, "--json", "--", "false"}, &runBuf); err == nil {
+		t.Fatal("expected run to refuse when fuse is already tripped")
+	}
+	if !strings.Contains(runBuf.String(), `"tripped":true`) {
+		t.Fatalf("expected tripped JSON on stdout, got %q", runBuf.String())
 	}
 
 	var buf bytes.Buffer
