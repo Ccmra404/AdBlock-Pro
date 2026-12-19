@@ -874,11 +874,15 @@ func TestStatsAndCacheClear(t *testing.T) {
 	env.qlog.Configure(querylog.Settings{Enabled: true})
 	env.addEntry(querylog.Entry{QName: "a.example", DurationMS: 10})
 	env.addEntry(querylog.Entry{QName: "b.example", Verdict: querylog.VerdictBlocked, DurationMS: 30})
+	env.addEntry(querylog.Entry{QName: "sdk.sigmob.cn", Verdict: querylog.VerdictAllowed, DurationMS: 5})
 
 	var stats statsResponse
 	env.mustJSON(http.MethodGet, "/control/stats", nil, &stats)
-	if stats.NumDNSQueries != 2 || stats.NumBlockedFiltering != 1 {
+	if stats.NumDNSQueries != 3 || stats.NumBlockedFiltering != 1 {
 		t.Fatalf("stats = %+v", stats)
+	}
+	if stats.UnblockedSDKCounts["sigmob"] != 1 {
+		t.Fatalf("unblocked_sdk_counts = %v, want sigmob=1", stats.UnblockedSDKCounts)
 	}
 	if stats.AvgProcessingTime <= 0 {
 		t.Fatalf("avg_processing_time = %f", stats.AvgProcessingTime)
@@ -886,7 +890,7 @@ func TestStatsAndCacheClear(t *testing.T) {
 	if len(stats.DNSQueries) != 24 {
 		t.Fatalf("dns_queries len = %d", len(stats.DNSQueries))
 	}
-	if len(stats.TopQueriedDomains) != 2 {
+	if len(stats.TopQueriedDomains) != 3 {
 		t.Fatalf("top_queried_domains = %v", stats.TopQueriedDomains)
 	}
 	if got := topCount(stats.TopQueriedDomains, "a.example"); got != 1 {

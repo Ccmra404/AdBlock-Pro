@@ -1,0 +1,94 @@
+package querylog
+
+import "strings"
+
+// sdkCategorySignatures mirrors AppDataParsers.SDK_SIGNATURES using stable
+// ASCII category keys so diagnostics can report aggregate leak-hint counts
+// without ever emitting or persisting raw queried domains.
+var sdkCategorySignatures = []struct {
+	key      string
+	suffixes []string
+}{
+	{"csj", []string{"pangolin-sdk-toutiao.com", "pangolin-sdk-toutiao1.com", "pangolin-sdk-toutiao-b.com", "pglstatp-toutiao.com", "pglstatp-toutiao-b.com"}},
+	{"bytedance_track", []string{"zijieapi.com", "ctobsnssdk.com", "mssdk.volces.com"}},
+	{"gdt", []string{"gdt.qq.com", "ugdtimg.com", "gdtimg.com", "sdk.e.qq.com"}},
+	{"umeng", []string{"umeng.com", "umengcloud.com"}},
+	{"kuaishou", []string{"ad.kuaishou.com", "adserver.kuaishou.com", "e.kuaishou.com", "union.kuaishou.com", "adx.kuaishou.com", "adukwai.com"}},
+	{"baidu_ads", []string{"cpro.baidu.com", "pos.baidu.com", "cbjs.baidu.com", "mobads.baidu.com", "mobads-logs.baidu.com", "eclick.baidu.com"}},
+	{"baidu_track", []string{"hm.baidu.com"}},
+	{"ali_ads", []string{"tanx.com", "alimama.com", "mmstat.com"}},
+	{"topon", []string{"anythinktech.com"}},
+	{"sigmob", []string{"sigmob.cn"}},
+	{"beizi", []string{"beizi.biz"}},
+	{"fancy", []string{"fancydsp.com", "fancyapi.com"}},
+	{"menta", []string{"mentamob.com"}},
+	{"wangmai", []string{"adwangmai.com"}},
+	{"vlion", []string{"vlion.cn", "advlion.com"}},
+	{"google_ads", []string{"doubleclick.net", "googlesyndication.com", "googleadservices.com"}},
+	{"google_analytics", []string{"app-measurement.com", "google-analytics.com"}},
+	{"appsflyer", []string{"appsflyer.com"}},
+	{"adjust", []string{"adjust.com"}},
+}
+
+func matchSDKCategory(normalizedDomain string) string {
+	if normalizedDomain == "" {
+		return ""
+	}
+	for _, cat := range sdkCategorySignatures {
+		for _, suffix := range cat.suffixes {
+			if normalizedDomain == suffix || strings.HasSuffix(normalizedDomain, "."+suffix) {
+				return cat.key
+			}
+		}
+	}
+	return ""
+}
+
+func isCountableUnblockedSDK(e Entry) bool {
+	if e.Verdict != VerdictAllowed {
+		return false
+	}
+	if e.Source == "sni" {
+		return false
+	}
+	if e.Upstream == "rewrite" || e.Upstream == "aaaa_policy" {
+		return false
+	}
+	// Align with api/querylog.go: any explicit rule on an allowed response is a whitelist hit.
+	if e.Rule != "" {
+		return false
+	}
+	// Failed upstream lookups (SERVFAIL) are connectivity errors, not filter leaks.
+	if e.RCode == 2 {
+		return false
+	}
+	return true
+}
+
+// UnblockedSDKCounts returns a copy of aggregate counts for allowed DNS
+// queries matching built-in ad/analytics SDK categories (zero domains stored).
+func (l *Log) UnblockedSDKCounts() map[string]uint64 {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.week != "" {
+		if cur := isoWeekNow(); l.week != cur && shouldRollOver(l.week, cur) {
+			return nil
+		}
+	}
+	if len(l.unblockedSDK) == 0 {
+		return nil
+	}
+	out := make(map[string]uint64, len(l.unblockedSDK))
+	for k, v := range l.unblockedSDK {
+		if v > 0 {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}

@@ -123,9 +123,10 @@ type statsResponse struct {
 	BlockedFiltering        []uint64 `json:"blocked_filtering"`
 	NumDNSQueries           uint64   `json:"num_dns_queries"`
 	NumBlockedFiltering     uint64   `json:"num_blocked_filtering"`
-	NumReplacedSafebrowsing int      `json:"num_replaced_safebrowsing"`
-	NumReplacedParental     int      `json:"num_replaced_parental"`
-	AvgProcessingTime       float64  `json:"avg_processing_time"`
+	NumReplacedSafebrowsing int               `json:"num_replaced_safebrowsing"`
+	NumReplacedParental     int               `json:"num_replaced_parental"`
+	AvgProcessingTime       float64           `json:"avg_processing_time"`
+	UnblockedSDKCounts      map[string]uint64 `json:"unblocked_sdk_counts,omitempty"`
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +149,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		NumReplacedSafebrowsing: 0,
 		NumReplacedParental:     0,
 		AvgProcessingTime:       stats.AvgDurationMS / 1000,
+		UnblockedSDKCounts:      s.opts.QueryLog.UnblockedSDKCounts(),
 	})
 }
 
