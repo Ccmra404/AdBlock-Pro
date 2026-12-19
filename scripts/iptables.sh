@@ -16,9 +16,9 @@ STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 PROC_DIR=${ABP_PROC_DIR:-/proc}
 BLOCK_DOT_CHAIN=ADGUARD_BLOCK_DOT
 BLOCK_HTTPDNS_CHAIN=ADGUARD_BLOCK_HTTPDNS
-# Known domestic HTTPDNS endpoints (Alibaba, Tencent DNSPod, Baidu, Volcengine).
+# Known domestic HTTPDNS endpoints (Alibaba, Tencent DNSPod / Enterprise, Baidu, Volcengine).
 # Only TCP 80/443 and UDP 443 are rejected so SDKs fall back to port-53 DNS.
-HTTPDNS_IPV4_LIST='203.107.1.1 203.107.1.33 203.107.1.34 203.107.1.97 119.29.29.29 119.29.29.98 119.29.29.99 180.76.76.200 180.184.1.1 180.184.2.2'
+HTTPDNS_IPV4_LIST='203.107.1.1 203.107.1.33 203.107.1.34 203.107.1.97 119.29.29.29 119.29.29.98 119.29.29.99 43.132.43.43 43.132.55.55 180.76.76.200 180.184.1.1 180.184.2.2'
 HTTPDNS_IPV6_LIST='2400:3200::1 2400:3200:baba::1 2402:4e00:: 2402:4e00:1:: 2400:da00::6666'
 # Removed before release; retained only so an earlier test build is cleaned up.
 HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
