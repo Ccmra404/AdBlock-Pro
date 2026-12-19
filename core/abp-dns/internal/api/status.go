@@ -123,7 +123,7 @@ type statsResponse struct {
 	BlockedFiltering        []uint64 `json:"blocked_filtering"`
 	NumDNSQueries           uint64   `json:"num_dns_queries"`
 	NumBlockedFiltering     uint64   `json:"num_blocked_filtering"`
-	NumReplacedSafebrowsing int      `json:"num_replaced_safebrowsing"`
+	NumReplacedSafebrowsing int               `json:"num_replaced_safebrowsing"`
 	NumReplacedParental     int               `json:"num_replaced_parental"`
 	AvgProcessingTime       float64           `json:"avg_processing_time"`
 	UnblockedSDKCounts      map[string]uint64 `json:"unblocked_sdk_counts,omitempty"`

@@ -14,6 +14,7 @@ func TestUnblockedSDKCountsExclusionsAndReset(t *testing.T) {
 	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictAllowed, Upstream: "rewrite"})
 	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictAllowed, Upstream: "aaaa_policy"})
 	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictAllowed, Source: "sni"})
+	l.Add(Entry{QName: "adsmind.ugdtimg.com", Verdict: VerdictAllowed, RCode: 2})
 	l.Add(Entry{QName: "api.github.com", Verdict: VerdictAllowed})
 
 	got := l.UnblockedSDKCounts()
@@ -25,6 +26,17 @@ func TestUnblockedSDKCountsExclusionsAndReset(t *testing.T) {
 	if l.UnblockedSDKCounts()["sigmob"] != 2 {
 		t.Fatal("UnblockedSDKCounts returned an aliased map")
 	}
+
+	// Stale previous-week counters must read as nil even before the next Add().
+	l.mu.Lock()
+	l.week = "2020-W01"
+	l.mu.Unlock()
+	if stale := l.UnblockedSDKCounts(); stale != nil {
+		t.Fatalf("expected nil for stale ISO week, got %v", stale)
+	}
+	l.mu.Lock()
+	l.week = isoWeekNow()
+	l.mu.Unlock()
 
 	if err := l.ResetStats(""); err != nil {
 		t.Fatalf("ResetStats: %v", err)

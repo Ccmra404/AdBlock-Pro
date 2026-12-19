@@ -54,7 +54,12 @@ func isCountableUnblockedSDK(e Entry) bool {
 	if e.Upstream == "rewrite" || e.Upstream == "aaaa_policy" {
 		return false
 	}
-	if strings.HasPrefix(e.Rule, "@@") {
+	// Align with api/querylog.go: any explicit rule on an allowed response is a whitelist hit.
+	if e.Rule != "" {
+		return false
+	}
+	// Failed upstream lookups (SERVFAIL) are connectivity errors, not filter leaks.
+	if e.RCode == 2 {
 		return false
 	}
 	return true
@@ -68,6 +73,11 @@ func (l *Log) UnblockedSDKCounts() map[string]uint64 {
 	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	if l.week != "" {
+		if cur := isoWeekNow(); l.week != cur && shouldRollOver(l.week, cur) {
+			return nil
+		}
+	}
 	if len(l.unblockedSDK) == 0 {
 		return nil
 	}
