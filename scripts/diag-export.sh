@@ -956,13 +956,13 @@ logs_found=0
   case "$up_quic" in ''|*[!0-9]*) up_quic=0 ;; esac
   printf 'upstream_protocols doh=%s dot=%s quic=%s\n' "$up_doh" "$up_dot" "$up_quic"
   tproxy_mode=$("$BB" awk -F= '$1 == "per_app_dns_mode" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
-  case "$tproxy_mode" in redirect|tproxy) ;; *) tproxy_mode=unknown ;; esac
+  case "$tproxy_mode" in redirect|tproxy) ;; '') tproxy_mode=default ;; *) tproxy_mode=unknown ;; esac
   dot_mode=$("$BB" awk -F= '$1 == "block_dot_853" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
-  case "$dot_mode" in ''|*[!A-Za-z0-9_-]*) dot_mode=unknown ;; esac
+  case "$dot_mode" in '') dot_mode=off_default ;; *[!A-Za-z0-9_-]*) dot_mode=unknown ;; esac
   httpdns_mode=$("$BB" awk -F= '$1 == "block_httpdns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
-  case "$httpdns_mode" in on|off) ;; *) httpdns_mode=unknown ;; esac
+  case "$httpdns_mode" in on|off) ;; '') httpdns_mode=off_default ;; *) httpdns_mode=unknown ;; esac
   doh_canary_mode=$("$BB" awk -F= '$1 == "block_doh_canary" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
-  case "$doh_canary_mode" in on|off|true|false) ;; *) doh_canary_mode=unknown ;; esac
+  case "$doh_canary_mode" in on|off|true|false) ;; '') doh_canary_mode=off_default ;; *) doh_canary_mode=unknown ;; esac
   ipv6_cfg_enable=$("$BB" awk -F= '$1 == "enable_ipv6_dns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
   ipv6_cfg_block=$("$BB" awk -F= '$1 == "block_ipv6_dns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
   if [ "$ipv6_cfg_enable" = true ]; then ipv6_mode=redirect
@@ -1179,7 +1179,7 @@ if [ "$SUMMARY" = 1 ]; then
     cat "$stage/network.txt" 2>/dev/null
     printf '\n'
     cat "$stage/summary-facts.txt" 2>/dev/null
-  } > "$head_file" 2>/dev/null
+  } | "$BB" awk '!/^diag_(ipv4|ipv6)_/ || !seen[$0]++' > "$head_file" 2>/dev/null
   used=$("$BB" wc -c < "$head_file" 2>/dev/null | "$BB" tr -d '[:space:]') || used=0
   case "$used" in ''|*[!0-9]*) used=$SUMMARY_MAX ;; esac
   # Reserve room for the meta header; only log lines are ever shrunk.
