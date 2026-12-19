@@ -127,6 +127,13 @@ private enum class VerdictFilter(val label: String) {
     REWRITTEN("已重写"),
 }
 
+private enum class ObservationFilter(val label: String) {
+    ALL("全部"),
+    SUSPECT("疑似漏拦"),
+    ALLOWED("未拦截"),
+    BLOCKED("已拦截"),
+}
+
 /**
  * 1:1 feature-aligned Lists & Observation page matching `webroot/app.js` `personalRulesPage()`:
  * - Prominent Domain Observation hero card (expanded by default) with BOTH:
@@ -203,6 +210,7 @@ fun ObserveAndListsScreen(
 
     var selectedObservedDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedAiDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var observationFilter by remember { mutableStateOf(ObservationFilter.ALL) }
 
     var liveSearch by rememberSaveable { mutableStateOf("") }
     var liveVerdict by remember { mutableStateOf(VerdictFilter.ALL) }
@@ -218,6 +226,7 @@ fun ObserveAndListsScreen(
     LaunchedEffect(observationResults) {
         val valid = observationResults.map { it.domain }.toSet()
         selectedObservedDomains = selectedObservedDomains.intersect(valid)
+        observationFilter = ObservationFilter.ALL
     }
 
     LaunchedEffect(aiResults, aiMode) {
@@ -695,7 +704,39 @@ fun ObserveAndListsScreen(
                         }
                     } else if (observationResults.isNotEmpty() && !observationRunning) {
                         Spacer(Modifier.height(12.dp))
-                        val visibleResults = observationResults.take(50)
+                        val rankedResults = remember(observationResults) {
+                            AppDataParsers.sortObservationDomains(observationResults)
+                        }
+                        val sdkHints = remember(rankedResults) {
+                            buildMap {
+                                rankedResults.forEach { item ->
+                                    AppDataParsers.matchSdkHint(item.domain)?.let { put(item.domain, it) }
+                                }
+                            }
+                        }
+                        val isSuspect: (ObservationDomain) -> Boolean = { !it.isBlocked && !it.isWhitelisted && it.domain in sdkHints }
+                        val suspectCount = remember(rankedResults, sdkHints) {
+                            rankedResults.count(isSuspect)
+                        }
+                        val unblockedCount = remember(rankedResults) {
+                            rankedResults.count { !it.isBlocked }
+                        }
+                        val blockedCount = remember(rankedResults) {
+                            rankedResults.count { it.isBlocked }
+                        }
+                        val filteredResults = remember(rankedResults, observationFilter, sdkHints) {
+                            when (observationFilter) {
+                                ObservationFilter.ALL -> rankedResults
+                                ObservationFilter.SUSPECT -> rankedResults.filter(isSuspect)
+                                ObservationFilter.ALLOWED -> rankedResults.filter { !it.isBlocked }
+                                ObservationFilter.BLOCKED -> rankedResults.filter { it.isBlocked }
+                            }
+                        }
+                        val visibleResults = filteredResults.take(50)
+                        val visibleDomainSet = remember(visibleResults) { visibleResults.map { it.domain }.toSet() }
+                        val hiddenSelectedCount = remember(selectedObservedDomains, visibleDomainSet) {
+                            selectedObservedDomains.count { it !in visibleDomainSet }
+                        }
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = fieldBg,
@@ -715,7 +756,11 @@ fun ObserveAndListsScreen(
                                     )
                                     if (selectedObservedDomains.isNotEmpty()) {
                                         Text(
-                                            text = "已选 ${selectedObservedDomains.size}",
+                                            text = if (hiddenSelectedCount > 0) {
+                                                "已选 ${selectedObservedDomains.size}（筛选外 $hiddenSelectedCount）"
+                                            } else {
+                                                "已选 ${selectedObservedDomains.size}"
+                                            },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = tokens.accent,
                                         )
@@ -729,6 +774,14 @@ fun ObserveAndListsScreen(
                                         color = tokens.amber,
                                     )
                                 }
+                                if (suspectCount > 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "发现 $suspectCount 个疑似漏拦 SDK 域名，已置顶显示。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.amber,
+                                    )
+                                }
                                 Spacer(Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier
@@ -737,17 +790,53 @@ fun ObserveAndListsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    ObservationFilter.entries.forEach { tab ->
+                                        val count = when (tab) {
+                                            ObservationFilter.ALL -> rankedResults.size
+                                            ObservationFilter.SUSPECT -> suspectCount
+                                            ObservationFilter.ALLOWED -> unblockedCount
+                                            ObservationFilter.BLOCKED -> blockedCount
+                                        }
+                                        if (tab != ObservationFilter.SUSPECT || count > 0 || observationFilter == tab) {
+                                            FilterPillButton(
+                                                label = "${tab.label} ($count)",
+                                                selected = observationFilter == tab,
+                                                onClick = { observationFilter = tab },
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     FilterPillButton(
-                                        label = if (selectedObservedDomains.size == visibleResults.size) "取消全选" else "全选 (${visibleResults.size})",
+                                        label = if (visibleResults.isNotEmpty() && visibleResults.all { it.domain in selectedObservedDomains }) "取消全选" else "全选 (${visibleResults.size})",
                                         selected = false,
+                                        enabled = visibleResults.isNotEmpty(),
                                         onClick = {
-                                            selectedObservedDomains = if (selectedObservedDomains.size == visibleResults.size) {
-                                                emptySet()
+                                            selectedObservedDomains = if (visibleResults.isNotEmpty() && visibleResults.all { it.domain in selectedObservedDomains }) {
+                                                selectedObservedDomains - visibleDomainSet
                                             } else {
-                                                visibleResults.map { it.domain }.toSet()
+                                                (visibleResults.map { it.domain } + selectedObservedDomains).distinct().take(50).toSet()
                                             }
                                         },
                                     )
+                                    if (hiddenSelectedCount > 0) {
+                                        FilterPillButton(
+                                            label = "清空已选",
+                                            selected = false,
+                                            onClick = { selectedObservedDomains = emptySet() },
+                                        )
+                                    }
+                                    val selectedBlocked = remember(selectedObservedDomains, rankedResults) {
+                                        val blockedSet = rankedResults.filter { it.isBlocked }.map { it.domain }.toSet()
+                                        selectedObservedDomains.intersect(blockedSet)
+                                    }
                                     val hasBlockedTargets = visibleResults.any { it.isBlocked }
                                     FilterPillButton(
                                         label = "AI 分析 (${selectedObservedDomains.size})",
@@ -762,9 +851,9 @@ fun ObserveAndListsScreen(
                                     FilterPillButton(
                                         label = "误杀排查",
                                         selected = false,
-                                        enabled = !aiRunning && (selectedObservedDomains.isNotEmpty() || hasBlockedTargets),
+                                        enabled = !aiRunning && (selectedBlocked.isNotEmpty() || hasBlockedTargets),
                                         onClick = {
-                                            val targets = selectedObservedDomains.ifEmpty {
+                                            val targets = selectedBlocked.ifEmpty {
                                                 visibleResults.filter { it.isBlocked }.map { it.domain }.toSet()
                                             }
                                             if (targets.isNotEmpty() && !aiRunning) {
@@ -774,10 +863,19 @@ fun ObserveAndListsScreen(
                                     )
                                 }
                                 Spacer(Modifier.height(8.dp))
+                                if (visibleResults.isEmpty()) {
+                                    Text(
+                                        text = "当前筛选下暂无域名。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.onCanvasSecondary,
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                    )
+                                }
                                 visibleResults.forEachIndexed { idx, item ->
                                     val checked = item.domain in selectedObservedDomains
                                     TimedObservationRow(
                                         item = item,
+                                        sdkHint = sdkHints[item.domain],
                                         selected = checked,
                                         busy = busyAction != null,
                                         onToggleSelect = { next ->
@@ -1190,6 +1288,7 @@ private fun aiVerdictBadge(
 @Composable
 private fun TimedObservationRow(
     item: ObservationDomain,
+    sdkHint: String? = null,
     selected: Boolean,
     busy: Boolean,
     onToggleSelect: (Boolean) -> Unit,
@@ -1197,7 +1296,7 @@ private fun TimedObservationRow(
     onAllow: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    val sdk = remember(item.domain) { AppDataParsers.matchSdkHint(item.domain) }
+    val sdk = sdkHint
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1228,10 +1327,32 @@ private fun TimedObservationRow(
                     contentColor = tokens.onAccentContainer,
                 )
             }
+            if (!item.isBlocked && !item.isWhitelisted && sdk != null) {
+                StatusPill(
+                    text = "疑似漏拦",
+                    containerColor = tokens.amberContainer,
+                    contentColor = tokens.onAmberContainer,
+                )
+            }
+            val obsLabel = when {
+                item.isBlocked -> "已拦截"
+                item.isWhitelisted -> "白名单"
+                else -> "未拦截"
+            }
+            val obsBg = when {
+                item.isBlocked -> tokens.redContainer
+                item.isWhitelisted -> tokens.greenContainer
+                else -> tokens.cardHigh
+            }
+            val obsFg = when {
+                item.isBlocked -> tokens.onRedContainer
+                item.isWhitelisted -> tokens.onGreenContainer
+                else -> tokens.onCanvasSecondary
+            }
             StatusPill(
-                text = if (item.isBlocked) "已拦截" else "未拦截",
-                containerColor = if (item.isBlocked) tokens.redContainer else tokens.cardHigh,
-                contentColor = if (item.isBlocked) tokens.onRedContainer else tokens.onCanvasSecondary,
+                text = obsLabel,
+                containerColor = obsBg,
+                contentColor = obsFg,
             )
         }
         Spacer(Modifier.height(3.dp))

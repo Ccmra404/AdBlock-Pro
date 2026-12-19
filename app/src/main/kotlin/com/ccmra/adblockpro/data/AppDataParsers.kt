@@ -53,6 +53,26 @@ object AppDataParsers {
         return null
     }
 
+    /**
+     * Rank timed observation entries for rapid troubleshooting:
+     * unblocked SDK hints -> whitelisted overrides -> other unblocked -> blocked,
+     * then by descending hit count and domain name.
+     */
+    fun sortObservationDomains(items: List<ObservationDomain>): List<ObservationDomain> =
+        items.map { item ->
+            val tier = when {
+                !item.isBlocked && !item.isWhitelisted && matchSdkHint(item.domain) != null -> 0
+                item.isWhitelisted -> 1
+                !item.isBlocked -> 2
+                else -> 3
+            }
+            item to tier
+        }.sortedWith(
+            compareBy<Pair<ObservationDomain, Int>> { it.second }
+                .thenByDescending { it.first.count }
+                .thenBy { it.first.domain },
+        ).map { it.first }
+
     /** Parses `top_blocked_domains` and `top_queried_domains` from `GET /api/v1/stats`. */
     fun parseTopDomains(body: String): TopDomainsSnapshot {
         if (body.isBlank()) return TopDomainsSnapshot()
