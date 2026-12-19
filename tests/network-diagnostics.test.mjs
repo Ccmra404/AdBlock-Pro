@@ -49,6 +49,7 @@ function fixture(t) {
   function command(name, body) {
     const file = path.join(bin, name); writeFileSync(file, '#!/bin/sh\n' + body); chmodSync(file, 0o755);
   }
+  command('ip', 'if [ "$1:$2" = rule:show ]; then printf "%s\\n" "${IP_RULE_OUT-}"; else exit 77; fi\n');
   command('settings', `printf '%s\\n' "settings $*" >> "$QUERY_TRACE"
 [ "$1:$2" = get:global ] || exit 77
 [ "$FAIL_SETTING" != "$3" ] || exit 1
@@ -73,6 +74,7 @@ esac
   ].join('\n'));
   return {
     vpn: text => writeFileSync(vpnFile, text), ipv4: text => writeFileSync(ipv4File, text), ipv6: text => writeFileSync(ipv6File, text),
+    settings: text => writeFileSync(path.join(runtime, 'settings.conf'), text),
     run(extra = {}) {
       const r = spawnSync('bash', [shellPath(entry)], { timeout: 10000, encoding: 'utf8', env: {
         ...f.env('Magisk'), PATH: bin + path.delimiter + process.env.PATH,
@@ -182,4 +184,16 @@ test('IPv4 backend and hit counters flag zero-hit redirects and non-first OUTPUT
   assert.match(zeroHit.text, /命中计数为 0/);
 
   assert.equal(f.run({ FAIL_IPV4: '1' }).diag_ipv4_iptables_backend, 'unknown');
+});
+
+test('TPROXY mode reports table 236 policy rules instead of alarming absent nat OUTPUT', t => {
+  const f = fixture(t);
+  f.settings('per_app_dns_mode=tproxy\n');
+  f.ipv4('diag_ipv4_iptables_backend=legacy\ndiag_ipv4_output_position=absent\ndiag_ipv4_owner_bypass_pkts=absent\ndiag_ipv4_redirect_pkts=absent\n');
+  const res = f.run({
+    IP_RULE_OUT: '9000:\tfrom all fwmark 0x0/0x20000000 uidrange 10000-4294967294 lookup 236\n9000:\tfrom all fwmark 0x0/0x20000000 uidrange 10000-4294967294 lookup 236\n',
+  });
+  assert.equal(res.diag_ipv4_tproxy_rules, '2');
+  assert.match(res.text, /分应用 TPROXY 接管：已挂载（table 236，2 条策略规则）/);
+  assert.doesNotMatch(res.text, /nat OUTPUT 位置：未挂载/);
 });

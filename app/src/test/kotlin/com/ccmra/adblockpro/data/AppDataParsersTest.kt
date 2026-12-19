@@ -315,4 +315,16 @@ class AppDataParsersTest {
         assertEquals(1, nullBlocked.queried.size)
         assertTrue(AppDataParsers.parseTopDomains("{}").blocked.isEmpty())
     }
+
+    @Test
+    fun matchesExpandedDomesticAdSdkSignatures() {
+        assertEquals("字节穿山甲/巨量", AppDataParsers.matchSdkHint("api-access.pangolin-sdk-toutiao1.com"))
+        assertEquals("腾讯广点通", AppDataParsers.matchSdkHint("adsmind.ugdtimg.com"))
+        assertEquals("字节跳动统计", AppDataParsers.matchSdkHint("mssdk.volces.com"))
+        assertEquals("TopOn 聚合广告", AppDataParsers.matchSdkHint("adx-bj.anythinktech.com"))
+        assertEquals("Sigmob 聚合广告", AppDataParsers.matchSdkHint("sdk.sigmob.cn"))
+        assertEquals("倍孜广告 SDK", AppDataParsers.matchSdkHint("api.beizi.biz"))
+        assertEquals("快手联盟", AppDataParsers.matchSdkHint("p1.adukwai.com"))
+        assertEquals(null, AppDataParsers.matchSdkHint("api.github.com"))
+    }
 }
