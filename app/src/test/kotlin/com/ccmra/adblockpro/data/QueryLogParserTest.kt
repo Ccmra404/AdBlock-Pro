@@ -123,7 +123,33 @@ class QueryLogParserTest {
         assertEquals(1, entries.size)
         assertEquals("allow.example.com", entries[0].domain)
         assertFalse(entries[0].blocked)
+        assertFalse(entries[0].rewritten)
         assertEquals(0, entries[0].clientUid)
+    }
+
+    @Test
+    fun `marks dns rewrite reasons as rewritten without treating them as blocked`() {
+        val raw = """
+            {
+              "oldest": "",
+              "data": [
+                {
+                  "question": {"name": "github.com", "type": "A"},
+                  "reason": "Rewrite",
+                  "rule": "140.82.114.4 github.com",
+                  "rules": [{"text": "140.82.114.4 github.com", "filter_list_id": 7}],
+                  "upstream": "rewrite",
+                  "time": "2026-12-19T12:00:00Z"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val entries = QueryLogParser.parse(raw)
+        assertEquals(1, entries.size)
+        assertTrue(entries[0].rewritten)
+        assertFalse(entries[0].blocked)
+        assertEquals("140.82.114.4 github.com", entries[0].rule)
     }
 
     @Test

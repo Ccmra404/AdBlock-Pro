@@ -739,12 +739,17 @@ func TestQueryLogHTTP(t *testing.T) {
 	env.qlog.Configure(querylog.Settings{Enabled: true})
 	base := time.Now().Add(-time.Minute)
 	env.addEntry(querylog.Entry{Time: base, QName: "ok.example", QType: dns.TypeA, ClientIP: "10.0.0.5", Proto: "udp", Verdict: querylog.VerdictAllowed, RCode: dns.RcodeSuccess, DurationMS: 4, Upstream: "load_balance 223.5.5.5:53"})
+	env.addEntry(querylog.Entry{Time: base.Add(15 * time.Second), QName: "github.com", QType: dns.TypeA, ClientIP: "10.0.0.5", Proto: "udp", Verdict: querylog.VerdictAllowed, Rule: "140.82.114.4 github.com", ListID: "7", RCode: dns.RcodeSuccess, Upstream: "rewrite"})
 	env.addEntry(querylog.Entry{Time: base.Add(30 * time.Second), QName: "ads.example", QType: dns.TypeA, ClientIP: "10.0.0.6", ClientUID: 10123, Proto: "tcp", Verdict: querylog.VerdictBlocked, Rule: "||ads.example^", ListID: "42", CNAME: "cdn.example", RCode: dns.RcodeSuccess, DurationMS: 2})
 
 	var page queryLogResponse
 	env.mustJSON(http.MethodGet, "/control/querylog?limit=10", nil, &page)
-	if len(page.Data) != 2 {
+	if len(page.Data) != 3 {
 		t.Fatalf("data = %d", len(page.Data))
+	}
+	rewritten := page.Data[1]
+	if rewritten.Question.Name != "github.com" || rewritten.Reason != "Rewrite" || rewritten.FilterID != 7 || rewritten.Rule != "140.82.114.4 github.com" {
+		t.Fatalf("rewritten = %+v", rewritten)
 	}
 	blocked := page.Data[0]
 	if blocked.Question.Name != "ads.example" || blocked.Question.Type != "A" {
@@ -762,8 +767,8 @@ func TestQueryLogHTTP(t *testing.T) {
 	if blocked.ClientUID != 10123 {
 		t.Fatalf("client_uid = %d, want 10123", blocked.ClientUID)
 	}
-	if page.Data[1].ClientUID != 0 {
-		t.Fatalf("unexpected client_uid on unknown client: %+v", page.Data[1])
+	if page.Data[2].ClientUID != 0 {
+		t.Fatalf("unexpected client_uid on unknown client: %+v", page.Data[2])
 	}
 	var rawBlocked struct {
 		Data []map[string]any `json:"data"`
@@ -799,13 +804,18 @@ func TestQueryLogHTTP(t *testing.T) {
 	}
 	var second queryLogResponse
 	env.mustJSON(http.MethodGet, "/control/querylog?limit=1&older_than="+first.Oldest, nil, &second)
-	if len(second.Data) != 1 || second.Data[0].Question.Name != "ok.example" {
+	if len(second.Data) != 1 || second.Data[0].Question.Name != "github.com" {
 		t.Fatalf("second page = %+v", second.Data)
 	}
+	var third queryLogResponse
+	env.mustJSON(http.MethodGet, "/control/querylog?limit=1&older_than="+second.Oldest, nil, &third)
+	if len(third.Data) != 1 || third.Data[0].Question.Name != "ok.example" {
+		t.Fatalf("third page = %+v", third.Data)
+	}
 	var empty queryLogResponse
-	env.mustJSON(http.MethodGet, "/control/querylog?older_than="+second.Oldest, nil, &empty)
+	env.mustJSON(http.MethodGet, "/control/querylog?older_than="+third.Oldest, nil, &empty)
 	if len(empty.Data) != 0 {
-		t.Fatalf("third page = %+v", empty.Data)
+		t.Fatalf("fourth page = %+v", empty.Data)
 	}
 
 	var qlc queryLogConfigJSON
