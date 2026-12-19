@@ -1400,7 +1400,7 @@ func TestRewriteFilterLifecycleAndCheckHost(t *testing.T) {
 }
 
 func TestQueryLogWhiteListReason(t *testing.T) {
-	env := newTestEnv(t)
+	env := newTestEnv(t, nil)
 	enabled := true
 	if err := env.store.SetQueryLog(config.QueryLogUpdate{Enabled: &enabled}); err != nil {
 		t.Fatal(err)
