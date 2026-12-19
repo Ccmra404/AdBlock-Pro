@@ -27,11 +27,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1290,6 +1293,7 @@ fun AdBlockProApp(
                 .background(tokens.canvas),
         ) {
             val isWide = maxWidth >= 600.dp
+            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             if (isWide) {
                 val wideContent: @Composable (PaddingValues) -> Unit = { innerPadding ->
                     Row(
@@ -1354,19 +1358,22 @@ fun AdBlockProApp(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = innerPadding.calculateTopPadding()),
+                            .padding(top = innerPadding.calculateTopPadding())
+                            .imePadding(),
                     ) {
-                        CompositionLocalProvider(LocalFloatingBottomInset provides 96.dp) {
+                        CompositionLocalProvider(LocalFloatingBottomInset provides if (imeVisible) 0.dp else 96.dp) {
                             renderTabContent(Modifier.fillMaxSize(), false)
                         }
-                        MiuixFloatingBottomBar(
-                            currentTab = currentTab,
-                            onSelectTab = { currentTab = it },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
+                        if (!imeVisible) {
+                            MiuixFloatingBottomBar(
+                                currentTab = currentTab,
+                                onSelectTab = { currentTab = it },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                        }
                     }
                     renderTopLevelDialogs()
                 }
@@ -1376,27 +1383,29 @@ fun AdBlockProApp(
                     topBar = { topBar(true) },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
-                        NavigationBar(containerColor = tokens.navBar, tonalElevation = 0.dp) {
-                            MainTab.entries.forEach { tab ->
-                                val selected = currentTab == tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { currentTab = tab },
-                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = tokens.onAccentContainer,
-                                        selectedTextColor = tokens.onCanvas,
-                                        indicatorColor = tokens.accentContainer,
-                                        unselectedIconColor = tokens.onCanvasSecondary,
-                                        unselectedTextColor = tokens.onCanvasSecondary,
-                                    ),
-                                )
+                        if (!imeVisible) {
+                            NavigationBar(containerColor = tokens.navBar, tonalElevation = 0.dp) {
+                                MainTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { currentTab = tab },
+                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = tokens.onAccentContainer,
+                                            selectedTextColor = tokens.onCanvas,
+                                            indicatorColor = tokens.accentContainer,
+                                            unselectedIconColor = tokens.onCanvasSecondary,
+                                            unselectedTextColor = tokens.onCanvasSecondary,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     },
                 ) { innerPadding ->
-                    renderTabContent(Modifier.fillMaxSize().padding(innerPadding), false)
+                    renderTabContent(Modifier.fillMaxSize().padding(innerPadding).imePadding(), false)
                     renderTopLevelDialogs()
                 }
             }
