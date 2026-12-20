@@ -812,7 +812,7 @@ watchdog_running() {
 }
 
 # Strictly read-only: prints "tripped|reason" ("0|" when absent/healthy).
-watchdog_fuse_status() {
+read_watchdog_fuse() {
   local fuse="${ABP_WATCHDOG_FUSE_FILE:-$AGH/run/watchdog-fuse.json}" helper="$AGH/bin/adblock-bootstrap" out='' head_json='' reason=''
   [ -r "$fuse" ] || { printf '0|\n'; return 0; }
   if [ -x "$helper" ]; then
@@ -966,7 +966,7 @@ status() {
   printf 'device_brand=%s\n' "$(device_brand)"
   printf 'dns_core_running=%s\ndns_health=%s\ndns_cache_entries=%s\n' "$running" "$health" "$dns_cache_entries"
   printf 'watchdog_running=%s\n' "$(watchdog_running)"
-  fuse_info=$(watchdog_fuse_status)
+  fuse_info=$(read_watchdog_fuse)
   printf 'watchdog_tripped=%s\nwatchdog_fuse_reason=%s\n' "${fuse_info%%|*}" "${fuse_info#*|}"
   [ "$running" = 1 ] || pid=''
   if [ -n "$pid_mem" ]; then
