@@ -965,8 +965,8 @@ logs_found=0
   case "$doh_canary_mode" in on|off|true|false) ;; '') doh_canary_mode=off_default ;; *) doh_canary_mode=unknown ;; esac
   ipv6_cfg_enable=$("$BB" awk -F= '$1 == "enable_ipv6_dns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
   ipv6_cfg_block=$("$BB" awk -F= '$1 == "block_ipv6_dns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
-  if [ "$ipv6_cfg_enable" = true ]; then ipv6_mode=redirect
-  elif [ "$ipv6_cfg_block" = true ]; then ipv6_mode=block
+  if [ "$ipv6_cfg_enable" = true ] && [ "$ipv6_cfg_block" = true ]; then ipv6_mode=block
+  elif [ "$ipv6_cfg_enable" = true ]; then ipv6_mode=redirect
   elif [ "$ipv6_cfg_enable" = false ] || [ "$ipv6_cfg_block" = false ]; then ipv6_mode=off
   else ipv6_mode=unknown
   fi
