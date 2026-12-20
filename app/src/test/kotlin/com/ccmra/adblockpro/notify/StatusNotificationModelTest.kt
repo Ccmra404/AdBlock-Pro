@@ -28,7 +28,7 @@ class StatusNotificationModelTest {
     fun `maps all six notification states cleanly`() {
         val active = resolveNotificationModel(WidgetStatus(takeover = true, core = core()))
         assertEquals("防护中", active.subText)
-        assertEquals("已拦截 1,284 次 · 18.4%", active.title)
+        assertEquals("已拦截 1,284 次", active.title)
         assertEquals("总查询 6,980 · 缓存 412 条", active.text)
         assertEquals(listOf("暂停接管", "清理缓存"), active.actions.map { it.label })
 

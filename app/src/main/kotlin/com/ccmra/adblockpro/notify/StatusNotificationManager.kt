@@ -112,8 +112,7 @@ internal fun resolveNotificationModel(status: WidgetStatus): NotificationCardMod
         "防护已就绪 · 尚无拦截记录"
     } else {
         val blockedStr = String.format(Locale.US, "%,d", core.queriesBlocked)
-        val pct = (core.queriesBlocked.toDouble() * 100.0 / core.queriesTotal.toDouble()).coerceIn(0.0, 100.0)
-        String.format(Locale.US, "已拦截 %s 次 · %.1f%%", blockedStr, pct)
+        String.format(Locale.US, "已拦截 %s 次", blockedStr)
     }
     return NotificationCardModel(
         colorArgb = 0xFF1F8A52.toInt(),
