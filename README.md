@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)
-[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.4.md)
+[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.5.md)
 
 [![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-202124?style=flat-square&logo=android&logoColor=white)](#安装与校验)
 [![Root: Required](https://img.shields.io/badge/Root-Required-202124?style=flat-square)](#安装与校验)
@@ -88,7 +88,7 @@
 
 </details>
 
-> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心并自动迁移旧版受支持字段；v0.15.4（伴侣 App v0.2.1）补齐 Go 声明式 IPv4 主干协调与代理冲突探测、Android 17 系统路由保护、可选纯 DNS `aaaa_policy`、熔断降级告警、隐私隔离漏拦诊断、全新启动引导与三端状态/原生 6 态通知栏对齐。近期真机验证已在手机与平板双端 KernelSU（Android 17 / ARM64）与 Magisk（Android 10 / ARM64）完成，APatch 及更多机型/代理组合仍未完成全量实测。
+> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心并自动迁移旧版受支持字段；v0.15.5（伴侣 App v0.2.1）补齐 Go 声明式 IPv4 主干协调与代理冲突探测、Android 17 系统路由保护、可选纯 DNS `aaaa_policy`、熔断降级告警、隐私隔离漏拦诊断、全新启动引导与三端状态/原生 6 态通知栏对齐。近期真机验证已在手机与平板双端 KernelSU（Android 17 / ARM64）与 Magisk（Android 10 / ARM64）完成，APatch 及更多机型/代理组合仍未完成全量实测。
 
 <details>
 <summary>规则来源、导入与备份说明</summary>
@@ -112,18 +112,18 @@
 <details>
 <summary>安装前如何校验 SHA-256</summary>
 
-将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.4 为例，请将文件名替换为实际下载的版本：
+将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.5 为例，请将文件名替换为实际下载的版本：
 
 ```bash
 # Linux
-sha256sum AdBlock-Pro-v0.15.4-arm64.zip
+sha256sum AdBlock-Pro-v0.15.5-arm64.zip
 # macOS
-shasum -a 256 AdBlock-Pro-v0.15.4-arm64.zip
+shasum -a 256 AdBlock-Pro-v0.15.5-arm64.zip
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.4-arm64.zip
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.5-arm64.zip
 ```
 
 将计算得到的 64 位十六进制字符串与官方 Release 的 `.sha256` 文件核对（不区分大小写）；不一致时不要安装。
@@ -153,7 +153,7 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.4-arm64.zip
 | 安装、WebUI 与常见问题 | [完整使用指南](docs/guide.md) · [常见问题](docs/guide.md#常见问题) · [配置备份与恢复](docs/guide.md#导出与恢复默认设置) |
 | 功能专项说明 | [VPN 与代理兼容](docs/vpn-compatibility.md) · [分应用 DNS 接管](docs/application-filtering.md) · [共享规则与观察](docs/shared-app-rules.md) · [AI 域名分析](docs/ai-domain-analysis.md) |
 | 进阶设置与故障排查 | [DNS 上游设置](docs/dns-upstreams.md) · [Debug 版诊断](docs/adb-debug.md) · [网络诊断说明](docs/network-diagnostics.md) |
-| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.4 更新说明](docs/release-v0.15.4.md) · [规则来源维护](docs/rule-source-maintenance.md) · [升级与回退](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
+| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.5 更新说明](docs/release-v0.15.5.md) · [规则来源维护](docs/rule-source-maintenance.md) · [升级与回退](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
 
 ## 参与共建与支持
 
