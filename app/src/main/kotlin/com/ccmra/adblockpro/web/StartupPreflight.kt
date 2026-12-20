@@ -100,7 +100,10 @@ internal class StartupPreflight(
         internal const val MODULE_OK_MARKER = "__ABP_MODULE_OK__"
         internal const val MODULE_PENDING_MARKER = "__ABP_MODULE_PENDING__"
 
+        // Check bindhosts.sh (not just directory existence): on a fresh install
+        // KernelSU + metamodule (e.g. magic_mount_rs) creates a stub $MODULE_DIR
+        // before reboot while staging the real payload under $MODULE_UPDATE_DIR.
         internal const val PREFLIGHT_COMMAND =
-            "id && if [ -d $MODULE_DIR ] && [ ! -e $MODULE_DIR/disable ] && [ ! -e $MODULE_DIR/remove ]; then echo $MODULE_OK_MARKER; elif [ -d $MODULE_UPDATE_DIR ] && [ ! -e $MODULE_UPDATE_DIR/disable ] && [ ! -e $MODULE_UPDATE_DIR/remove ]; then echo $MODULE_PENDING_MARKER; fi"
+            "id && if [ -f $MODULE_DIR/bindhosts.sh ] && [ ! -e $MODULE_DIR/disable ] && [ ! -e $MODULE_DIR/remove ]; then echo $MODULE_OK_MARKER; elif [ -d $MODULE_UPDATE_DIR ] && [ ! -e $MODULE_UPDATE_DIR/disable ] && [ ! -e $MODULE_UPDATE_DIR/remove ]; then echo $MODULE_PENDING_MARKER; fi"
     }
 }
