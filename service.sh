@@ -102,15 +102,22 @@ if [ "$watchdog_only" = 0 ]; then
 fi
 
 abp_watchdog_write_fuse() {
-  local reason=$1 failures=$2 dir tmp ts
-  dir=${ABP_WATCHDOG_FUSE%/*}
-  [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null 9>&- || return 1
+  local reason=$1 failures=$2 dir tmp ts payload
+  case "$ABP_WATCHDOG_FUSE" in
+    */*) dir=${ABP_WATCHDOG_FUSE%/*} ;;
+    *) dir=. ;;
+  esac
+  [ -n "$dir" ] || dir=/
+  [ -d "$dir" ] || ( abp_mkdir_p "$dir" ) >/dev/null 2>&1 9>&- 8>&- || return 1
   tmp="${ABP_WATCHDOG_FUSE}.tmp.$$"
-  ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null 9>&- || echo '')
-  printf '{"tripped":true,"reason":"%s","exit_code":1,"failures":%s,"tripped_at":"%s"}\n' \
-    "$reason" "$failures" "$ts" > "$tmp" 2>/dev/null 9>&- || { rm -f "$tmp" 2>/dev/null 9>&-; return 1; }
-  chmod 600 "$tmp" 2>/dev/null 9>&- || true
-  mv -f "$tmp" "$ABP_WATCHDOG_FUSE" 2>/dev/null 9>&- || { rm -f "$tmp" 2>/dev/null 9>&-; return 1; }
+  ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null 9>&- 8>&- || echo '')
+  if [ -n "$ts" ]; then
+    payload=$(printf '{"tripped":true,"reason":"%s","exit_code":1,"failures":%s,"tripped_at":"%s"}\n' "$reason" "$failures" "$ts")
+  else
+    payload=$(printf '{"tripped":true,"reason":"%s","exit_code":1,"failures":%s}\n' "$reason" "$failures")
+  fi
+  ( umask 077; printf '%s\n' "$payload" > "$tmp" ) 2>/dev/null 9>&- 8>&- || { rm -f "$tmp" 2>/dev/null 9>&- 8>&-; return 1; }
+  mv -f "$tmp" "$ABP_WATCHDOG_FUSE" 2>/dev/null 9>&- 8>&- || { rm -f "$tmp" 2>/dev/null 9>&- 8>&-; return 1; }
 }
 
 abp_watchdog_read_boot_id() {
@@ -942,8 +949,10 @@ fi
     [ -d "$MODDIR" ] || break
     request=$(cat /data/adb/bindhosts_personal/runtime-request 2>/dev/null 9>&-)
     if [ "$request" != "$recovery_request" ]; then
-      if [ -n "$recovery_request" ] && [ -n "$request" ]; then
-        rm -f "$ABP_WATCHDOG_FUSE" 2>/dev/null 9>&- || true
+      if [ -n "$recovery_request" ]; then
+        case "$request" in
+          run:*) rm -f "$ABP_WATCHDOG_FUSE" 2>/dev/null 9>&- || true ;;
+        esac
       fi
       recovery_request=$request
       recovery_attempts=0

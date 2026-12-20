@@ -534,7 +534,7 @@ function syncDeviceTag() {
 function layout(content) {
   applyTheme();
   const sideLoading = !state.status && !state.error;
-  const sideDot = state.status?.state === 'active' && !state.error ? 'on' : sideLoading ? 'loading' : 'warn';
+  const sideDot = state.status?.state === 'active' && !state.error && !watchdogFuseActive(state.status) ? 'on' : sideLoading ? 'loading' : 'warn';
   const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogFuseActive(state.status) ? '已熔断' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const app = $('#app .app');
   if (app) {
@@ -2896,7 +2896,7 @@ function setText(selector, value, root = document) {
 function updateChromeStatus() {
   if (!$('#app .app')) return;
   const sideLoading = !state.status && !state.error;
-  const sideDot = !state.error && state.status?.state === 'active' ? 'on' : sideLoading ? 'loading' : 'warn';
+  const sideDot = !state.error && !watchdogFuseActive(state.status) && state.status?.state === 'active' ? 'on' : sideLoading ? 'loading' : 'warn';
   const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogFuseActive(state.status) ? '已熔断' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const sideLabel = $('.side-footer strong');
   if (sideLabel) {

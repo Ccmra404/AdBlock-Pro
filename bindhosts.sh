@@ -813,15 +813,18 @@ watchdog_running() {
 
 # Strictly read-only: prints "tripped|reason" ("0|" when absent/healthy).
 watchdog_fuse_status() {
-  local fuse="${ABP_WATCHDOG_FUSE_FILE:-$AGH/run/watchdog-fuse.json}" helper="$AGH/bin/adblock-bootstrap" out='' reason=''
+  local fuse="${ABP_WATCHDOG_FUSE_FILE:-$AGH/run/watchdog-fuse.json}" helper="$AGH/bin/adblock-bootstrap" out='' head_json='' reason=''
   [ -r "$fuse" ] || { printf '0|\n'; return 0; }
   if [ -x "$helper" ]; then
     out=$("$helper" watchdog status --state "$fuse" --json 2>/dev/null) || out=''
+    case "$out" in '{'*) ;; *) out='' ;; esac
   fi
   [ -n "$out" ] || out=$(cat "$fuse" 2>/dev/null) || { printf '0|\n'; return 0; }
-  if printf '%s' "$out" | "$BB" grep -Eq '"tripped"[[:space:]]*:[[:space:]]*true'; then
-    reason=$(printf '%s' "$out" | "$BB" sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | "$BB" head -n 1)
-    case "$reason" in ''|*[!A-Za-z0-9._-]*) reason=crash_loop ;; esac
+  # Strip stderr_tail before matching so child stderr text cannot spoof state/reason.
+  head_json=$(printf '%s' "$out" | "$BB" tr '\r\n' '  ' | "$BB" sed 's/"stderr_tail"[[:space:]]*:.*$//')
+  if printf '%s' "$head_json" | "$BB" grep -Eq '"tripped"[[:space:]]*:[[:space:]]*true'; then
+    reason=$(printf '%s' "$head_json" | "$BB" sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | "$BB" head -n 1)
+    case "$reason" in ''|*[!A-Za-z0-9._\ -]*) reason=crash_loop ;; esac
     printf '1|%s\n' "$reason"
   else
     printf '0|\n'
