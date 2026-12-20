@@ -104,6 +104,7 @@ import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualSheenCard
+import com.ccmra.adblockpro.ui.theme.DualSwitch
 import com.ccmra.adblockpro.ui.theme.DualSheetModal
 import com.ccmra.adblockpro.ui.theme.DualTextField
 import com.ccmra.adblockpro.ui.theme.DualTonalButton
@@ -480,29 +481,27 @@ fun ObserveAndListsScreen(
                             },
                             modifier = Modifier.weight(1f),
                         )
-                        DualTonalButton(
-                            text = "清缓存",
-                            enabled = canClearSelectedCache,
-                            onClick = {
-                                selectedObserveApp?.let { clearCacheTarget = it }
-                            },
-                        )
+                        if (selectedObserveApp != null) {
+                            DualTonalButton(
+                                text = "清缓存",
+                                enabled = canClearSelectedCache,
+                                onClick = {
+                                    selectedObserveApp?.let { clearCacheTarget = it }
+                                },
+                            )
+                        }
                     }
 
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = sniSupported && !observationRunning) { sniChecked = !sniChecked },
+                            .clickable(enabled = sniSupported && !observationRunning) { sniChecked = !sniChecked }
+                            .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        DualCheckbox(
-                            checked = sniChecked && sniSupported,
-                            onCheckedChange = { if (sniSupported && !observationRunning) sniChecked = it },
-                            enabled = sniSupported && !observationRunning,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "同时嗅探 HTTPS 首包 SNI（实验）",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
@@ -516,6 +515,11 @@ fun ObserveAndListsScreen(
                                 )
                             }
                         }
+                        DualSwitch(
+                            checked = sniChecked && sniSupported,
+                            onCheckedChange = { if (sniSupported && !observationRunning) sniChecked = it },
+                            enabled = sniSupported && !observationRunning,
+                        )
                     }
 
                     if (observationRunning) {

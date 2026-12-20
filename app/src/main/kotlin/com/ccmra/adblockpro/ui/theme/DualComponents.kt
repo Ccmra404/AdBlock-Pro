@@ -22,6 +22,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -1062,51 +1063,39 @@ fun DualPrimaryButton(
     trailingIcon: ImageVector? = null,
 ) {
     val tokens = LocalAppTokens.current
-    val hasIcon = leadingIcon != null || trailingIcon != null
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        if (hasIcon) {
-            val bg = if (enabled) tokens.accent else tokens.cardHigh
-            val fg = if (enabled) tokens.onAccent else tokens.onCanvasSecondary
-            Surface(
-                modifier = modifier
-                    .heightIn(min = 44.dp)
-                    .semantics { role = Role.Button }
-                    .clip(RoundedCornerShape(14.dp))
-                    .springClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
-                shape = RoundedCornerShape(14.dp),
-                color = bg,
-                border = null,
-                shadowElevation = 0.dp,
+        val bg = if (enabled) tokens.accent else tokens.cardHigh
+        val fg = if (enabled) tokens.onAccent else tokens.onCanvasSecondary
+        Surface(
+            modifier = modifier
+                .heightIn(min = 44.dp)
+                .semantics { role = Role.Button }
+                .clip(RoundedCornerShape(14.dp))
+                .springClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
+            shape = RoundedCornerShape(14.dp),
+            color = bg,
+            border = null,
+            shadowElevation = 0.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                ) {
-                    if (leadingIcon != null) {
-                        Icon(leadingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-                    }
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (trailingIcon != null) {
-                        Icon(trailingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-                    }
+                if (leadingIcon != null) {
+                    Icon(leadingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (trailingIcon != null) {
+                    Icon(trailingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
                 }
             }
-        } else {
-            MiuixTextButton(
-                text = text,
-                onClick = onClick,
-                modifier = modifier.heightIn(min = 44.dp),
-                enabled = enabled,
-                colors = MiuixButtonDefaults.textButtonColorsPrimary(),
-                cornerRadius = 14.dp,
-            )
         }
     } else {
         Button(
@@ -1553,11 +1542,32 @@ fun DualCheckbox(
     enabled: Boolean = true,
 ) {
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        MiuixCheckbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-        )
+        val tokens = LocalAppTokens.current
+        val fill = when {
+            checked && enabled -> tokens.accent
+            checked -> tokens.accent.copy(alpha = 0.45f)
+            else -> Color.Transparent
+        }
+        val stroke = if (enabled) tokens.onCanvasSecondary.copy(alpha = 0.55f) else tokens.onCanvasSecondary.copy(alpha = 0.28f)
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(fill)
+                .then(if (checked) Modifier else Modifier.border(1.5.dp, stroke, CircleShape))
+                .semantics { role = Role.Checkbox }
+                .clickable(enabled = enabled) { onCheckedChange(!checked) },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = tokens.onAccent,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
     } else {
         Checkbox(
             checked = checked,

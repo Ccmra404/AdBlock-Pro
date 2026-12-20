@@ -277,9 +277,9 @@ private fun buildMiuixColorScheme(
             primaryVariant = m3Scheme.primaryContainer,
             onPrimaryVariant = m3Scheme.onPrimaryContainer,
             disabledPrimary = Color(0xFFE0E2E6),
-            disabledOnPrimary = Color(0xFF8C9099),
+            disabledOnPrimary = Color(0xFF646873),
             disabledPrimaryButton = Color(0xFFE0E2E6),
-            disabledOnPrimaryButton = Color(0xFF8C9099),
+            disabledOnPrimaryButton = Color(0xFF646873),
             background = Color(0xFFF6F6F6),
             surface = Color(0xFFF6F6F6),
             surfaceContainer = Color.White,
@@ -348,10 +348,10 @@ private fun buildMiuixColorScheme(
             primary = Color(0xFF3482FF),
             onPrimary = Color.White,
             primaryVariant = Color(0xFF277AF7),
-            disabledPrimary = Color(0xFFDCE6F7),
-            disabledOnPrimary = Color(0xFF8CA4C8),
-            disabledPrimaryButton = Color(0xFFDCE6F7),
-            disabledOnPrimaryButton = Color(0xFF8CA4C8),
+            disabledPrimary = Color(0xFFE0E2E6),
+            disabledOnPrimary = Color(0xFF646873),
+            disabledPrimaryButton = Color(0xFFE0E2E6),
+            disabledOnPrimaryButton = Color(0xFF646873),
             background = Color(0xFFF6F6F6),
             surface = Color(0xFFF6F6F6),
             surfaceContainer = Color.White,
@@ -361,6 +361,10 @@ private fun buildMiuixColorScheme(
             primary = Color(0xFF6B5CE7),
             onPrimary = Color.White,
             primaryVariant = Color(0xFF5B4CD7),
+            disabledPrimary = Color(0xFFE0E2E6),
+            disabledOnPrimary = Color(0xFF646873),
+            disabledPrimaryButton = Color(0xFFE0E2E6),
+            disabledOnPrimaryButton = Color(0xFF646873),
             background = Color(0xFFF6F6F6),
             surface = Color(0xFFF6F6F6),
             surfaceContainer = Color.White,
@@ -370,6 +374,10 @@ private fun buildMiuixColorScheme(
             primary = Color(0xFF2F8F57),
             onPrimary = Color.White,
             primaryVariant = Color(0xFF267647),
+            disabledPrimary = Color(0xFFE0E2E6),
+            disabledOnPrimary = Color(0xFF646873),
+            disabledPrimaryButton = Color(0xFFE0E2E6),
+            disabledOnPrimaryButton = Color(0xFF646873),
             background = Color(0xFFF6F6F6),
             surface = Color(0xFFF6F6F6),
             surfaceContainer = Color.White,
@@ -381,9 +389,9 @@ private fun buildMiuixColorScheme(
             primaryVariant = Color(0xFF2F3136),
             onPrimaryVariant = Color(0xFFE4E6EB),
             disabledPrimary = Color(0xFFE0E2E6),
-            disabledOnPrimary = Color(0xFF8C9099),
+            disabledOnPrimary = Color(0xFF646873),
             disabledPrimaryButton = Color(0xFFE0E2E6),
-            disabledOnPrimaryButton = Color(0xFF8C9099),
+            disabledOnPrimaryButton = Color(0xFF646873),
             background = Color(0xFFF6F6F6),
             surface = Color(0xFFF6F6F6),
             surfaceContainer = Color.White,
@@ -424,7 +432,7 @@ private fun buildAppTokens(
             onRedContainer = if (isDark) Color(0xFFF9DEDC) else Color(0xFF6E1111),
             divider = m3.outlineVariant.copy(alpha = if (miuix) 0.25f else 0.45f),
             iconWell = if (miuix) m3.primaryContainer.copy(alpha = if (isDark) 0.65f else 0.78f) else m3.surfaceContainerHigh,
-            navBar = if (miuix) (if (isDark) Color(0xFF222226).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.92f)) else m3.surfaceContainer,
+            navBar = if (miuix) (if (isDark) Color(0xFF222226).copy(alpha = 0.98f) else Color.White.copy(alpha = 0.98f)) else m3.surfaceContainer,
         )
     }
     return if (isDark) darkAppTokens(accent, style) else lightAppTokens(accent, style)
@@ -478,7 +486,7 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
         heroBg = if (miuix) miuixHeroBg else accentContainer,
         heroBorder = if (miuix) accentColor.copy(alpha = 0.14f) else Color.Transparent,
         onCanvas = Color(0xFF141518),
-        onCanvasSecondary = if (miuix) Color(0xFF84868E) else Color(0xFF545B50),
+        onCanvasSecondary = if (miuix) Color(0xFF646873) else Color(0xFF545B50),
         accent = accentColor,
         onAccent = Color.White,
         accentContainer = accentContainer,
@@ -494,7 +502,7 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
         onRedContainer = Color(0xFF7B1515),
         divider = if (miuix) Color(0x0D000000) else Color(0x10000000),
         iconWell = if (miuix && accent != AccentPalette.MONO) accentContainer.copy(alpha = 0.80f) else Color(0xFFF1F2F5),
-        navBar = if (miuix) Color.White.copy(alpha = 0.92f) else when (accent) {
+        navBar = if (miuix) Color.White.copy(alpha = 0.98f) else when (accent) {
             AccentPalette.BLUE -> Color(0xFFE6ECF6)
             AccentPalette.PURPLE -> Color(0xFFECE8F4)
             else -> Color(0xFFE9EDE3)
@@ -569,7 +577,7 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
         onRedContainer = Color(0xFFF9DEDC),
         divider = Color(0x12FFFFFF),
         iconWell = if (miuix && accent != AccentPalette.MONO) accentContainer.copy(alpha = 0.72f) else Color(0xFF28282D),
-        navBar = if (miuix) Color(0xFF222226).copy(alpha = 0.92f) else when (accent) {
+        navBar = if (miuix) Color(0xFF222226).copy(alpha = 0.98f) else when (accent) {
             AccentPalette.BLUE -> Color(0xFF161A21)
             AccentPalette.PURPLE -> Color(0xFF1A1820)
             else -> Color(0xFF181B16)

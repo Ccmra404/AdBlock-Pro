@@ -1111,10 +1111,11 @@ test('rules header summarizes enabled subscriptions and falls back without an up
   h.state.sources = [{ id: 'a', label: 'A', url: 'https://a.example/rules.txt', enabled: 'enabled' }];
   h.state.status = { dns_filter_json: { filters: [{ name: 'A', url: 'https://a.example/rules.txt', enabled: true, rules_count: 5 }], whitelist_filters: [] }, last_update: '1796443200' };
   const page = h.rulesPage();
-  assert.match(page, /已启用 1 \/ 1 个订阅/);
+  assert.match(page, /已启用 1 \/ 1/);
   assert.match(page, /更新于 \d\d\/\d\d \d\d:\d\d/);
   h.state.status = { dns_filter_json: { filters: [], whitelist_filters: [] } };
-  assert.match(h.rulesPage(), /已启用 0 \/ 0 个订阅/);
+  assert.match(h.rulesPage(), /已启用 0 \/ 0/);
+  assert.match(h.rulesPage(), /点击全部更新拉取最新规则/);
   assert.doesNotMatch(h.rulesPage(), /规则加载总量/);
 });
 
