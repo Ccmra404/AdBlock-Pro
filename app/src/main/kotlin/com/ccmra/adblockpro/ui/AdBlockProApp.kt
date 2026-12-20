@@ -1622,7 +1622,7 @@ private fun AppTopBar(
                                 Icon(
                                     painter = painterResource(R.drawable.ic_tile),
                                     contentDescription = null,
-                                    tint = tokens.accent,
+                                    tint = tokens.onCanvas,
                                     modifier = Modifier.size(21.dp),
                                 )
                             }

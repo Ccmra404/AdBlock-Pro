@@ -910,7 +910,7 @@ private fun formatMemoryView(coreRssBytes: Long, module: ModuleStatus?): Pair<St
     if (rssKb <= 0L) return "—" to "RSS 无法读取 · 可尝试环境检测"
     val value = String.format(Locale.US, "%.1f", rssKb / 1024.0)
     val sampled = module?.dnsMemSource in setOf("rollup_sample", "smaps_rollup")
-    if (!sampled) return value to "RSS 估计 · 环境检测可精确采样"
+    if (!sampled) return value to "RSS 估算 · 可点检测采样"
     val clock = if ((module?.dnsMemSampledAt ?: 0L) > 0L) {
         try {
             " · " + SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(module!!.dnsMemSampledAt * 1000L)) + " 采样"

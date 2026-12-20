@@ -22,6 +22,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -43,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -127,7 +129,6 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
-import top.yukonga.miuix.kmp.basic.Checkbox as MiuixCheckbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopup as MiuixListPopup
@@ -1062,51 +1063,39 @@ fun DualPrimaryButton(
     trailingIcon: ImageVector? = null,
 ) {
     val tokens = LocalAppTokens.current
-    val hasIcon = leadingIcon != null || trailingIcon != null
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        if (hasIcon) {
-            val bg = if (enabled) tokens.accent else tokens.cardHigh
-            val fg = if (enabled) tokens.onAccent else tokens.onCanvasSecondary
-            Surface(
-                modifier = modifier
-                    .heightIn(min = 44.dp)
-                    .semantics { role = Role.Button }
-                    .clip(RoundedCornerShape(14.dp))
-                    .springClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
-                shape = RoundedCornerShape(14.dp),
-                color = bg,
-                border = null,
-                shadowElevation = 0.dp,
+        val bg = if (enabled) tokens.accent else tokens.cardHigh
+        val fg = if (enabled) tokens.onAccent else tokens.onCanvasSecondary
+        Surface(
+            modifier = modifier
+                .heightIn(min = 44.dp)
+                .semantics { role = Role.Button }
+                .clip(RoundedCornerShape(14.dp))
+                .springClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
+            shape = RoundedCornerShape(14.dp),
+            color = bg,
+            border = null,
+            shadowElevation = 0.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                ) {
-                    if (leadingIcon != null) {
-                        Icon(leadingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-                    }
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (trailingIcon != null) {
-                        Icon(trailingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-                    }
+                if (leadingIcon != null) {
+                    Icon(leadingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (trailingIcon != null) {
+                    Icon(trailingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
                 }
             }
-        } else {
-            MiuixTextButton(
-                text = text,
-                onClick = onClick,
-                modifier = modifier.heightIn(min = 44.dp),
-                enabled = enabled,
-                colors = MiuixButtonDefaults.textButtonColorsPrimary(),
-                cornerRadius = 14.dp,
-            )
         }
     } else {
         Button(
@@ -1553,11 +1542,43 @@ fun DualCheckbox(
     enabled: Boolean = true,
 ) {
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        MiuixCheckbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-        )
+        val tokens = LocalAppTokens.current
+        val fill = when {
+            checked && enabled -> tokens.accent
+            checked -> tokens.accent.copy(alpha = 0.45f)
+            else -> Color.Transparent
+        }
+        val stroke = if (enabled) tokens.onCanvasSecondary.copy(alpha = 0.72f) else tokens.onCanvasSecondary.copy(alpha = 0.32f)
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .toggleable(
+                    value = checked,
+                    onValueChange = onCheckedChange,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(fill)
+                    .then(if (checked) Modifier else Modifier.border(1.5.dp, stroke, CircleShape)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = tokens.onAccent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
     } else {
         Checkbox(
             checked = checked,
