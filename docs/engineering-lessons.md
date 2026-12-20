@@ -46,9 +46,10 @@
 
 1. **禁止在能力探测中复用正式链名（`#268`）**：
    - `tproxy_capable()` 等探测函数必须使用**专用探针链**（如 `ADGUARD_TPROXY_PROBE`、`ADGUARD_SNI_PROBE`）并在探测后立即清理。复用正式链名 `ADGUARD_TPROXY_DNS` 会在 `ksud soft-reboot` 后撞上 `Chain already exists` 并误回退到 `REDIRECT`。
-2. **`TPROXY_MARK` 必须避开 Android `netd` 低 20 位**：
+2. **`TPROXY_MARK` 与 `ip rule` 清理必须避开 Android `netd`**：
    - `0x1` 极易与第三方代理 / 厂商脚本冲突；`0x20000` 是 Android `netd` 的 `protectedFromVpn` 标志位（低 20 位 `0x000FFFFF` 内）。
    - 当前采用高位 **`0x10000000/0x10000000`**（bit 28），同时避开 `abp-dns` 的 `DefaultBypassMark = 0x20000000`。
+   - Android 17 `netd` 自身也在 **priority `11000` / `12000`** 下放置系统策略路由（`iif lo oif dummy0/rmnet_data* uidrange 0-0 lookup <iface>`、`iif tun* lookup local_network`）；清理旧规则严禁只写 `ip rule del priority 11000/12000`，必须显式限定 `table main` / `table 236` / `table 100`。
 3. **第三方代理共存与 IPv6**：
    - 不与 `box` / `sing-box` / `mihomo` 抢 `ip6tables` 或 53 端口；冲突探测维持保守 fail-open 暂停，不静默全局改写 `aaaa_policy`。
    - 需要零 `ip6tables` 干扰时，使用 `ipv6_dns_mode=off` + 可选纯 DNS 侧 `aaaa_policy=nodata_all`（明确提示可能影响纯 IPv6 站点，默认 `off`）。
