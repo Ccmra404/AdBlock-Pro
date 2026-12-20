@@ -442,8 +442,15 @@ fun DualSheenCard(
         val tokens = LocalAppTokens.current
         val subtleBorder = if (borderColor != Color.Transparent) {
             BorderStroke(1.dp, animatedBorder)
+        } else if (isDark) {
+            BorderStroke(
+                0.75.dp,
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.06f)),
+                ),
+            )
         } else {
-            BorderStroke(0.75.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+            BorderStroke(0.75.dp, Color.Black.copy(alpha = 0.06f))
         }
         Surface(
             modifier = modifier.fillMaxWidth(),
@@ -455,27 +462,41 @@ fun DualSheenCard(
             tonalElevation = 0.dp,
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = if (isDark) {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.065f),
-                                        Color.Transparent,
-                                    )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.85f),
-                                        tokens.accent.copy(alpha = 0.032f),
-                                    )
-                                },
-                                start = Offset(0f, 0f),
-                                end = Offset(720f, 520f),
+                // Dual-layer specular lighting matching WebUI `.hero` (radial glow + diagonal sheen).
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    if (size.width <= 0f || size.height <= 0f) return@Canvas
+                    if (isDark) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.095f), Color.Transparent),
+                                center = Offset(size.width * 0.12f, size.height * 0.06f),
+                                radius = maxOf(size.width, size.height) * 0.72f,
                             ),
-                        ),
-                )
+                        )
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.085f),
+                                    Color.White.copy(alpha = 0.02f),
+                                    Color.Transparent,
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width * 0.85f, size.height * 0.90f),
+                            ),
+                        )
+                    } else {
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.85f),
+                                    tokens.accent.copy(alpha = 0.032f),
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width * 0.85f, size.height * 0.90f),
+                            ),
+                        )
+                    }
+                }
                 if (watermarkTint != null) {
                     HeroShieldWatermark(
                         tint = watermarkTint,
@@ -982,14 +1003,14 @@ fun DualSegmentedTabs(
     val innerShape = if (isMiuix) RoundedCornerShape(11.dp) else CircleShape
     val activeBg = when {
         !isMiuix -> tokens.accentContainer
-        isDark -> Color(0xFF34363C)
+        isDark -> Color(0xFF3A3C44)
         else -> tokens.card
     }
     val activeFg = if (!isMiuix) tokens.onAccentContainer else tokens.onCanvas
 
     val trackBg = when {
         !isMiuix -> tokens.cardHigh
-        isDark -> Color.White.copy(alpha = 0.08f)
+        isDark -> Color(0xFF101114)
         else -> Color.Black.copy(alpha = 0.055f)
     }
 
@@ -997,7 +1018,7 @@ fun DualSegmentedTabs(
         modifier = modifier.fillMaxWidth(),
         shape = outerShape,
         color = trackBg,
-        border = null,
+        border = if (isMiuix && isDark) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f)) else null,
     ) {
         val count = tabs.size
         val safeIdx = selectedIndex.coerceIn(0, count - 1)
@@ -1063,9 +1084,18 @@ fun DualPrimaryButton(
     trailingIcon: ImageVector? = null,
 ) {
     val tokens = LocalAppTokens.current
+    val isDark = LocalIsDarkTheme.current
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        val bg = if (enabled) tokens.accent else tokens.cardHigh
-        val fg = if (enabled) tokens.onAccent else tokens.onCanvasSecondary
+        val bg = when {
+            enabled -> tokens.accent
+            isDark -> Color(0xFF3B3E47)
+            else -> tokens.cardHigh
+        }
+        val fg = when {
+            enabled -> tokens.onAccent
+            isDark -> Color(0xFFC2C6D0)
+            else -> tokens.onCanvasSecondary
+        }
         Surface(
             modifier = modifier
                 .heightIn(min = 44.dp)
@@ -1074,7 +1104,7 @@ fun DualPrimaryButton(
                 .springClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
             shape = RoundedCornerShape(14.dp),
             color = bg,
-            border = null,
+            border = if (!enabled && isDark) BorderStroke(0.75.dp, Color.White.copy(alpha = 0.08f)) else null,
             shadowElevation = 0.dp,
         ) {
             Row(
@@ -1239,10 +1269,18 @@ fun DualTextField(
         color = if (enabled) tokens.onCanvas else tokens.onCanvasSecondary,
     )
     if (LocalUiStyle.current == UiStyle.MIUIX) {
+        val isDark = LocalIsDarkTheme.current
+        val fieldMod = if (isDark) {
+            modifier
+                .fillMaxWidth()
+                .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+        } else {
+            modifier.fillMaxWidth()
+        }
         MiuixTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = modifier.fillMaxWidth(),
+            modifier = fieldMod,
             label = placeholder,
             labelColor = tokens.onCanvasSecondary,
             borderColor = tokens.accent,
@@ -1256,7 +1294,7 @@ fun DualTextField(
             visualTransformation = visualTransformation,
             insideMargin = DpSize(14.dp, 11.dp),
             cornerRadius = 14.dp,
-            backgroundColor = tokens.cardHigh,
+            backgroundColor = if (isDark) Color(0xFF111216) else tokens.cardHigh,
             leadingIcon = leadingIcon?.let { icon ->
                 {
                     Box(modifier = Modifier.padding(start = 12.dp, end = 4.dp)) {

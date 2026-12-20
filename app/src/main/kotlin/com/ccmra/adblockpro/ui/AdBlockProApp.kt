@@ -1346,8 +1346,8 @@ fun AdBlockProApp(
                                 .fillMaxHeight(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(modifier = Modifier.fillMaxWidth().widthIn(max = 960.dp)) { topBar(false) }
-                            renderTabContent(Modifier.weight(1f).fillMaxWidth().widthIn(max = 960.dp), true)
+                            Box(modifier = Modifier.widthIn(max = 960.dp).fillMaxWidth()) { topBar(false) }
+                            renderTabContent(Modifier.weight(1f).widthIn(max = 960.dp).fillMaxWidth(), true)
                         }
                     }
                     renderTopLevelDialogs()
