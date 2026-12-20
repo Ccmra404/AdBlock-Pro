@@ -85,3 +85,4 @@
 - **证据分层汇报**：严格区分 `已查 / 已测（本机定向） / 已构（CI） / 已装（真机） / 已发（Release）`；`Actions artifact` 不等于 `GitHub Release`，CI 绿不等于真机通过。
 - **接口核实**：`core/abp-dns` 正式状态路由为 `/control/status` 与 `/api/v1/status`（含 `api_version: 1`），无 `/control/health` 路由。
 - **过期包快速止损**：报 `curl is required` 即为 ≤ `v0.13.0` 过期搬运包（`v0.13.1+` 已内置 `bin/curl`）。
+- **正式发布必传 `-f channel=stable`**：`release.yml` 的 `workflow_dispatch` 默认 `channel: prerelease`，漏传会生成不可变预发布（缺 `update.json` 与 `changelog.md` 且无法覆盖 Tag）。触发正式版必须显式执行 `gh workflow run release.yml --ref main -f channel=stable`；发完立刻校验 `isPrerelease=false`、`isDraft=false`、`releases/latest` 指向该版本、且 `update.json` 与 `changelog.md` 均已上传。

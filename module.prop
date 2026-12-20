@@ -1,7 +1,7 @@
 id=bindhosts_personal
 name=AdBlock Pro
-version=v0.15.4
-versionCode=69
+version=v0.15.5
+versionCode=70
 author=Ccmra404
 description=Lightweight AdBlockPro DNS filtering (AdGuard rule compatible) for KernelSU, Magisk and APatch
 updateJson=https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json
