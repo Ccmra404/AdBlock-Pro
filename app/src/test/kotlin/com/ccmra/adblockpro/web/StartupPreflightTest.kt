@@ -164,12 +164,12 @@ class StartupPreflightTest {
     }
 
     @Test
-    fun `the combined command checks the module directory and absence of disable and remove`() {
+    fun `the combined command checks the active module script and absence of disable and remove`() {
         preflight()
 
         val command = calls.single().command
         assertTrue(command.contains("id &&"))
-        assertTrue(command.contains("[ -d $MODULE_DIR ]"))
+        assertTrue(command.contains("[ -f $MODULE_DIR/bindhosts.sh ]"))
         assertTrue(command.contains("[ ! -e $MODULE_DIR/disable ]"))
         assertTrue(command.contains("[ ! -e $MODULE_DIR/remove ]"))
     }

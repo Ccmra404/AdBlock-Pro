@@ -429,8 +429,8 @@ internal fun StartupGuideScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 520.dp),
+                    .widthIn(max = 520.dp)
+                    .fillMaxSize(),
             ) {
                 Column(
                     modifier = Modifier
@@ -783,7 +783,7 @@ private fun StartupStepper(nodes: List<StepNodeSpec>) {
                 Box(
                     modifier = Modifier
                         .padding(top = 11.dp)
-                        .width(22.dp)
+                        .weight(0.28f)
                         .height(2.dp)
                         .clip(CircleShape)
                         .background(lineColor),
