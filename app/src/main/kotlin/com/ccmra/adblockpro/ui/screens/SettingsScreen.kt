@@ -50,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ccmra.adblockpro.data.BundledCompanionUpdate
@@ -64,7 +63,7 @@ import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.WebToolSection
 import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
-import com.ccmra.adblockpro.ui.theme.DualSheenCard
+import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDropdownRow
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
@@ -427,11 +426,7 @@ fun SettingsScreen(
                 },
             )
             Spacer(Modifier.height(10.dp))
-            DualSheenCard(
-                containerColor = tokens.amberContainer.copy(alpha = 0.24f).compositeOver(tokens.card),
-                borderColor = tokens.amber.copy(alpha = 0.22f),
-                insidePadding = PaddingValues(18.dp),
-            ) {
+            DualCard(insidePadding = PaddingValues(18.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -446,7 +441,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Star,
                             contentDescription = null,
-                            tint = tokens.onAmberContainer,
+                            tint = tokens.amber,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -466,19 +461,15 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DualTonalButton(
+                    DualPrimaryButton(
                         text = "GitHub Star",
                         leadingIcon = Icons.Rounded.Star,
-                        containerColor = tokens.amberContainer,
-                        contentColor = tokens.onAmberContainer,
                         onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
                         modifier = Modifier.weight(1f),
                     )
                     DualTonalButton(
                         text = "支持维护",
                         leadingIcon = Icons.Rounded.Favorite,
-                        containerColor = tokens.card,
-                        contentColor = tokens.onCanvas,
                         onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro#%E6%94%AF%E6%8C%81%E9%A1%B9%E7%9B%AE") },
                     )
                 }

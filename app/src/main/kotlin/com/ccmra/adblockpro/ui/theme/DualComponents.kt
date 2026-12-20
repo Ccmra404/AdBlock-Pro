@@ -281,8 +281,13 @@ fun HeroShieldWatermark(
     tint: Color,
     kind: HeroCrestKind = HeroCrestKind.SHIELD,
     @Suppress("UNUSED_PARAMETER") pulsing: Boolean = false,
+    isDark: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val dashAlpha = if (isDark) 0.09f else 0.06f
+    val innerRingAlpha = if (isDark) 0.12f else 0.08f
+    val crestAlpha = if (isDark) 0.18f else 0.12f
+    val crestFillAlpha = if (isDark) 0.07f else 0.045f
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -292,26 +297,20 @@ fun HeroShieldWatermark(
 
         // Serene concentric radar arcs matching WebUI heroCrest proportions.
         drawCircle(
-            color = tint.copy(alpha = 0.08f),
-            radius = r * 1.48f,
-            center = Offset(cx, cy),
-            style = Stroke(width = 1.2.dp.toPx()),
-        )
-        drawCircle(
-            color = tint.copy(alpha = 0.14f),
+            color = tint.copy(alpha = dashAlpha),
             radius = r * 1.48f,
             center = Offset(cx, cy),
             style = Stroke(
-                width = 1.4.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 8.dp.toPx())),
+                width = 1.3.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())),
                 cap = StrokeCap.Round,
             ),
         )
         drawCircle(
-            color = tint.copy(alpha = 0.10f),
+            color = tint.copy(alpha = innerRingAlpha),
             radius = r * 1.10f,
             center = Offset(cx, cy),
-            style = Stroke(width = 1.4.dp.toPx()),
+            style = Stroke(width = 1.3.dp.toPx()),
         )
 
         val strokeStyle = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -328,8 +327,8 @@ fun HeroShieldWatermark(
                     lineTo(cx - sw, cy - sh * 0.56f)
                     close()
                 }
-                drawPath(path = shield, color = tint.copy(alpha = 0.045f))
-                drawPath(path = shield, color = tint.copy(alpha = 0.14f), style = strokeStyle)
+                drawPath(path = shield, color = tint.copy(alpha = crestFillAlpha))
+                drawPath(path = shield, color = tint.copy(alpha = crestAlpha), style = strokeStyle)
 
                 val check = Path().apply {
                     moveTo(cx - sw * 0.36f, cy + sh * 0.02f)
@@ -338,7 +337,7 @@ fun HeroShieldWatermark(
                 }
                 drawPath(
                     path = check,
-                    color = tint.copy(alpha = 0.16f),
+                    color = tint.copy(alpha = crestAlpha),
                     style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
@@ -481,6 +480,7 @@ fun DualSheenCard(
                         tint = watermarkTint,
                         kind = watermarkKind,
                         pulsing = pulsing,
+                        isDark = isDark,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .offset(x = 18.dp, y = 22.dp)

@@ -5,7 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -192,11 +191,6 @@ fun RulesScreen(
             val pillBg = if (isMiuix) tokens.accentContainer.copy(alpha = 0.72f) else tokens.card.copy(alpha = 0.72f)
             val pillFg = if (isMiuix) tokens.onAccentContainer else tokens.onCanvas
             val heroSecondaryBtnBg = if (isMiuix) tokens.cardHigh else tokens.card.copy(alpha = 0.78f)
-            val ratio = if (subscriptions.isNotEmpty()) {
-                (enabledCount.toFloat() / subscriptions.size.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
             val updatedClock = formatShortClock(module?.lastUpdateEpoch ?: 0L)
             DualSheenCard(
                 containerColor = tokens.heroBg,
@@ -230,7 +224,6 @@ fun RulesScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(
-                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AnimatedCounterText(
@@ -240,38 +233,21 @@ fun RulesScreen(
                             fontFeatureSettings = "tnum",
                         ),
                         color = summaryFg,
+                        modifier = Modifier.alignByBaseline(),
                     )
                     Text(
                         text = "条",
                         style = MaterialTheme.typography.labelLarge,
                         color = summaryFg.copy(alpha = 0.62f),
-                        modifier = Modifier.padding(bottom = 6.dp),
+                        modifier = Modifier.alignByBaseline(),
                     )
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (updatedClock.isNotEmpty()) "上次更新 $updatedClock" else "点击全部更新拉取最新规则",
+                    text = if (updatedClock.isNotEmpty()) "更新于 $updatedClock" else "点击全部更新拉取最新规则",
                     style = MaterialTheme.typography.bodySmall,
                     color = summaryFg.copy(alpha = 0.70f),
                 )
-                if (subscriptions.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(summaryFg.copy(alpha = 0.10f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(ratio)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(tokens.accent),
-                        )
-                    }
-                }
 
                 Spacer(Modifier.height(16.dp))
                 Row(
