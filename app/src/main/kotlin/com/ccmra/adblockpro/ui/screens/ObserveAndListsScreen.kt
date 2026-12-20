@@ -270,9 +270,10 @@ fun ObserveAndListsScreen(
         val q = listSearch.trim().lowercase()
         if (q.isEmpty()) currentDomains else currentDomains.filter { it.lowercase().contains(q) }
     }
-    val listSdkHints = remember(currentDomains) {
-        buildMap {
-            for (domain in currentDomains) {
+    val listSdkHints = remember(blacklist, listTab) {
+        if (listTab != 0) emptyMap()
+        else buildMap {
+            for (domain in blacklist) {
                 AppDataParsers.matchSdkHint(domain)?.let { put(domain, it) }
             }
         }
@@ -1087,11 +1088,11 @@ fun ObserveAndListsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (sdkHint != null) {
+                                if (isBlock && sdkHint != null) {
                                     Text(
-                                        text = if (isBlock) "疑似 $sdkHint" else "疑似广告/统计 · $sdkHint",
+                                        text = "疑似 $sdkHint",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isBlock) tokens.onCanvasSecondary else tokens.amber,
+                                        color = tokens.onCanvasSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
