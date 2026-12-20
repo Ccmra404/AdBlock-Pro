@@ -18,7 +18,7 @@ AdBlock Pro 在手机本地运行轻量化自研的 **AdBlockPro DNS** 核心（
 | 个人黑白名单 | 将自定义拦截、放行域名与第三方订阅分开管理 |
 | 分应用 DNS 接管（TPROXY） | Android 12+ 按真实客户端 UID 精确接管或排除应用；关闭后回退到 UID 排除方式 |
 | 信任 Wi-Fi 自动暂停 | 连接指定 Wi-Fi 时自动暂停 DNS 接管，断开后恢复；仅保存 Wi-Fi 名称 |
-| 独立伴侣 App | `AdBlock Pro Companion`（v0.2.0 原生双主题 Jetpack Compose 应用）提供完整原生管理界面、Loopback 直连、桌面图标、快捷磁贴、事件驱动通知栏状态卡片与状态小组件 |
+| 独立伴侣 App | `AdBlock Pro Companion`（v0.2.1 原生双主题 Jetpack Compose 应用）提供完整原生管理界面、Loopback 直连、桌面图标、快捷磁贴、事件驱动通知栏状态卡片与状态小组件 |
 | 应用内脱敏问题反馈 | 在模块内直接提交问题，自动附带脱敏诊断摘要，无需登录 GitHub |
 | Root WebUI | 总览、规则管理、名单、运行设置、日志及诊断 |
 | 更新与回滚 | 更新前保存规则快照，更新失败时尝试恢复上一套配置 |
