@@ -21,17 +21,19 @@
 
 ### 伴侣 App（v0.2.1 / versionCode=3）与 WebUI
 - **WebUI 收敛单一 Miuix 主题**：锁定瓷白单主题并与伴侣 App 对齐页面层级与胶囊底栏；App 维持 **Miuix + Material 3** 双主题。
-- **全新启动与权限引导页（`StartupGuideScreen v2`）**：复用原生设计语言，支持自动探测并一键拉起常见 Root 管理器，移除「打开应用信息」冗余入口，补充 `curl is required` 过期搬运包排查指引。
+- **三端状态对齐与原生 6 态通知栏（`#278`）**：补齐 `wifi_paused` / `wifi_resume_wait` / `wifi_compat_error`、熔断与过滤暂停的管理器描述联动及 WebUI 侧栏状态；重构通知栏为 Android 原生 6 态静默卡片（仅展示拦截与查询计数，不展示拦截率）。
+- **全新启动与权限引导页（`StartupGuideScreen v2`）与平板修复（`#279`）**：支持自动探测并一键拉起常见 Root 管理器，移除「打开应用信息」冗余入口，补充 `curl is required` 过期搬运包指引；修复 KernelSU + `magic_mount_rs` 占位目录误跳过 `MODULE_PENDING_REBOOT` 及横屏平板引导页居中/连接线比例。
+- **App 深色 Miuix 卡片质感与宽屏居中（`#280`）**：`DualSheenCard` 升级双层光源（径向 + 对角高光，含零尺寸保护），输入框/分段槽改为暗底凹槽并提升深色禁用主按钮辨识度；修复横屏平板内容列宽 `960.dp` 居中约束。
 - **排错与交互精修**：新增实时查询详情弹窗与订阅来源解析、观察页白名单误判修复并置顶疑似漏拦域名、输入法弹出时隐藏底栏（反馈 `#11`）、个人拦截名单展示淡色 `疑似 <SDK>` 提示（不干扰放行名单）。
 - **官网文案与文档治理**：官网中英文主介绍对齐仓库主页；新增 `docs/engineering-lessons.md` 与 `AGENTS.md` 反馈准入规范；补充 `curl is required`（≤ `v0.13.0` 过期包）说明。
 
 ## 验证与适用范围
 
 - **自动化检查**：GitHub Actions 全链路（Go `-race` 单测、Node 全矩阵与静态安全测试、Gradle 单测/Lint/打包及 APK `webroot/` 一致性校验）已通过。
-- **真机实测（REDMI K90 Pro Max / Android 17 / KernelSU / ARM64）**：
-  - 已在 `main@b620257` 验证覆盖安装 + `ksud soft-reboot`、`#268` TPROXY 软重启不回退、`#270` `net-reconcile` 零回退、`#271` 熔断字段、`api_version: 1`、`unblocked_sdk_counts` 及 `abp-dns` ~11.0 MB RSS；
-  - 最终候选包将在发布前于 `ee2f9198` 复验 **`#274`**（软重启后 `dummy0` / `rmnet_data*` 系统策略路由完整保留）。
-- **尚未全量覆盖**：Magisk / APatch 真机、更多厂商 ROM 与 `box` 等第三方代理共存实机，以及全部 App 新页面的人工交互抽检；欢迎携带新版脱敏诊断反馈。
+- **双真机实测（Android 17 / KernelSU / ARM64）**：
+  - **REDMI K90 Pro Max（`ee2f9198`）**：完成覆盖安装 + `ksud soft-reboot`、`#268` TPROXY 软重启不回退、`#270` `net-reconcile` 零回退、`#271` 熔断字段、`api_version: 1`、`unblocked_sdk_counts`、`#274` 软重启后 `dummy0`/`rmnet_data*` 路由完整保留、`#278` `--filtering` 管理器描述联动与原生通知栏（`防护中` / `已拦截 44,871 次`）。
+  - **Xiaomi Pad 8 Pro（`b29b7dd9` / `3200×2136`）**：完成全新安装 + 软重启、`#274` `dummy0`/`wlan0` 路由保留、`#279` 占位目录待重启检测、`#280` 宽屏 `960.dp` 居中与实时 VPN 旁路态展示。
+- **尚未全量覆盖**：Magisk / APatch 真机、更多厂商 ROM 与 `box` 等第三方代理共存实机，以及 App 深色模式/全部子页的人工抽检；欢迎携带新版脱敏诊断反馈。
 
 ## 升级与回退提示
 
