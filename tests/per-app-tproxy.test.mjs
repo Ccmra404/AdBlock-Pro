@@ -338,3 +338,64 @@ test('disable removes the TPROXY chain, legacy policy rules and local route', t 
   assert.deepEqual(f.ipState().rules, []);
   assert.deepEqual(f.ipState().routes, []);
 });
+
+test('enable and disable prefer adblock-bootstrap net-reconcile and fall back cleanly', t => {
+  const f = fixture(t);
+  f.exclude();
+  const argLog = path.join(f.dir, 'bootstrap.log');
+  const helper = f.makeBinary(
+    'adblock-bootstrap',
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${shellPath(argLog)}'\nexit "\${MOCK_BOOTSTRAP_RC:-0}"\n`,
+  );
+
+  // redirect mode forwards ports, owner, and exclusions to net-reconcile.
+  let r = f.run('enable', {
+    ABP_BOOTSTRAP_BIN: helper,
+    TEST_PER_APP_TPROXY: 'off',
+    TEST_APP_UIDS: '10123\n',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(f.log(), /Applied ADGUARD_REDIRECT_DNS DNS redirection/);
+
+  // tproxy mode omits --exclude-uid (handled by abp-dns netlink rules).
+  r = f.run('enable', {
+    ABP_BOOTSTRAP_BIN: helper,
+    TEST_PER_APP_TPROXY: 'on',
+    TEST_APP_UIDS: '10123\n',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(f.log(), /Applied per-app TPROXY DNS takeover/);
+
+  // disable calls net-reconcile off and still clears legacy ip rules.
+  const ip = f.ipState();
+  ip.rules.push({ priority: '11000', args: 'rule add priority 11000 lookup main' });
+  ip.rules.push({ priority: '12000', args: 'rule add priority 12000 lookup 236' });
+  f.writeIp(ip);
+  r = f.run('disable', { ABP_BOOTSTRAP_BIN: helper });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(f.ipState().rules, []);
+
+  const calls = readFileSync(argLog, 'utf8').trim().split('\n');
+  assert.equal(
+    calls[0],
+    'net-reconcile --mode redirect --redir-port 5591 --adg-user root --adg-group net_raw --iptables-bin iptables --ip-bin ip --exclude-uid 10123',
+  );
+  assert.equal(
+    calls[1],
+    'net-reconcile --mode tproxy --tproxy-port 5592 --adg-user root --adg-group net_raw --iptables-bin iptables --ip-bin ip',
+  );
+  assert.equal(
+    calls[2],
+    'net-reconcile --mode off --iptables-bin iptables --ip-bin ip',
+  );
+
+  // Older helper returning non-zero falls back to the shell REDIRECT path.
+  r = f.run('enable', {
+    ABP_BOOTSTRAP_BIN: helper,
+    MOCK_BOOTSTRAP_RC: '2',
+    TEST_PER_APP_TPROXY: 'off',
+    TEST_APP_UIDS: '10123\n',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert(f.read()['nat:OUTPUT'].includes(redirectJump));
+});
