@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -180,46 +185,103 @@ fun RulesScreen(
             EditorialPageHeading("规则管理")
         }
 
-        // Summary Hero Card (1:1 sheen aesthetic with WebUI rules-summary)
+        // Summary Hero Card (aligned porcelain sheen aesthetic with WebUI rules-summary)
         item(key = "rules_summary") {
             val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
             val summaryFg = if (isMiuix) tokens.onCanvas else tokens.onAccentContainer
-            val heroSecondaryBtnBg = if (isMiuix) null else tokens.card.copy(alpha = 0.76f)
+            val pillBg = if (isMiuix) tokens.accentContainer.copy(alpha = 0.72f) else tokens.card.copy(alpha = 0.72f)
+            val pillFg = if (isMiuix) tokens.onAccentContainer else tokens.onCanvas
+            val heroSecondaryBtnBg = if (isMiuix) tokens.cardHigh else tokens.card.copy(alpha = 0.78f)
+            val ratio = if (subscriptions.isNotEmpty()) {
+                (enabledCount.toFloat() / subscriptions.size.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val updatedClock = formatShortClock(module?.lastUpdateEpoch ?: 0L)
             DualSheenCard(
                 containerColor = tokens.heroBg,
                 borderColor = tokens.heroBorder,
                 insidePadding = PaddingValues(20.dp),
             ) {
-                Text(
-                    text = "已加载规则条目",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = summaryFg.copy(alpha = 0.78f),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "已加载规则条目",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = summaryFg.copy(alpha = 0.76f),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = pillBg,
+                    ) {
+                        Text(
+                            text = "已启用 $enabledCount / ${subscriptions.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = pillFg,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AnimatedCounterText(
+                        targetValue = activeRules.toLong(),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = summaryFg,
+                    )
+                    Text(
+                        text = "条",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = summaryFg.copy(alpha = 0.62f),
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
                 Spacer(Modifier.height(4.dp))
-                AnimatedCounterText(
-                    targetValue = activeRules.toLong(),
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                    color = summaryFg,
-                )
-                Spacer(Modifier.height(4.dp))
-                val updatedClock = formatShortClock(module?.lastUpdateEpoch ?: 0L)
                 Text(
-                    text = buildString {
-                        append("已启用 $enabledCount / ${subscriptions.size} 个订阅")
-                        if (updatedClock.isNotEmpty()) append(" · 更新于 $updatedClock")
-                    },
+                    text = if (updatedClock.isNotEmpty()) "上次更新 $updatedClock" else "点击全部更新拉取最新规则",
                     style = MaterialTheme.typography.bodySmall,
-                    color = summaryFg.copy(alpha = 0.74f),
+                    color = summaryFg.copy(alpha = 0.70f),
                 )
+                if (subscriptions.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(summaryFg.copy(alpha = 0.10f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(ratio)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(tokens.accent),
+                        )
+                    }
+                }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     DualTonalButton(
-                        text = if (addPanelOpen) "收起" else "+ 添加",
+                        text = if (addPanelOpen) "收起" else "添加",
+                        leadingIcon = if (addPanelOpen) Icons.Rounded.Close else Icons.Rounded.Add,
                         onClick = {
                             val next = !addPanelOpen
                             addPanelOpen = next
@@ -229,14 +291,16 @@ fun RulesScreen(
                         containerColor = heroSecondaryBtnBg,
                     )
                     DualPrimaryButton(
-                        text = if (updatingRules) "更新中…" else "↻ 全部更新",
+                        text = if (updatingRules) "更新中…" else "全部更新",
+                        leadingIcon = if (updatingRules) null else Icons.Rounded.Refresh,
                         onClick = onUpdateRules,
                         enabled = !updatingRules && busyAction == null,
                         modifier = Modifier.weight(1f),
                     )
                     Box {
                         DualTonalButton(
-                            text = "更多 ⌄",
+                            text = "更多",
+                            trailingIcon = Icons.Rounded.KeyboardArrowDown,
                             onClick = { moreMenuExpanded = true },
                             enabled = !updatingRules,
                             containerColor = heroSecondaryBtnBg,

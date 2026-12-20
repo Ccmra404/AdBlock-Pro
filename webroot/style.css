@@ -504,12 +504,17 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
   .top-actions .tag{white-space:normal;text-align:center;font-size:.625rem}
   .heading h1{font-size:1.625rem}
 }
-.about-star{display:grid;gap:var(--space-3);margin-top:var(--space-3);background:var(--subtle)}
-.about-star-copy strong{display:inline-flex;align-items:center;gap:6px;font-size:.9375rem;color:var(--on-surface)}
-.about-star-copy strong svg{width:17px;height:17px;color:var(--primary)}
-.about-star-copy .field-help{margin:4px 0 0}
-.about-star-actions{align-items:center}
-.about-star-btn{background:var(--primary-container);color:var(--on-primary-container)}
+.about-star{display:grid;gap:var(--space-3);margin-top:var(--space-3);padding:18px;background:linear-gradient(135deg,color-mix(in srgb,#F59E0B 10%,var(--surface)) 0%,var(--surface) 78%);border:1px solid color-mix(in srgb,#D97706 20%,transparent);border-radius:var(--radius-group)}
+:root[data-theme="dark"] .about-star{background:linear-gradient(135deg,color-mix(in srgb,#F59E0B 12%,var(--surface)) 0%,var(--surface) 80%);border-color:color-mix(in srgb,#FBBF24 22%,transparent)}
+.about-star-head{display:flex;align-items:center;gap:12px}
+.about-star-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:color-mix(in srgb,#F59E0B 18%,transparent);color:#9A6008}
+:root[data-theme="dark"] .about-star-icon{color:#F3C27A}
+.about-star-icon svg{width:20px;height:20px}
+.about-star-copy strong{display:block;font-size:.9375rem;font-weight:700;color:var(--on-surface)}
+.about-star-copy .field-help{margin:2px 0 0}
+.about-star-actions{align-items:center;gap:10px}
+.about-star-btn{flex:1 1 0;background:color-mix(in srgb,#F59E0B 18%,transparent);color:#7C4A03;border:1px solid transparent}
+:root[data-theme="dark"] .about-star-btn{background:color-mix(in srgb,#F59E0B 22%,transparent);color:#FBD38D}
 .about-support-btn{background:var(--surface);color:var(--on-surface);border:1px solid var(--outline-variant)}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after,::backdrop{transition:none!important;animation:none!important;scroll-behavior:auto!important}

@@ -1,6 +1,8 @@
 package com.ccmra.adblockpro.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -19,6 +22,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.HealthAndSafety
@@ -45,6 +49,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ccmra.adblockpro.data.BundledCompanionUpdate
@@ -58,6 +64,7 @@ import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.WebToolSection
 import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
+import com.ccmra.adblockpro.ui.theme.DualSheenCard
 import com.ccmra.adblockpro.ui.theme.DualConfirmDialog
 import com.ccmra.adblockpro.ui.theme.DualDropdownRow
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
@@ -420,31 +427,58 @@ fun SettingsScreen(
                 },
             )
             Spacer(Modifier.height(10.dp))
-            DualCard(insidePadding = PaddingValues(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Star, contentDescription = null, tint = tokens.amber, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "喜欢这个项目？",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.onCanvas,
-                    )
+            DualSheenCard(
+                containerColor = tokens.amberContainer.copy(alpha = 0.24f).compositeOver(tokens.card),
+                borderColor = tokens.amber.copy(alpha = 0.22f),
+                insidePadding = PaddingValues(18.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(tokens.amberContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = tokens.onAmberContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "喜欢这个项目？",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = tokens.onCanvas,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "开源免费、持续维护，欢迎点亮 Star 或支持项目。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "如果 AdBlock Pro 对你有帮助，欢迎在 GitHub 点亮一颗 Star，或支持项目持续维护。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.onCanvasSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     DualTonalButton(
-                        text = "去 GitHub 点个 Star",
+                        text = "GitHub Star",
+                        leadingIcon = Icons.Rounded.Star,
+                        containerColor = tokens.amberContainer,
+                        contentColor = tokens.onAmberContainer,
                         onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
                         modifier = Modifier.weight(1f),
                     )
                     DualTonalButton(
                         text = "支持维护",
+                        leadingIcon = Icons.Rounded.Favorite,
+                        containerColor = tokens.card,
+                        contentColor = tokens.onCanvas,
                         onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro#%E6%94%AF%E6%8C%81%E9%A1%B9%E7%9B%AE") },
                     )
                 }

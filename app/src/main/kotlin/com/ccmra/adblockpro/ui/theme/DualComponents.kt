@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -96,6 +97,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -281,29 +283,39 @@ fun HeroShieldWatermark(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val cx = w * 0.58f
-        val cy = h * 0.62f
-        val r = minOf(w, h) * 0.38f
+        val cx = w * 0.56f
+        val cy = h * 0.58f
+        val r = minOf(w, h) * 0.30f
 
-        // Serene concentric radar arcs matching the refined previous-generation Hero crest
+        // Serene concentric radar arcs matching WebUI heroCrest proportions.
         drawCircle(
-            color = tint.copy(alpha = 0.06f),
+            color = tint.copy(alpha = 0.08f),
             radius = r * 1.48f,
             center = Offset(cx, cy),
-            style = Stroke(width = 1.5.dp.toPx()),
+            style = Stroke(width = 1.2.dp.toPx()),
         )
         drawCircle(
-            color = tint.copy(alpha = 0.09f),
-            radius = r * 1.12f,
+            color = tint.copy(alpha = 0.14f),
+            radius = r * 1.48f,
             center = Offset(cx, cy),
-            style = Stroke(width = 1.5.dp.toPx()),
+            style = Stroke(
+                width = 1.4.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 8.dp.toPx())),
+                cap = StrokeCap.Round,
+            ),
+        )
+        drawCircle(
+            color = tint.copy(alpha = 0.10f),
+            radius = r * 1.10f,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.4.dp.toPx()),
         )
 
-        val strokeStyle = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val strokeStyle = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         when (kind) {
             HeroCrestKind.SHIELD -> {
-                val sw = r * 0.56f
-                val sh = r * 0.66f
+                val sw = r * 0.52f
+                val sh = r * 0.62f
                 val shield = Path().apply {
                     moveTo(cx, cy - sh)
                     lineTo(cx + sw, cy - sh * 0.56f)
@@ -313,18 +325,18 @@ fun HeroShieldWatermark(
                     lineTo(cx - sw, cy - sh * 0.56f)
                     close()
                 }
-                drawPath(path = shield, color = tint.copy(alpha = 0.05f))
+                drawPath(path = shield, color = tint.copy(alpha = 0.045f))
                 drawPath(path = shield, color = tint.copy(alpha = 0.14f), style = strokeStyle)
 
                 val check = Path().apply {
-                    moveTo(cx - sw * 0.38f, cy + sh * 0.02f)
-                    lineTo(cx - sw * 0.08f, cy + sh * 0.30f)
-                    lineTo(cx + sw * 0.44f, cy - sh * 0.24f)
+                    moveTo(cx - sw * 0.36f, cy + sh * 0.02f)
+                    lineTo(cx - sw * 0.08f, cy + sh * 0.28f)
+                    lineTo(cx + sw * 0.42f, cy - sh * 0.22f)
                 }
                 drawPath(
                     path = check,
                     color = tint.copy(alpha = 0.16f),
-                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
             HeroCrestKind.GLOBE -> {
@@ -468,7 +480,8 @@ fun DualSheenCard(
                         pulsing = pulsing,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .size(164.dp),
+                            .offset(x = 18.dp, y = 22.dp)
+                            .size(148.dp),
                     )
                 }
                 Column(
@@ -1042,23 +1055,61 @@ fun DualPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
 ) {
     val tokens = LocalAppTokens.current
+    val hasIcon = leadingIcon != null || trailingIcon != null
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        MiuixTextButton(
-            text = text,
-            onClick = onClick,
-            modifier = modifier.heightIn(min = 44.dp),
-            enabled = enabled,
-            colors = MiuixButtonDefaults.textButtonColorsPrimary(),
-            cornerRadius = 14.dp,
-        )
+        if (hasIcon) {
+            val bg = if (enabled) tokens.accent else tokens.accent.copy(alpha = 0.42f)
+            val fg = if (enabled) tokens.onAccent else tokens.onAccent.copy(alpha = 0.9f)
+            Surface(
+                modifier = modifier
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .springClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
+                shape = RoundedCornerShape(14.dp),
+                color = bg,
+                border = null,
+                shadowElevation = 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                ) {
+                    if (leadingIcon != null) {
+                        Icon(leadingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = fg,
+                        maxLines = 1,
+                    )
+                    if (trailingIcon != null) {
+                        Icon(trailingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        } else {
+            MiuixTextButton(
+                text = text,
+                onClick = onClick,
+                modifier = modifier.heightIn(min = 44.dp),
+                enabled = enabled,
+                colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+                cornerRadius = 14.dp,
+            )
+        }
     } else {
         Button(
             onClick = onClick,
             modifier = modifier.heightIn(min = 44.dp),
             enabled = enabled,
             shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = tokens.accent,
                 contentColor = tokens.onAccent,
@@ -1066,7 +1117,18 @@ fun DualPrimaryButton(
                 disabledContentColor = tokens.onAccent.copy(alpha = 0.92f),
             ),
         ) {
-            Text(text = text, fontWeight = FontWeight.SemiBold)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            ) {
+                if (leadingIcon != null) {
+                    Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                Text(text = text, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                if (trailingIcon != null) {
+                    Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
         }
     }
 }
@@ -1078,57 +1140,83 @@ fun DualTonalButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     containerColor: Color? = null,
+    contentColor: Color? = null,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
 ) {
     val tokens = LocalAppTokens.current
+    val hasIcon = leadingIcon != null || trailingIcon != null
     if (LocalUiStyle.current == UiStyle.MIUIX) {
-        if (containerColor != null) {
-            val fg = if (enabled) tokens.onCanvas else tokens.onCanvasSecondary.copy(alpha = 0.5f)
+        if (containerColor != null || contentColor != null || hasIcon) {
+            val baseBg = containerColor ?: tokens.cardHigh
+            val baseFg = contentColor ?: tokens.onCanvas
+            val fg = if (enabled) baseFg else tokens.onCanvasSecondary.copy(alpha = 0.5f)
             Surface(
                 modifier = modifier
-                    .heightIn(min = 42.dp)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .springClickable(enabled = enabled, pressedScale = 0.96f, onClick = onClick),
                 shape = RoundedCornerShape(14.dp),
-                color = if (enabled) containerColor else containerColor.copy(alpha = 0.5f),
+                color = if (enabled) baseBg else baseBg.copy(alpha = 0.5f),
                 border = null,
                 shadowElevation = 0.dp,
             ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {
+                    if (leadingIcon != null) {
+                        Icon(leadingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                    }
                     Text(
                         text = text,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = fg,
                         maxLines = 1,
                     )
+                    if (trailingIcon != null) {
+                        Icon(trailingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                    }
                 }
             }
         } else {
             MiuixTextButton(
                 text = text,
                 onClick = onClick,
-                modifier = modifier.heightIn(min = 42.dp),
+                modifier = modifier.heightIn(min = 44.dp),
                 enabled = enabled,
                 cornerRadius = 14.dp,
             )
         }
     } else {
         val bg = containerColor ?: tokens.cardHigh
+        val fg = contentColor ?: tokens.onCanvas
         FilledTonalButton(
             onClick = onClick,
-            modifier = modifier.heightIn(min = 42.dp),
+            modifier = modifier.heightIn(min = 44.dp),
             enabled = enabled,
             shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = bg,
-                contentColor = tokens.onCanvas,
+                contentColor = fg,
                 disabledContainerColor = bg.copy(alpha = 0.5f),
                 disabledContentColor = tokens.onCanvasSecondary.copy(alpha = 0.5f),
             ),
         ) {
-            Text(text = text, fontWeight = FontWeight.SemiBold)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            ) {
+                if (leadingIcon != null) {
+                    Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                Text(text = text, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                if (trailingIcon != null) {
+                    Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
         }
     }
 }
