@@ -72,7 +72,8 @@ const ipMock = [
   "if (args[0] === 'rule' && args[1] === 'del') {",
   "  if (process.env.FAIL_IP_RULE_DEL === '1') process.exit(1);",
   "  const priority = value('priority');",
-  "  const i = data.rules.findIndex(r => r.priority === priority);",
+  "  const table = args.includes('table') ? value('table') : (args.includes('lookup') ? value('lookup') : null);",
+  "  const i = data.rules.findIndex(r => r.priority === priority && (!table || r.args.includes('lookup ' + table) || r.args.includes('table ' + table)));",
   "  if (i < 0) process.exit(1);",
   "  data.rules.splice(i, 1); save(); process.exit(0);",
   "}",
@@ -327,16 +328,22 @@ test('disable removes the TPROXY chain, legacy policy rules and local route', t 
   f.exclude();
   assert.equal(f.run('enable', { TEST_PER_APP_TPROXY: 'on', TEST_APP_UIDS: '10123\n' }).status, 0);
   const ip = f.ipState();
-  // Rules an older build installed with iproute2 must not survive an upgrade.
+  // Rules an older build installed with iproute2 must not survive an upgrade,
+  // while Android netd system rules sharing priority 11000/12000 must stay intact.
   ip.rules.push({ priority: '11000', args: 'rule add priority 11000 uidrange 10123-10123 dport 53 lookup main' });
   ip.rules.push({ priority: '12000', args: 'rule add priority 12000 uidrange 10000-4294967294 dport 53 lookup 236' });
+  ip.rules.push({ priority: '11000', args: 'from all iif lo oif rmnet_data4 uidrange 0-0 lookup rmnet_data4' });
+  ip.rules.push({ priority: '12000', args: 'from all iif tun1 lookup local_network' });
   f.writeIp(ip);
   const r = f.run('disable');
   assert.equal(r.status, 0, r.stderr);
   const state = f.read();
   assert.deepEqual(state['mangle:PREROUTING'], []);
   assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
-  assert.deepEqual(f.ipState().rules, []);
+  assert.deepEqual(f.ipState().rules, [
+    { priority: '11000', args: 'from all iif lo oif rmnet_data4 uidrange 0-0 lookup rmnet_data4' },
+    { priority: '12000', args: 'from all iif tun1 lookup local_network' },
+  ]);
   assert.deepEqual(f.ipState().routes, []);
 });
 

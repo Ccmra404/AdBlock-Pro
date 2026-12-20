@@ -389,10 +389,13 @@ cleanup_legacy_tproxy_rules() {
   local attempts=0
   command -v ip >/dev/null 2>&1 || return 0
   # Table 100 and the priority 11000/12000 rules come from older builds and
-  # must not survive upgrades.
+  # must not survive upgrades. Always scope deletion by table so Android netd
+  # rules at the same priorities (e.g. `iif lo oif rmnet_data* lookup rmnet_data*`
+  # and `iif tun* lookup local_network`) are never deleted.
   ip route del local 0.0.0.0/0 dev lo table 100 >/dev/null 2>&1 || true
-  ip rule del priority 12000 >/dev/null 2>&1 || true
-  while [ "$attempts" -lt 64 ] && ip rule del priority 11000 >/dev/null 2>&1; do
+  ip rule del priority 12000 table 236 >/dev/null 2>&1 || true
+  ip rule del priority 12000 table 100 >/dev/null 2>&1 || true
+  while [ "$attempts" -lt 64 ] && ip rule del priority 11000 table main >/dev/null 2>&1; do
     attempts=$((attempts + 1))
   done
   return 0
