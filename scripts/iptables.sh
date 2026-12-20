@@ -401,7 +401,7 @@ cleanup_legacy_tproxy_rules() {
 # Prefer Go net-reconcile for the IPv4 backbone (REDIRECT / TPROXY / off) with
 # seamless fallback to the shell path when the helper is absent, older, or fails.
 bootstrap_net_reconcile() {
-  local mode=$1 uid subnet
+  local mode=$1 uid subnet out rc
   [ -x "$ABP_BOOTSTRAP_BIN" ] || return 1
   case "$mode" in
     off)
@@ -426,13 +426,20 @@ bootstrap_net_reconcile() {
     tproxy)
       set -- net-reconcile --mode tproxy \
         --tproxy-port "${tproxy_port:-5592}" \
-        --adg-user "$adg_user" \
-        --adg-group "$adg_group" \
         --iptables-bin iptables --ip-bin ip
       ;;
     *) return 1 ;;
   esac
-  "$ABP_BOOTSTRAP_BIN" "$@" >/dev/null 2>&1
+  out=$("$ABP_BOOTSTRAP_BIN" "$@" 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    out=$(printf '%s' "$out" | "$BB" tr '\r\n' '  ' | "$BB" cut -c1-160)
+    case ${#out} in
+      0) log "net-reconcile $mode exited $rc; falling back to shell" "net-reconcile $mode 退出码 $rc，回退到 Shell" ;;
+      *) log "net-reconcile $mode exited $rc ($out); falling back to shell" "net-reconcile $mode 退出码 $rc，回退到 Shell" ;;
+    esac
+  fi
+  return "$rc"
 }
 
 disable_per_app_tproxy() {
