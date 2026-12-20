@@ -599,6 +599,7 @@ fun ObserveAndListsScreen(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = fieldBg,
+                            border = fieldBorder,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -763,6 +764,7 @@ fun ObserveAndListsScreen(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = fieldBg,
+                            border = fieldBorder,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {

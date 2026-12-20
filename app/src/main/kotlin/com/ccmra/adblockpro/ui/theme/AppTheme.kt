@@ -412,7 +412,7 @@ private fun buildAppTokens(
             canvas = if (miuix) (if (isDark) Color(0xFF000000) else Color(0xFFF3F4F6)) else m3.surfaceContainerLow,
             card = if (miuix) (if (isDark) Color(0xFF1B1B1E) else Color(0xFFFAFBFD)) else m3.surfaceContainerLowest,
             cardHigh = if (miuix) (if (isDark) Color(0xFF26262A) else Color(0xFFEFF0F3)) else m3.surfaceContainerHigh,
-            cardBorder = if (miuix) (if (isDark) Color(0x14FFFFFF) else Color(0x10000000)) else Color.Transparent,
+            cardBorder = if (miuix) (if (isDark) Color(0x18FFFFFF) else Color(0x10000000)) else Color.Transparent,
             heroBg = if (miuix) (if (isDark) Color(0xFF1E1F23) else m3.surface) else m3.primaryContainer,
             heroBorder = if (miuix) m3.primary.copy(alpha = if (isDark) 0.24f else 0.16f) else Color.Transparent,
             onCanvas = m3.onSurface,

@@ -464,6 +464,7 @@ fun DualSheenCard(
             Box(modifier = Modifier.fillMaxWidth()) {
                 // Dual-layer specular lighting matching WebUI `.hero` (radial glow + diagonal sheen).
                 Canvas(modifier = Modifier.matchParentSize()) {
+                    if (size.width <= 0f || size.height <= 0f) return@Canvas
                     if (isDark) {
                         drawRect(
                             brush = Brush.radialGradient(
@@ -1268,10 +1269,18 @@ fun DualTextField(
         color = if (enabled) tokens.onCanvas else tokens.onCanvasSecondary,
     )
     if (LocalUiStyle.current == UiStyle.MIUIX) {
+        val isDark = LocalIsDarkTheme.current
+        val fieldMod = if (isDark) {
+            modifier
+                .fillMaxWidth()
+                .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+        } else {
+            modifier.fillMaxWidth()
+        }
         MiuixTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = modifier.fillMaxWidth(),
+            modifier = fieldMod,
             label = placeholder,
             labelColor = tokens.onCanvasSecondary,
             borderColor = tokens.accent,
@@ -1285,7 +1294,7 @@ fun DualTextField(
             visualTransformation = visualTransformation,
             insideMargin = DpSize(14.dp, 11.dp),
             cornerRadius = 14.dp,
-            backgroundColor = if (LocalIsDarkTheme.current) Color(0xFF111216) else tokens.cardHigh,
+            backgroundColor = if (isDark) Color(0xFF111216) else tokens.cardHigh,
             leadingIcon = leadingIcon?.let { icon ->
                 {
                     Box(modifier = Modifier.padding(start = 12.dp, end = 4.dp)) {
