@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -128,7 +129,6 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
-import top.yukonga.miuix.kmp.basic.Checkbox as MiuixCheckbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopup as MiuixListPopup
@@ -1548,24 +1548,35 @@ fun DualCheckbox(
             checked -> tokens.accent.copy(alpha = 0.45f)
             else -> Color.Transparent
         }
-        val stroke = if (enabled) tokens.onCanvasSecondary.copy(alpha = 0.55f) else tokens.onCanvasSecondary.copy(alpha = 0.28f)
+        val stroke = if (enabled) tokens.onCanvasSecondary.copy(alpha = 0.72f) else tokens.onCanvasSecondary.copy(alpha = 0.32f)
         Box(
             modifier = Modifier
-                .size(22.dp)
+                .size(40.dp)
                 .clip(CircleShape)
-                .background(fill)
-                .then(if (checked) Modifier else Modifier.border(1.5.dp, stroke, CircleShape))
-                .semantics { role = Role.Checkbox }
-                .clickable(enabled = enabled) { onCheckedChange(!checked) },
+                .toggleable(
+                    value = checked,
+                    onValueChange = onCheckedChange,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            if (checked) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = tokens.onAccent,
-                    modifier = Modifier.size(14.dp),
-                )
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(fill)
+                    .then(if (checked) Modifier else Modifier.border(1.5.dp, stroke, CircleShape)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = tokens.onAccent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
         }
     } else {
