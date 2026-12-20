@@ -531,11 +531,24 @@ function syncDeviceTag() {
     }
   });
 }
+function sideStateText() {
+  const s = state.status;
+  if (state.error) return '状态读取失败';
+  if (!s) return '读取中';
+  if (watchdogFuseActive(s)) return '已熔断';
+  if (watchdogRebootRequired(s)) return '需重启';
+  if (s.state === 'active') return '防护已连接';
+  if (s.state === 'paused') return '服务已停止';
+  if (s.state === 'bypassed') {
+    return s.dns_takeover === 'off' ? '系统接管已关闭' : takeoverText(s);
+  }
+  return '检查服务状态';
+}
 function layout(content) {
   applyTheme();
   const sideLoading = !state.status && !state.error;
   const sideDot = state.status?.state === 'active' && !state.error && !watchdogFuseActive(state.status) ? 'on' : sideLoading ? 'loading' : 'warn';
-  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogFuseActive(state.status) ? '已熔断' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideState = sideStateText();
   const app = $('#app .app');
   if (app) {
     $('#page-content').innerHTML = content;
@@ -2916,7 +2929,7 @@ function updateChromeStatus() {
   if (!$('#app .app')) return;
   const sideLoading = !state.status && !state.error;
   const sideDot = !state.error && !watchdogFuseActive(state.status) && state.status?.state === 'active' ? 'on' : sideLoading ? 'loading' : 'warn';
-  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogFuseActive(state.status) ? '已熔断' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideState = sideStateText();
   const sideLabel = $('.side-footer strong');
   if (sideLabel) {
     const dot = $('.dot', sideLabel);

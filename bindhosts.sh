@@ -2037,8 +2037,8 @@ diagnose() {
   case "$state" in active) state=ready ;; paused) state=stopped ;; esac
   printf 'diag_root_uid=%s\ndiag_service_state=%s\ndiag_agh_binary_readable=%s\ndiag_loaded_rule_count=%s\n' \
     "$root_uid" "$state" "$([ -x "$AGH/bin/abp-dns" ] && echo yes || echo no)" "$count"
-  printf 'diag_dns_listener=%s\ndiag_dns_listener_udp=%s\ndiag_dns_listener_tcp=%s\ndiag_dns_api=%s\ndiag_dns_takeover=%s\ndiag_dns_redirect=%s\ndiag_vpn_compat=%s\ndiag_vpn_compat_state=%s\n' \
-    "$listening" "$listening_udp" "$listening_tcp" "$([ "$api_ok" = 0 ] && echo yes || echo no)" "$takeover" "$redirected" "$vpn_compat" "$vpn_compat_state"
+  printf 'diag_dns_listener=%s\ndiag_dns_listener_udp=%s\ndiag_dns_listener_tcp=%s\ndiag_dns_api=%s\ndiag_dns_takeover=%s\ndiag_dns_redirect=%s\ndiag_vpn_compat=%s\ndiag_vpn_compat_state=%s\ndiag_wifi_pause=%s\n' \
+    "$listening" "$listening_udp" "$listening_tcp" "$([ "$api_ok" = 0 ] && echo yes || echo no)" "$takeover" "$redirected" "$vpn_compat" "$vpn_compat_state" "$wifi_pause"
   if [ -f "$AGH/scripts/network-diagnostics.sh" ]; then
     "$BB" sh "$AGH/scripts/network-diagnostics.sh" || echo '[提醒] 网络诊断未完成，不能据此确认网络状态。'
   else echo '[提醒] 网络诊断组件缺失，请完整更新模块。'; fi
@@ -2350,11 +2350,16 @@ case "$1" in
     interval=$(printf '%s' "$filtering" | "$BB" grep -Eo '"interval"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
     case "$interval" in ''|*[!0-9]*) echo '[!] Cannot read filter update interval.' >&2; exit 1 ;; esac
     api POST /filtering/config "{\"enabled\":$enabled,\"interval\":$interval}" 8 || exit 1
-    pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null || echo '')
-    if [ "$2" = off ]; then
-      "$BB" sh -c 'MOD_PATH="$1"; AGH_DIR=/data/adb/adblockpro; . "$AGH_DIR/settings.conf" 2>/dev/null || true; . "$AGH_DIR/scripts/base.sh" && update_description "🟡 DNS running (filtering paused)" "🟡 DNS 运行中（过滤已暂停）"' sh "$MODDIR" >/dev/null 2>&1 || true
-    elif [ -n "$pid" ]; then
-      "$BB" sh -c 'MOD_PATH="$1"; AGH_DIR=/data/adb/adblockpro; . "$AGH_DIR/settings.conf" 2>/dev/null || true; . "$AGH_DIR/scripts/base.sh" && update_description "🟢 DNS filtering [PID: $2]" "🟢 DNS 防护运行中 [PID: $2]"' sh "$MODDIR" "$pid" >/dev/null 2>&1 || true
+    takeover=$(cat "$STATE/dns-takeover" 2>/dev/null || echo '')
+    vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null || echo none)
+    wifi_pause=$(cat "${ABP_WIFI_PAUSE_FILE:-$AGH/run/wifi-pause}" 2>/dev/null || echo none)
+    if [ "$takeover" = on ] && [ "${vpn_compat_state:-none}" = none ] && [ "${wifi_pause:-none}" = none ]; then
+      pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null || echo '')
+      if [ "$2" = off ]; then
+        "$BB" sh -c 'MOD_PATH="$1"; AGH_DIR=/data/adb/adblockpro; . "$AGH_DIR/scripts/base.sh" && update_description "🟡 DNS running (filtering paused)" "🟡 DNS 运行中（过滤已暂停）"' sh "$MODDIR" >/dev/null 2>&1 || true
+      elif is_our_process "$pid"; then
+        "$BB" sh -c 'MOD_PATH="$1"; AGH_DIR=/data/adb/adblockpro; . "$AGH_DIR/scripts/base.sh" && update_description "🟢 DNS filtering [PID: $2]" "🟢 DNS 防护运行中 [PID: $2]"' sh "$MODDIR" "$pid" >/dev/null 2>&1 || true
+      fi
     fi
     echo "[+] DNS filtering $2; DNS resolver remains available."
     ;;

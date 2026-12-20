@@ -72,6 +72,16 @@ internal fun resolveNotificationModel(status: WidgetStatus): NotificationCardMod
             ),
         )
     }
+    if (status.vpnCompatState == "error" || status.wifiPause == "error") {
+        val label = if (status.wifiPause == "error") "Wi-Fi 异常" else "旁路异常"
+        return NotificationCardModel(
+            colorArgb = 0xFFC93B37.toInt(),
+            subText = label,
+            title = "自动旁路状态异常",
+            text = "请打开控制台检查网络与代理兼容状态",
+            actions = listOf(NotificationActionSpec("打开检查", NotificationActionKind.OPEN_APP)),
+        )
+    }
     val bypassSubText = when {
         status.vpnCompatState.startsWith("netproxy_") -> "NetProxy 旁路"
         status.vpnCompatState == "vpn" -> "VPN 旁路"
@@ -91,6 +101,15 @@ internal fun resolveNotificationModel(status: WidgetStatus): NotificationCardMod
                 NotificationActionSpec("打开控制台", NotificationActionKind.OPEN_APP),
                 NotificationActionSpec("清理缓存", NotificationActionKind.CLEAR_CACHE),
             ),
+        )
+    }
+    if (status.takeover == null) {
+        return NotificationCardModel(
+            colorArgb = 0xFFD9820B.toInt(),
+            subText = "接管未知",
+            title = "系统 DNS 接管状态未知",
+            text = "无法确认当前重定向规则，点此检查",
+            actions = listOf(NotificationActionSpec("打开检查", NotificationActionKind.OPEN_APP)),
         )
     }
     val totalStr = String.format(Locale.US, "%,d", core.queriesTotal)

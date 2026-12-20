@@ -47,6 +47,27 @@ class StatusNotificationModelTest {
         val wifiBypass = resolveNotificationModel(WidgetStatus(takeover = true, core = core(), wifiPause = "wifi"))
         assertEquals("可信 Wi-Fi", wifiBypass.subText)
 
+        val netproxyBypass = resolveNotificationModel(WidgetStatus(takeover = true, core = core(), vpnCompatState = "netproxy_tun"))
+        assertEquals("NetProxy 旁路", netproxyBypass.subText)
+
+        val unknownProxy = resolveNotificationModel(WidgetStatus(takeover = true, core = core(), vpnCompatState = "unknown"))
+        assertEquals("代理未知", unknownProxy.subText)
+
+        val resumeWait = resolveNotificationModel(WidgetStatus(takeover = true, core = core(), wifiPause = "resume_wait"))
+        assertEquals("等待恢复", resumeWait.subText)
+
+        val vpnError = resolveNotificationModel(WidgetStatus(takeover = true, core = core(), vpnCompatState = "error"))
+        assertEquals("旁路异常", vpnError.subText)
+        assertEquals(listOf("打开检查"), vpnError.actions.map { it.label })
+
+        val wifiError = resolveNotificationModel(WidgetStatus(takeover = true, core = core(), wifiPause = "error"))
+        assertEquals("Wi-Fi 异常", wifiError.subText)
+        assertEquals(listOf("打开检查"), wifiError.actions.map { it.label })
+
+        val takeoverUnknown = resolveNotificationModel(WidgetStatus(takeover = null, core = core()))
+        assertEquals("接管未知", takeoverUnknown.subText)
+        assertEquals(listOf("打开检查"), takeoverUnknown.actions.map { it.label })
+
         val takeoverOff = resolveNotificationModel(WidgetStatus(takeover = false, core = core()))
         assertEquals("接管已关", takeoverOff.subText)
         assertEquals(listOf("恢复接管", "清理缓存"), takeoverOff.actions.map { it.label })

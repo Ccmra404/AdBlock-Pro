@@ -1023,7 +1023,7 @@ fi
     if [ "$recovery_attempts" -ge 3 ]; then
       if [ "$recovery_warning" = 0 ]; then
         abp_watchdog_write_fuse "crash_loop_3_in_window" "$recovery_attempts" 2>/dev/null 9>&- || true
-        "$BB" sh -c 'MOD_PATH="$1"; AGH_DIR=/data/adb/adblockpro; . "$AGH_DIR/settings.conf" 2>/dev/null || true; . "$AGH_DIR/scripts/base.sh" && update_description "🔴 Core fuse tripped (direct DNS)" "🔴 核心已熔断降级（已恢复直连）"' sh "$MODDIR" >/dev/null 2>&1 9>&- 8>&- || true
+        "$BB" sh -c 'MOD_PATH="$1"; AGH_DIR=/data/adb/adblockpro; . "$AGH_DIR/scripts/base.sh" && update_description "🔴 Core fuse tripped (direct DNS)" "🔴 核心已熔断降级（已恢复直连）"' sh "$MODDIR" >/dev/null 2>&1 9>&- 8>&- || true
         history_log "$(printf '%s [警告] DNS 核心连续异常，已停止自动恢复；请检查运行日志后手动恢复。' \
           "$(date '+%Y-%m-%d %H:%M:%S' 9>&-)" 9>&-)"
         recovery_warning=1
