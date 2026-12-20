@@ -1089,7 +1089,7 @@ fun ObserveAndListsScreen(
                                 )
                                 if (sdkHint != null) {
                                     Text(
-                                        text = if (isBlock) "疑似 $sdkHint" else "疑似广告 · $sdkHint",
+                                        text = if (isBlock) "疑似 $sdkHint" else "疑似广告/统计 · $sdkHint",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isBlock) tokens.onCanvasSecondary else tokens.amber,
                                         maxLines = 1,
