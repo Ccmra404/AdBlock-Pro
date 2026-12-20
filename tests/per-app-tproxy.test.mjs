@@ -146,8 +146,8 @@ function fixture(t) {
     'block_ipv6_dns=${TEST_IPV6_BLOCK:-false}',
     'block_dot_853=${TEST_BLOCK_DOT_853:-off}',
     'per_app_tproxy=${TEST_PER_APP_TPROXY:-off}',
-    'ignore_dest_list=""',
-    'ignore_src_list=""',
+    'ignore_dest_list="${TEST_IGNORE_DEST:-}"',
+    'ignore_src_list="${TEST_IGNORE_SRC:-}"',
     'log() { printf "%s\\n" "$1" >> "$FIREWALL_LOG"; }',
     original.replace(/^#![^\n]*\n/, '')
       .replace(/^\. \/data\/adb\/adblockpro\/(?:settings.conf|scripts\/base.sh)\r?$/gm, ''),
@@ -160,6 +160,7 @@ function fixture(t) {
         FIREWALL_LOG: logFile, BB: shellPath(busybox), ABP_APP_FILTER: shellPath(helper),
         ABP_APP_EXCLUSIONS: shellPath(excluded), ABP_STATE_DIR: shellPath(stateDir),
         ABP_PROC_DIR: shellPath(proc), ABP_DEV_TUN: shellPath(tun),
+        ABP_BOOTSTRAP_BIN: path.join(dir, 'absent-bootstrap'),
         ...extraEnv },
     });
   }
@@ -337,4 +338,97 @@ test('disable removes the TPROXY chain, legacy policy rules and local route', t 
   assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
   assert.deepEqual(f.ipState().rules, []);
   assert.deepEqual(f.ipState().routes, []);
+});
+
+test('enable and disable prefer adblock-bootstrap net-reconcile and fall back cleanly', t => {
+  const f = fixture(t);
+  f.exclude();
+  const argLog = path.join(f.dir, 'bootstrap.log');
+  const helper = f.makeBinary(
+    'adblock-bootstrap',
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${shellPath(argLog)}'\n[ "\${MOCK_BOOTSTRAP_RC:-0}" = 0 ] || printf 'mock fail\\n' >&2\nexit "\${MOCK_BOOTSTRAP_RC:-0}"\n`,
+  );
+
+  // redirect mode forwards ports, owner, multiple UIDs, and ignore lists.
+  let r = f.run('enable', {
+    ABP_BOOTSTRAP_BIN: helper,
+    TEST_PER_APP_TPROXY: 'off',
+    TEST_APP_UIDS: '10123\n10124\n',
+    TEST_IGNORE_DEST: '10.0.0.0/8 192.168.0.0/16',
+    TEST_IGNORE_SRC: '127.0.0.0/8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(f.log(), /Applied ADGUARD_REDIRECT_DNS DNS redirection/);
+
+  // tproxy mode omits --exclude-uid and unused owner flags.
+  r = f.run('enable', {
+    ABP_BOOTSTRAP_BIN: helper,
+    TEST_PER_APP_TPROXY: 'on',
+    TEST_APP_UIDS: '10123\n',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(f.log(), /Applied per-app TPROXY DNS takeover/);
+
+  // When tproxy capability fails, enable routes to --mode redirect.
+  r = f.run('enable', {
+    ABP_BOOTSTRAP_BIN: helper,
+    TEST_PER_APP_TPROXY: 'on',
+    FAIL_TPROXY: '1',
+    TEST_APP_UIDS: '10123\n',
+  });
+  assert.equal(r.status, 0, r.stderr);
+
+  // disable calls net-reconcile off and still clears legacy table 100 route + ip rules.
+  const ip = f.ipState();
+  ip.rules.push({ priority: '11000', args: 'rule add priority 11000 lookup main' });
+  ip.rules.push({ priority: '12000', args: 'rule add priority 12000 lookup 236' });
+  ip.routes.push('route replace local 0.0.0.0/0 dev lo table 100');
+  f.writeIp(ip);
+  r = f.run('disable', { ABP_BOOTSTRAP_BIN: helper });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(f.ipState().rules, []);
+  assert.deepEqual(f.ipState().routes, []);
+
+  const calls = readFileSync(argLog, 'utf8').trim().split('\n');
+  assert.equal(
+    calls[0],
+    'net-reconcile --mode redirect --redir-port 5591 --adg-user root --adg-group net_raw --iptables-bin iptables --ip-bin ip --exclude-uid 10123 --exclude-uid 10124 --ignore-dest 10.0.0.0/8 --ignore-dest 192.168.0.0/16 --ignore-src 127.0.0.0/8',
+  );
+  assert.equal(
+    calls[1],
+    'net-reconcile --mode tproxy --tproxy-port 5592 --iptables-bin iptables --ip-bin ip',
+  );
+  assert.equal(
+    calls[2],
+    'net-reconcile --mode redirect --redir-port 5591 --adg-user root --adg-group net_raw --iptables-bin iptables --ip-bin ip --exclude-uid 10123',
+  );
+  assert.equal(
+    calls[3],
+    'net-reconcile --mode off --iptables-bin iptables --ip-bin ip',
+  );
+
+  // Older helper returning non-zero falls back to shell on redirect, tproxy, and disable.
+  r = f.run('enable', {
+    ABP_BOOTSTRAP_BIN: helper,
+    MOCK_BOOTSTRAP_RC: '2',
+    TEST_PER_APP_TPROXY: 'off',
+    TEST_APP_UIDS: '10123\n',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert(f.read()['nat:OUTPUT'].includes(redirectJump));
+  assert.match(f.log(), /net-reconcile redirect exited 2 \(mock fail\); falling back to shell/);
+
+  r = f.run('enable', {
+    ABP_BOOTSTRAP_BIN: helper,
+    MOCK_BOOTSTRAP_RC: '2',
+    TEST_PER_APP_TPROXY: 'on',
+    TEST_APP_UIDS: '10123\n',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert(f.read()['mangle:PREROUTING'].includes('-j ADGUARD_TPROXY_DNS'));
+
+  r = f.run('disable', { ABP_BOOTSTRAP_BIN: helper, MOCK_BOOTSTRAP_RC: '2' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(f.read()['mangle:PREROUTING'], []);
+  assert.deepEqual(f.read()['nat:OUTPUT'], []);
 });

@@ -9,6 +9,7 @@ APP_EXCLUSIONS=${ABP_APP_EXCLUSIONS:-/data/adb/bindhosts_personal/app-exclusions
 # The resolver installs the uidrange/dport policy rules itself over
 # NETLINK_ROUTE, because Android's iproute2 rejects `ip rule ... dport`.
 ABP_DNS_BIN=${ABP_DNS_BIN:-${AGH_DIR:-/data/adb/adblockpro}/bin/abp-dns}
+ABP_BOOTSTRAP_BIN=${ABP_BOOTSTRAP_BIN:-${AGH_DIR:-/data/adb/adblockpro}/bin/adblock-bootstrap}
 # Keys added after a user installed keep their documented default here.
 block_dot_853=${block_dot_853:-off}
 block_httpdns=${block_httpdns:-off}
@@ -384,21 +385,70 @@ enable_per_app_tproxy() {
   return 0
 }
 
-disable_per_app_tproxy() {
+cleanup_legacy_tproxy_rules() {
   local attempts=0
+  command -v ip >/dev/null 2>&1 || return 0
+  # Table 100 and the priority 11000/12000 rules come from older builds and
+  # must not survive upgrades.
+  ip route del local 0.0.0.0/0 dev lo table 100 >/dev/null 2>&1 || true
+  ip rule del priority 12000 >/dev/null 2>&1 || true
+  while [ "$attempts" -lt 64 ] && ip rule del priority 11000 >/dev/null 2>&1; do
+    attempts=$((attempts + 1))
+  done
+  return 0
+}
+
+# Prefer Go net-reconcile for the IPv4 backbone (REDIRECT / TPROXY / off) with
+# seamless fallback to the shell path when the helper is absent, older, or fails.
+bootstrap_net_reconcile() {
+  local mode=$1 uid subnet out rc
+  [ -x "$ABP_BOOTSTRAP_BIN" ] || return 1
+  case "$mode" in
+    off)
+      set -- net-reconcile --mode off --iptables-bin iptables --ip-bin ip
+      ;;
+    redirect)
+      set -- net-reconcile --mode redirect \
+        --redir-port "${redir_port:-5591}" \
+        --adg-user "$adg_user" \
+        --adg-group "$adg_group" \
+        --iptables-bin iptables --ip-bin ip
+      for uid in $app_excluded_uids; do
+        set -- "$@" --exclude-uid "$uid"
+      done
+      for subnet in $ignore_dest_list; do
+        set -- "$@" --ignore-dest "$subnet"
+      done
+      for subnet in $ignore_src_list; do
+        set -- "$@" --ignore-src "$subnet"
+      done
+      ;;
+    tproxy)
+      set -- net-reconcile --mode tproxy \
+        --tproxy-port "${tproxy_port:-5592}" \
+        --iptables-bin iptables --ip-bin ip
+      ;;
+    *) return 1 ;;
+  esac
+  out=$("$ABP_BOOTSTRAP_BIN" "$@" 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    out=$(printf '%s' "$out" | "$BB" tr '\r\n' '  ' | "$BB" cut -c1-160)
+    case ${#out} in
+      0) log "net-reconcile $mode exited $rc; falling back to shell" "net-reconcile $mode 退出码 $rc，回退到 Shell" ;;
+      *) log "net-reconcile $mode exited $rc ($out); falling back to shell" "net-reconcile $mode 退出码 $rc，回退到 Shell" ;;
+    esac
+  fi
+  return "$rc"
+}
+
+disable_per_app_tproxy() {
   if command -v ip >/dev/null 2>&1; then
     # Remove the route first: once DNS leaves the proxy table, the mangle jump
-    # can be removed without black-holing queries. Table 100 and the priority
-    # 11000/12000 rules come from older builds and must not survive upgrades.
+    # can be removed without black-holing queries.
     ip route del local 0.0.0.0/0 dev lo src 127.0.0.1 table "$TPROXY_TABLE" >/dev/null 2>&1
     ip route del local 0.0.0.0/0 dev lo table "$TPROXY_TABLE" >/dev/null 2>&1
-    ip route del local 0.0.0.0/0 dev lo table 100 >/dev/null 2>&1
-    # Deletion by priority removes rules from removed exclusions too, but stays
-    # bounded if a wrapper reports no-op deletes.
-    ip rule del priority 12000 >/dev/null 2>&1
-    while [ "$attempts" -lt 64 ] && ip rule del priority 11000 >/dev/null 2>&1; do
-      attempts=$((attempts + 1))
-    done
+    cleanup_legacy_tproxy_rules
   fi
   if $iptables_w -t mangle -L "$TPROXY_CHAIN" >/dev/null 2>&1; then
     disable_iptables_chain "$iptables_w" "$TPROXY_CHAIN" mangle PREROUTING || return 1
@@ -735,14 +785,24 @@ enable)
   fi
   if [ "$per_app_tproxy" = on ] && tproxy_capable; then
     log "Enabling per-app TPROXY DNS takeover" "启用分应用 TPROXY DNS 接管"
-    enable_per_app_tproxy || { rollback_failed_enable; exit 1; }
+    if bootstrap_net_reconcile tproxy; then
+      cleanup_legacy_tproxy_rules
+      log "Applied per-app TPROXY DNS takeover" "已启用分应用 TPROXY DNS 接管"
+    else
+      enable_per_app_tproxy || { rollback_failed_enable; exit 1; }
+    fi
   else
     if [ "$per_app_tproxy" = on ]; then
       log "Per-app TPROXY is unsupported by this kernel; falling back to DNS REDIRECT" \
         "内核不支持分应用 TPROXY，已回退到 DNS REDIRECT"
     fi
-    disable_per_app_tproxy >/dev/null 2>&1
-    enable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || { rollback_failed_enable; exit 1; }
+    if bootstrap_net_reconcile redirect; then
+      cleanup_legacy_tproxy_rules
+      log "Applied ADGUARD_REDIRECT_DNS DNS redirection" "已启用 ADGUARD_REDIRECT_DNS DNS 重定向"
+    else
+      disable_per_app_tproxy >/dev/null 2>&1
+      enable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || { rollback_failed_enable; exit 1; }
+    fi
   fi
 
   if [ "$enable_ipv6_dns" = true ]; then
@@ -785,8 +845,12 @@ disable)
   # Fail-open cleanup: always attempt every owned chain instead of aborting on the first error.
   disable_rc=0
   disable_sni_nfqueue >/dev/null 2>&1 || true
-  disable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || disable_rc=1
-  disable_per_app_tproxy || disable_rc=1
+  if bootstrap_net_reconcile off; then
+    cleanup_legacy_tproxy_rules
+  else
+    disable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || disable_rc=1
+    disable_per_app_tproxy || disable_rc=1
+  fi
 
   del_block_ipv6_dns || disable_rc=1
   disable_ipv6_iptables || disable_rc=1
