@@ -131,6 +131,7 @@ data class ModuleStatus(
     val takeover: String = "",
     val vpnCompat: String = "",
     val vpnCompatState: String = "",
+    val wifiPause: String = "",
     val privateDnsMode: String = "",
     val ipv6DnsEnabled: Boolean = false,
     val ipv6DnsBlocked: Boolean = false,
@@ -217,7 +218,7 @@ data class ModuleStatus(
 
     val takeoverModeSubtitle: String
         get() = when {
-            dnsHealth in setOf("vpn_paused", "vpn_state_unknown", "vpn_resume_wait") || !takeoverOn -> "已暂停"
+            dnsHealth in setOf("vpn_paused", "vpn_state_unknown", "vpn_resume_wait", "wifi_paused", "wifi_resume_wait") || !takeoverOn -> "已暂停"
             dnsHealth == "takeover_state_unknown" -> "接管状态未知"
             dnsRedirect && (perAppTproxy || perAppDnsMode == "tproxy") -> "分应用 TPROXY 接管中"
             dnsRedirect -> "全局 IPv4 重定向"
@@ -226,11 +227,15 @@ data class ModuleStatus(
 
     val takeoverStatusTag: String
         get() = when {
+            watchdogFuseActive -> "已熔断"
             dnsRedirect -> "重定向已应用"
             dnsHealth == "vpn_paused" -> if (vpnCompatState.startsWith("netproxy_")) "NetProxy 下暂停" else "VPN 下暂停"
+            dnsHealth == "wifi_paused" -> "可信 Wi-Fi 下暂停"
             dnsHealth == "vpn_state_unknown" -> "状态未知，已旁路"
             dnsHealth == "vpn_resume_wait" -> if (watchdogRebootRequired) "需重启" else "等待恢复"
+            dnsHealth == "wifi_resume_wait" -> "等待恢复"
             dnsHealth == "vpn_compat_error" -> "自动旁路状态异常"
+            dnsHealth == "wifi_compat_error" -> "可信 Wi-Fi 兼容异常"
             dnsRedirectRaw == "0" && takeover == "off" -> "主动关闭"
             dnsRedirectRaw == "0" -> "重定向未应用"
             dnsRedirectRaw == "unknown" -> "重定向状态未知"
@@ -251,6 +256,9 @@ data class Snapshot(
 data class WidgetStatus(
     val takeover: Boolean? = null,
     val core: CoreStatus? = null,
+    val vpnCompatState: String = "",
+    val wifiPause: String = "",
+    val watchdogTripped: Boolean = false,
 )
 
 /** Outcome of one control action, already reduced to a user-facing message. */

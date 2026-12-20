@@ -118,6 +118,7 @@ object ModuleStatusParser {
             "dns_takeover" -> status.copy(takeover = value)
             "vpn_compat" -> status.copy(vpnCompat = value)
             "vpn_compat_state" -> status.copy(vpnCompatState = value)
+            "wifi_pause" -> status.copy(wifiPause = value)
             "private_dns_mode" -> status.copy(privateDnsMode = value)
             "enable_ipv6_dns" -> status.copy(ipv6DnsEnabled = value == "true" || value == "on")
             "block_ipv6_dns" -> status.copy(ipv6DnsBlocked = value == "true" || value == "on")

@@ -1023,6 +1023,15 @@ fun resolveHeroSummary(snapshot: Snapshot?, filteringOn: Boolean, loading: Boole
     if (s.dnsHealth == "vpn_compat_error") {
         return make("VPN 自动兼容异常", "请查看运行日志与环境诊断。", HeroStateTone.ERROR)
     }
+    if (s.dnsHealth == "wifi_paused") {
+        return make("可信 Wi-Fi 已暂停", "已自动让出 DNS 接管，离开可信 Wi-Fi 后按设置恢复。", HeroStateTone.BYPASS)
+    }
+    if (s.dnsHealth == "wifi_resume_wait") {
+        return make("正在等待恢复接管", "已离开可信 Wi-Fi，稳定后自动恢复 DNS 接管。", HeroStateTone.BYPASS)
+    }
+    if (s.dnsHealth == "wifi_compat_error") {
+        return make("可信 Wi-Fi 兼容异常", "请查看运行日志与环境诊断。", HeroStateTone.ERROR)
+    }
     if (s.takeover == "off") {
         return make("已关闭系统接管", "DNS 核心仍在运行。", HeroStateTone.OFF)
     }
