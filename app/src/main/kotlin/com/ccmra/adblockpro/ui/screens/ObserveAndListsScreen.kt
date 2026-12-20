@@ -270,6 +270,13 @@ fun ObserveAndListsScreen(
         val q = listSearch.trim().lowercase()
         if (q.isEmpty()) currentDomains else currentDomains.filter { it.lowercase().contains(q) }
     }
+    val listSdkHints = remember(currentDomains) {
+        buildMap {
+            for (domain in currentDomains) {
+                AppDataParsers.matchSdkHint(domain)?.let { put(domain, it) }
+            }
+        }
+    }
 
     val bottomInset = LocalFloatingBottomInset.current
     LazyColumn(
@@ -1065,20 +1072,31 @@ fun ObserveAndListsScreen(
                     )
                 } else {
                     filteredDomains.forEachIndexed { idx, domain ->
+                        val sdkHint = listSdkHints[domain]
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = domain,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = tokens.onCanvas,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = domain,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.onCanvas,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (sdkHint != null) {
+                                    Text(
+                                        text = if (isBlock) "疑似 $sdkHint" else "疑似广告/统计 · $sdkHint",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isBlock) tokens.onCanvasSecondary else tokens.amber,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { onRemovePersonalDomain(isBlock, domain) },
                                 enabled = busyAction == null,
