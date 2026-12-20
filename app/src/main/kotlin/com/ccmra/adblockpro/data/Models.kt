@@ -149,6 +149,8 @@ data class ModuleStatus(
     val dnsCoreRunning: String = "",
     val dnsListener: String = "",
     val watchdogRunning: String = "",
+    val watchdogTripped: Boolean = false,
+    val watchdogFuseReason: String = "",
     val httpdnsBlocked: Boolean = false,
     val dot853Blocked: Boolean = false,
     val lastUpdateEpoch: Long = 0L,
@@ -176,6 +178,9 @@ data class ModuleStatus(
 
     val watchdogRebootRequired: Boolean
         get() = dnsHealth == "vpn_resume_wait" && watchdogRunning == "0"
+
+    val watchdogFuseActive: Boolean
+        get() = watchdogTripped && dnsCoreRunning != "1"
 
     val coreRunning: Boolean
         get() = when (dnsCoreRunning) {

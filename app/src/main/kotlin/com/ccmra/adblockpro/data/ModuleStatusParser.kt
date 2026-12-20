@@ -141,6 +141,8 @@ object ModuleStatusParser {
             "dns_core_running" -> status.copy(dnsCoreRunning = value)
             "dns_listener" -> status.copy(dnsListener = value)
             "watchdog_running" -> status.copy(watchdogRunning = value)
+            "watchdog_tripped" -> status.copy(watchdogTripped = value == "1" || value == "true")
+            "watchdog_fuse_reason" -> status.copy(watchdogFuseReason = value)
             "block_httpdns" -> status.copy(httpdnsBlocked = value == "on" || value == "true" || value == "1")
             "block_dot_853" -> status.copy(dot853Blocked = value == "on" || value == "true" || value == "1")
             "last_update" -> status.copy(lastUpdateEpoch = value.toLongOrNull() ?: status.lastUpdateEpoch)
