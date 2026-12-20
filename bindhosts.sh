@@ -848,6 +848,10 @@ classify_dns_health() {
   elif [ "$vpn_compat_state" = unknown ] && [ "$redirected" != 0 ]; then health=vpn_compat_error
   elif [ "$vpn_compat_state" = resume_wait ] && [ "$redirected" = 0 ]; then health=vpn_resume_wait; state=bypassed
   elif [ "$vpn_compat_state" = error ]; then health=vpn_compat_error
+  elif [ "${wifi_pause:-none}" = wifi ] && [ "$redirected" = 0 ]; then health=wifi_paused; state=bypassed
+  elif [ "${wifi_pause:-none}" = wifi ]; then health=wifi_compat_error
+  elif [ "${wifi_pause:-none}" = resume_wait ] && [ "$redirected" = 0 ]; then health=wifi_resume_wait; state=bypassed
+  elif [ "${wifi_pause:-none}" = error ]; then health=wifi_compat_error
   elif [ "$redirected" != 1 ]; then health=takeover_failed
   else health=active; state=active
   fi
@@ -914,6 +918,7 @@ status() {
   takeover=$(cat "$STATE/dns-takeover" 2>/dev/null); case "$takeover" in on|off) ;; *) takeover=unknown ;; esac
   vpn_compat=$(cat "$STATE/vpn-compat" 2>/dev/null); case "$vpn_compat" in on|off) ;; *) vpn_compat=off ;; esac
   vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null); case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) ;; *) vpn_compat_state=none ;; esac
+  wifi_pause=$(cat "${ABP_WIFI_PAUSE_FILE:-$AGH/run/wifi-pause}" 2>/dev/null); case "$wifi_pause" in wifi|resume_wait|error) ;; *) wifi_pause=none ;; esac
   classify_dns_health
   mode=$(cat "$STATE/blocking-mode" 2>/dev/null); case "$mode" in light|balanced|strict) ;; *) mode=balanced ;; esac
   auto=$(cat "$STATE/auto-update" 2>/dev/null); case "$auto" in on|off) ;; *) auto=on ;; esac
@@ -962,7 +967,7 @@ status() {
   notice_setting=$(printf '%s' "${notice_enabled-}" | "$BB" tr -d '[:space:]"' | "$BB" tr 'A-Z' 'a-z')
   case "$notice_setting" in off|no|false|0|disabled) notice_setting=off ;; *) notice_setting=on ;; esac
   printf 'state=%s blocked=%s mode=%s\n' "$state" "$count" "$mode"
-  printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nautostart=%s\nnotice_enabled=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$autostart" "$notice_setting"
+  printf 'filtering_enabled=%s\ndns_takeover=%s\nvpn_compat=%s\nvpn_compat_state=%s\nwifi_pause=%s\nautostart=%s\nnotice_enabled=%s\n' "$filtering_enabled" "$takeover" "$vpn_compat" "$vpn_compat_state" "$wifi_pause" "$autostart" "$notice_setting"
   printf 'device_brand=%s\n' "$(device_brand)"
   printf 'dns_core_running=%s\ndns_health=%s\ndns_cache_entries=%s\n' "$running" "$health" "$dns_cache_entries"
   printf 'watchdog_running=%s\n' "$(watchdog_running)"
@@ -2027,6 +2032,7 @@ diagnose() {
   takeover=$(cat "$STATE/dns-takeover" 2>/dev/null); case "$takeover" in on|off) ;; *) takeover=unknown ;; esac
   vpn_compat=$(cat "$STATE/vpn-compat" 2>/dev/null); case "$vpn_compat" in on|off) ;; *) vpn_compat=off ;; esac
   vpn_compat_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null); case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) ;; *) vpn_compat_state=none ;; esac
+  wifi_pause=$(cat "${ABP_WIFI_PAUSE_FILE:-$AGH/run/wifi-pause}" 2>/dev/null); case "$wifi_pause" in wifi|resume_wait|error) ;; *) wifi_pause=none ;; esac
   classify_dns_health
   case "$state" in active) state=ready ;; paused) state=stopped ;; esac
   printf 'diag_root_uid=%s\ndiag_service_state=%s\ndiag_agh_binary_readable=%s\ndiag_loaded_rule_count=%s\n' \
@@ -2344,6 +2350,12 @@ case "$1" in
     interval=$(printf '%s' "$filtering" | "$BB" grep -Eo '"interval"[[:space:]]*:[[:space:]]*[0-9]+' | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
     case "$interval" in ''|*[!0-9]*) echo '[!] Cannot read filter update interval.' >&2; exit 1 ;; esac
     api POST /filtering/config "{\"enabled\":$enabled,\"interval\":$interval}" 8 || exit 1
+    pid=$(cat "$AGH/bin/agh.pid" 2>/dev/null || echo '')
+    if [ "$2" = off ]; then
+      "$BB" sh -c 'MOD_PATH="$1"; AGH_DIR=/data/adb/adblockpro; . "$AGH_DIR/settings.conf" 2>/dev/null || true; . "$AGH_DIR/scripts/base.sh" && update_description "🟡 DNS running (filtering paused)" "🟡 DNS 运行中（过滤已暂停）"' sh "$MODDIR" >/dev/null 2>&1 || true
+    elif [ -n "$pid" ]; then
+      "$BB" sh -c 'MOD_PATH="$1"; AGH_DIR=/data/adb/adblockpro; . "$AGH_DIR/settings.conf" 2>/dev/null || true; . "$AGH_DIR/scripts/base.sh" && update_description "🟢 DNS filtering [PID: $2]" "🟢 DNS 防护运行中 [PID: $2]"' sh "$MODDIR" "$pid" >/dev/null 2>&1 || true
+    fi
     echo "[+] DNS filtering $2; DNS resolver remains available."
     ;;
   --takeover)

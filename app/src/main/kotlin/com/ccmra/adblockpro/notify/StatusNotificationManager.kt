@@ -15,18 +15,123 @@ import com.ccmra.adblockpro.widget.ACTION_CLEAR_CACHE
 import com.ccmra.adblockpro.widget.ACTION_TOGGLE_TAKEOVER
 import com.ccmra.adblockpro.widget.appBroadcastPendingIntent
 import com.ccmra.adblockpro.widget.openAppPendingIntent
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+internal enum class NotificationActionKind {
+    TOGGLE_TAKEOVER,
+    CLEAR_CACHE,
+    OPEN_APP,
+}
+
+internal data class NotificationActionSpec(
+    val label: String,
+    val kind: NotificationActionKind,
+)
+
+internal data class NotificationCardModel(
+    val colorArgb: Int,
+    val subText: String,
+    val title: String,
+    val text: String,
+    val actions: List<NotificationActionSpec>,
+)
+
+internal fun resolveNotificationModel(status: WidgetStatus): NotificationCardModel {
+    val core = status.core
+    if (status.watchdogTripped && core == null) {
+        return NotificationCardModel(
+            colorArgb = 0xFFC93B37.toInt(),
+            subText = "已熔断",
+            title = "核心异常，已自动恢复直连",
+            text = "已停止接管防断网，点此查看原因",
+            actions = listOf(NotificationActionSpec("查看原因", NotificationActionKind.OPEN_APP)),
+        )
+    }
+    if (core == null) {
+        return NotificationCardModel(
+            colorArgb = 0xFFC93B37.toInt(),
+            subText = "未运行",
+            title = "DNS 防护暂不可用",
+            text = "模块未启动或权限受限，点此检查",
+            actions = listOf(NotificationActionSpec("打开检查", NotificationActionKind.OPEN_APP)),
+        )
+    }
+    if (status.takeover == false) {
+        return NotificationCardModel(
+            colorArgb = 0xFF646873.toInt(),
+            subText = "接管已关",
+            title = "系统 DNS 接管已关闭",
+            text = "点击下方按钮可随时恢复防护",
+            actions = listOf(
+                NotificationActionSpec("恢复接管", NotificationActionKind.TOGGLE_TAKEOVER),
+                NotificationActionSpec("清理缓存", NotificationActionKind.CLEAR_CACHE),
+            ),
+        )
+    }
+    val bypassSubText = when {
+        status.vpnCompatState.startsWith("netproxy_") -> "NetProxy 旁路"
+        status.vpnCompatState == "vpn" -> "VPN 旁路"
+        status.vpnCompatState == "unknown" -> "代理未知"
+        status.vpnCompatState == "resume_wait" -> "等待恢复"
+        status.wifiPause == "wifi" -> "可信 Wi-Fi"
+        status.wifiPause == "resume_wait" -> "等待恢复"
+        else -> null
+    }
+    if (bypassSubText != null) {
+        return NotificationCardModel(
+            colorArgb = 0xFF4A6FA5.toInt(),
+            subText = bypassSubText,
+            title = "已自动让出 DNS 接管",
+            text = "核心待命中，条件解除后自动恢复",
+            actions = listOf(
+                NotificationActionSpec("打开控制台", NotificationActionKind.OPEN_APP),
+                NotificationActionSpec("清理缓存", NotificationActionKind.CLEAR_CACHE),
+            ),
+        )
+    }
+    val totalStr = String.format(Locale.US, "%,d", core.queriesTotal)
+    val cacheStr = String.format(Locale.US, "%,d", core.cacheEntries)
+    val statsText = "总查询 $totalStr · 缓存 $cacheStr 条"
+    if (core.filteringEnabled == false) {
+        return NotificationCardModel(
+            colorArgb = 0xFFD9820B.toInt(),
+            subText = "过滤已暂停",
+            title = "DNS 正常解析 · 暂不拦截",
+            text = statsText,
+            actions = listOf(
+                NotificationActionSpec("打开控制台", NotificationActionKind.OPEN_APP),
+                NotificationActionSpec("清理缓存", NotificationActionKind.CLEAR_CACHE),
+            ),
+        )
+    }
+    val title = if (core.queriesTotal <= 0L) {
+        "防护已就绪 · 尚无拦截记录"
+    } else {
+        val blockedStr = String.format(Locale.US, "%,d", core.queriesBlocked)
+        val pct = (core.queriesBlocked.toDouble() * 100.0 / core.queriesTotal.toDouble()).coerceIn(0.0, 100.0)
+        String.format(Locale.US, "已拦截 %s 次 · %.1f%%", blockedStr, pct)
+    }
+    return NotificationCardModel(
+        colorArgb = 0xFF1F8A52.toInt(),
+        subText = "防护中",
+        title = title,
+        text = statsText,
+        actions = listOf(
+            NotificationActionSpec("暂停接管", NotificationActionKind.TOGGLE_TAKEOVER),
+            NotificationActionSpec("清理缓存", NotificationActionKind.CLEAR_CACHE),
+        ),
+    )
+}
+
 /**
  * Optional quiet status card in the notification shade.
  *
- * Off until the user enables it in the WebUI (`status_notification_enabled` is
- * the only state, kept in SharedPreferences). It never owns a foreground service
- * or a timer: every refresh rides an app, tile, widget or shortcut event, and
- * disabling it cancels the card immediately.
+ * Uses Android's native Notification template (no custom RemoteViews) so
+ * HyperOS / OneUI / ColorOS dark mode, lockscreen, and font scaling stay clean.
  */
 object StatusNotificationManager {
 
@@ -80,51 +185,38 @@ object StatusNotificationManager {
 
     private fun build(context: Context, status: WidgetStatus): Notification {
         ensureChannel(context)
-        val core = status.core
-        return Notification.Builder(context, CHANNEL_ID)
+        val model = resolveNotificationModel(status)
+        val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle(
-                context.getString(
-                    when (status.takeover) {
-                        true -> R.string.status_title_running
-                        false -> R.string.status_title_paused
-                        null -> R.string.status_title_unavailable
-                    },
-                ),
-            )
-            .setContentText(
-                if (core == null) {
-                    context.getString(R.string.status_text_unavailable)
-                } else {
-                    context.getString(
-                        R.string.status_text,
-                        core.queriesBlocked,
-                        core.queriesTotal,
-                        core.cacheEntries,
-                    )
-                },
-            )
+            .setColor(model.colorArgb)
+            .setSubText(model.subText)
+            .setContentTitle(model.title)
+            .setContentText(model.text)
             .setContentIntent(openAppPendingIntent(context, REQUEST_OPEN))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(
-                action(context, R.string.status_action_toggle, ACTION_TOGGLE_TAKEOVER, REQUEST_TOGGLE),
+        model.actions.forEach { spec ->
+            val pendingIntent = when (spec.kind) {
+                NotificationActionKind.TOGGLE_TAKEOVER ->
+                    appBroadcastPendingIntent(context, ACTION_TOGGLE_TAKEOVER, REQUEST_TOGGLE)
+                NotificationActionKind.CLEAR_CACHE ->
+                    appBroadcastPendingIntent(context, ACTION_CLEAR_CACHE, REQUEST_CLEAR)
+                NotificationActionKind.OPEN_APP ->
+                    openAppPendingIntent(context, REQUEST_OPEN)
+            }
+            builder.addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(context, R.drawable.ic_tile),
+                    spec.label,
+                    pendingIntent,
+                ).build(),
             )
-            .addAction(
-                action(context, R.string.status_action_clear, ACTION_CLEAR_CACHE, REQUEST_CLEAR),
-            )
-            .build()
+        }
+        return builder.build()
     }
-
-    private fun action(context: Context, label: Int, action: String, requestCode: Int): Notification.Action =
-        Notification.Action.Builder(
-            Icon.createWithResource(context, R.drawable.ic_tile),
-            context.getString(label),
-            appBroadcastPendingIntent(context, action, requestCode),
-        ).build()
 
     /** IMPORTANCE_LOW: no sound, no vibration, no badge. */
     private fun ensureChannel(context: Context) {

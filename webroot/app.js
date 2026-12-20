@@ -584,6 +584,9 @@ function summaryText() {
     return ['正在等待恢复接管', '代理停止并稳定约 15 秒后恢复。', 'bypass'];
   }
   if (s.dns_health === 'vpn_compat_error') return ['VPN 自动兼容异常', '请查看运行日志与环境诊断。', 'error'];
+  if (s.dns_health === 'wifi_paused') return ['可信 Wi-Fi 已暂停', '已自动让出 DNS 接管，离开可信 Wi-Fi 后按设置恢复。', 'bypass'];
+  if (s.dns_health === 'wifi_resume_wait') return ['正在等待恢复接管', '已离开可信 Wi-Fi，稳定后自动恢复 DNS 接管。', 'bypass'];
+  if (s.dns_health === 'wifi_compat_error') return ['可信 Wi-Fi 兼容异常', '请查看运行日志与环境诊断。', 'error'];
   if (s.dns_takeover === 'off') return ['已关闭系统接管', 'DNS 核心仍在运行。', 'off'];
   if (s.dns_health === 'takeover_unknown') return ['接管设置无法读取', '请查看环境诊断。', 'error'];
   if (s.dns_redirect === '0') return ['DNS 接管未成功', '请在环境诊断中检查重定向。', 'error'];
@@ -603,11 +606,15 @@ function redirectText(s) {
   return s?.dns_redirect === '1' ? '已应用' : s?.dns_redirect === '0' ? '未应用' : '状态未知';
 }
 function takeoverText(s) {
+  if (watchdogFuseActive(s)) return '已熔断';
   if (s?.dns_redirect === '1') return '重定向已应用';
   if (s?.dns_health === 'vpn_paused') return s.vpn_compat_state?.startsWith('netproxy_') ? 'NetProxy 下暂停' : 'VPN 下暂停';
+  if (s?.dns_health === 'wifi_paused') return '可信 Wi-Fi 下暂停';
   if (s?.dns_health === 'vpn_state_unknown') return '状态未知，已旁路';
   if (s?.dns_health === 'vpn_resume_wait') return watchdogRebootRequired(s) ? '需重启' : '等待恢复';
+  if (s?.dns_health === 'wifi_resume_wait') return '等待恢复';
   if (s?.dns_health === 'vpn_compat_error') return '自动旁路状态异常';
+  if (s?.dns_health === 'wifi_compat_error') return '可信 Wi-Fi 兼容异常';
   return s?.dns_redirect === '0' && s?.dns_takeover === 'off' ? '主动关闭' : `重定向${redirectText(s)}`;
 }
 function blockedTotal(stats) {
@@ -947,7 +954,7 @@ function memoryView(s = state.status) {
 }
 function takeoverModeText(s) {
   if (!s) return '读取中';
-  if (['vpn_paused', 'vpn_state_unknown', 'vpn_resume_wait'].includes(s.dns_health) || s.dns_takeover === 'off') return '已暂停';
+  if (['vpn_paused', 'vpn_state_unknown', 'vpn_resume_wait', 'wifi_paused', 'wifi_resume_wait'].includes(s.dns_health) || s.dns_takeover === 'off') return '已暂停';
   if (s.dns_health === 'takeover_state_unknown' || s.dns_redirect === 'unknown') return '接管状态未知';
   if (s.dns_redirect === '1') return (state.appFilterExcluded || []).length ? '分应用 TPROXY 接管中' : '全局 IPv4 重定向';
   return '尚未接管';

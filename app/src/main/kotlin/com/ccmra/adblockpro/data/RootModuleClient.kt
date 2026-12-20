@@ -80,19 +80,39 @@ class RootModuleClient(
     suspend fun widgetStatus(): WidgetStatus = withContext(io) {
         val result = Shell.run(WIDGET_STATUS_COMMAND, WIDGET_TIMEOUT_MS)
         if (!result.ok) return@withContext WidgetStatus()
-        val takeoverIndex = result.stdout.indexOf(WIDGET_TAKEOVER_MARKER)
-        val coreIndex = result.stdout.indexOf(WIDGET_CORE_MARKER)
-        if (takeoverIndex < 0 || coreIndex <= takeoverIndex) return@withContext WidgetStatus()
-        val takeover = result.stdout
-            .substring(takeoverIndex + WIDGET_TAKEOVER_MARKER.length, coreIndex)
-            .trim()
+        val out = result.stdout
+        fun section(marker: String, nextMarker: String? = null): String {
+            val start = out.indexOf(marker)
+            if (start < 0) return ""
+            val from = start + marker.length
+            val end = if (nextMarker != null) out.indexOf(nextMarker, from) else out.length
+            if (end < 0 || end < from) return ""
+            return out.substring(from, end).trim()
+        }
+        val takeover = section(WIDGET_TAKEOVER_MARKER, WIDGET_VPN_MARKER)
+        val vpnState = section(WIDGET_VPN_MARKER, WIDGET_WIFI_MARKER)
+        val wifiState = section(WIDGET_WIFI_MARKER, WIDGET_FUSE_MARKER)
+        val fuseRaw = section(WIDGET_FUSE_MARKER, WIDGET_CORE_MARKER)
+        val coreRaw = section(WIDGET_CORE_MARKER)
+        val tripped = FUSE_TRIPPED_REGEX.containsMatchIn(
+            fuseRaw.substringBefore("\"stderr_tail\""),
+        )
         WidgetStatus(
             takeover = when (takeover) {
                 "on" -> true
                 "off" -> false
                 else -> null
             },
-            core = CoreStatusParser.parse(result.stdout.substring(coreIndex + WIDGET_CORE_MARKER.length)),
+            core = if (coreRaw.isBlank()) null else CoreStatusParser.parse(coreRaw),
+            vpnCompatState = when (vpnState) {
+                "vpn", "netproxy_tun", "netproxy_ebpf", "unknown", "resume_wait", "error" -> vpnState
+                else -> ""
+            },
+            wifiPause = when (wifiState) {
+                "wifi", "resume_wait", "error" -> wifiState
+                else -> ""
+            },
+            watchdogTripped = tripped,
         )
     }
 
@@ -271,6 +291,9 @@ private const val CURL_ARGS =
     "--unix-socket /data/adb/adblockpro/run/abp-dns.sock --max-time 2 -fsS"
 private const val API = "http://localhost/api/v1"
 private const val TAKEOVER_STATE = "/data/adb/bindhosts_personal/dns-takeover"
+private const val VPN_COMPAT_STATE = "/data/adb/bindhosts_personal/vpn-compat-state"
+private const val WIFI_PAUSE_STATE = "/data/adb/adblockpro/run/wifi-pause"
+private const val WATCHDOG_FUSE_STATE = "/data/adb/adblockpro/run/watchdog-fuse.json"
 private const val CACHE_CLEAR_COMMAND = "$CURL $CURL_ARGS -X POST $API/cache/clear"
 private const val UNAVAILABLE = "模块不可用"
 
@@ -281,13 +304,20 @@ private const val MODULE_STATUS_COMMAND =
 
 private const val CORE_STATUS_COMMAND = "$CURL $CURL_ARGS $API/status"
 
-// One root round trip for the widget/card: two markers fence the state file and
-// the JSON body, so both parse without a second `su`.
+// One root round trip for the widget/card: markers fence each lightweight file
+// and the JSON body, so stopped/fused cores still report accurate state.
 private const val WIDGET_TAKEOVER_MARKER = "@abp-takeover"
+private const val WIDGET_VPN_MARKER = "@abp-vpn"
+private const val WIDGET_WIFI_MARKER = "@abp-wifi"
+private const val WIDGET_FUSE_MARKER = "@abp-fuse"
 private const val WIDGET_CORE_MARKER = "@abp-core"
 private const val WIDGET_STATUS_COMMAND =
     "echo $WIDGET_TAKEOVER_MARKER; cat $TAKEOVER_STATE 2>/dev/null; " +
-        "echo $WIDGET_CORE_MARKER; $CURL $CURL_ARGS $API/status"
+        "echo $WIDGET_VPN_MARKER; cat $VPN_COMPAT_STATE 2>/dev/null; " +
+        "echo $WIDGET_WIFI_MARKER; cat $WIFI_PAUSE_STATE 2>/dev/null; " +
+        "echo $WIDGET_FUSE_MARKER; cat $WATCHDOG_FUSE_STATE 2>/dev/null; " +
+        "echo $WIDGET_CORE_MARKER; $CURL $CURL_ARGS $API/status 2>/dev/null || true"
+private val FUSE_TRIPPED_REGEX = Regex(""""tripped"\s*:\s*true""")
 
 private const val READ_TIMEOUT_MS = 3_000L
 private const val WIDGET_TIMEOUT_MS = 2_000L
