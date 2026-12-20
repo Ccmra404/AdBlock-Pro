@@ -811,6 +811,23 @@ watchdog_running() {
   if [ "$meta_boot_id" = "$boot_id" ]; then printf '1'; else printf '0'; fi
 }
 
+# Strictly read-only: prints "tripped|reason" ("0|" when absent/healthy).
+watchdog_fuse_status() {
+  local fuse="${ABP_WATCHDOG_FUSE_FILE:-$AGH/run/watchdog-fuse.json}" helper="$AGH/bin/adblock-bootstrap" out='' reason=''
+  [ -r "$fuse" ] || { printf '0|\n'; return 0; }
+  if [ -x "$helper" ]; then
+    out=$("$helper" watchdog status --state "$fuse" --json 2>/dev/null) || out=''
+  fi
+  [ -n "$out" ] || out=$(cat "$fuse" 2>/dev/null) || { printf '0|\n'; return 0; }
+  if printf '%s' "$out" | "$BB" grep -Eq '"tripped"[[:space:]]*:[[:space:]]*true'; then
+    reason=$(printf '%s' "$out" | "$BB" sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | "$BB" head -n 1)
+    case "$reason" in ''|*[!A-Za-z0-9._-]*) reason=crash_loop ;; esac
+    printf '1|%s\n' "$reason"
+  else
+    printf '0|\n'
+  fi
+}
+
 classify_dns_health() {
   local proxy_active=0
   case "$vpn_compat_state" in vpn|netproxy_tun|netproxy_ebpf) proxy_active=1 ;; esac
@@ -946,6 +963,8 @@ status() {
   printf 'device_brand=%s\n' "$(device_brand)"
   printf 'dns_core_running=%s\ndns_health=%s\ndns_cache_entries=%s\n' "$running" "$health" "$dns_cache_entries"
   printf 'watchdog_running=%s\n' "$(watchdog_running)"
+  fuse_info=$(watchdog_fuse_status)
+  printf 'watchdog_tripped=%s\nwatchdog_fuse_reason=%s\n' "${fuse_info%%|*}" "${fuse_info#*|}"
   [ "$running" = 1 ] || pid=''
   if [ -n "$pid_mem" ]; then
     wait "$pid_mem" 2>/dev/null || true

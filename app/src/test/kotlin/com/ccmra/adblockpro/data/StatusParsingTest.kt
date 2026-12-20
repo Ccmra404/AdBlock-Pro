@@ -89,6 +89,22 @@ class ModuleStatusParserTest {
         assertFalse(status.privateDnsConflict)
         assertEquals("仅接管 IPv4 DNS，IPv6 未接管", status.ipv6Label)
     }
+
+    @Test
+    fun `parses watchdog fuse status and suppresses banner when core is running`() {
+        val tripped = ModuleStatusParser.parse(
+            "dns_core_running=0\nwatchdog_tripped=1\nwatchdog_fuse_reason=crash_loop_3_in_window\n",
+        )
+        assertTrue(tripped.watchdogTripped)
+        assertTrue(tripped.watchdogFuseActive)
+        assertEquals("crash_loop_3_in_window", tripped.watchdogFuseReason)
+
+        val recovered = ModuleStatusParser.parse(
+            "dns_core_running=1\nwatchdog_tripped=1\nwatchdog_fuse_reason=crash_loop_3_in_window\n",
+        )
+        assertTrue(recovered.watchdogTripped)
+        assertFalse(recovered.watchdogFuseActive)
+    }
 }
 
 class CoreStatusParserTest {

@@ -535,7 +535,7 @@ function layout(content) {
   applyTheme();
   const sideLoading = !state.status && !state.error;
   const sideDot = state.status?.state === 'active' && !state.error ? 'on' : sideLoading ? 'loading' : 'warn';
-  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogFuseActive(state.status) ? '已熔断' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const app = $('#app .app');
   if (app) {
     $('#page-content').innerHTML = content;
@@ -558,10 +558,17 @@ function layout(content) {
 function watchdogRebootRequired(s = state.status) {
   return s?.dns_health === 'vpn_resume_wait' && s?.watchdog_running === '0';
 }
+function watchdogFuseActive(s = state.status) {
+  return (s?.watchdog_tripped === '1' || s?.watchdog_tripped === 'true') && s?.dns_core_running !== '1';
+}
 function summaryText() {
   const s = state.status;
   if (state.error) return ['设备状态暂不可用', '请检查管理器的 Root WebUI 连接。', 'error'];
   if (!s) return ['正在读取设备状态', '', 'pending'];
+  if (watchdogFuseActive(s)) {
+    const reason = s.watchdog_fuse_reason || '连续异常退出';
+    return ['核心已熔断降级', `已自动恢复直连以防断网（${reason}），已停止自动重试，请查看日志后手动重启核心。`, 'error'];
+  }
   if (s.dns_core_running === '0' || s.state === 'paused') return ['DNS 核心已停止', '', 'off'];
   if (s.dns_health === 'listener_failed' || s.dns_listener === '0') return ['DNS 监听异常', '请在环境诊断中检查监听端口。', 'error'];
   if (s.dns_health === 'api_failed') return ['DNS 管理接口异常', '请查看环境诊断。', 'error'];
@@ -614,6 +621,7 @@ function avgLatencyMs(stats) {
   return raw < 0.001 ? '< 1 ms' : `${Math.round(raw * 1000)} ms`;
 }
 function heroBadgeLabel(tone, s = state.status) {
+  if (watchdogFuseActive(s)) return '已熔断';
   if (watchdogRebootRequired(s)) return '需重启';
   return ({ active: '防护运行中', bypass: '旁路暂停中', off: '防护未开启', error: '状态异常', pending: '读取状态' })[tone] || '状态检查';
 }
@@ -2889,7 +2897,7 @@ function updateChromeStatus() {
   if (!$('#app .app')) return;
   const sideLoading = !state.status && !state.error;
   const sideDot = !state.error && state.status?.state === 'active' ? 'on' : sideLoading ? 'loading' : 'warn';
-  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
+  const sideState = state.error ? '状态读取失败' : sideLoading ? '读取中' : watchdogFuseActive(state.status) ? '已熔断' : watchdogRebootRequired(state.status) ? '需重启' : state.status?.state === 'active' ? '防护已连接' : state.status?.state === 'paused' ? '服务已停止' : state.status?.state === 'bypassed' ? '系统接管已关闭' : '检查服务状态';
   const sideLabel = $('.side-footer strong');
   if (sideLabel) {
     const dot = $('.dot', sideLabel);

@@ -969,6 +969,7 @@ fun resolveHeroSummary(snapshot: Snapshot?, filteringOn: Boolean, loading: Boole
         }
 
     fun badgeFor(tone: HeroStateTone): String {
+        if (s.watchdogFuseActive) return "已熔断"
         if (s.watchdogRebootRequired) return "需重启"
         return when (tone) {
             HeroStateTone.ACTIVE -> "防护运行中"
@@ -982,6 +983,10 @@ fun resolveHeroSummary(snapshot: Snapshot?, filteringOn: Boolean, loading: Boole
     fun make(title: String, subtitle: String, tone: HeroStateTone) =
         HeroSummary(title, subtitle, tone, badgeFor(tone))
 
+    if (s.watchdogFuseActive) {
+        val reason = s.watchdogFuseReason.ifBlank { "连续异常退出" }
+        return make("核心已熔断降级", "已自动恢复直连以防断网（$reason），已停止自动重试，请查看日志后手动重启核心。", HeroStateTone.ERROR)
+    }
     if (s.dnsCoreRunning == "0" || s.state == "paused") {
         return make("DNS 核心已停止", "", HeroStateTone.OFF)
     }

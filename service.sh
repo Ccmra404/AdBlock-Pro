@@ -91,14 +91,27 @@ wait_for_boot_network() {
 
 # Start the module enable/disable watcher even when boot autostart is off.
 # A manually resumed DNS service still needs lifecycle hooks and crash safety.
-# Last boot's runtime request and VPN pause state must not survive a fresh boot.
-if [ "$watchdog_only" = 0 ]; then
-  rm -f "$STATE_DIR/runtime-request" "$STATE_DIR/vpn-compat-state" "$STATE_DIR/vpn-clear-count"
-fi
-
 ABP_PROC_ROOT="${ABP_PROC_ROOT:-/proc}"
 ABP_WATCHDOG_META="${ABP_WATCHDOG_META_FILE:-/data/adb/adblockpro/run/watchdog.meta}"
+ABP_WATCHDOG_FUSE="${ABP_WATCHDOG_FUSE_FILE:-/data/adb/adblockpro/run/watchdog-fuse.json}"
 ABP_WATCHDOG_BOOT_ID_FILE="${ABP_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
+
+# Last boot's runtime request, VPN pause state, and watchdog fuse must not survive a fresh boot.
+if [ "$watchdog_only" = 0 ]; then
+  rm -f "$STATE_DIR/runtime-request" "$STATE_DIR/vpn-compat-state" "$STATE_DIR/vpn-clear-count" "$ABP_WATCHDOG_FUSE"
+fi
+
+abp_watchdog_write_fuse() {
+  local reason=$1 failures=$2 dir tmp ts
+  dir=${ABP_WATCHDOG_FUSE%/*}
+  [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null 9>&- || return 1
+  tmp="${ABP_WATCHDOG_FUSE}.tmp.$$"
+  ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null 9>&- || echo '')
+  printf '{"tripped":true,"reason":"%s","exit_code":1,"failures":%s,"tripped_at":"%s"}\n' \
+    "$reason" "$failures" "$ts" > "$tmp" 2>/dev/null 9>&- || { rm -f "$tmp" 2>/dev/null 9>&-; return 1; }
+  chmod 600 "$tmp" 2>/dev/null 9>&- || true
+  mv -f "$tmp" "$ABP_WATCHDOG_FUSE" 2>/dev/null 9>&- || { rm -f "$tmp" 2>/dev/null 9>&-; return 1; }
+}
 
 abp_watchdog_read_boot_id() {
   local raw
@@ -929,6 +942,9 @@ fi
     [ -d "$MODDIR" ] || break
     request=$(cat /data/adb/bindhosts_personal/runtime-request 2>/dev/null 9>&-)
     if [ "$request" != "$recovery_request" ]; then
+      if [ -n "$recovery_request" ] && [ -n "$request" ]; then
+        rm -f "$ABP_WATCHDOG_FUSE" 2>/dev/null 9>&- || true
+      fi
       recovery_request=$request
       recovery_attempts=0
       recovery_ticks=0
@@ -954,6 +970,7 @@ fi
       # A short-lived successful launch must not reset a crash-loop budget.
       recovery_stable=$((recovery_stable + 1))
       if [ "$recovery_stable" -eq 60 ]; then
+        rm -f "$ABP_WATCHDOG_FUSE" 2>/dev/null 9>&- || true
         recovery_attempts=0
         recovery_ticks=0
         recovery_warning=0
@@ -996,6 +1013,7 @@ fi
     case "$request" in run:*) ;; *) recovery_ticks=0; continue ;; esac
     if [ "$recovery_attempts" -ge 3 ]; then
       if [ "$recovery_warning" = 0 ]; then
+        abp_watchdog_write_fuse "crash_loop_3_in_window" "$recovery_attempts" 2>/dev/null 9>&- || true
         history_log "$(printf '%s [警告] DNS 核心连续异常，已停止自动恢复；请检查运行日志后手动恢复。' \
           "$(date '+%Y-%m-%d %H:%M:%S' 9>&-)" 9>&-)"
         recovery_warning=1
