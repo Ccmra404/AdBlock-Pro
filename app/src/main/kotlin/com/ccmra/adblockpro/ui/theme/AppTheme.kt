@@ -557,7 +557,7 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
         canvas = canvas,
         card = card,
         cardHigh = if (miuix) Color(0xFF26262A) else Color(0xFF272B24),
-        cardBorder = if (miuix) Color(0x14FFFFFF) else Color.Transparent,
+        cardBorder = if (miuix) Color(0x18FFFFFF) else Color.Transparent,
         heroBg = if (miuix) miuixDarkHeroBg else accentContainer,
         heroBorder = if (miuix) accentColor.copy(alpha = 0.22f) else Color.Transparent,
         onCanvas = Color(0xFFF2F2F5),

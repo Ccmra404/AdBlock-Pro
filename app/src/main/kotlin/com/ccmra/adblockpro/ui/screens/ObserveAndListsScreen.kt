@@ -70,6 +70,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -112,6 +113,7 @@ import com.ccmra.adblockpro.ui.theme.EditorialPageHeading
 import com.ccmra.adblockpro.ui.theme.FilterPillButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
+import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.m3HorizontalJoinedShape
@@ -345,8 +347,17 @@ fun ObserveAndListsScreen(
                 if (observeMode == 0) {
                     // Timed Observation — clean 2-column control row matching WebUI .observe-controls
                     var durationMenuOpen by remember { mutableStateOf(false) }
-                    val fieldBg = if (isMiuix) tokens.cardHigh else tokens.card
-                    val fieldBorder = if (isMiuix || tokens.cardBorder == androidx.compose.ui.graphics.Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
+                    val isDark = LocalIsDarkTheme.current
+                    val fieldBg = when {
+                        isMiuix && isDark -> Color(0xFF111216)
+                        isMiuix -> tokens.cardHigh
+                        else -> tokens.card
+                    }
+                    val fieldBorder = when {
+                        isMiuix && isDark -> BorderStroke(0.75.dp, Color.White.copy(alpha = 0.08f))
+                        isMiuix || tokens.cardBorder == Color.Transparent -> null
+                        else -> BorderStroke(0.75.dp, tokens.cardBorder)
+                    }
                     val fieldLabelColor = heroSubFg
                     Row(
                         modifier = Modifier.fillMaxWidth(),
