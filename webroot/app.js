@@ -1463,6 +1463,17 @@ function subscriptionHeaderSubtitle(status = state.status) {
   if (clock) parts.push(`更新于 ${clock}`);
   return parts.join(' · ');
 }
+function syncRulesSummaryMetrics() {
+  const items = buildUnifiedSubscriptions().items;
+  const enabled = items.filter(item => item.enabled).length;
+  const total = items.length;
+  const ratio = total > 0 ? Math.max(0, Math.min(100, Math.round((enabled / total) * 100))) : 0;
+  setText('[data-rules-pill]', `已启用 ${enabled} / ${total}`);
+  const meter = $('[data-rules-meter]');
+  if (meter) meter.hidden = total <= 0;
+  const fill = $('[data-rules-meter-fill]');
+  if (fill) fill.style.width = `${ratio}%`;
+}
 function rulesPage() {
   const autoUpdateText = state.status?.auto_update !== 'off' ? '已开启' : '已关闭';
   const items = buildUnifiedSubscriptions().items;
@@ -1474,14 +1485,14 @@ function rulesPage() {
       <section class="panel rules-summary" aria-labelledby="rule-count-title">
         <div class="rules-summary-head">
           <h2 id="rule-count-title" class="section-title">已加载规则条目</h2>
-          <span class="rules-summary-pill">已启用 ${enabled} / ${total}</span>
+          <span class="rules-summary-pill" data-rules-pill>已启用 ${enabled} / ${total}</span>
         </div>
         <div class="rules-summary-count-row">
           <strong class="rule-count" data-rule-count>${loadedRuleCount(state.status)}</strong>
           <span class="rules-summary-unit">条</span>
         </div>
         <p class="section-sub" data-rules-subtitle>${esc(subscriptionHeaderSubtitle())}</p>
-        ${total > 0 ? `<div class="rules-summary-meter" aria-hidden="true"><span style="width:${ratio}%"></span></div>` : ''}
+        <div class="rules-summary-meter" data-rules-meter${total > 0 ? '' : ' hidden'} aria-hidden="true"><span data-rules-meter-fill style="width:${ratio}%"></span></div>
         <div class="rules-toolbar">
           <button type="button" class="btn" data-action="sub-add-menu-toggle">${icon('plus')} 添加</button>
           <button type="button" class="btn btn-primary" data-action="update">${icon('refresh')} 全部更新</button>
@@ -2388,8 +2399,8 @@ function managePage() {
           </div>
         </div>
         <div class="btn-row about-star-actions">
-          <button type="button" class="btn about-star-btn" data-action="open-project-link">${icon('star')} GitHub Star</button>
-          <button type="button" class="btn about-support-btn" data-action="open-support-link">${icon('heart')} 支持维护</button>
+          <button type="button" class="btn about-star-btn" data-action="open-project-link">${icon('star')} 去 GitHub 点个 Star</button>
+          <button type="button" class="btn about-support-btn" data-action="open-support-link">${icon('heart')} 支持项目维护</button>
         </div>
       </div></section>
     </div>`;
@@ -3007,6 +3018,7 @@ function syncStatusView() {
   } else if (state.page === 'rules') {
     setText('[data-rule-count]', loadedRuleCount(s));
     setText('[data-rules-subtitle]', subscriptionHeaderSubtitle(s));
+    syncRulesSummaryMetrics();
     updateExternalSubscriptionsView();
     const select = $('#history-select');
     const history = (s?.history || []).join(',');
@@ -3051,6 +3063,7 @@ function updateRulesMorePanel() {
 }
 function updateExternalSubscriptionsView() {
   setText('[data-rules-subtitle]', subscriptionHeaderSubtitle());
+  syncRulesSummaryMetrics();
   const panel = $('#external-subscriptions');
   if (!panel) return;
   const sig = externalSubscriptionsSignature();

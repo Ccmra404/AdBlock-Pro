@@ -105,6 +105,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
@@ -347,7 +350,7 @@ fun HeroShieldWatermark(
                     color = tint.copy(alpha = 0.14f),
                     start = Offset(cx - gr, cy),
                     end = Offset(cx + gr, cy),
-                    strokeWidth = 2.2.dp.toPx(),
+                    strokeWidth = 1.8.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
                 val meridian = Path().apply {
@@ -366,13 +369,13 @@ fun HeroShieldWatermark(
                     useCenter = false,
                     topLeft = Offset(cx - pr, cy - pr),
                     size = androidx.compose.ui.geometry.Size(pr * 2f, pr * 2f),
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                    style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round),
                 )
                 drawLine(
                     color = tint.copy(alpha = 0.18f),
                     start = Offset(cx, cy - pr * 1.15f),
                     end = Offset(cx, cy - pr * 0.10f),
-                    strokeWidth = 3.dp.toPx(),
+                    strokeWidth = 2.0.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
             }
@@ -387,7 +390,7 @@ fun HeroShieldWatermark(
                     lineTo(cx + aw * 0.44f, cy)
                     lineTo(cx + aw, cy)
                 }
-                drawPath(path = pulse, color = tint.copy(alpha = 0.17f), style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path = pulse, color = tint.copy(alpha = 0.17f), style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
             HeroCrestKind.INFO -> {
                 val ir = r * 0.58f
@@ -397,10 +400,10 @@ fun HeroShieldWatermark(
                     color = tint.copy(alpha = 0.16f),
                     start = Offset(cx, cy - ir * 0.05f),
                     end = Offset(cx, cy + ir * 0.42f),
-                    strokeWidth = 2.8.dp.toPx(),
+                    strokeWidth = 2.0.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
-                drawCircle(color = tint.copy(alpha = 0.18f), radius = 2.2.dp.toPx(), center = Offset(cx, cy - ir * 0.34f))
+                drawCircle(color = tint.copy(alpha = 0.18f), radius = 1.6.dp.toPx(), center = Offset(cx, cy - ir * 0.34f))
             }
         }
     }
@@ -1062,11 +1065,12 @@ fun DualPrimaryButton(
     val hasIcon = leadingIcon != null || trailingIcon != null
     if (LocalUiStyle.current == UiStyle.MIUIX) {
         if (hasIcon) {
-            val bg = if (enabled) tokens.accent else tokens.accent.copy(alpha = 0.42f)
-            val fg = if (enabled) tokens.onAccent else tokens.onAccent.copy(alpha = 0.9f)
+            val bg = if (enabled) tokens.accent else tokens.cardHigh
+            val fg = if (enabled) tokens.onAccent else tokens.onCanvasSecondary
             Surface(
                 modifier = modifier
                     .heightIn(min = 44.dp)
+                    .semantics { role = Role.Button }
                     .clip(RoundedCornerShape(14.dp))
                     .springClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
                 shape = RoundedCornerShape(14.dp),
@@ -1087,6 +1091,7 @@ fun DualPrimaryButton(
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = fg,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (trailingIcon != null) {
                         Icon(trailingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
@@ -1113,8 +1118,8 @@ fun DualPrimaryButton(
             colors = ButtonDefaults.buttonColors(
                 containerColor = tokens.accent,
                 contentColor = tokens.onAccent,
-                disabledContainerColor = tokens.accent.copy(alpha = 0.42f),
-                disabledContentColor = tokens.onAccent.copy(alpha = 0.92f),
+                disabledContainerColor = tokens.cardHigh,
+                disabledContentColor = tokens.onCanvasSecondary,
             ),
         ) {
             Row(
@@ -1124,7 +1129,7 @@ fun DualPrimaryButton(
                 if (leadingIcon != null) {
                     Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
-                Text(text = text, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(text = text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (trailingIcon != null) {
                     Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
@@ -1150,10 +1155,11 @@ fun DualTonalButton(
         if (containerColor != null || contentColor != null || hasIcon) {
             val baseBg = containerColor ?: tokens.cardHigh
             val baseFg = contentColor ?: tokens.onCanvas
-            val fg = if (enabled) baseFg else tokens.onCanvasSecondary.copy(alpha = 0.5f)
+            val fg = if (enabled) baseFg else tokens.onCanvasSecondary.copy(alpha = 0.55f)
             Surface(
                 modifier = modifier
                     .heightIn(min = 44.dp)
+                    .semantics { role = Role.Button }
                     .clip(RoundedCornerShape(14.dp))
                     .springClickable(enabled = enabled, pressedScale = 0.96f, onClick = onClick),
                 shape = RoundedCornerShape(14.dp),
@@ -1174,6 +1180,7 @@ fun DualTonalButton(
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = fg,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (trailingIcon != null) {
                         Icon(trailingIcon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
@@ -1202,7 +1209,7 @@ fun DualTonalButton(
                 containerColor = bg,
                 contentColor = fg,
                 disabledContainerColor = bg.copy(alpha = 0.5f),
-                disabledContentColor = tokens.onCanvasSecondary.copy(alpha = 0.5f),
+                disabledContentColor = tokens.onCanvasSecondary.copy(alpha = 0.55f),
             ),
         ) {
             Row(
@@ -1212,7 +1219,7 @@ fun DualTonalButton(
                 if (leadingIcon != null) {
                     Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
-                Text(text = text, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(text = text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (trailingIcon != null) {
                     Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
                 }

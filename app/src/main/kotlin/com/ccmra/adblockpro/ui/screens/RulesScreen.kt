@@ -292,7 +292,7 @@ fun RulesScreen(
                     )
                     DualPrimaryButton(
                         text = if (updatingRules) "更新中…" else "全部更新",
-                        leadingIcon = if (updatingRules) null else Icons.Rounded.Refresh,
+                        leadingIcon = Icons.Rounded.Refresh,
                         onClick = onUpdateRules,
                         enabled = !updatingRules && busyAction == null,
                         modifier = Modifier.weight(1f),
