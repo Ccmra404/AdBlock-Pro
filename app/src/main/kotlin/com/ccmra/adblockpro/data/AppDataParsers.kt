@@ -905,6 +905,37 @@ object AppDataParsers {
         append('}')
     }
 
+    /**
+     * Builds the privacy-safe prompt for external AI assistants (matching WebUI `observationAIPrompt`).
+     * Only normalized valid domains are included — never app labels, package names, IPs, or raw logs.
+     */
+    fun buildExternalAiPrompt(domains: List<String>): String? {
+        val valid = normalizeUniqueValidDomains(domains)
+        if (valid.isEmpty()) return null
+        return buildString {
+            append("请分析下面这些在短时 DNS 观察中出现的候选域名。观察期间可能混入后台应用请求，")
+            append("请将每项谨慎分为“疑似广告/跟踪”“疑似正常服务”“无法判断”，说明判断依据，不要声称仅凭域名可以确定。")
+            append("只返回输入中已有的域名，不要编造域名。最后只输出可导入的纯文本，不要代码围栏、解释文字或列表标记：\n")
+            append("[拦截名单]\n")
+            append("<仅放入有较强广告/跟踪证据的域名>\n\n")
+            append("[放行名单]\n")
+            append("<确认属于必要服务且用户希望放行的域名>\n\n")
+            append("候选域名：\n")
+            append(valid.joinToString("\n"))
+        }
+    }
+
+    /** Formats normalized, deduplicated valid domains one per line for clipboard copy. */
+    fun formatDomainsForCopy(domains: List<String>): String? {
+        val valid = normalizeUniqueValidDomains(domains)
+        return valid.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
+    private fun normalizeUniqueValidDomains(domains: List<String>): List<String> = domains
+        .map { normalizeDomain(it) }
+        .filter { isValidDomain(it) }
+        .distinct()
+
     fun parseAiPoll(
         raw: String,
         expectedDomains: List<String>,
