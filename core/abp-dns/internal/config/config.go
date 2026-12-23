@@ -1061,8 +1061,13 @@ func (s *Store) RefreshRemoteKinds(ctx context.Context, kinds []string, concurre
 			continue
 		}
 		if !IsRemoteURL(list.URL) {
-			if _, err := os.Stat(list.URL); err != nil {
+			info, err := os.Stat(list.URL)
+			if err != nil {
 				recordFailure(list.URL, err)
+				continue
+			}
+			if info.IsDir() {
+				recordFailure(list.URL, fmt.Errorf("local filter path is a directory"))
 				continue
 			}
 			recordUpdated(item.kind, list.ID)
