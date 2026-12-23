@@ -943,3 +943,163 @@ func TestLoadListClearsStatusWhenFilteringDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreRefreshRemoteAllKindsSingleRebuild(t *testing.T) {
+	path, cfg := testConfig(t)
+	oldTime := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	localRewrite := filepath.Join(filepath.Dir(path), "local-rewrite.txt")
+	writeFile(t, localRewrite, "140.82.114.4 local.example\n")
+
+	cfg.Filters = []FilterList{
+		{ID: 1001, Name: "ads", URL: "https://example.test/ads.txt", Enabled: true, LastUpdated: oldTime},
+	}
+	cfg.WhitelistFilters = []FilterList{
+		{ID: 1002, Name: "allow", URL: "https://example.test/allow.txt", Enabled: true, LastUpdated: oldTime},
+	}
+	cfg.RewriteFilters = []FilterList{
+		{ID: 1003, Name: "remote-rw", URL: "https://example.test/rewrite.txt", Enabled: true, LastUpdated: oldTime},
+		{ID: 1004, Name: "local-rw", URL: localRewrite, Enabled: true, LastUpdated: oldTime},
+		{ID: 1005, Name: "disabled-rw", URL: "https://example.test/disabled-rw.txt", Enabled: false, LastUpdated: oldTime},
+		{ID: 1006, Name: "broken-rw", URL: "https://example.test/broken-rw.txt", Enabled: true, LastUpdated: oldTime},
+	}
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1001.txt"), "||oldads.example^\n")
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1002.txt"), "oldallow.example\n")
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1003.txt"), "1.1.1.1 oldrw.example\n")
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1006.txt"), "2.2.2.2 keptbroken.example\n")
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	swaps := 0
+	store, err := Open(path, func(*rules.Engine) {
+		mu.Lock()
+		swaps++
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := &fakeFetcher{
+		files: map[string]string{
+			"https://example.test/ads.txt":     "||newads.example^\n",
+			"https://example.test/allow.txt":   "newallow.example\n",
+			"https://example.test/rewrite.txt": "140.82.114.5 newrw.example\n",
+		},
+		errs: map[string]error{
+			"https://example.test/broken-rw.txt": errors.New("502 Bad Gateway"),
+		},
+		delay: 15 * time.Millisecond,
+	}
+	store.SetFetcher(files)
+
+	// Simulate an updated local rewrite file before full refresh.
+	writeFile(t, localRewrite, "140.82.114.9 localnew.example\n")
+
+	report, err := store.RefreshRemoteKind(context.Background(), ListAll, 2)
+	if err != nil {
+		t.Fatalf("RefreshRemoteKind(all): %v", err)
+	}
+	// Remote block + remote allow + remote rewrite + local rewrite = 4 updated.
+	if report.Updated != 4 {
+		t.Fatalf("Updated = %d, want 4 (failures=%+v)", report.Updated, report.Failures)
+	}
+	if len(report.Failures) != 1 || !strings.Contains(report.Failures["https://example.test/broken-rw.txt"], "502") {
+		t.Fatalf("Failures = %+v", report.Failures)
+	}
+	if peak := files.peakConcurrency(); peak > 2 {
+		t.Fatalf("peak concurrency = %d, want <= 2", peak)
+	}
+	mu.Lock()
+	gotSwaps := swaps
+	mu.Unlock()
+	if gotSwaps != 1 {
+		t.Fatalf("engine swaps = %d, want 1 (single rebuild)", gotSwaps)
+	}
+
+	engine := store.Engine()
+	if got := engine.Match("newads.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Fatalf("newads verdict = %v, want block", got)
+	}
+	if got := engine.Match("newallow.example", dns.TypeA).Verdict; got != rules.VerdictAllow {
+		t.Fatalf("newallow verdict = %v, want allow", got)
+	}
+	if rw := engine.MatchRewrite("newrw.example"); !rw.Matched {
+		t.Fatalf("remote rewrite rule not active after kind=all refresh")
+	}
+	if rw := engine.MatchRewrite("localnew.example"); !rw.Matched {
+		t.Fatalf("local rewrite rule not active after kind=all refresh")
+	}
+	if rw := engine.MatchRewrite("keptbroken.example"); !rw.Matched {
+		t.Fatalf("previous cache of failed rewrite list was lost")
+	}
+
+	snap := store.Snapshot()
+	if !snap.Filters[0].LastUpdated.After(oldTime) {
+		t.Fatalf("block LastUpdated not refreshed: %v", snap.Filters[0].LastUpdated)
+	}
+	if !snap.WhitelistFilters[0].LastUpdated.After(oldTime) {
+		t.Fatalf("allow LastUpdated not refreshed: %v", snap.WhitelistFilters[0].LastUpdated)
+	}
+	if !snap.RewriteFilters[0].LastUpdated.After(oldTime) {
+		t.Fatalf("remote rewrite LastUpdated not refreshed: %v", snap.RewriteFilters[0].LastUpdated)
+	}
+	if !snap.RewriteFilters[1].LastUpdated.After(oldTime) {
+		t.Fatalf("local rewrite LastUpdated not refreshed: %v", snap.RewriteFilters[1].LastUpdated)
+	}
+	if !snap.RewriteFilters[2].LastUpdated.Equal(oldTime) {
+		t.Fatalf("disabled rewrite LastUpdated changed: %v", snap.RewriteFilters[2].LastUpdated)
+	}
+	if !snap.RewriteFilters[3].LastUpdated.Equal(oldTime) {
+		t.Fatalf("failed rewrite LastUpdated changed: %v", snap.RewriteFilters[3].LastUpdated)
+	}
+}
+
+func TestStoreAddFilterKindLocalSetsLastUpdatedAndRejectsAll(t *testing.T) {
+	path, cfg := testConfig(t)
+	cfg.Filters = nil
+	cfg.WhitelistFilters = nil
+	cfg.RewriteFilters = nil
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	localRewrite := filepath.Join(filepath.Dir(path), "hosts.txt")
+	writeFile(t, localRewrite, "140.82.114.4 github.com\n")
+	added, err := store.AddFilterKind("GitHub Hosts", localRewrite, ListRewrite)
+	if err != nil {
+		t.Fatalf("AddFilterKind local rewrite: %v", err)
+	}
+	if added.LastUpdated.IsZero() {
+		t.Fatal("AddFilterKind on existing local file left LastUpdated zero")
+	}
+	if added.RulesCount != 1 {
+		t.Fatalf("RulesCount = %d, want 1", added.RulesCount)
+	}
+
+	missingPath := filepath.Join(filepath.Dir(path), "missing.txt")
+	missing, err := store.AddFilterKind("Missing", missingPath, ListRewrite)
+	if err != nil {
+		t.Fatalf("AddFilterKind missing local file: %v", err)
+	}
+	if !missing.LastUpdated.IsZero() {
+		t.Fatalf("missing local file got non-zero LastUpdated: %v", missing.LastUpdated)
+	}
+
+	if _, err := store.AddFilterKind("Bad", localRewrite, ListAll); err == nil {
+		t.Fatal("AddFilterKind accepted ListAll")
+	}
+	if err := store.RemoveFilterKind(localRewrite, ListAll); err == nil {
+		t.Fatal("RemoveFilterKind accepted ListAll")
+	}
+	if err := store.UpdateFilterKind(localRewrite, ListAll, FilterUpdate{Name: "x"}); err == nil {
+		t.Fatal("UpdateFilterKind accepted ListAll")
+	}
+	if _, err := store.RefreshRemoteKind(context.Background(), "bogus", 2); err == nil {
+		t.Fatal("RefreshRemoteKind accepted unknown kind")
+	}
+}

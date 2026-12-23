@@ -127,6 +127,9 @@ const (
 	ListBlock   = "block"
 	ListAllow   = "allow"
 	ListRewrite = "rewrite"
+	// ListAll is accepted only by refresh operations to update every list kind
+	// concurrently with a single engine rebuild.
+	ListAll = "all"
 )
 
 // Config is the on-disk configuration.
@@ -720,6 +723,11 @@ func (s *Store) AddFilterKind(name, rawURL, kind string) (FilterList, error) {
 			URL:     rawURL,
 			Enabled: true,
 		}
+		if !IsRemoteURL(rawURL) {
+			if info, statErr := os.Stat(rawURL); statErr == nil && !info.IsDir() {
+				added.LastUpdated = time.Now().UTC().Truncate(time.Second)
+			}
+		}
 		*list = append(*list, added)
 		return nil
 	})
@@ -942,14 +950,64 @@ func (s *Store) RefreshRemote(ctx context.Context, whitelist bool, concurrency i
 	return s.RefreshRemoteKind(ctx, kindFromWhitelist(whitelist), concurrency)
 }
 
-// RefreshRemoteKind downloads every enabled subscription of kind ("block", "allow", "rewrite").
+func refreshKinds(kind string) ([]string, error) {
+	switch kind {
+	case "", ListBlock:
+		return []string{ListBlock}, nil
+	case ListAllow:
+		return []string{ListAllow}, nil
+	case ListRewrite:
+		return []string{ListRewrite}, nil
+	case ListAll:
+		return []string{ListBlock, ListAllow, ListRewrite}, nil
+	default:
+		return nil, fmt.Errorf("config: unknown filter list kind %q", kind)
+	}
+}
+
+// RefreshRemoteKind downloads every enabled subscription of kind ("block",
+// "allow", "rewrite", or "all") and atomically swaps in a freshly built rule
+// engine afterwards.
 func (s *Store) RefreshRemoteKind(ctx context.Context, kind string, concurrency int) (RefreshReport, error) {
 	if s == nil {
 		return RefreshReport{}, errors.New("config: nil store")
 	}
+	kinds, err := refreshKinds(kind)
+	if err != nil {
+		return RefreshReport{}, err
+	}
+	return s.RefreshRemoteKinds(ctx, kinds, concurrency)
+}
+
+// RefreshRemoteKinds downloads every enabled subscription across kinds
+// concurrently and performs a single Store.Update / engine rebuild afterwards.
+func (s *Store) RefreshRemoteKinds(ctx context.Context, kinds []string, concurrency int) (RefreshReport, error) {
+	if s == nil {
+		return RefreshReport{}, errors.New("config: nil store")
+	}
+	if len(kinds) == 0 {
+		return RefreshReport{}, errors.New("config: at least one filter list kind is required")
+	}
 	if concurrency <= 0 {
 		concurrency = 4
 	}
+
+	normalized := make([]string, 0, len(kinds))
+	seen := make(map[string]bool, len(kinds))
+	for _, k := range kinds {
+		canonical := k
+		if canonical == "" {
+			canonical = ListBlock
+		}
+		if canonical != ListBlock && canonical != ListAllow && canonical != ListRewrite {
+			return RefreshReport{}, fmt.Errorf("config: unknown filter list kind %q", k)
+		}
+		if !seen[canonical] {
+			seen[canonical] = true
+			normalized = append(normalized, canonical)
+		}
+	}
+
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
 
@@ -958,23 +1016,37 @@ func (s *Store) RefreshRemoteKind(ctx context.Context, kind string, concurrency 
 	f := s.fetcher
 	s.mu.RUnlock()
 
-	targetPtr, err := filterSlice(&snap, kind)
-	if err != nil {
-		return RefreshReport{}, err
+	type refreshTarget struct {
+		kind string
+		list FilterList
 	}
-	target := *targetPtr
+	type refreshKey struct {
+		kind string
+		id   int64
+	}
+
+	var targets []refreshTarget
+	for _, k := range normalized {
+		targetPtr, err := filterSlice(&snap, k)
+		if err != nil {
+			return RefreshReport{}, err
+		}
+		for _, list := range *targetPtr {
+			targets = append(targets, refreshTarget{kind: k, list: list})
+		}
+	}
 
 	report := RefreshReport{Failures: make(map[string]string)}
-	updatedIDs := make(map[int64]bool)
+	updatedIDs := make(map[refreshKey]bool)
 	var (
 		mu  sync.Mutex
 		wg  sync.WaitGroup
 		sem = make(chan struct{}, concurrency)
 	)
-	recordUpdated := func(id int64) {
+	recordUpdated := func(kind string, id int64) {
 		mu.Lock()
 		report.Updated++
-		updatedIDs[id] = true
+		updatedIDs[refreshKey{kind: kind, id: id}] = true
 		mu.Unlock()
 	}
 	recordFailure := func(url string, err error) {
@@ -983,7 +1055,8 @@ func (s *Store) RefreshRemoteKind(ctx context.Context, kind string, concurrency 
 		mu.Unlock()
 	}
 
-	for _, list := range target {
+	for _, item := range targets {
+		list := item.list
 		if !list.Enabled {
 			continue
 		}
@@ -992,7 +1065,7 @@ func (s *Store) RefreshRemoteKind(ctx context.Context, kind string, concurrency 
 				recordFailure(list.URL, err)
 				continue
 			}
-			recordUpdated(list.ID)
+			recordUpdated(item.kind, list.ID)
 			continue
 		}
 		if f == nil {
@@ -1001,15 +1074,15 @@ func (s *Store) RefreshRemoteKind(ctx context.Context, kind string, concurrency 
 		}
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(list FilterList) {
+		go func(item refreshTarget) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if _, err := f.Download(ctx, list.URL, snap.FilterSource(list)); err != nil {
-				recordFailure(list.URL, err)
+			if _, err := f.Download(ctx, item.list.URL, snap.FilterSource(item.list)); err != nil {
+				recordFailure(item.list.URL, err)
 				return
 			}
-			recordUpdated(list.ID)
-		}(list)
+			recordUpdated(item.kind, item.list.ID)
+		}(item)
 	}
 	wg.Wait()
 
@@ -1017,14 +1090,16 @@ func (s *Store) RefreshRemoteKind(ctx context.Context, kind string, concurrency 
 		return report, nil
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	err = s.Update(func(c *Config) error {
-		lists, sliceErr := filterSlice(c, kind)
-		if sliceErr != nil {
-			return sliceErr
-		}
-		for i := range *lists {
-			if updatedIDs[(*lists)[i].ID] {
-				(*lists)[i].LastUpdated = now
+	err := s.Update(func(c *Config) error {
+		for _, k := range normalized {
+			lists, sliceErr := filterSlice(c, k)
+			if sliceErr != nil {
+				return sliceErr
+			}
+			for i := range *lists {
+				if updatedIDs[refreshKey{kind: k, id: (*lists)[i].ID}] {
+					(*lists)[i].LastUpdated = now
+				}
 			}
 		}
 		return nil

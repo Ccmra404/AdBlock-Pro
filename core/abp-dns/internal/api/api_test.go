@@ -21,6 +21,7 @@ import (
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/fetcher"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
 )
 
 const (
@@ -1428,5 +1429,187 @@ func TestQueryLogWhiteListReason(t *testing.T) {
 	got := page.Data[0]
 	if got.Reason != "NotFilteredWhiteList" || got.FilterID != 12 || got.Rule != "@@||allow.example^" {
 		t.Fatalf("whitelist entry = %+v", got)
+	}
+}
+
+func TestFilteringRefreshAllKinds(t *testing.T) {
+	env := newTestEnv(t, nil)
+	subs := &fakeSubscriptions{}
+	subs.setFile("/ads.txt", "||ads-v1.example^\n")
+	subs.setFile("/allow.txt", "allow-v1.example\n")
+	subs.setFile("/rewrite.txt", "140.82.114.4 rw-v1.example\n")
+	remote := env.serveSubscriptions(subs)
+
+	dir := t.TempDir()
+	localRewrite := filepath.Join(dir, "local-rewrite.txt")
+	if err := os.WriteFile(localRewrite, []byte("140.82.114.10 local-v1.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{
+		Name: "Ads",
+		URL:  remote.URL + "/ads.txt",
+	}); status != http.StatusOK {
+		t.Fatalf("add block = %d: %s", status, raw)
+	}
+	if status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{
+		Name: "Allow",
+		URL:  remote.URL + "/allow.txt",
+		Kind: config.ListAllow,
+	}); status != http.StatusOK {
+		t.Fatalf("add allow = %d: %s", status, raw)
+	}
+	if status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{
+		Name: "Remote Rewrite",
+		URL:  remote.URL + "/rewrite.txt",
+		Kind: config.ListRewrite,
+	}); status != http.StatusOK {
+		t.Fatalf("add remote rewrite = %d: %s", status, raw)
+	}
+	status, raw := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{
+		Name: "Local Rewrite",
+		URL:  localRewrite,
+		Kind: config.ListRewrite,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("add local rewrite = %d: %s", status, raw)
+	}
+	var addedLocal map[string]any
+	if err := json.Unmarshal(raw, &addedLocal); err != nil {
+		t.Fatal(err)
+	}
+	if addedLocal["last_updated"] == "" {
+		t.Fatalf("local rewrite add_url missing last_updated: %+v", addedLocal)
+	}
+
+	// Backdate LastUpdated on all lists so refresh timestamp changes are deterministic.
+	oldTime := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	oldStamp := oldTime.Format(time.RFC3339)
+	if err := env.store.Update(func(c *config.Config) error {
+		for i := range c.Filters {
+			c.Filters[i].LastUpdated = oldTime
+		}
+		for i := range c.WhitelistFilters {
+			c.WhitelistFilters[i].LastUpdated = oldTime
+		}
+		for i := range c.RewriteFilters {
+			c.RewriteFilters[i].LastUpdated = oldTime
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	subs.setFile("/ads.txt", "||ads-v2.example^\n")
+	subs.setFile("/allow.txt", "allow-v2.example\n")
+	subs.setFile("/rewrite.txt", "140.82.114.5 rw-v2.example\n")
+	if err := os.WriteFile(localRewrite, []byte("140.82.114.11 local-v2.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default no-kind request (whitelist=false) keeps existing block-only semantics.
+	wlFalse := false
+	var blockOnly refreshResponse
+	env.mustJSON(http.MethodPost, "/control/filtering/refresh", refreshFilterRequest{Whitelist: &wlFalse}, &blockOnly)
+	if blockOnly.Updated != 1 || len(blockOnly.Errors) != 0 {
+		t.Fatalf("block-only refresh = %+v, want updated=1", blockOnly)
+	}
+	var afterBlock filteringStatusJSON
+	env.mustJSON(http.MethodGet, "/control/filtering/status", nil, &afterBlock)
+	if afterBlock.Filters[0].LastUpdated == oldStamp {
+		t.Fatalf("block LastUpdated did not advance: %+v", afterBlock.Filters[0])
+	}
+	if afterBlock.WhitelistFilters[0].LastUpdated != oldStamp {
+		t.Fatalf("allow LastUpdated changed on block-only refresh: %+v", afterBlock.WhitelistFilters[0])
+	}
+	if afterBlock.RewriteFilters[0].LastUpdated != oldStamp || afterBlock.RewriteFilters[1].LastUpdated != oldStamp {
+		t.Fatalf("rewrite LastUpdated changed on block-only refresh: %+v", afterBlock.RewriteFilters)
+	}
+	if env.store.Engine().MatchRewrite("rw-v2.example").Matched {
+		t.Fatal("block-only refresh must not update remote rewrite rules")
+	}
+
+	// Reset block LastUpdated and bump block content again before testing kind=all.
+	if err := env.store.Update(func(c *config.Config) error {
+		c.Filters[0].LastUpdated = oldTime
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	subs.setFile("/ads.txt", "||ads-v3.example^\n")
+
+	var mu sync.Mutex
+	swaps := 0
+	env.store.SetEngineSink(func(*rules.Engine) {
+		mu.Lock()
+		swaps++
+		mu.Unlock()
+	})
+
+	var allReport refreshResponse
+	env.mustJSON(http.MethodPost, "/control/filtering/refresh", refreshFilterRequest{Kind: config.ListAll}, &allReport)
+	if allReport.Updated != 4 || len(allReport.Errors) != 0 {
+		t.Fatalf("kind=all refresh = %+v, want updated=4", allReport)
+	}
+	mu.Lock()
+	gotSwaps := swaps
+	mu.Unlock()
+	if gotSwaps != 1 {
+		t.Fatalf("engine swaps on kind=all = %d, want 1", gotSwaps)
+	}
+	if got := env.store.Engine().Match("ads-v3.example", dns.TypeA).Verdict.String(); got != "block" {
+		t.Fatalf("ads-v3 verdict = %q, want block", got)
+	}
+	if got := env.store.Engine().Match("allow-v2.example", dns.TypeA).Verdict.String(); got != "allow" {
+		t.Fatalf("allow-v2 verdict = %q, want allow", got)
+	}
+	if !env.store.Engine().MatchRewrite("rw-v2.example").Matched {
+		t.Fatal("remote rewrite not refreshed by kind=all")
+	}
+	if !env.store.Engine().MatchRewrite("local-v2.example").Matched {
+		t.Fatal("local rewrite not refreshed by kind=all")
+	}
+
+	var afterAll filteringStatusJSON
+	env.mustJSON(http.MethodGet, "/control/filtering/status", nil, &afterAll)
+	if afterAll.Filters[0].LastUpdated == oldStamp {
+		t.Fatalf("block LastUpdated not updated by kind=all: %+v", afterAll.Filters[0])
+	}
+	if afterAll.WhitelistFilters[0].LastUpdated == oldStamp {
+		t.Fatalf("allow LastUpdated not updated by kind=all: %+v", afterAll.WhitelistFilters[0])
+	}
+	if afterAll.RewriteFilters[0].LastUpdated == oldStamp || afterAll.RewriteFilters[1].LastUpdated == oldStamp {
+		t.Fatalf("rewrite LastUpdated not updated by kind=all: %+v", afterAll.RewriteFilters)
+	}
+
+	// Partial failure: remote lists fail with 500 while local rewrite still succeeds.
+	subs.setStatus(http.StatusInternalServerError)
+	var partial refreshResponse
+	env.mustJSON(http.MethodPost, "/control/filtering/refresh", refreshFilterRequest{Kind: config.ListAll}, &partial)
+	if partial.Updated != 1 {
+		t.Fatalf("partial updated = %d, want 1 (errors=%+v)", partial.Updated, partial.Errors)
+	}
+	if len(partial.Errors) != 3 {
+		t.Fatalf("partial errors = %+v, want 3 remote failures", partial.Errors)
+	}
+	for _, failedURL := range []string{remote.URL + "/ads.txt", remote.URL + "/allow.txt", remote.URL + "/rewrite.txt"} {
+		if _, ok := partial.Errors[failedURL]; !ok {
+			t.Fatalf("partial errors missing %s: %+v", failedURL, partial.Errors)
+		}
+	}
+	subs.setStatus(0)
+
+	// Invalid kind returns 400; kind=all is rejected on non-refresh endpoints.
+	if status, _ := env.json(http.MethodPost, "/control/filtering/refresh", refreshFilterRequest{Kind: "bogus"}); status != http.StatusBadRequest {
+		t.Fatalf("invalid refresh kind = %d, want 400", status)
+	}
+	if status, _ := env.json(http.MethodPost, "/control/filtering/add_url", addFilterRequest{Name: "Bad", URL: localRewrite, Kind: config.ListAll}); status != http.StatusBadRequest {
+		t.Fatalf("add_url kind=all = %d, want 400", status)
+	}
+	if status, _ := env.json(http.MethodPost, "/control/filtering/set_url", setFilterRequest{URL: localRewrite, Kind: config.ListAll}); status != http.StatusBadRequest {
+		t.Fatalf("set_url kind=all = %d, want 400", status)
+	}
+	if status, _ := env.json(http.MethodPost, "/control/filtering/remove_url", filterURLRequest{URL: localRewrite, Kind: config.ListAll}); status != http.StatusBadRequest {
+		t.Fatalf("remove_url kind=all = %d, want 400", status)
 	}
 }

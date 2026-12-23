@@ -1952,7 +1952,7 @@ update_rules() {
   fi
   sync_personal_filter || { update_failed '[!] 个人黑白名单同步失败。'; return 1; }
   echo '[进度] 下载并校验规则源'
-  api POST /filtering/refresh '{"whitelist":false}' 180 || { update_failed '[!] 规则下载或校验失败。'; return 1; }
+  api POST /filtering/refresh '{"kind":"all"}' 180 || { update_failed '[!] 规则下载或校验失败。'; return 1; }
   filter_json=$(api GET /filtering/status) || { update_failed '[!] 无法读取更新后的规则状态。'; return 1; }
   count=$(rules_count "$filter_json")
   enabled_filter_count=$(printf '%s' "$filter_json" | "$BOOTSTRAP" filtering-enabled-count) || { update_failed '[!] 无法确认 abp-dns 当前启用的订阅。'; return 1; }
