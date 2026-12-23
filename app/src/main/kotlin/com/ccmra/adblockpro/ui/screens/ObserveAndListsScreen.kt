@@ -1487,7 +1487,7 @@ private fun TimedObservationRow(
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onCopyDomain),
                 shape = RoundedCornerShape(8.dp),
-                color = tokens.iconWell,
+                color = tokens.cardHigh,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
