@@ -896,6 +896,8 @@ fun ObserveAndListsScreen(
                                         modifier = Modifier.padding(vertical = 8.dp),
                                     )
                                 }
+                                val normalizedBlacklist = remember(blacklist) { normalizePersonalDomainSet(blacklist) }
+                                val normalizedWhitelist = remember(whitelist) { normalizePersonalDomainSet(whitelist) }
                                 visibleResults.forEachIndexed { idx, item ->
                                     val checked = item.domain in selectedObservedDomains
                                     TimedObservationRow(
@@ -903,6 +905,8 @@ fun ObserveAndListsScreen(
                                         sdkHint = sdkHints[item.domain],
                                         selected = checked,
                                         busy = busyAction != null,
+                                        personalBlacklist = normalizedBlacklist,
+                                        personalWhitelist = normalizedWhitelist,
                                         onToggleSelect = { next ->
                                             selectedObservedDomains = if (next) {
                                                 if (selectedObservedDomains.size < 50) selectedObservedDomains + item.domain else selectedObservedDomains
@@ -1321,18 +1325,73 @@ private fun aiVerdictBadge(
         }
     }
 
+internal data class ObservationRowActions(
+    val showBlock: Boolean,
+    val showAllow: Boolean,
+) {
+    val hasAny: Boolean get() = showBlock || showAllow
+}
+
+internal fun normalizePersonalDomainSet(domains: Collection<String>): Set<String> =
+    domains.mapNotNullTo(HashSet(domains.size)) { raw ->
+        AppDataParsers.normalizeDomain(raw).takeIf { it.isNotEmpty() }
+    }
+
+/**
+ * Matches [domain] against a set of normalized personal rule domains using the same
+ * exact-or-parent-suffix semantics as WebUI `domainInList`.
+ */
+internal fun domainMatchesPersonalList(domain: String, normalizedList: Set<String>): Boolean {
+    val normalized = AppDataParsers.normalizeDomain(domain)
+    if (normalized.isEmpty() || normalizedList.isEmpty()) return false
+    var candidate = normalized
+    while (true) {
+        if (candidate in normalizedList) return true
+        val dot = candidate.indexOf('.')
+        if (dot < 0 || dot == candidate.lastIndex) return false
+        candidate = candidate.substring(dot + 1)
+    }
+}
+
+/**
+ * Determines which quick-action buttons should be shown for a timed observation row:
+ * - "拦截" is shown only when the domain is neither blocked nor whitelisted (including personal lists).
+ * - "放行" is shown only when the domain is not whitelisted (including personal whitelist).
+ */
+internal fun observationRowActions(
+    item: ObservationDomain,
+    personalBlacklist: Set<String> = emptySet(),
+    personalWhitelist: Set<String> = emptySet(),
+): ObservationRowActions {
+    val whitelisted = item.isWhitelisted || domainMatchesPersonalList(item.domain, personalWhitelist)
+    val blocked = item.isBlocked || domainMatchesPersonalList(item.domain, personalBlacklist)
+    return ObservationRowActions(
+        showBlock = !blocked && !whitelisted,
+        showAllow = !whitelisted,
+    )
+}
+
 @Composable
 private fun TimedObservationRow(
     item: ObservationDomain,
     sdkHint: String? = null,
     selected: Boolean,
     busy: Boolean,
+    personalBlacklist: Set<String> = emptySet(),
+    personalWhitelist: Set<String> = emptySet(),
     onToggleSelect: (Boolean) -> Unit,
     onBlock: () -> Unit,
     onAllow: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
     val sdk = sdkHint
+    val actions = observationRowActions(
+        item = item,
+        personalBlacklist = personalBlacklist,
+        personalWhitelist = personalWhitelist,
+    )
+    val effectiveWhitelisted = !actions.showAllow
+    val effectiveBlocked = !effectiveWhitelisted && !actions.showBlock
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1363,7 +1422,7 @@ private fun TimedObservationRow(
                     contentColor = tokens.onAccentContainer,
                 )
             }
-            if (!item.isBlocked && !item.isWhitelisted && sdk != null) {
+            if (!effectiveBlocked && !effectiveWhitelisted && sdk != null) {
                 StatusPill(
                     text = "疑似漏拦",
                     containerColor = tokens.amberContainer,
@@ -1371,18 +1430,18 @@ private fun TimedObservationRow(
                 )
             }
             val obsLabel = when {
-                item.isBlocked -> "已拦截"
-                item.isWhitelisted -> "白名单"
+                effectiveWhitelisted -> "白名单"
+                effectiveBlocked -> "已拦截"
                 else -> "未拦截"
             }
             val obsBg = when {
-                item.isBlocked -> tokens.redContainer
-                item.isWhitelisted -> tokens.greenContainer
+                effectiveWhitelisted -> tokens.greenContainer
+                effectiveBlocked -> tokens.redContainer
                 else -> tokens.cardHigh
             }
             val obsFg = when {
-                item.isBlocked -> tokens.onRedContainer
-                item.isWhitelisted -> tokens.onGreenContainer
+                effectiveWhitelisted -> tokens.onGreenContainer
+                effectiveBlocked -> tokens.onRedContainer
                 else -> tokens.onCanvasSecondary
             }
             StatusPill(
@@ -1403,21 +1462,29 @@ private fun TimedObservationRow(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        ) {
-            FilterPillButton(
-                label = "拦截",
-                selected = false,
-                onClick = { if (!busy) onBlock() },
-            )
-            FilterPillButton(
-                label = "放行",
-                selected = false,
-                onClick = { if (!busy) onAllow() },
-            )
+        if (actions.hasAny) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                if (actions.showBlock) {
+                    FilterPillButton(
+                        label = "拦截",
+                        selected = false,
+                        enabled = !busy,
+                        onClick = { if (!busy) onBlock() },
+                    )
+                }
+                if (actions.showAllow) {
+                    FilterPillButton(
+                        label = "放行",
+                        selected = false,
+                        enabled = !busy,
+                        onClick = { if (!busy) onAllow() },
+                    )
+                }
+            }
         }
     }
 }
