@@ -422,7 +422,7 @@ test('blue and green accents override every tinted surface in both themes', () =
 
 test('keyboard-open and modal-open hide the mobile bottom nav across mobile breakpoints', () => {
   const style = readFileSync(new URL('../webroot/style.css', import.meta.url), 'utf8');
-  assert.match(style, /@media\(max-width:840px\)\{\s*body\.keyboard-open \.mobile-nav,body\.modal-open \.mobile-nav\{display:none\}/);
+  assert.match(style, /@media\(max-width:790px\)\{\s*body\.keyboard-open \.mobile-nav,body\.modal-open \.mobile-nav\{display:none\}/);
   assert.match(style, /body\.keyboard-open \.container,body\.modal-open \.container\{padding-bottom:var\(--space-4\)\}/);
   assert.match(style, /\.mobile-nav\{position:fixed;inset:auto 0 0;[^}]*display:grid/);
 });
