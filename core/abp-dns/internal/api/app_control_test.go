@@ -634,12 +634,17 @@ func TestAppListenerFilteringCheckHostAndQueryLogConfig(t *testing.T) {
 	if err := env.server.opts.Store.SetUserRules([]string{"||ads.example.com^"}); err != nil {
 		t.Fatalf("SetUserRules: %v", err)
 	}
+	env.server.opts.QueryLog.Configure(querylog.Settings{Enabled: true})
 	env.server.opts.QueryLog.Add(querylog.Entry{
-		Time:   time.Now(),
-		Domain: "seen.example.com",
-		QType:  "A",
-		UID:    10123,
+		Time:      time.Now(),
+		QName:     "seen.example.com",
+		QType:     1,
+		ClientUID: 10123,
+		Verdict:   querylog.VerdictAllowed,
 	})
+	if env.server.opts.QueryLog.Len() != 1 {
+		t.Fatalf("querylog len before clear = %d, want 1", env.server.opts.QueryLog.Len())
+	}
 	resp := env.issueSession(10123)
 
 	// GET /api/v1/filtering/status returns enabled + user_rules.
@@ -708,26 +713,27 @@ func TestAppListenerFilteringCheckHostAndQueryLogConfig(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("POST querylog/clear = %d (%s)", status, raw)
 	}
-	if got := env.server.opts.QueryLog.Recent(10); len(got) != 0 {
-		t.Fatalf("querylog still has %d entries after clear", len(got))
+	if got := env.server.opts.QueryLog.Len(); got != 0 {
+		t.Fatalf("querylog still has %d entries after clear", got)
 	}
 
 	// Unauthenticated and wrong-UID callers remain blocked on the new routes.
 	for _, tc := range []struct {
 		method string
 		path   string
+		body   any
 	}{
-		{http.MethodGet, "/api/v1/filtering/status"},
-		{http.MethodGet, "/api/v1/filtering/check_host?name=ads.example.com"},
-		{http.MethodGet, "/api/v1/querylog_config"},
-		{http.MethodPost, "/api/v1/querylog_config"},
-		{http.MethodPost, "/api/v1/querylog/clear"},
+		{http.MethodGet, "/api/v1/filtering/status", nil},
+		{http.MethodGet, "/api/v1/filtering/check_host?name=ads.example.com", nil},
+		{http.MethodGet, "/api/v1/querylog_config", nil},
+		{http.MethodPost, "/api/v1/querylog_config", map[string]any{"enabled": false}},
+		{http.MethodPost, "/api/v1/querylog/clear", struct{}{}},
 	} {
-		if st, _ := env.appRequest(tc.method, tc.path, map[string]any{}, ""); st != http.StatusUnauthorized {
+		if st, _ := env.appRequest(tc.method, tc.path, tc.body, ""); st != http.StatusUnauthorized {
 			t.Fatalf("no token %s %s = %d, want 401", tc.method, tc.path, st)
 		}
 		env.peerUID.Store(10999)
-		if st, _ := env.appRequest(tc.method, tc.path, map[string]any{}, resp.Token); st != http.StatusForbidden {
+		if st, _ := env.appRequest(tc.method, tc.path, tc.body, resp.Token); st != http.StatusForbidden {
 			t.Fatalf("wrong uid %s %s = %d, want 403", tc.method, tc.path, st)
 		}
 		env.peerUID.Store(10123)
