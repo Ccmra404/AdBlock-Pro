@@ -19,10 +19,24 @@ class AppRepository(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val moduleClient: RootModuleClient = RootModuleClient(io = io),
     private val appControl: AppControlClient = AppControlClient.shared,
+    private val httpFetcher: NativeHttpFetcher = NativeHttpFetcher.shared,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
+
+    private val catalogCacheLock = Any()
+    private var cachedCatalog: RuleCatalog? = null
+    private var cachedCatalogAtMs: Long = 0L
+
+    private val moduleVersionLock = Any()
+    private var cachedModuleVersion: Pair<String, Int>? = null
 
     suspend fun loadSnapshot(): Snapshot = withContext(io) {
         val moduleResult = Shell.run(EXTENDED_MODULE_STATUS_CMD, 4_500L)
+        if (moduleResult.ok) {
+            parseModulePropVersion(moduleResult.stdout)?.let { versionPair ->
+                synchronized(moduleVersionLock) { cachedModuleVersion = versionPair }
+            }
+        }
         val module = moduleResult.stdout.takeIf { moduleResult.ok }?.let(ModuleStatusParser::parse)
 
         val loopbackResp = appControl.request("GET", "/api/v1/status")
@@ -242,8 +256,38 @@ class AppRepository(
         AppDataParsers.parseRuleSources(result.stdout)
     }
 
-    /** Loads the online rule catalog (`webui-job.sh config rule-catalog [refresh]`). */
+    /**
+     * Loads the online rule catalog:
+     * 1. Non-refresh hits the 10-minute in-memory cache (zero network, zero `su`).
+     * 2. Native HTTPS fetch across the official catalog URL & mirrors (zero `su`).
+     * 3. Full Shell fallback (`webui-job.sh config rule-catalog [refresh]`) on failure.
+     */
     suspend fun loadRuleCatalog(refresh: Boolean = false): Pair<RuleCatalog?, String?> = withContext(io) {
+        val now = clockMs()
+        val cached = synchronized(catalogCacheLock) {
+            val entry = cachedCatalog
+            if (!refresh && entry != null && now - cachedCatalogAtMs in 0L until CATALOG_CACHE_TTL_MS) {
+                entry
+            } else {
+                null
+            }
+        }
+        if (cached != null) {
+            return@withContext cached to null
+        }
+
+        val nativeParsed = httpFetcher.fetchRuleCatalogJson()?.let(AppDataParsers::parseRuleCatalog)
+        if (nativeParsed != null) {
+            val effective = synchronized(catalogCacheLock) {
+                val prev = cachedCatalog
+                val chosen = if (prev != null && nativeParsed.revision < prev.revision) prev else nativeParsed
+                cachedCatalog = chosen
+                cachedCatalogAtMs = clockMs()
+                chosen
+            }
+            return@withContext effective to null
+        }
+
         val cmd = if (refresh) "sh $WEBUI_JOB config rule-catalog refresh" else "sh $WEBUI_JOB config rule-catalog"
         val res = Shell.run(cmd, if (refresh) 20_000L else 6_000L)
         if (!res.ok) {
@@ -253,6 +297,10 @@ class AppRepository(
         if (parsed == null) {
             null to "推荐目录格式无效，请稍后刷新重试"
         } else {
+            synchronized(catalogCacheLock) {
+                cachedCatalog = parsed
+                cachedCatalogAtMs = clockMs()
+            }
             parsed to null
         }
     }
@@ -616,7 +664,28 @@ class AppRepository(
         AppDataParsers.parseNotices(res.stdout) to null
     }
 
-    suspend fun checkModuleUpdate(): UpdateCheckResult = withContext(io) {
+    suspend fun checkModuleUpdate(
+        currentVersion: String? = null,
+        currentCode: Int? = null,
+    ): UpdateCheckResult = withContext(io) {
+        val explicit = currentCode?.takeIf { it > 0 }?.let { code ->
+            currentVersion?.trim().orEmpty().ifBlank { "unknown" } to code
+        }
+        val localVersion = explicit ?: synchronized(moduleVersionLock) { cachedModuleVersion }
+        if (localVersion != null) {
+            val nativeJson = httpFetcher.fetchUpdateJson()
+            if (nativeJson != null) {
+                val parsed = NativeHttpFetcher.compareModuleUpdate(
+                    currentVersion = localVersion.first,
+                    currentCode = localVersion.second,
+                    updateJson = nativeJson,
+                )
+                if (parsed.ok) {
+                    return@withContext parsed
+                }
+            }
+        }
+
         val res = Shell.run("sh $WEBUI_CONFIG check-update", 15_000L)
         val out = res.stdout.trim()
         if (!res.ok) {
@@ -626,7 +695,13 @@ class AppRepository(
                 raw = out,
             )
         }
-        AppDataParsers.parseUpdateCheck(out)
+        val parsed = AppDataParsers.parseUpdateCheck(out)
+        if (parsed.ok && parsed.currentCode > 0) {
+            synchronized(moduleVersionLock) {
+                cachedModuleVersion = parsed.currentVersion to parsed.currentCode
+            }
+        }
+        parsed
     }
 
     suspend fun loadOperationLogs(): Pair<List<OperationLogEntry>, String?> = withContext(io) {
@@ -1048,8 +1123,27 @@ private val ALLOWED_COMPANION_SCRIPTS = setOf(
     "/data/adb/modules/bindhosts_personal/scripts/install-companion.sh",
     "/data/adb/modules_update/bindhosts_personal/scripts/install-companion.sh",
 )
+private fun parseModulePropVersion(raw: String): Pair<String, Int>? {
+    var version = ""
+    var code = 0
+    for (line in raw.lineSequence()) {
+        val trimmed = line.trim()
+        when {
+            trimmed.startsWith("version=") && version.isEmpty() -> {
+                version = trimmed.removePrefix("version=").trim()
+            }
+            trimmed.startsWith("versionCode=") && code <= 0 -> {
+                code = trimmed.removePrefix("versionCode=").trim().toIntOrNull()?.takeIf { it > 0 } ?: 0
+            }
+        }
+    }
+    return if (code > 0) version.ifBlank { "unknown" } to code else null
+}
+
+private const val CATALOG_CACHE_TTL_MS = 10 * 60 * 1_000L
 private const val CORE_STATUS_FALLBACK_CMD = "$CURL $CURL_ARGS $API/status"
 private const val EXTENDED_MODULE_STATUS_CMD =
     "sh $BINDHOSTS_SCRIPT --status 2>/dev/null || exit 1; " +
         "grep -E '^(enable_ipv6_dns|block_ipv6_dns|block_httpdns|block_dot_853|notice_enabled|per_app_tproxy)=' " +
-        "/data/adb/adblockpro/settings.conf 2>/dev/null || true"
+        "/data/adb/adblockpro/settings.conf 2>/dev/null || true; " +
+        "grep -E '^(version|versionCode)=' $MODULE_DIR/module.prop 2>/dev/null || true"
