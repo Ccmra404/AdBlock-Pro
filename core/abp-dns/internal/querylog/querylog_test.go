@@ -307,7 +307,7 @@ func TestResetStats(t *testing.T) {
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatalf("decode stats file %q: %v", raw, err)
 	}
-	if persisted != (persistedStats{Week: isoWeekNow()}) {
+	if persisted.Week != isoWeekNow() || persisted.Total != 0 || persisted.Blocked != 0 || persisted.Allowed != 0 || len(persisted.FilterHits) != 0 {
 		t.Fatalf("persisted stats = %+v, want zero for current week", persisted)
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
@@ -753,7 +753,7 @@ func TestWeekRolloverOnSaveRebuildsRankings(t *testing.T) {
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatalf("decode stats file: %v", err)
 	}
-	if persisted != (persistedStats{Week: isoWeekNow()}) {
+	if persisted.Week != isoWeekNow() || persisted.Total != 0 || persisted.Blocked != 0 || persisted.Allowed != 0 || len(persisted.FilterHits) != 0 {
 		t.Fatalf("persisted stats after rollover = %+v, want zero for current week", persisted)
 	}
 }
