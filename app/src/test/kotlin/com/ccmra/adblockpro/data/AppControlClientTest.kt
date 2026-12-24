@@ -543,4 +543,91 @@ class AppControlClientTest {
             server.stop()
         }
     }
+
+    @Test
+    fun `allows check_host querylog_config filtering status and rejects malformed check_host queries`() {
+        val server = TestServer { req ->
+            when {
+                req.path.startsWith("/api/v1/filtering/check_host?") ->
+                    200 to """{"reason":"FilteredBlackList","rule":"||ads.example.com^"}"""
+                req.path == "/api/v1/filtering/status" ->
+                    200 to """{"enabled":true,"filters":[]}"""
+                req.path == "/api/v1/querylog_config" ->
+                    200 to """{"enabled":true}"""
+                req.path == "/api/v1/querylog/clear" ->
+                    200 to """{"ok":true}"""
+                else -> 404 to """{"error":"not found"}"""
+            }
+        }
+        try {
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    ShellResult(true, """{"port":${server.port},"token":"routes-token"}""", "")
+                },
+            )
+
+            assertTrue(client.request("GET", "/api/v1/filtering/check_host?name=ads.example.com").ok)
+            assertTrue(client.request("GET", "/api/v1/filtering/check_host?name=ads.example.com&qtype=AAAA").ok)
+            assertTrue(client.request("GET", "/api/v1/filtering/status").ok)
+            assertTrue(client.request("GET", "/api/v1/querylog_config").ok)
+            assertTrue(client.request("POST", "/api/v1/querylog_config", """{"enabled":true}""").ok)
+            assertTrue(client.request("POST", "/api/v1/querylog/clear", "{}").ok)
+
+            // Malformed or injection check_host queries must be blocked client-side.
+            val beforeReject = server.requests.size
+            assertFalse(client.request("GET", "/api/v1/filtering/check_host").ok)
+            assertFalse(client.request("GET", "/api/v1/filtering/check_host?name=").ok)
+            assertFalse(client.request("GET", "/api/v1/filtering/check_host?name=ads.example.com&extra=1").ok)
+            assertFalse(client.request("GET", "/api/v1/filtering/check_host?name=ads/evil").ok)
+            assertFalse(client.request("GET", "/api/v1/filtering/check_host?name=ads.example.com&name=dup").ok)
+            assertEquals(beforeReject, server.requests.size)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `notifyNetworkReset skips without active session and debounces repeated switches`() {
+        val server = TestServer { 200 to """{"ok":true}""" }
+        var nowMs = 10_000L
+        var handshakes = 0
+        try {
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    handshakes++
+                    ShellResult(true, """{"port":${server.port},"token":"reset-token"}""", "")
+                },
+                clockMs = { nowMs },
+            )
+
+            // No active session yet -> must be a silent no-op without calling su handshake.
+            assertFalse("notifyNetworkReset must not run without active session", client.notifyNetworkReset())
+            assertEquals(0, handshakes)
+            assertEquals(0, server.requests.size)
+
+            // Establish session via normal status request.
+            assertTrue(client.request("GET", "/api/v1/status").ok)
+            assertEquals(1, handshakes)
+
+            // First switch fires POST /api/v1/network-reset.
+            assertTrue(client.notifyNetworkReset(minIntervalMs = 2_000L))
+            assertEquals("/api/v1/network-reset", server.requests.last().path)
+            assertEquals("POST", server.requests.last().method)
+
+            // Within cooldown window -> debounced.
+            nowMs += 1_000L
+            assertFalse(client.notifyNetworkReset(minIntervalMs = 2_000L))
+            assertEquals(2, server.requests.size)
+
+            // After cooldown window -> allowed again without another handshake.
+            nowMs += 1_500L
+            assertTrue(client.notifyNetworkReset(minIntervalMs = 2_000L))
+            assertEquals(3, server.requests.size)
+            assertEquals(1, handshakes)
+        } finally {
+            server.stop()
+        }
+    }
 }

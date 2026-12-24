@@ -47,10 +47,13 @@ class AppControlClient(
     private val host: String = DEFAULT_APP_HOST,
     private val connectTimeoutMs: Int = DEFAULT_APP_TIMEOUT_MS,
     private val readTimeoutMs: Int = DEFAULT_APP_TIMEOUT_MS,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
 
     private val sessionLock = Any()
     private var session: AppSession? = null
+    private val networkResetLock = Any()
+    private var lastNetworkResetAtMs: Long = Long.MIN_VALUE
 
     fun request(method: String?, path: String?, body: String? = null): AppControlResponse {
         if (method == null || path == null || !allowed(method, path)) {
@@ -144,9 +147,37 @@ class AppControlClient(
         )
     }
 
+    /**
+     * Best-effort, debounced `POST /api/v1/network-reset` when the device
+     * switches active network (e.g. Wi-Fi <-> Cellular).
+     *
+     * Never runs the root handshake: if no loopback session is currently active,
+     * this is a silent no-op so network callbacks never trigger `su`.
+     */
+    fun notifyNetworkReset(minIntervalMs: Long = DEFAULT_NETWORK_RESET_COOLDOWN_MS): Boolean {
+        val active = currentSession() ?: return false
+        val cooldown = minIntervalMs.coerceAtLeast(0L)
+        val now = clockMs()
+        val allowedNow = synchronized(networkResetLock) {
+            val prev = lastNetworkResetAtMs
+            if (prev != Long.MIN_VALUE && now - prev in 0L until cooldown) {
+                false
+            } else {
+                lastNetworkResetAtMs = now
+                true
+            }
+        }
+        if (!allowedNow) return false
+        val response = performHttp(active, "POST", "/api/v1/network-reset", "{}")
+        if (!response.ok && (response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 0)) {
+            clearSession(active)
+        }
+        return response.ok
+    }
+
     private fun allowed(method: String, path: String): Boolean {
         if (path.contains('#') || path.contains("..")) return false
-        if (method == "GET" && isAllowedQueryLogPath(path)) return true
+        if (method == "GET" && (isAllowedQueryLogPath(path) || isAllowedCheckHostPath(path))) return true
         if (path.contains('?')) return false
         return when (method) {
             "GET" -> path in GET_ROUTES
@@ -433,6 +464,7 @@ private class SessionJsonParser(private val source: String) {
 
 private const val DEFAULT_APP_HOST = "127.0.0.1"
 private const val DEFAULT_APP_TIMEOUT_MS = 2_000
+private const val DEFAULT_NETWORK_RESET_COOLDOWN_MS = 2_000L
 private const val HANDSHAKE_TIMEOUT_MS = 3_000L
 private const val HANDSHAKE_SCRIPT = "/data/adb/adblockpro/scripts/app-session.sh"
 private const val MAX_TOKEN_LENGTH = 256
@@ -477,15 +509,47 @@ private fun isAllowedQueryLogPath(path: String): Boolean {
     return true
 }
 
+private val CHECK_HOST_DOMAIN_PATTERN = Regex("^[a-zA-Z0-9._-]{1,253}$")
+private val CHECK_HOST_QTYPE_PATTERN = Regex("^[A-Za-z0-9]{1,12}$")
+
+private fun isAllowedCheckHostPath(path: String): Boolean {
+    if (!path.startsWith("/api/v1/filtering/check_host?")) return false
+    val query = path.substring("/api/v1/filtering/check_host?".length)
+    if (query.isEmpty()) return false
+    val seen = HashSet<String>(2)
+    var hasName = false
+    for (part in query.split('&')) {
+        val eq = part.indexOf('=')
+        if (eq <= 0) return false
+        val key = part.substring(0, eq)
+        val value = part.substring(eq + 1)
+        if (!seen.add(key)) return false
+        val valid = when (key) {
+            "name" -> {
+                hasName = true
+                CHECK_HOST_DOMAIN_PATTERN.matches(value)
+            }
+            "qtype" -> CHECK_HOST_QTYPE_PATTERN.matches(value)
+            else -> false
+        }
+        if (!valid) return false
+    }
+    return hasName
+}
+
 private val GET_ROUTES = setOf(
     "/api/v1/health",
     "/api/v1/status",
     "/api/v1/stats",
+    "/api/v1/querylog_config",
+    "/api/v1/filtering/status",
     "/api/v1/sni-observe",
 )
 
 private val POST_ROUTES = setOf(
     "/api/v1/filtering",
+    "/api/v1/querylog_config",
+    "/api/v1/querylog/clear",
     "/api/v1/cache/clear",
     "/api/v1/reload",
     "/api/v1/stats-reset",

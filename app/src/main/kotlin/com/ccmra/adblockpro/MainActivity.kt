@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
+import com.ccmra.adblockpro.data.AppControlClient
 import com.ccmra.adblockpro.data.AppRepository
 import com.ccmra.adblockpro.notify.StatusNotificationManager
 import com.ccmra.adblockpro.ui.AdBlockProApp
@@ -73,6 +74,9 @@ class MainActivity : ComponentActivity() {
     private var waitingJob: Job? = null
     private var loadGeneration = 0
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkStateLock = Any()
+    private var lastObservedNetworkHandle: Long? = null
+    private var lastObservedTransportMask: Int? = null
 
     private var launchState by mutableStateOf<LaunchState>(LaunchState.SilentBoot)
     private var detectedManager by mutableStateOf<RootManagerInfo?>(null)
@@ -259,11 +263,21 @@ class MainActivity : ComponentActivity() {
         if (networkCallback != null) return
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = try {
+                    manager.getNetworkCapabilities(network)
+                } catch (_: Exception) {
+                    null
+                }
+                maybeNotifyNetworkReset(network, caps)
+            }
+
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                 updatePrivateDns(network, linkProperties)
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                maybeNotifyNetworkReset(network, networkCapabilities)
                 val props = try {
                     manager.getLinkProperties(network)
                 } catch (_: Exception) {
@@ -287,11 +301,49 @@ class MainActivity : ComponentActivity() {
     private fun unregisterPrivateDnsWatch() {
         val callback = networkCallback ?: return
         networkCallback = null
+        synchronized(networkStateLock) {
+            lastObservedNetworkHandle = null
+            lastObservedTransportMask = null
+        }
         try {
             getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
         } catch (_: Exception) {
             // Already gone.
         }
+    }
+
+    private fun maybeNotifyNetworkReset(network: Network, caps: NetworkCapabilities?) {
+        val handle = network.networkHandle
+        val transportMask = buildTransportMask(caps)
+        val switched = synchronized(networkStateLock) {
+            val prevHandle = lastObservedNetworkHandle
+            val prevMask = lastObservedTransportMask
+            lastObservedNetworkHandle = handle
+            if (transportMask != null) {
+                lastObservedTransportMask = transportMask
+            }
+            when {
+                prevHandle == null -> false // Initial callback on registration; do not reset.
+                prevHandle != handle -> true
+                prevMask != null && transportMask != null && prevMask != transportMask -> true
+                else -> false
+            }
+        }
+        if (switched) {
+            scope.launch(Dispatchers.IO) {
+                AppControlClient.shared.notifyNetworkReset()
+            }
+        }
+    }
+
+    private fun buildTransportMask(caps: NetworkCapabilities?): Int? {
+        if (caps == null) return null
+        var mask = 0
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) mask = mask or 1
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) mask = mask or 2
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) mask = mask or 4
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) mask = mask or 8
+        return mask
     }
 
     private fun refreshActiveNetwork() {
