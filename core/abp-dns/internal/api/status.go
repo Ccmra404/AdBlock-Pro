@@ -23,6 +23,7 @@ type statusResponse struct {
 	Running           bool     `json:"running"`
 	Version           string   `json:"version"`
 	Engine            string   `json:"engine"`
+	DuplicateRules    int      `json:"duplicate_rules"`
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +41,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Running:           true,
 		Version:           s.opts.Version,
 		Engine:            EngineName,
+		DuplicateRules:    s.opts.Store.Engine().DuplicateCount(),
 	})
 }
 
@@ -61,6 +63,7 @@ type nativeStatusResponse struct {
 	Version          string          `json:"version"`
 	UptimeSeconds    int64           `json:"uptime_seconds"`
 	Rules            int             `json:"rules"`
+	DuplicateRules   int             `json:"duplicate_rules"`
 	CacheEntries     int             `json:"cache_entries"`
 	FilteringEnabled bool            `json:"filtering_enabled"`
 	QueryLogEnabled  bool            `json:"querylog_enabled"`
@@ -94,6 +97,7 @@ func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
 		Version:          s.opts.Version,
 		UptimeSeconds:    int64(time.Since(s.started) / time.Second),
 		Rules:            s.opts.Store.RuleCount(),
+		DuplicateRules:   s.opts.Store.Engine().DuplicateCount(),
 		CacheEntries:     s.cacheLen(),
 		FilteringEnabled: cfg.FilteringEnabled,
 		QueryLogEnabled:  cfg.QueryLog.Enabled,

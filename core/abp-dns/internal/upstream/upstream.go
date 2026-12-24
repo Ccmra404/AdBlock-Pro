@@ -124,7 +124,14 @@ type Client struct {
 	// refreshCooldown. Any successful exchange clears it again.
 	failures      int
 	cooldownUntil time.Time
-	closeOnce     sync.Once
+	// healMu guards automatic connection self-heal state. It is a leaf lock
+	// and is never held while closing idle pools or flushing bootstrap cache.
+	healMu       sync.Mutex
+	connFailures int
+	lastAutoHeal time.Time
+	// now overrides time.Now in tests; nil uses time.Now.
+	now       func() time.Time
+	closeOnce sync.Once
 }
 
 // ErrClosed is returned after Close.
@@ -154,6 +161,17 @@ const (
 	// interactive timeout: a stale answer is already on the wire, so a slow
 	// refresh must not hold a worker slot for the whole request budget.
 	refreshTimeout = 3 * time.Second
+	// autoHealFailThreshold is the number of consecutive connection errors
+	// that triggers a lightweight network self-heal (drop idle pools + flush
+	// bootstrap cache) without clearing the DNS response cache.
+	autoHealFailThreshold = 2
+	// autoHealCooldown debounces automatic self-heals so sustained weak or
+	// offline networks cannot trigger repeated pool/bootstrap thrashing.
+	autoHealCooldown = 3 * time.Second
+	// endpointPenaltyDuration briefly deprioritizes an endpoint in
+	// load_balance mode after a connection error so subsequent queries prefer
+	// healthy peers instead of repeatedly hitting a dead socket.
+	endpointPenaltyDuration = 10 * time.Second
 )
 
 // New creates a Client from cfg.
@@ -439,20 +457,155 @@ func (c *Client) queryEndpoints(ctx context.Context, eps []*endpoint, req *dns.M
 	}
 	switch c.mode {
 	case ModeParallel:
-		return raceEndpoints(ctx, eps, req, false)
+		return c.raceEndpoints(ctx, eps, req, false)
 	case ModeFastestAddr:
-		return raceEndpoints(ctx, eps, req, true)
+		return c.raceEndpoints(ctx, eps, req, true)
 	default:
-		return loadBalance(ctx, eps, &c.next, req)
+		return c.loadBalance(ctx, eps, req)
 	}
 }
 
-func loadBalance(ctx context.Context, eps []*endpoint, next *atomic.Uint64, req *dns.Msg) (*dns.Msg, error) {
-	start := int(next.Add(1)-1) % len(eps)
+func (c *Client) currentTime() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// healNetwork drops idle upstream connections, clears endpoint failure
+// penalties and flushes cached bootstrap addresses without touching the DNS
+// response cache.
+func (c *Client) healNetwork() {
+	for _, ep := range c.servers {
+		ep.resetConnections()
+		ep.markHealthy()
+	}
+	for _, ep := range c.fallbacks {
+		ep.resetConnections()
+		ep.markHealthy()
+	}
+	if c.resolver != nil {
+		c.resolver.Flush()
+	}
+}
+
+// recordConnFailure records one transport/connection failure and runs a
+// debounced lightweight self-heal once consecutive failures reach
+// autoHealFailThreshold. It reports whether a full healNetwork ran.
+func (c *Client) recordConnFailure() bool {
+	if c == nil || c.closed.Load() {
+		return false
+	}
+	now := c.currentTime()
+	shouldHeal := false
+	c.healMu.Lock()
+	c.connFailures++
+	if c.connFailures >= autoHealFailThreshold &&
+		(c.lastAutoHeal.IsZero() || now.Sub(c.lastAutoHeal) >= autoHealCooldown) {
+		c.connFailures = 0
+		c.lastAutoHeal = now
+		shouldHeal = true
+	}
+	c.healMu.Unlock()
+	if shouldHeal {
+		c.healNetwork()
+	}
+	return shouldHeal
+}
+
+func (c *Client) recordConnSuccess() {
+	if c == nil {
+		return
+	}
+	c.healMu.Lock()
+	c.connFailures = 0
+	c.healMu.Unlock()
+}
+
+func (c *Client) exchangeEndpoint(ctx context.Context, ep *endpoint, req *dns.Msg) (*dns.Msg, error) {
+	resp, err := ep.exchange(ctx, req)
+	if err != nil {
+		if isConnError(err, ctx) {
+			ep.markUnhealthy(c.currentTime())
+			if !c.recordConnFailure() {
+				// Evict stale keep-alive sockets on this endpoint immediately
+				// even before the global self-heal threshold is reached or
+				// while global self-heal is cooling down.
+				ep.resetConnections()
+			}
+		}
+		return nil, err
+	}
+	if resp != nil {
+		ep.markHealthy()
+		c.recordConnSuccess()
+	}
+	return resp, nil
+}
+
+// isConnError reports whether err indicates a transport or connection failure
+// (timeout, EOF, broken pipe, connection reset, dial/read/write error) rather
+// than a caller cancellation or an application-level HTTP/DNS error.
+func isConnError(err error, ctx context.Context) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "use of closed network connection") ||
+		strings.Contains(msg, "unexpected eof") ||
+		msg == "eof" ||
+		strings.HasSuffix(msg, ": eof") ||
+		strings.Contains(msg, "i/o timeout") ||
+		strings.Contains(msg, "tls handshake timeout")
+}
+
+func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg) (*dns.Msg, error) {
+	start := int(c.next.Add(1)-1) % len(eps)
+	now := c.currentTime()
 	var lastErr error
+	var penalized []*endpoint
 	for i := 0; i < len(eps); i++ {
 		ep := eps[(start+i)%len(eps)]
-		resp, err := ep.exchange(ctx, req)
+		if len(eps) > 1 && ep.isPenalized(now) {
+			penalized = append(penalized, ep)
+			continue
+		}
+		resp, err := c.exchangeEndpoint(ctx, ep, req)
+		if err == nil && resp != nil {
+			return resp, nil
+		}
+		if err == nil {
+			err = errors.New("empty response")
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	for _, ep := range penalized {
+		resp, err := c.exchangeEndpoint(ctx, ep, req)
 		if err == nil && resp != nil {
 			return resp, nil
 		}
@@ -472,7 +625,7 @@ type exchangeResult struct {
 	err  error
 }
 
-func raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Msg, preferAnswers bool) (*dns.Msg, error) {
+func (c *Client) raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Msg, preferAnswers bool) (*dns.Msg, error) {
 	raceCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -480,7 +633,7 @@ func raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Msg, preferAns
 	for _, ep := range eps {
 		ep := ep
 		go func() {
-			resp, err := ep.exchange(raceCtx, req)
+			resp, err := c.exchangeEndpoint(raceCtx, ep, req)
 			ch <- exchangeResult{resp: resp, err: err}
 		}()
 	}
@@ -551,15 +704,7 @@ func (c *Client) ResetNetwork() {
 	if c == nil {
 		return
 	}
-	for _, ep := range c.servers {
-		ep.resetConnections()
-	}
-	for _, ep := range c.fallbacks {
-		ep.resetConnections()
-	}
-	if c.resolver != nil {
-		c.resolver.Flush()
-	}
+	c.healNetwork()
 	if c.cache != nil {
 		c.cache.BumpGeneration()
 	}
@@ -570,6 +715,10 @@ func (c *Client) ResetNetwork() {
 		delete(c.refreshing, key)
 	}
 	c.refreshMu.Unlock()
+	c.healMu.Lock()
+	c.connFailures = 0
+	c.lastAutoHeal = time.Time{}
+	c.healMu.Unlock()
 }
 
 // CacheLen reports the number of cached responses (0 when caching is off).
@@ -630,6 +779,31 @@ type endpoint struct {
 	// bootstrap servers instead of the system resolver.
 	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
 	tlsConfig   *tls.Config
+	// unhealthyUntil stores a UnixNano deadline until which load_balance
+	// deprioritizes this endpoint after a connection error.
+	unhealthyUntil atomic.Int64
+}
+
+func (e *endpoint) markUnhealthy(now time.Time) {
+	if e == nil {
+		return
+	}
+	e.unhealthyUntil.Store(now.Add(endpointPenaltyDuration).UnixNano())
+}
+
+func (e *endpoint) markHealthy() {
+	if e == nil {
+		return
+	}
+	e.unhealthyUntil.Store(0)
+}
+
+func (e *endpoint) isPenalized(now time.Time) bool {
+	if e == nil {
+		return false
+	}
+	until := e.unhealthyUntil.Load()
+	return until > 0 && now.UnixNano() < until
 }
 
 // directDialer is the fallback for endpoints without a bootstrap resolver
@@ -784,8 +958,9 @@ func (e *endpoint) exchangeTLS(ctx context.Context, req *dns.Msg) (*dns.Msg, err
 		return nil, err
 	}
 	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(e.timeout)
+	maxDeadline := time.Now().Add(e.timeout)
+	if !ok || maxDeadline.Before(deadline) {
+		deadline = maxDeadline
 	}
 	tlsConn := tls.Client(rawConn, e.tlsConfig)
 	if err := tlsConn.SetDeadline(deadline); err != nil {

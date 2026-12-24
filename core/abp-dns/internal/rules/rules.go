@@ -162,6 +162,37 @@ func (f typeFilter) empty() bool {
 	return f.mask == 0 && len(f.extra) == 0
 }
 
+func (f typeFilter) equal(other typeFilter) bool {
+	if f.neg != other.neg || f.mask != other.mask || len(f.extra) != len(other.extra) {
+		return false
+	}
+	for _, t := range f.extra {
+		found := false
+		for _, ot := range other.extra {
+			if ot == t {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func qtypeBit(qtype uint16) uint16 {
 	switch qtype {
 	case dns.TypeA:
@@ -273,33 +304,45 @@ type bucket struct {
 	count     int
 }
 
-func (b *bucket) addDomain(arena *stringArena, target *map[string]uint32, pattern string, listIdx uint16, rk rawKind, raw string, allow bool, tf typeFilter, denyAllow []string) {
-	b.count++
+func (b *bucket) addDomain(arena *stringArena, target *map[string]uint32, pattern string, listIdx uint16, rk rawKind, raw string, allow bool, tf typeFilter, denyAllow []string) bool {
 	m := *target
 	if m == nil {
 		m = make(map[string]uint32)
 		*target = m
 	}
 
-	canInline := tf.empty() && len(denyAllow) == 0 && rk != rawCustom
+	unconditional := tf.empty() && len(denyAllow) == 0
+	canInline := unconditional && rk != rawCustom
 	cur, exists := m[pattern]
 	if !exists {
+		b.count++
 		key := arena.intern(pattern)
 		if canInline {
 			m[key] = packInline(listIdx, rk, allow)
-			return
+			return true
 		}
 		idx := b.appendOverflow(arena, listIdx, rk, raw, allow, tf, denyAllow)
 		m[key] = overflowBit | uint32(idx)
-		return
+		return true
 	}
 
-	// Duplicate identical inline rule in the same bucket: keep compact inline
-	// representation without promoting to overflow.
-	if cur&overflowBit == 0 && canInline && cur == packInline(listIdx, rk, allow) {
-		return
+	// Duplicate rule on the same normalized domain in the same bucket (same
+	// verdict, priority band and modifiers): skip without promoting to
+	// overflow or double-counting.
+	if cur&overflowBit == 0 {
+		if unconditional {
+			return false
+		}
+	} else {
+		for idx := int32(cur &^ overflowBit); idx >= 0; idx = b.overflow[idx].next {
+			ent := &b.overflow[idx]
+			if ent.tf.equal(tf) && sameStringSlice(ent.denyAllow, denyAllow) {
+				return false
+			}
+		}
 	}
 
+	b.count++
 	newIdx := b.appendOverflow(arena, listIdx, rk, raw, allow, tf, denyAllow)
 	if cur&overflowBit == 0 {
 		oldList, oldRK, oldAllow := unpackInline(cur)
@@ -311,7 +354,7 @@ func (b *bucket) addDomain(arena *stringArena, target *map[string]uint32, patter
 			next:    int32(newIdx),
 		})
 		m[pattern] = overflowBit | uint32(headIdx)
-		return
+		return true
 	}
 
 	tail := int32(cur &^ overflowBit)
@@ -319,6 +362,7 @@ func (b *bucket) addDomain(arena *stringArena, target *map[string]uint32, patter
 		tail = b.overflow[tail].next
 	}
 	b.overflow[tail].next = int32(newIdx)
+	return true
 }
 
 func (b *bucket) appendOverflow(arena *stringArena, listIdx uint16, rk rawKind, raw string, allow bool, tf typeFilter, denyAllow []string) int {
@@ -346,7 +390,13 @@ func (b *bucket) appendOverflow(arena *stringArena, listIdx uint16, rk rawKind, 
 	return idx
 }
 
-func (b *bucket) addWildcard(arena *stringArena, pattern string, listIdx uint16, rk rawKind, raw string, allow bool, tf typeFilter, denyAllow []string) {
+func (b *bucket) addWildcard(arena *stringArena, pattern string, listIdx uint16, rk rawKind, raw string, allow bool, tf typeFilter, denyAllow []string) bool {
+	for i := range b.wildcards {
+		w := &b.wildcards[i]
+		if w.pattern == pattern && w.tf.equal(tf) && sameStringSlice(w.denyAllow, denyAllow) {
+			return false
+		}
+	}
 	b.count++
 	internedPat := arena.intern(pattern)
 	var storedRaw string
@@ -370,6 +420,7 @@ func (b *bucket) addWildcard(arena *stringArena, pattern string, listIdx uint16,
 		wildParts: splitGlob(internedPat),
 		denyAllow: storedDA,
 	})
+	return true
 }
 
 func (b *bucket) matchValue(e *Engine, name, pattern string, v uint32, qtype uint16) (Result, bool) {
@@ -435,6 +486,7 @@ type Engine struct {
 	arena        stringArena
 	rules        int
 	rewriteRules int
+	duplicates   int
 }
 
 // New returns an empty engine.
@@ -546,6 +598,16 @@ func (e *Engine) RewriteLen() int {
 	return e.rewriteRules
 }
 
+// DuplicateCount reports the number of duplicate rules skipped during loading.
+func (e *Engine) DuplicateCount() int {
+	if e == nil {
+		return 0
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.duplicates
+}
+
 // Clear removes every rule from the engine.
 func (e *Engine) Clear() {
 	if e == nil {
@@ -560,6 +622,7 @@ func (e *Engine) Clear() {
 	e.arena = stringArena{}
 	e.rules = 0
 	e.rewriteRules = 0
+	e.duplicates = 0
 }
 
 // LoadList parses all lines from r and adds them under listID. personal
@@ -782,11 +845,13 @@ func (e *Engine) addRewriteLineLocked(listIdx uint16, line string) int {
 		}
 		if ip4 != nil {
 			if containsIP(ent.ipv4, canonical) {
+				e.duplicates++
 				continue
 			}
 			ent.ipv4 = append(ent.ipv4, canonical)
 		} else {
 			if containsIP(ent.ipv6, canonical) {
+				e.duplicates++
 				continue
 			}
 			ent.ipv6 = append(ent.ipv6, canonical)
@@ -854,19 +919,25 @@ func computePriority(personal, allow, important bool) priority {
 	}
 }
 
-func (e *Engine) insertRuleLocked(listIdx uint16, personal bool, raw, pattern string, kind matchKind, allow, important bool, tf typeFilter, denyAllow []string) {
+func (e *Engine) insertRuleLocked(listIdx uint16, personal bool, raw, pattern string, kind matchKind, allow, important bool, tf typeFilter, denyAllow []string) bool {
 	prio := computePriority(personal, allow, important)
 	b := &e.buckets[prio-1]
 	rk := classifyRaw(raw, pattern)
+	var added bool
 	switch kind {
 	case matchExact:
-		b.addDomain(&e.arena, &b.exact, pattern, listIdx, rk, raw, allow, tf, denyAllow)
+		added = b.addDomain(&e.arena, &b.exact, pattern, listIdx, rk, raw, allow, tf, denyAllow)
 	case matchSuffix:
-		b.addDomain(&e.arena, &b.suffix, pattern, listIdx, rk, raw, allow, tf, denyAllow)
+		added = b.addDomain(&e.arena, &b.suffix, pattern, listIdx, rk, raw, allow, tf, denyAllow)
 	default:
-		b.addWildcard(&e.arena, pattern, listIdx, rk, raw, allow, tf, denyAllow)
+		added = b.addWildcard(&e.arena, pattern, listIdx, rk, raw, allow, tf, denyAllow)
+	}
+	if !added {
+		e.duplicates++
+		return false
 	}
 	e.rules++
+	return true
 }
 
 // addLineLocked parses one input line and inserts zero or more rules directly
@@ -944,8 +1015,7 @@ func (e *Engine) addLineLocked(listIdx uint16, personal bool, line string) bool 
 			return false
 		}
 	}
-	e.insertRuleLocked(listIdx, personal, raw, pattern, kind, allow, important, tf, denyAllow)
-	return true
+	return e.insertRuleLocked(listIdx, personal, raw, pattern, kind, allow, important, tf, denyAllow)
 }
 
 func (e *Engine) addHostsLineLocked(listIdx uint16, personal bool, raw, line, mods string, hasModifiers bool) bool {
@@ -983,8 +1053,9 @@ func (e *Engine) addHostsLineLocked(listIdx uint16, personal bool, raw, line, mo
 		if strings.Contains(pattern, "*") {
 			kind = matchWildcard
 		}
-		e.insertRuleLocked(listIdx, personal, raw, pattern, kind, false, important, tf, denyAllow)
-		added = true
+		if e.insertRuleLocked(listIdx, personal, raw, pattern, kind, false, important, tf, denyAllow) {
+			added = true
+		}
 	}
 	return added
 }
