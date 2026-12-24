@@ -54,8 +54,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AdBlockPro">
 
+        <!-- Keep Compose state (drafts, open modals, running jobs) across rotation, foldable
+             resize and uiMode/theme changes instead of recreating the Activity and rerunning
+             StartupPreflight. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

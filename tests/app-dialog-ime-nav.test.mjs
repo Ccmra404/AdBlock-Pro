@@ -47,7 +47,7 @@ test('AdBlockProApp hides both bottom bars while a modal is open and keeps norma
   assert.match(app, /LocalModalPresence provides modalPresence/);
   assert.match(app, /val modalOpen = modalPresence\.isOpen/);
   assert.match(app, /val hideBottomBar = imeVisible \|\| modalOpen/);
-  assert.match(app, /LocalFloatingBottomInset provides if \(hideBottomBar\) 0\.dp else 96\.dp/);
+  assert.match(app, /LocalFloatingBottomInset provides if \(hideBottomBar\) 0\.dp else 88\.dp \+ navBarBottom/);
   assert.ok(
     (app.match(/if \(!hideBottomBar\) \{/g) || []).length >= 2,
     'both MiuixFloatingBottomBar and Material 3 NavigationBar must be gated',
