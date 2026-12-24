@@ -1475,3 +1475,74 @@ func TestLoadBalancePenalizesFailedEndpoint(t *testing.T) {
 		t.Fatalf("good endpoint hit %d times, want 6", got)
 	}
 }
+
+func TestLoadBalanceHedgedFailoverBeatsStalledPeer(t *testing.T) {
+	slowH := &mockHandler{
+		delay: 1200 * time.Millisecond,
+		fn:    func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.10", 60) },
+	}
+	fastH := &mockHandler{
+		fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.20", 60) },
+	}
+	slowAddr := startUDP(t, slowH)
+	fastAddr := startUDP(t, fastH)
+
+	c, err := New(Config{
+		Mode:       ModeLoadBalance,
+		Servers:    []string{slowAddr, fastAddr},
+		Timeout:    2 * time.Second,
+		HedgeDelay: 50 * time.Millisecond,
+		CacheSize:  -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	start := time.Now()
+	resp, err := c.Exchange(context.Background(), query("hedged.example", dns.TypeA))
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Exchange: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.20" {
+		t.Fatalf("A = %s, want 192.0.2.20 from fast hedge peer", got)
+	}
+	if elapsed > 600*time.Millisecond {
+		t.Fatalf("hedged failover took %v, expected < 600ms", elapsed)
+	}
+	health := c.Health()
+	if len(health) != 2 || health[1].Server != fastAddr || health[1].Successes != 1 || health[1].Penalized {
+		t.Fatalf("unexpected health snapshot: %+v", health)
+	}
+}
+
+func TestLoadBalanceFastPeerSkipsHedge(t *testing.T) {
+	p0 := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.30", 60) }}
+	p1 := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.31", 60) }}
+	addr0 := startUDP(t, p0)
+	addr1 := startUDP(t, p1)
+
+	c, err := New(Config{
+		Mode:       ModeLoadBalance,
+		Servers:    []string{addr0, addr1},
+		Timeout:    2 * time.Second,
+		HedgeDelay: 300 * time.Millisecond,
+		CacheSize:  -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	resp, err := c.Exchange(context.Background(), query("fast-no-hedge.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("Exchange: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.30" {
+		t.Fatalf("A = %s, want 192.0.2.30", got)
+	}
+	if p0.count.Load() != 1 || p1.count.Load() != 0 {
+		t.Fatalf("counts = (%d, %d), want (1, 0) without triggering hedge", p0.count.Load(), p1.count.Load())
+	}
+}

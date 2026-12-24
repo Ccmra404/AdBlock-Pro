@@ -27,6 +27,7 @@ import (
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 )
 
 const (
@@ -71,6 +72,8 @@ type Options struct {
 	CacheLen func() int
 	// ClearCache drops cached upstream responses.
 	ClearCache func()
+	// UpstreamHealth reports per-upstream live latency and penalty snapshots.
+	UpstreamHealth func() []upstream.EndpointHealth
 	// Reload rebuilds the rule engine from disk without restarting the
 	// resolver and returns the new rule count. On failure the previous engine
 	// stays active. It backs POST /api/v1/reload and the SIGHUP handler.

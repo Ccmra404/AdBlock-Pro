@@ -454,6 +454,12 @@ func run(args []string) error {
 				c.ClearCache()
 			}
 		},
+		UpstreamHealth: func() []upstream.EndpointHealth {
+			if c := clientPtr.Load(); c != nil {
+				return c.Health()
+			}
+			return nil
+		},
 		Reload:       reloadRules,
 		NetworkReset: networkReset,
 		StatsReset: func() error {

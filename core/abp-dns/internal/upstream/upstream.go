@@ -65,6 +65,10 @@ type Config struct {
 	Fallback []string
 	// Timeout bounds a single upstream exchange. Defaults to 5s.
 	Timeout time.Duration
+	// HedgeDelay bounds how long load_balance waits on the primary endpoint
+	// before hedging a parallel query to the next healthy peer. 0 uses
+	// defaultHedgeDelay (400ms); negative disables hedging.
+	HedgeDelay time.Duration
 	// CacheSize is the number of cached responses. 0 selects the default
 	// (4096), a negative value disables caching.
 	CacheSize int
@@ -95,11 +99,12 @@ type Config struct {
 
 // Client is a concurrency-safe DNS upstream client.
 type Client struct {
-	mode      Mode
-	servers   []*endpoint
-	fallbacks []*endpoint
-	timeout   time.Duration
-	cache     *Cache
+	mode       Mode
+	servers    []*endpoint
+	fallbacks  []*endpoint
+	timeout    time.Duration
+	hedgeDelay time.Duration
+	cache      *Cache
 	next      atomic.Uint64
 	closed    atomic.Bool
 
@@ -172,7 +177,21 @@ const (
 	// load_balance mode after a connection error so subsequent queries prefer
 	// healthy peers instead of repeatedly hitting a dead socket.
 	endpointPenaltyDuration = 10 * time.Second
+	// defaultHedgeDelay is how long load_balance waits on the primary upstream
+	// before racing a second healthy peer in parallel to hide packet loss and
+	// stalled sockets on weak mobile networks.
+	defaultHedgeDelay = 400 * time.Millisecond
 )
+
+// EndpointHealth is a read-only snapshot of one primary upstream's live health
+// and EWMA latency, exposed on /api/v1/status.
+type EndpointHealth struct {
+	Server    string `json:"server"`
+	AvgMS     int64  `json:"avg_ms"`
+	Successes uint64 `json:"successes"`
+	Failures  uint64 `json:"failures"`
+	Penalized bool   `json:"penalized"`
+}
 
 // New creates a Client from cfg.
 func New(cfg Config) (*Client, error) {
@@ -201,9 +220,18 @@ func New(cfg Config) (*Client, error) {
 		grace = defaultOptimisticGrace
 	}
 
+	hedgeDelay := cfg.HedgeDelay
+	if hedgeDelay == 0 {
+		hedgeDelay = defaultHedgeDelay
+	}
+	if hedgeDelay > 0 && timeout > 0 && hedgeDelay > timeout/2 {
+		hedgeDelay = timeout / 2
+	}
+
 	c := &Client{
 		mode:       mode,
 		timeout:    timeout,
+		hedgeDelay: hedgeDelay,
 		optimistic: optimistic,
 		grace:      grace,
 		refreshing: make(map[cacheKey]struct{}),
@@ -523,8 +551,12 @@ func (c *Client) recordConnSuccess() {
 }
 
 func (c *Client) exchangeEndpoint(ctx context.Context, ep *endpoint, req *dns.Msg) (*dns.Msg, error) {
+	start := time.Now()
 	resp, err := ep.exchange(ctx, req)
 	if err != nil {
+		if !errors.Is(err, context.Canceled) && (ctx == nil || !errors.Is(ctx.Err(), context.Canceled)) {
+			ep.recordFailure()
+		}
 		if isConnError(err, ctx) {
 			ep.markUnhealthy(c.currentTime())
 			if !c.recordConnFailure() {
@@ -537,10 +569,25 @@ func (c *Client) exchangeEndpoint(ctx context.Context, ep *endpoint, req *dns.Ms
 		return nil, err
 	}
 	if resp != nil {
+		ep.recordSuccess(time.Since(start))
 		ep.markHealthy()
 		c.recordConnSuccess()
 	}
 	return resp, nil
+}
+
+// Health returns a point-in-time health and latency snapshot for every primary
+// upstream server in configuration order.
+func (c *Client) Health() []EndpointHealth {
+	if c == nil || len(c.servers) == 0 {
+		return nil
+	}
+	now := c.currentTime()
+	out := make([]EndpointHealth, 0, len(c.servers))
+	for _, ep := range c.servers {
+		out = append(out, ep.health(now))
+	}
+	return out
 }
 
 // isConnError reports whether err indicates a transport or connection failure
@@ -584,7 +631,7 @@ func isConnError(err error, ctx context.Context) bool {
 func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg) (*dns.Msg, error) {
 	start := int(c.next.Add(1)-1) % len(eps)
 	now := c.currentTime()
-	var lastErr error
+	ordered := make([]*endpoint, 0, len(eps))
 	var penalized []*endpoint
 	for i := 0; i < len(eps); i++ {
 		ep := eps[(start+i)%len(eps)]
@@ -592,20 +639,29 @@ func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg)
 			penalized = append(penalized, ep)
 			continue
 		}
-		resp, err := c.exchangeEndpoint(ctx, ep, req)
+		ordered = append(ordered, ep)
+	}
+	ordered = append(ordered, penalized...)
+
+	var lastErr error
+	nextIdx := 0
+	// Hedged fast failover: when at least two peers exist and the first does
+	// not answer within hedgeDelay, race the second peer in parallel so one
+	// dropped packet or stalled socket never blocks for the full timeout.
+	if len(ordered) >= 2 && c.hedgeDelay > 0 {
+		resp, err, tried := c.exchangeHedgedPair(ctx, ordered[0], ordered[1], req)
 		if err == nil && resp != nil {
 			return resp, nil
 		}
-		if err == nil {
-			err = errors.New("empty response")
-		}
-		lastErr = err
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		lastErr = err
+		nextIdx = tried
 	}
-	for _, ep := range penalized {
-		resp, err := c.exchangeEndpoint(ctx, ep, req)
+
+	for i := nextIdx; i < len(ordered); i++ {
+		resp, err := c.exchangeEndpoint(ctx, ordered[i], req)
 		if err == nil && resp != nil {
 			return resp, nil
 		}
@@ -618,6 +674,76 @@ func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg)
 		}
 	}
 	return nil, fmt.Errorf("upstream: all servers failed: %w", lastErr)
+}
+
+func (c *Client) exchangeHedgedPair(ctx context.Context, primary, backup *endpoint, req *dns.Msg) (*dns.Msg, error, int) {
+	hedgeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	ch0 := make(chan exchangeResult, 1)
+	go func() {
+		resp, err := c.exchangeEndpoint(hedgeCtx, primary, req)
+		ch0 <- exchangeResult{resp: resp, err: err}
+	}()
+
+	timer := time.NewTimer(c.hedgeDelay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err(), 1
+	case res := <-ch0:
+		if res.err == nil && res.resp != nil {
+			return res.resp, nil, 1
+		}
+		if res.err == nil {
+			res.err = errors.New("empty response")
+		}
+		return nil, res.err, 1
+	case <-timer.C:
+	}
+
+	ch1 := make(chan exchangeResult, 1)
+	go func() {
+		resp, err := c.exchangeEndpoint(hedgeCtx, backup, req)
+		ch1 <- exchangeResult{resp: resp, err: err}
+	}()
+
+	var lastErr error
+	pending := 2
+	c0, c1 := ch0, ch1
+	for pending > 0 {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err(), 2
+		case res := <-c0:
+			c0 = nil
+			pending--
+			if res.err == nil && res.resp != nil {
+				return res.resp, nil, 2
+			}
+			if res.err != nil {
+				lastErr = res.err
+			} else {
+				lastErr = errors.New("empty response")
+			}
+		case res := <-c1:
+			c1 = nil
+			pending--
+			if res.err == nil && res.resp != nil {
+				return res.resp, nil, 2
+			}
+			if res.err != nil {
+				lastErr = res.err
+			} else {
+				lastErr = errors.New("empty response")
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no upstream response")
+	}
+	return nil, lastErr, 2
 }
 
 type exchangeResult struct {
@@ -782,6 +908,52 @@ type endpoint struct {
 	// unhealthyUntil stores a UnixNano deadline until which load_balance
 	// deprioritizes this endpoint after a connection error.
 	unhealthyUntil atomic.Int64
+	statsMu        sync.Mutex
+	ewmaMicros     int64
+	successes      uint64
+	failures       uint64
+}
+
+func (e *endpoint) recordSuccess(d time.Duration) {
+	if e == nil {
+		return
+	}
+	us := d.Microseconds()
+	if us < 0 {
+		us = 0
+	}
+	e.statsMu.Lock()
+	e.successes++
+	if e.ewmaMicros == 0 {
+		e.ewmaMicros = us
+	} else {
+		e.ewmaMicros = (e.ewmaMicros*3 + us) / 4
+	}
+	e.statsMu.Unlock()
+}
+
+func (e *endpoint) recordFailure() {
+	if e == nil {
+		return
+	}
+	e.statsMu.Lock()
+	e.failures++
+	e.statsMu.Unlock()
+}
+
+func (e *endpoint) health(now time.Time) EndpointHealth {
+	e.statsMu.Lock()
+	avgMS := (e.ewmaMicros + 500) / 1000
+	successes := e.successes
+	failures := e.failures
+	e.statsMu.Unlock()
+	return EndpointHealth{
+		Server:    e.raw,
+		AvgMS:     avgMS,
+		Successes: successes,
+		Failures:  failures,
+		Penalized: e.isPenalized(now),
+	}
 }
 
 func (e *endpoint) markUnhealthy(now time.Time) {
