@@ -37,17 +37,22 @@ type appRouteKey struct {
 // through to the JSON 404 handler.
 func (s *Server) appHandler() http.Handler {
 	routes := map[appRouteKey]http.HandlerFunc{
-		{http.MethodGet, "/api/v1/health"}:         s.handleHealth,
-		{http.MethodGet, "/api/v1/status"}:         s.handleNativeStatus,
-		{http.MethodGet, "/api/v1/stats"}:          s.handleStats,
-		{http.MethodGet, "/api/v1/querylog"}:       s.handleQueryLog,
-		{http.MethodPost, "/api/v1/filtering"}:     s.handleNativeFiltering,
-		{http.MethodPost, "/api/v1/cache/clear"}:   s.handleCacheClear,
-		{http.MethodPost, "/api/v1/reload"}:        s.handleReload,
-		{http.MethodPost, "/api/v1/stats-reset"}:   s.handleStatsReset,
-		{http.MethodPost, "/api/v1/network-reset"}: s.handleNetworkReset,
-		{http.MethodGet, "/api/v1/sni-observe"}:    s.handleSNIObserveGet,
-		{http.MethodPost, "/api/v1/sni-observe"}:   s.handleSNIObservePost,
+		{http.MethodGet, "/api/v1/health"}:               s.handleHealth,
+		{http.MethodGet, "/api/v1/status"}:               s.handleNativeStatus,
+		{http.MethodGet, "/api/v1/stats"}:                s.handleStats,
+		{http.MethodGet, "/api/v1/querylog"}:             s.handleQueryLog,
+		{http.MethodGet, "/api/v1/querylog_config"}:      s.handleQueryLogConfigGet,
+		{http.MethodPost, "/api/v1/querylog_config"}:     s.handleQueryLogConfigPost,
+		{http.MethodPost, "/api/v1/querylog/clear"}:      s.handleQueryLogClear,
+		{http.MethodGet, "/api/v1/filtering/status"}:     s.handleFilteringStatus,
+		{http.MethodGet, "/api/v1/filtering/check_host"}: s.handleFilteringCheckHost,
+		{http.MethodPost, "/api/v1/filtering"}:           s.handleNativeFiltering,
+		{http.MethodPost, "/api/v1/cache/clear"}:         s.handleCacheClear,
+		{http.MethodPost, "/api/v1/reload"}:              s.handleReload,
+		{http.MethodPost, "/api/v1/stats-reset"}:         s.handleStatsReset,
+		{http.MethodPost, "/api/v1/network-reset"}:       s.handleNetworkReset,
+		{http.MethodGet, "/api/v1/sni-observe"}:          s.handleSNIObserveGet,
+		{http.MethodPost, "/api/v1/sni-observe"}:         s.handleSNIObservePost,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler, ok := routes[appRouteKey{method: r.Method, path: r.URL.Path}]
