@@ -2,6 +2,7 @@ package com.ccmra.adblockpro.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedInputStream
@@ -80,6 +81,7 @@ class AppControlClientTest {
                     val payloadBytes = payload.toByteArray(Charsets.UTF_8)
                     val reason = when (status) {
                         200 -> "OK"
+                        400 -> "Bad Request"
                         401 -> "Unauthorized"
                         403 -> "Forbidden"
                         else -> "Status"
@@ -285,6 +287,11 @@ class AppControlClientTest {
                 "GET" to "/api/v1/querylog?uid=10504&foo=bar",
                 "GET" to "/api/v1/querylog?uid=10504&uid=10505",
                 "GET" to "/api/v1/querylog?limit=50&limit=10",
+                "GET" to "/api/v1/querylog?verdict=all",
+                "GET" to "/api/v1/querylog?verdict=bogus",
+                "GET" to "/api/v1/querylog?verdict=",
+                "GET" to "/api/v1/querylog?verdict=blocked&verdict=allowed",
+                "GET" to "/api/v1/querylog?uid=10504&verdict=bad",
                 "GET" to "/api/v1/querylog?",
                 "GET" to "/api/v1/querylog#frag",
                 "POST" to "/api/v1/querylog",
@@ -428,5 +435,112 @@ class AppControlClientTest {
         assertTrue(result.transportUnavailable)
         assertTrue(result.entries.isEmpty())
         assertTrue(result.error.isNotBlank())
+    }
+
+    @Test
+    fun `querylog verdict param is normalized validated and passed to server`() {
+        val sampleBody = """{"oldest":"2026-12-16T12:00:00Z","data":[{"question":{"name":"ads.example.com","type":"A"},"reason":"FilteredBlackList","rule":"||ads.example.com^","client_uid":10504,"elapsedMs":"4","time":"2026-12-16T12:00:01Z"}]}"""
+        val server = TestServer { 200 to sampleBody }
+        try {
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    ShellResult(true, """{"port":${server.port},"token":"verdict-token"}""", "")
+                },
+            )
+
+            assertTrue(client.request("GET", "/api/v1/querylog?verdict=blocked").ok)
+            assertTrue(client.request("GET", "/api/v1/querylog?verdict=whitelisted&limit=50&uid=10504").ok)
+            assertTrue(client.fetchQueryLog(uid = 10504, limit = 50, verdict = " BLOCKED ").ok)
+            assertTrue(client.fetchQueryLog(uid = null, limit = 200, verdict = "allowed").ok)
+            assertTrue(client.fetchQueryLog(uid = null, limit = 200, verdict = "whitelisted").ok)
+            assertTrue(client.fetchQueryLog(uid = null, limit = 200, verdict = "rewritten").ok)
+            assertTrue(client.fetchQueryLog(uid = 10504, limit = 50, verdict = "all").ok)
+            assertTrue(client.fetchQueryLog(uid = 10504, limit = 50, verdict = "  ").ok)
+
+            val invalid = client.fetchQueryLog(uid = 10504, limit = 50, verdict = "bogus")
+            assertFalse("invalid verdict must be rejected locally", invalid.ok)
+            assertFalse(invalid.transportUnavailable)
+            assertTrue(invalid.entries.isEmpty())
+
+            assertEquals("blocked", normalizeQueryLogVerdict(" BLOCKED "))
+            assertNull(normalizeQueryLogVerdict("all"))
+            assertNull(normalizeQueryLogVerdict(""))
+            assertNull(normalizeQueryLogVerdict("bogus"))
+
+            assertEquals(
+                listOf(
+                    "/api/v1/querylog?verdict=blocked",
+                    "/api/v1/querylog?verdict=whitelisted&limit=50&uid=10504",
+                    "/api/v1/querylog?uid=10504&limit=50&verdict=blocked",
+                    "/api/v1/querylog?limit=200&verdict=allowed",
+                    "/api/v1/querylog?limit=200&verdict=whitelisted",
+                    "/api/v1/querylog?limit=200&verdict=rewritten",
+                    "/api/v1/querylog?uid=10504&limit=50",
+                    "/api/v1/querylog?uid=10504&limit=50",
+                ),
+                server.requests.map { it.path },
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `fetchQueryLog falls back once without verdict on 400 from older core`() {
+        val sampleBody = """{"oldest":"2026-12-16T12:00:00Z","data":[{"question":{"name":"ads.example.com","type":"A"},"reason":"FilteredBlackList","rule":"||ads.example.com^","client_uid":10504,"elapsedMs":"4","time":"2026-12-16T12:00:01Z"}]}"""
+        val server = TestServer { request ->
+            if (request.path.contains("verdict=")) {
+                400 to """{"error":"unsupported verdict parameter"}"""
+            } else {
+                200 to sampleBody
+            }
+        }
+        try {
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    ShellResult(true, """{"port":${server.port},"token":"fallback-token"}""", "")
+                },
+            )
+
+            val result = client.fetchQueryLog(uid = 10504, limit = 50, verdict = "blocked")
+
+            assertTrue("expected fallback without verdict to succeed", result.ok)
+            assertFalse(result.transportUnavailable)
+            assertEquals(1, result.entries.size)
+            assertEquals("ads.example.com", result.entries[0].domain)
+            assertEquals(
+                listOf(
+                    "/api/v1/querylog?uid=10504&limit=50&verdict=blocked",
+                    "/api/v1/querylog?uid=10504&limit=50",
+                ),
+                server.requests.map { it.path },
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `fetchQueryLog does not retry 400 when verdict was not sent`() {
+        val server = TestServer { 400 to """{"error":"bad request"}""" }
+        try {
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    ShellResult(true, """{"port":${server.port},"token":"no-retry-token"}""", "")
+                },
+            )
+
+            val result = client.fetchQueryLog(uid = 10504, limit = 50, verdict = null)
+
+            assertFalse(result.ok)
+            assertFalse(result.transportUnavailable)
+            assertEquals(1, server.requests.size)
+            assertEquals("/api/v1/querylog?uid=10504&limit=50", server.requests[0].path)
+        } finally {
+            server.stop()
+        }
     }
 }
