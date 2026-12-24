@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +101,7 @@ fun HomeScreen(
     onEnableIpv6Smart: () -> Unit = {},
     onInstallBundledCompanion: () -> Unit = {},
     onQuickAllowDomain: (String) -> Unit = {},
+    onInspectDomainInQueryLog: (String) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onRunDiagnose: () -> Unit,
     onNavigateTab: (MainTab) -> Unit,
@@ -108,6 +110,7 @@ fun HomeScreen(
     val tokens = LocalAppTokens.current
     val style = LocalUiStyle.current
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var showTopBlockedModal by remember { mutableStateOf(false) }
     val core = snapshot?.core
     val module = snapshot?.module
@@ -624,18 +627,32 @@ fun HomeScreen(
                                     .background(tokens.accent.copy(alpha = if (idx < 3) 0.85f else 0.50f)),
                             )
                         }
-                        Row(
+                        FlowRow(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = 30.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FilterPillButton(
-                                label = "复制",
+                                label = "查记录",
                                 selected = false,
                                 onClick = {
-                                    clipboard.setText(AnnotatedString(item.domain))
-                                    onShowMessage("已复制 ${item.domain}")
+                                    showTopBlockedModal = false
+                                    onInspectDomainInQueryLog(item.domain)
+                                },
+                            )
+                            FilterPillButton(
+                                label = "问 AI",
+                                selected = false,
+                                onClick = {
+                                    val prompt = AppDataParsers.buildExternalAiPrompt(listOf(item.domain))
+                                    if (prompt == null) {
+                                        onShowMessage("该域名无法生成 AI 分析模板")
+                                    } else if (!shareTextToExternalApp(context, prompt, "分享给外部 AI")) {
+                                        clipboard.setText(AnnotatedString(prompt))
+                                        onShowMessage("已复制 AI 分析模板")
+                                    }
                                 },
                             )
                             FilterPillButton(
@@ -643,6 +660,14 @@ fun HomeScreen(
                                 selected = false,
                                 enabled = busyAction == null,
                                 onClick = { onQuickAllowDomain(item.domain) },
+                            )
+                            FilterPillButton(
+                                label = "复制",
+                                selected = false,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(item.domain))
+                                    onShowMessage("已复制 ${item.domain}")
+                                },
                             )
                         }
                     }

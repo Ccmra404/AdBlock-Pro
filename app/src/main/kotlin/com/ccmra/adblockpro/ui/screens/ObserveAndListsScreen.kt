@@ -175,6 +175,9 @@ fun ObserveAndListsScreen(
     sharedRulesError: String? = null,
     subscriptionNames: Map<Long, String> = emptyMap(),
     openSharedRulesTrigger: Int = 0,
+    pendingQueryLogDomain: String? = null,
+    pendingQueryLogToken: Int = 0,
+    onConsumePendingQueryLogDomain: () -> Unit = {},
     isActiveTab: Boolean = true,
     busyAction: String?,
     onShowMessage: (String) -> Unit = {},
@@ -285,6 +288,15 @@ fun ObserveAndListsScreen(
             onOpenSharedRules()
             showSharedDialog = true
         }
+    }
+
+    LaunchedEffect(pendingQueryLogToken, pendingQueryLogDomain) {
+        val target = pendingQueryLogDomain?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        observeMode = 1
+        liveSearch = target
+        liveVerdict = VerdictFilter.ALL
+        if (queryLogEnabled != false) onRefreshQueryLog()
+        onConsumePendingQueryLogDomain()
     }
 
     LaunchedEffect(lifecycleOwner, isActiveTab, observeMode, autoRefresh, selectedUid, queryLogEnabled) {
@@ -2152,7 +2164,7 @@ private fun formatQueryTimestamp(raw: String): String {
     }.getOrElse { raw }
 }
 
-private fun shareTextToExternalApp(
+internal fun shareTextToExternalApp(
     context: Context,
     text: String,
     chooserTitle: String,
