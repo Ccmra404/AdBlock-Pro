@@ -77,7 +77,7 @@ func TestFreshConfigUsesOnlyTheTwoBundledRemoteRuleSources(t *testing.T) {
  for _, want := range []string{
   "url: https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward",
   "url: https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt",
-  "name: AWAvenue Ads (Wang Fugui mirror)",
+  "name: 秋风 AdGuard 全规则",
   "url: /data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt",
  } { if !strings.Contains(config,want) {t.Errorf("fresh config is missing %q",want)} }
  for _, unwanted := range []string{"anti-ad.net", "AdGuardSDNSFilter", "filter_29.txt", "Adguard-Only.Ads.txt"} {

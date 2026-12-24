@@ -18,7 +18,7 @@ const oldAwaAdsGcore = 'https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-R
 const antiAd = 'https://anti-ad.net/easylist.txt';
 const custom = 'https://example.org/filter.txt';
 const shared = 'shared';
-const goodbye = 'https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt';
+const goodbye = 'https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt';
 
 test('GOODBYEADS is optional and its complete pair can be enabled, renamed and removed without changing other selections', t => {
   const f = fixture(t, { sourcesV2: base + '\nshared\n' });

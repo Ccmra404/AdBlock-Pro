@@ -50,8 +50,8 @@ source_id() {
   case "$1" in
     https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward) echo 10007 ;;
     https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt) echo awa-full ;;
-    https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt) echo goodbyeads ;;
-    https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt) echo goodbyeads-allow ;;
+    https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt) echo goodbyeads ;;
+    https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/allow.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt) echo goodbyeads-allow ;;
     shared) echo shared ;;
     *) return 1 ;;
   esac
@@ -79,7 +79,7 @@ case "$1" in
       case "$source_ref" in *[!0-9a-f]*) ;; *) ref_allowed=1 ;; esac
     fi
     if [ "$ref_allowed" = 1 ]; then
-      registry_urls="$registry_urls https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@$source_ref/rules/source-registry.tsv https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@$source_ref/rules/source-registry.tsv https://ghfast.top/raw.githubusercontent.com/Ccmra404/AdBlock-Pro/$source_ref/rules/source-registry.tsv"
+      registry_urls="$registry_urls https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@$source_ref/rules/source-registry.tsv https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@$source_ref/rules/source-registry.tsv https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/$source_ref/rules/source-registry.tsv"
     fi
     for registry_url in $registry_urls; do
       if "$CURL" --cacert "$AGH/certs/cacert.pem" --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 3 --max-time 6 --max-filesize 16384 "$registry_url" -o "$temp" && valid_registry "$temp"; then

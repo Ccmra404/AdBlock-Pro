@@ -6,7 +6,7 @@ BOOTSTRAP=${ABP_BOOTSTRAP:-$AGH/bin/adblock-bootstrap}
 . "$MODDIR/scripts/compat.sh" || exit 1
 REWARD=https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
 AWAVENUE=https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt
-GOODBYEADS=https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt
+GOODBYEADS=https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt
 LEGACY_REWARD=https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
 LEGACY_REWARD_CDN=https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward
 LEGACY_REWARD_GCORE=https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward
@@ -50,7 +50,7 @@ valid_custom_url() {
   case "$authority" in ''|*@*) return 1 ;; esac
 }
 is_builtin() {
-  case "$1" in "$REWARD"|"$AWAVENUE"|"$GOODBYEADS"|"$ANTIAD"|"$ADGUARD"|"$HAGEZI_LIGHT"|"$HAGEZI_PRO_MINI") return 0 ;; *) return 1 ;; esac
+  case "$1" in "$REWARD"|"$AWAVENUE"|"$GOODBYEADS"|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|"$ANTIAD"|"$ADGUARD"|"$HAGEZI_LIGHT"|"$HAGEZI_PRO_MINI") return 0 ;; *) return 1 ;; esac
 }
 valid_source_ref() {
   [ "$1" = "$SHARED_SOURCE" ] || valid_custom_url "$1"
@@ -73,7 +73,7 @@ source_label() {
   case "$1" in
     "$REWARD") printf '10007 基础广告规则' ;;
     "$AWAVENUE") printf '秋风 AdGuard 全规则' ;;
-    "$GOODBYEADS") printf 'GOODBYEADS DNS（含配套放行）' ;;
+    "$GOODBYEADS"|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt) printf 'GOODBYEADS DNS（含配套放行）' ;;
     "$ANTIAD") printf 'anti-AD DNS（中文广告及隐私）' ;;
     "$ADRULES") printf 'AdRules DNS（约 20 万条 · 高内存）' ;;
     "$ADGUARD") printf 'AdGuard DNS' ;;

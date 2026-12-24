@@ -1197,7 +1197,7 @@ source_name() {
     https://lingeringsound.github.io/10007_auto/reward|https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward|https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward|https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward) printf '10007 保留广告奖励' ;;
     https://lingeringsound.github.io/10007_auto/adb.txt|https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/adb.txt|https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/adb.txt) printf '10007 基础广告规则' ;;
     https://raw.githubusercontent.com/lingeringsound/10007_auto/master/adb.txt) printf '10007 基础广告规则' ;;
-    https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt) printf '秋风 AdGuard 全规则（王富贵镜像）' ;;
+    https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt) printf '秋风 AdGuard 全规则' ;;
     https://script.cx.ms/awavenue/AWAvenue-Ads-Rule-Adguard.txt) printf '秋风 AdGuard 全规则（CXPLAY 镜像）' ;;
     https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/AWAvenue-Ads-Rule.txt) printf '秋风 AdGuard 全规则' ;;
     https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/AWAvenue-Ads-Rule.txt) printf '秋风广告规则' ;;
@@ -1206,22 +1206,24 @@ source_name() {
     https://adguardteam.github.io/HostlistsRegistry/assets/filter_29.txt) printf 'AdRules DNS' ;;
     https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt) printf 'AdGuard DNS' ;;
     shared) printf '共享抓包规则' ;;
-    https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt) printf 'GOODBYEADS DNS（含配套放行）' ;;
+    https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt) printf 'GOODBYEADS DNS（含配套放行）' ;;
     *) host=${1#https://}; host=${host%%/*}; printf '%s' "$host" ;;
   esac
 }
 source_mirror_urls() {
   case "$1" in
     https://anti-ad.net/easylist.txt)
-      printf '%s\n' 'https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt' 'https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-easylist.txt' ;;
+      printf '%s\n' 'https://gcore.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt' 'https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt' 'https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-easylist.txt' ;;
     https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt)
-      printf '%s\n' 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt' ;;
+      printf '%s\n' 'https://gcore.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt' 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt' ;;
     https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt)
       printf '%s\n' 'https://gcore.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/pro.mini.txt' ;;
+    https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt|https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/allow.txt)
+      printf '%s\n' "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/${1##*/}" "https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" "https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/${1##*/}" ;;
     https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt)
       printf '%s\n' "https://${1#https://ghfast.top/}" "https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" "https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" ;;
     https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt)
-      printf '%s\n' "https://ghfast.top/${1#https://}" "https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" "https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" ;;
+      printf '%s\n' "https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" "https://edgeone.gh-proxy.org/${1}" "https://cdn.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/${1##*/}" ;;
     https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward)
       printf '%s\n' 'https://lingeringsound.github.io/10007_auto/reward' 'https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward' 'https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward' 'https://gcore.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward' ;;
     https://lingeringsound.github.io/10007_auto/reward)
@@ -1248,7 +1250,8 @@ source_mirror_urls() {
       printf '%s\n' 'https://script.cx.ms/awavenue/AWAvenue-Ads-Rule-Adguard.txt' 'https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt' 'https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/AWAvenue-Ads-Rule.txt' ;;
     https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Adguard-Only.Ads.txt)
       printf 'https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/Filters/AWAvenue-Ads-Rule-Adguard-Only.Ads.txt' ;;
-    https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt) printf 'https://raw.githubusercontent.com/AdguardTeam/AdGuardSDNSFilter/gh-pages/Filters/filter.txt' ;;
+    https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt)
+      printf '%s\n' 'https://gcore.jsdelivr.net/gh/AdguardTeam/AdGuardSDNSFilter@gh-pages/Filters/filter.txt' 'https://raw.githubusercontent.com/AdguardTeam/AdGuardSDNSFilter/gh-pages/Filters/filter.txt' ;;
     *) return 1 ;;
   esac
 }
@@ -1445,7 +1448,7 @@ download_source() {
   [ -n "${CURL:-}" ] || CURL=$(abp_find_curl) || return 1
   source_budget=20; source_started=; source_policy=normal
   case "$url" in
-    https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt|https://anti-ad.net/easylist.txt|https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt)
+    https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt|https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/allow.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/allow.txt|https://anti-ad.net/easylist.txt|https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt|https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt)
       source_budget=200; source_policy=large
       if read -r source_started _ 2>/dev/null < /proc/uptime; then
         source_started=${source_started%%.*}
@@ -1486,7 +1489,7 @@ download_rule_source() (
   source_url=$1; target=$2; label=$3
   download_source "$source_url" "$target" "$label" || return 1
   case "$source_url" in
-    https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt) ;;
+    https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt|https://ghfast.top/raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt|https://raw.githubusercontent.com/8680/GOODBYEADS/master/data/rules/dns.txt) ;;
     *) return 0 ;;
   esac
   allow_url=${source_url%/dns.txt}/allow.txt

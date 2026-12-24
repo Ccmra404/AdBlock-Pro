@@ -8,7 +8,7 @@ import { rootFixture, shellPath } from './shell-fixture.mjs';
 const bundle = readFileSync(new URL('../rules/source-registry.tsv', import.meta.url), 'utf8');
 const reward = 'https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward';
 const updated = 'https://rules.example.org/reward.txt';
-const next = bundle.replace('revision: 2026102801', 'revision: 2026102802').replace(reward, updated);
+const next = bundle.replace('revision: 2026122401', 'revision: 2026122402').replace(reward, updated);
 
 function fixture(t, { reference = 'main' } = {}) {
   const root = rootFixture(t); root.addBusybox('Magisk');
