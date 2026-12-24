@@ -422,4 +422,27 @@ class AppDataParsersTest {
         val trimmed = AppDataParsers.appendSuspectDomains(withEmoji, emptyList(), maxChars = 2000)
         assertEquals(1999, trimmed.length)
     }
+
+    @Test
+    fun buildsExternalAiPromptAndFormatsDomainsForCopy() {
+        assertEquals(null, AppDataParsers.buildExternalAiPrompt(emptyList()))
+        assertEquals(null, AppDataParsers.buildExternalAiPrompt(listOf("", "   ", "bad domain;rm")))
+        assertEquals(null, AppDataParsers.formatDomainsForCopy(listOf("", "not a domain")))
+
+        val input = listOf(
+            "Ads.Example.COM.",
+            "ads.example.com",
+            "bad;domain",
+            "api.example.com",
+        )
+        assertEquals("ads.example.com\napi.example.com", AppDataParsers.formatDomainsForCopy(input))
+        assertEquals("ads.example.com", AppDataParsers.formatDomainsForCopy(listOf("Ads.Example.COM.")))
+
+        val prompt = AppDataParsers.buildExternalAiPrompt(input)
+        assertNotNull(prompt)
+        assertTrue(prompt!!.contains("[拦截名单]"))
+        assertTrue(prompt.contains("[放行名单]"))
+        assertTrue(prompt.endsWith("候选域名：\nads.example.com\napi.example.com"))
+        assertFalse(prompt.contains("bad;domain"))
+    }
 }

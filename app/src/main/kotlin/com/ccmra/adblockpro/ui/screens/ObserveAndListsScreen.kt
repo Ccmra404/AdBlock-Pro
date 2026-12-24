@@ -1,6 +1,7 @@
 package com.ccmra.adblockpro.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.util.LruCache
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -195,8 +197,38 @@ fun ObserveAndListsScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.CHINA) }
+    val copyDomainsToClipboard: (List<String>) -> Unit = { domains ->
+        val text = AppDataParsers.formatDomainsForCopy(domains)
+        if (text == null) {
+            onShowMessage("暂无可复制的有效域名")
+        } else {
+            val count = text.lineSequence().count()
+            clipboard.setText(AnnotatedString(text))
+            onShowMessage(if (count == 1) "已复制 $text" else "已复制 $count 个所选域名")
+        }
+    }
+    val copyExternalAiPrompt: (List<String>) -> Unit = { domains ->
+        val prompt = AppDataParsers.buildExternalAiPrompt(domains)
+        if (prompt == null) {
+            onShowMessage("请先选择有效的域名")
+        } else {
+            clipboard.setText(AnnotatedString(prompt))
+            onShowMessage("已复制 AI 分析模板和所选域名")
+        }
+    }
+    val shareExternalAiPrompt: (List<String>) -> Unit = { domains ->
+        val prompt = AppDataParsers.buildExternalAiPrompt(domains)
+        if (prompt == null) {
+            onShowMessage("请先选择有效的域名")
+        } else if (!shareTextToExternalApp(context, prompt, "分享给外部 AI")) {
+            clipboard.setText(AnnotatedString(prompt))
+            onShowMessage("无法调起系统分享，已复制 AI 分析模板到剪贴板")
+        }
+    }
 
     var observeMode by rememberSaveable { mutableIntStateOf(0) } // 0 = 定时观察, 1 = 实时查询流
     var listTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 拦截名单, 1 = 放行名单
@@ -887,6 +919,36 @@ fun ObserveAndListsScreen(
                                         },
                                     )
                                 }
+                                val orderedSelectedDomains = remember(rankedResults, selectedObservedDomains) {
+                                    rankedResults.map { it.domain }.filter { it in selectedObservedDomains }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilterPillButton(
+                                        label = "分享给外部 AI",
+                                        selected = false,
+                                        enabled = orderedSelectedDomains.isNotEmpty(),
+                                        onClick = { shareExternalAiPrompt(orderedSelectedDomains) },
+                                    )
+                                    FilterPillButton(
+                                        label = "复制给外部 AI",
+                                        selected = false,
+                                        enabled = orderedSelectedDomains.isNotEmpty(),
+                                        onClick = { copyExternalAiPrompt(orderedSelectedDomains) },
+                                    )
+                                    FilterPillButton(
+                                        label = "复制域名",
+                                        selected = false,
+                                        enabled = orderedSelectedDomains.isNotEmpty(),
+                                        onClick = { copyDomainsToClipboard(orderedSelectedDomains) },
+                                    )
+                                }
                                 Spacer(Modifier.height(8.dp))
                                 if (visibleResults.isEmpty()) {
                                     Text(
@@ -916,6 +978,7 @@ fun ObserveAndListsScreen(
                                         },
                                         onBlock = { onAddPersonalDomain(true, item.domain) },
                                         onAllow = { onAddPersonalDomain(false, item.domain) },
+                                        onCopyDomain = { copyDomainsToClipboard(listOf(item.domain)) },
                                     )
                                     if (idx < visibleResults.lastIndex) DualDivider()
                                 }
@@ -1300,6 +1363,12 @@ fun ObserveAndListsScreen(
                 detailQueryTarget = null
                 onRequestAiAnalysis(listOf(entry.domain), entry.blocked)
             },
+            onShareExternalAi = {
+                shareExternalAiPrompt(listOf(entry.domain))
+            },
+            onCopyExternalAi = {
+                copyExternalAiPrompt(listOf(entry.domain))
+            },
             onDismiss = { detailQueryTarget = null },
         )
     }
@@ -1382,6 +1451,7 @@ private fun TimedObservationRow(
     onToggleSelect: (Boolean) -> Unit,
     onBlock: () -> Unit,
     onAllow: () -> Unit,
+    onCopyDomain: () -> Unit = {},
 ) {
     val tokens = LocalAppTokens.current
     val sdk = sdkHint
@@ -1413,7 +1483,10 @@ private fun TimedObservationRow(
                 color = tokens.onCanvas,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onCopyDomain),
             )
             if (item.source.equals("sni", ignoreCase = true)) {
                 StatusPill(
@@ -1451,17 +1524,49 @@ private fun TimedObservationRow(
             )
         }
         Spacer(Modifier.height(3.dp))
-        Text(
-            text = buildString {
-                append("${item.count} 次请求")
-                if (sdk != null) append(" · 疑似 $sdk")
-                if (item.ruleText.isNotBlank()) append(" · ${item.ruleText}")
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.onCanvasSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = buildString {
+                    append("${item.count} 次请求")
+                    if (sdk != null) append(" · 疑似 $sdk")
+                    if (item.ruleText.isNotBlank()) append(" · ${item.ruleText}")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.onCanvasSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onCopyDomain),
+                shape = RoundedCornerShape(8.dp),
+                color = tokens.cardHigh,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "复制域名",
+                        tint = tokens.onCanvasSecondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "复制",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.onCanvasSecondary,
+                    )
+                }
+            }
+        }
         if (actions.hasAny) {
             Spacer(Modifier.height(6.dp))
             Row(
@@ -1882,6 +1987,8 @@ private fun QueryDetailModal(
     onBlock: () -> Unit,
     onAllow: () -> Unit,
     onAiAnalyze: () -> Unit,
+    onShareExternalAi: () -> Unit = {},
+    onCopyExternalAi: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
@@ -1956,6 +2063,16 @@ private fun QueryDetailModal(
                         selected = false,
                         enabled = !aiRunning && !busy && !observationRunning,
                         onClick = onAiAnalyze,
+                    )
+                    FilterPillButton(
+                        label = "分享给外部 AI",
+                        selected = false,
+                        onClick = onShareExternalAi,
+                    )
+                    FilterPillButton(
+                        label = "复制给外部 AI",
+                        selected = false,
+                        onClick = onCopyExternalAi,
                     )
                 }
                 Row(
@@ -2033,6 +2150,23 @@ private fun formatQueryTimestamp(raw: String): String {
             .atZone(java.time.ZoneId.systemDefault())
             .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US))
     }.getOrElse { raw }
+}
+
+private fun shareTextToExternalApp(
+    context: Context,
+    text: String,
+    chooserTitle: String,
+): Boolean = try {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    val chooser = Intent.createChooser(send, chooserTitle)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(chooser)
+    true
+} catch (_: Exception) {
+    false
 }
 
 @Composable
