@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -108,6 +109,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -1777,6 +1779,8 @@ fun DualConfirmDialog(
 ) {
     val tokens = LocalAppTokens.current
     val scaledDensity = LocalDensity.current
+    val modalSnackbar = LocalModalSnackbarHostState.current
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
     val scope = rememberCoroutineScope()
     var dismissing by remember { mutableStateOf(false) }
     ModalPresenceEffect()
@@ -1795,16 +1799,28 @@ fun DualConfirmDialog(
                 }
             }
         }
-        MiuixSuperDialog(
-            title = title,
-            show = show,
-            onDismissRequest = {
-                if (dismissable) requestDismiss() else show.value = true
-            },
-        ) {
-            CompositionLocalProvider(LocalDensity provides scaledDensity) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    body()
+        // Keep the density override outside SuperDialog so its title bar and body share one scale.
+        CompositionLocalProvider(LocalDensity provides scaledDensity) {
+            MiuixSuperDialog(
+                title = title,
+                show = show,
+                modifier = Modifier
+                    .heightIn(max = maxDialogHeight)
+                    .imePadding(),
+                onDismissRequest = {
+                    if (dismissable) requestDismiss() else show.value = true
+                },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    // Callers (LogsScreen / diagnose / SharedRulesDialog) own verticalScroll or
+                    // LazyColumn inside body, so bound the slot with weight instead of nesting a
+                    // second scroll container here.
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                        body()
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1825,6 +1841,12 @@ fun DualConfirmDialog(
                             colors = MiuixButtonDefaults.textButtonColorsPrimary(),
                             modifier = Modifier.weight(1f),
                             cornerRadius = 14.dp,
+                        )
+                    }
+                    if (modalSnackbar != null) {
+                        SnackbarHost(
+                            hostState = modalSnackbar,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -1856,6 +1878,7 @@ fun DualConfirmDialog(
             CompositionLocalProvider(LocalDensity provides scaledDensity) {
                 AnimatedVisibility(
                     visible = visible,
+                    modifier = Modifier.imePadding(),
                     enter = fadeIn(tween(180)) + scaleIn(
                         animationSpec = tween(200, easing = FastOutSlowInEasing),
                         initialScale = 0.93f,
@@ -1866,7 +1889,10 @@ fun DualConfirmDialog(
                     ),
                 ) {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(0.88f),
+                        modifier = Modifier
+                            .fillMaxWidth(0.88f)
+                            .widthIn(max = 380.dp)
+                            .heightIn(max = maxDialogHeight),
                         shape = RoundedCornerShape(28.dp),
                         color = tokens.card,
                         border = null,
@@ -1881,7 +1907,11 @@ fun DualConfirmDialog(
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = tokens.onCanvas,
                             )
-                            body()
+                            // Body callers already contain verticalScroll/LazyColumn; keep the slot
+                            // bounded with weight to avoid nested-scroll IllegalStateException.
+                            Box(modifier = Modifier.weight(1f, fill = false)) {
+                                body()
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End,
@@ -1902,6 +1932,12 @@ fun DualConfirmDialog(
                                         color = if (confirmEnabled && !dismissing) tokens.accent else tokens.onCanvasSecondary.copy(alpha = 0.45f),
                                     )
                                 }
+                            }
+                            if (modalSnackbar != null) {
+                                SnackbarHost(
+                                    hostState = modalSnackbar,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
                         }
                     }
@@ -1943,6 +1979,7 @@ fun DualSheetModal(
     val isDark = LocalIsDarkTheme.current
     val scaledDensity = LocalDensity.current
     val modalSnackbar = LocalModalSnackbarHostState.current
+    val maxModalHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
     val scope = rememberCoroutineScope()
     var dismissing by remember { mutableStateOf(false) }
     ModalPresenceEffect()
@@ -1970,7 +2007,9 @@ fun DualSheetModal(
         ) {
             CompositionLocalProvider(LocalDensity provides scaledDensity) {
                 Box(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding(),
                     contentAlignment = Alignment.Center,
                 ) {
                     AnimatedVisibility(
@@ -1998,7 +2037,7 @@ fun DualSheetModal(
                             modifier = Modifier
                                 .fillMaxWidth(maxWidthFraction)
                                 .then(if (maxWidth != Dp.Unspecified) Modifier.widthIn(max = maxWidth) else Modifier)
-                                .heightIn(max = 600.dp),
+                                .heightIn(max = maxModalHeight),
                             shape = RoundedCornerShape(corner),
                             color = containerBg,
                             border = border,
@@ -2063,20 +2102,24 @@ fun DualSheetModal(
                                         }
                                     }
                                 }
-                                content()
+                                Box(modifier = Modifier.weight(1f, fill = false)) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        content()
+                                    }
+                                }
+                                if (modalSnackbar != null) {
+                                    SnackbarHost(
+                                        hostState = modalSnackbar,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                                 if (footer != null) {
                                     footer()
                                 }
                             }
-                        }
-                    }
-                    if (modalSnackbar != null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                        ) {
-                            SnackbarHost(modalSnackbar)
                         }
                     }
                 }
@@ -2098,37 +2141,42 @@ fun DualSheetModal(
                 }
             }
         }
-        MiuixSuperBottomSheet(
-            show = show,
-            title = title,
-            backgroundColor = tokens.canvas,
-            allowDismiss = dismissable,
-            rightAction = {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(tokens.cardHigh)
-                        .springClickable(
-                            enabled = dismissable && !dismissing,
-                            pressedScale = 0.9f,
-                            onClick = requestDismiss,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
-            },
-            onDismissRequest = {
-                if (dismissable) requestDismiss() else show.value = true
-            },
-        ) {
-            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        // Keep the density override outside SuperBottomSheet so its title bar and content share one scale.
+        CompositionLocalProvider(LocalDensity provides scaledDensity) {
+            MiuixSuperBottomSheet(
+                show = show,
+                title = title,
+                modifier = Modifier
+                    .heightIn(max = maxModalHeight)
+                    .imePadding(),
+                backgroundColor = tokens.canvas,
+                defaultWindowInsetsPadding = false,
+                allowDismiss = dismissable,
+                rightAction = {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(tokens.cardHigh)
+                            .springClickable(
+                                enabled = dismissable && !dismissing,
+                                pressedScale = 0.9f,
+                                onClick = requestDismiss,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                },
+                onDismissRequest = {
+                    if (dismissable) requestDismiss() else show.value = true
+                },
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2142,13 +2190,28 @@ fun DualSheetModal(
                             color = tokens.onCanvasSecondary,
                         )
                     }
-                    content()
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            content()
+                        }
+                    }
+                    if (modalSnackbar != null) {
+                        SnackbarHost(
+                            hostState = modalSnackbar,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     if (footer != null) {
                         footer()
                     }
                 }
             }
         }
+        // Preempt MiuixSuperBottomSheet's unconditional PredictiveBackHandler when locked.
+        BackHandler(enabled = !dismissable) {}
     } else {
         val sheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
@@ -2167,7 +2230,7 @@ fun DualSheetModal(
             }
         }
         ModalBottomSheet(
-            onDismissRequest = { if (dismissable) onDismiss() },
+            onDismissRequest = { if (dismissable && !dismissing) requestDismiss() },
             sheetState = sheetState,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             containerColor = tokens.canvas,
@@ -2179,58 +2242,63 @@ fun DualSheetModal(
             properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissable),
         ) {
             CompositionLocalProvider(LocalDensity provides scaledDensity) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxModalHeight)
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.onCanvas,
+                            )
+                            if (!subtitle.isNullOrBlank()) {
+                                Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = tokens.onCanvas,
-                                )
-                                if (!subtitle.isNullOrBlank()) {
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = tokens.onCanvasSecondary,
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = requestDismiss,
-                                enabled = dismissable && !dismissing,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "关闭",
-                                    tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.onCanvasSecondary,
                                 )
                             }
                         }
-                        content()
-                        if (footer != null) {
-                            footer()
+                        IconButton(
+                            onClick = requestDismiss,
+                            enabled = dismissable && !dismissing,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "关闭",
+                                tint = if (dismissable && !dismissing) tokens.onCanvasSecondary else tokens.onCanvasSecondary.copy(alpha = 0.35f),
+                            )
                         }
                     }
-                    if (modalSnackbar != null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            SnackbarHost(modalSnackbar)
+                            content()
                         }
+                    }
+                    // Keep the in-modal snackbar above the footer so it never covers footer actions.
+                    if (modalSnackbar != null) {
+                        SnackbarHost(
+                            hostState = modalSnackbar,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (footer != null) {
+                        footer()
                     }
                 }
             }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -636,8 +637,8 @@ fun AdBlockProApp(
                         },
                         onCheckDomain = { domain ->
                             if (domainCheckLoading) return@RulesScreen
+                            domainCheckLoading = true
                             scope.launch {
-                                domainCheckLoading = true
                                 try {
                                     domainCheckResult = repository.checkDomain(domain)
                                 } finally {
@@ -786,8 +787,8 @@ fun AdBlockProApp(
                         onRefreshQueryLog = { refreshQueryLog(selectedUid) },
                         onToggleQueryLogEnabled = { enabled ->
                             if (busyAction != null) return@ObserveAndListsScreen
+                            busyAction = "querylog_toggle"
                             scope.launch {
-                                busyAction = "querylog_toggle"
                                 val res = try {
                                     repository.setQueryLogEnabled(enabled)
                                 } finally {
@@ -885,8 +886,8 @@ fun AdBlockProApp(
                         onEmergencyDisableTakeover = { runAction("emergency_off") { repository.setTakeover(false) } },
                         onCheckUpdate = {
                             if (busyAction != null) return@SettingsScreen
+                            busyAction = "check_update"
                             scope.launch {
-                                busyAction = "check_update"
                                 val res = try {
                                     repository.checkModuleUpdate()
                                 } finally {
@@ -1003,10 +1004,10 @@ fun AdBlockProApp(
                                 } else {
                                     activeNoticeIndex = activeNoticeIndex.coerceAtMost(list.lastIndex)
                                 }
+                                openExternalUrl(targetUrl)
                             } else {
                                 showMessage(err)
                             }
-                            openExternalUrl(targetUrl)
                         }
                     }
                 },
@@ -1052,27 +1053,32 @@ fun AdBlockProApp(
                     }
                 },
                 onMarkAllRead = {
-                    val unreadIds = (noticeHistory.ifEmpty { notices }).filter { !it.isRead }.map { it.id }
-                    if (unreadIds.isNotEmpty() && !noticeActionBusy) {
-                        noticeActionBusy = true
-                        scope.launch {
-                            var latestUnread = notices
-                            var lastErr: String? = null
-                            for (id in unreadIds) {
-                                val (list, err) = repository.dismissNotice(id)
-                                if (err != null) {
-                                    lastErr = err
-                                    break
+                    if (!noticeActionBusy) {
+                        val sourceItems = noticeHistory.ifEmpty { notices }
+                        val unreadIds = sourceItems.filter { !it.isRead }.map { it.id }
+                        if (unreadIds.isNotEmpty()) {
+                            val historyWasEmpty = noticeHistory.isEmpty()
+                            noticeActionBusy = true
+                            scope.launch {
+                                var latestUnread = notices
+                                var lastErr: String? = null
+                                for (id in unreadIds) {
+                                    val (list, err) = repository.dismissNotice(id)
+                                    if (err != null) {
+                                        lastErr = err
+                                        break
+                                    }
+                                    latestUnread = list
                                 }
-                                latestUnread = list
-                            }
-                            noticeActionBusy = false
-                            if (lastErr != null) {
-                                showMessage(lastErr)
-                            } else {
-                                notices = latestUnread
-                                val unreadSet = latestUnread.map { it.id }.toSet()
-                                noticeHistory = noticeHistory.map { it.copy(isRead = it.id !in unreadSet) }
+                                noticeActionBusy = false
+                                if (lastErr != null) {
+                                    showMessage(lastErr)
+                                } else {
+                                    notices = latestUnread
+                                    val unreadSet = latestUnread.map { it.id }.toSet()
+                                    val baseHistory = if (historyWasEmpty) sourceItems else noticeHistory
+                                    noticeHistory = baseHistory.map { it.copy(isRead = it.id !in unreadSet) }
+                                }
                             }
                         }
                     }
@@ -1298,20 +1304,6 @@ fun AdBlockProApp(
         }
     }
 
-    val miuixPopupHostWithSnackbar: @Composable () -> Unit = {
-        Box(modifier = Modifier.fillMaxSize()) {
-            MiuixPopupUtils.MiuixPopupHost()
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                SnackbarHost(snackbarHostState)
-            }
-        }
-    }
-
     CompositionLocalProvider(
         LocalModalSnackbarHostState provides snackbarHostState,
         LocalModalPresence provides modalPresence,
@@ -1321,7 +1313,7 @@ fun AdBlockProApp(
                 .fillMaxSize()
                 .background(tokens.canvas),
         ) {
-            val isWide = maxWidth >= 600.dp
+            val isWide = maxWidth >= 600.dp && maxHeight >= 480.dp
             val density = LocalDensity.current
             val imeInsets = WindowInsets.ime
             val imeVisible by remember(imeInsets, density) {
@@ -1329,6 +1321,26 @@ fun AdBlockProApp(
             }
             val modalOpen = modalPresence.isOpen
             val hideBottomBar = imeVisible || modalOpen
+            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val miuixFloatingBarVisible = !isWide && !hideBottomBar
+            val miuixPopupHostWithSnackbar: @Composable () -> Unit = {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    MiuixPopupUtils.MiuixPopupHost()
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                            .padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 14.dp,
+                                bottom = if (miuixFloatingBarVisible) 14.dp + 88.dp else 14.dp,
+                            ),
+                    ) {
+                        SnackbarHost(snackbarHostState)
+                    }
+                }
+            }
             if (isWide) {
                 val wideContent: @Composable (PaddingValues) -> Unit = { innerPadding ->
                     Row(
@@ -1342,22 +1354,29 @@ fun AdBlockProApp(
                             containerColor = tokens.navBar,
                             modifier = Modifier.fillMaxHeight(),
                         ) {
-                            Spacer(Modifier.height(12.dp))
-                            MainTab.entries.forEach { tab ->
-                                val selected = currentTab == tab
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { currentTab = tab },
-                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label, maxLines = 1) },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = tokens.onAccentContainer,
-                                        selectedTextColor = tokens.onCanvas,
-                                        indicatorColor = tokens.accentContainer,
-                                        unselectedIconColor = tokens.onCanvasSecondary,
-                                        unselectedTextColor = tokens.onCanvasSecondary,
-                                    ),
-                                )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Spacer(Modifier.height(12.dp))
+                                MainTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { currentTab = tab },
+                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        label = { Text(tab.label, maxLines = 1) },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = tokens.onAccentContainer,
+                                            selectedTextColor = tokens.onCanvas,
+                                            indicatorColor = tokens.accentContainer,
+                                            unselectedIconColor = tokens.onCanvasSecondary,
+                                            unselectedTextColor = tokens.onCanvasSecondary,
+                                        ),
+                                    )
+                                }
                             }
                         }
                         Column(
@@ -1385,7 +1404,7 @@ fun AdBlockProApp(
                         snackbarHost = {
                             SnackbarHost(
                                 snackbarHostState,
-                                modifier = Modifier.consumeWindowInsets(WindowInsets.navigationBars).imePadding(),
+                                modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
                             )
                         },
                         content = wideContent,
@@ -1403,7 +1422,7 @@ fun AdBlockProApp(
                             .padding(top = innerPadding.calculateTopPadding())
                             .imePadding(),
                     ) {
-                        CompositionLocalProvider(LocalFloatingBottomInset provides if (hideBottomBar) 0.dp else 96.dp) {
+                        CompositionLocalProvider(LocalFloatingBottomInset provides if (hideBottomBar) 0.dp else 88.dp + navBarBottom) {
                             renderTabContent(Modifier.fillMaxSize(), false)
                         }
                         if (!hideBottomBar) {
@@ -1426,7 +1445,7 @@ fun AdBlockProApp(
                     snackbarHost = {
                         SnackbarHost(
                             snackbarHostState,
-                            modifier = Modifier.consumeWindowInsets(WindowInsets.navigationBars).imePadding(),
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
                         )
                     },
                     bottomBar = {
@@ -1438,7 +1457,19 @@ fun AdBlockProApp(
                                         selected = selected,
                                         onClick = { currentTab = tab },
                                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        label = {
+                                            Text(
+                                                text = when (tab) {
+                                                    MainTab.HOME -> "总览"
+                                                    MainTab.RULES -> "规则"
+                                                    MainTab.LISTS -> "名单"
+                                                    MainTab.SETTINGS -> "设置"
+                                                    MainTab.LOGS -> "日志"
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = tokens.onAccentContainer,
                                             selectedTextColor = tokens.onCanvas,
@@ -1622,12 +1653,14 @@ private fun AppTopBar(
     ) {
         Crossfade(
             targetState = currentTab,
+            modifier = Modifier.weight(1f),
             animationSpec = tween(120),
             label = "topBarTitle",
         ) { tab ->
             if (isMiuix) {
                 if (tab == MainTab.HOME) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -1655,6 +1688,9 @@ private fun AppTopBar(
                                 letterSpacing = (-0.2).sp,
                             ),
                             color = tokens.onCanvas,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         PulsingStatusDot(
                             color = when (statusTone) {
@@ -1675,6 +1711,8 @@ private fun AppTopBar(
                             letterSpacing = (-0.2).sp,
                         ),
                         color = tokens.onCanvas,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 2.dp),
                     )
                 }
@@ -1687,7 +1725,11 @@ private fun AppTopBar(
                         letterSpacing = (-0.3).sp,
                     ),
                     color = tokens.onCanvas,
-                    modifier = Modifier.padding(start = 2.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(start = 2.dp)
+                        .fillMaxWidth(),
                 )
             }
         }
@@ -1789,6 +1831,14 @@ private fun NoticeSpotlightDialog(
     var visible by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
+    // If dismissNotice fails, busy returns to false while the exit animation already hid the
+    // dialog; restore visibility so the spotlight never becomes an unclosable permanent overlay.
+    LaunchedEffect(busy) {
+        if (!busy && closing) {
+            closing = false
+            visible = true
+        }
+    }
 
     fun animateAndRun(action: () -> Unit) {
         if (busy || closing) return
@@ -1815,14 +1865,15 @@ private fun NoticeSpotlightDialog(
         }
 
         CompositionLocalProvider(LocalDensity provides scaledDensity) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn(tween(180)) +
-                    scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.97f) +
-                    slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 28 },
-                exit = fadeOut(tween(130)) +
-                    scaleOut(tween(130), targetScale = 0.97f),
-            ) {
+            Box(contentAlignment = Alignment.Center) {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = fadeIn(tween(180)) +
+                        scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.97f) +
+                        slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 28 },
+                    exit = fadeOut(tween(130)) +
+                        scaleOut(tween(130), targetScale = 0.97f),
+                ) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth(0.76f)
@@ -1975,6 +2026,18 @@ private fun NoticeSpotlightDialog(
                         }
                     }
                 }
+                }
+                LocalModalSnackbarHostState.current?.let {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(0.86f)
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        SnackbarHost(it)
+                    }
+                }
             }
         }
     }
@@ -2027,7 +2090,7 @@ private fun NoticeHistoryModal(
                 DualTonalButton(
                     text = "全部标为已读",
                     onClick = onMarkAllRead,
-                    enabled = !busy,
+                    enabled = !busy && !loading,
                 )
             }
         }
