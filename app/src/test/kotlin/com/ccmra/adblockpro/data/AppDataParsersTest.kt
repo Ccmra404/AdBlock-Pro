@@ -29,7 +29,7 @@ class AppDataParsersTest {
         val json = """
             {"enabled":true,"filters":[
               {"id":1,"name":"AdBlock Pro 共享抓包规则","url":"/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt","enabled":true,"rules_count":39},
-              {"id":2,"name":"秋风规则","url":"/data/adb/adblockpro/bin/userfilters/adblock-pro-source-abc.txt","enabled":true,"rules_count":984,"last_updated":"2026-12-15T13:52:50Z","status":"ok"}
+              {"id":2,"name":"秋风规则","url":"/data/adb/adblockpro/bin/userfilters/adblock-pro-source-abc.txt","enabled":true,"rules_count":984,"duplicate_rules":17,"last_updated":"2026-12-15T13:52:50Z","status":"ok"}
             ],"whitelist_filters":[]}
         """.trimIndent()
 
@@ -40,6 +40,7 @@ class AppDataParsersTest {
         assertEquals(1, subs.size)
         assertEquals("秋风规则", subs[0].name)
         assertEquals(984, subs[0].rulesCount)
+        assertEquals(17, subs[0].duplicateRules)
         assertEquals("https://cdn.uura.cn/awa.txt", subs[0].rawAddress)
     }
 

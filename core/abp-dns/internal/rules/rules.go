@@ -88,9 +88,10 @@ type rewriteEntry struct {
 
 // LoadStats summarizes one LoadList call.
 type LoadStats struct {
-	Lines   int
-	Added   int
-	Skipped int
+	Lines      int
+	Added      int
+	Skipped    int
+	Duplicates int
 }
 
 type priority int
@@ -659,11 +660,13 @@ func (e *Engine) LoadList(listID string, personal bool, r io.Reader) (LoadStats,
 			line = strings.TrimPrefix(line, "\ufeff")
 			first = false
 		}
+		beforeDup := e.duplicates
 		if e.addLineLocked(listIdx, personal, line) {
 			stats.Added++
 		} else {
 			stats.Skipped++
 		}
+		stats.Duplicates += e.duplicates - beforeDup
 		// Periodically yield the write lock so concurrent Match calls stay
 		// responsive while loading large lists.
 		if stats.Lines&1023 == 0 {
@@ -723,11 +726,13 @@ func (e *Engine) LoadRewriteList(listID string, r io.Reader) (LoadStats, error) 
 			line = strings.TrimPrefix(line, "\ufeff")
 			first = false
 		}
+		beforeDup := e.duplicates
 		if added := e.addRewriteLineLocked(listIdx, line); added > 0 {
 			stats.Added += added
 		} else {
 			stats.Skipped++
 		}
+		stats.Duplicates += e.duplicates - beforeDup
 		if stats.Lines&1023 == 0 {
 			e.mu.Unlock()
 			locked = false

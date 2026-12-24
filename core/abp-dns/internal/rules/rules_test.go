@@ -645,15 +645,21 @@ func TestLoadRewriteListAndMatchRewrite(t *testing.T) {
 
 func TestDuplicateCountCrossSubscription(t *testing.T) {
 	e := New()
-	loadLines(t, e, "subA", false,
+	subAStats, err := e.LoadList("subA", false, strings.NewReader(strings.Join([]string{
 		"||ads.example^",
 		"0.0.0.0 tracker.example",
 		"@@||safe.example^",
 		"||ad*.cdn.example^",
 		"||typed.example^$dnstype=A",
 		"||shared.example^",
-	)
-	loadLines(t, e, "subB", false,
+	}, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subAStats.Added != 6 || subAStats.Duplicates != 0 {
+		t.Fatalf("subA stats = %+v, want Added=6 Duplicates=0", subAStats)
+	}
+	subBStats, err := e.LoadList("subB", false, strings.NewReader(strings.Join([]string{
 		"||ads.example^",            // dup #1: same adblock domain across lists
 		"ADS.Example.",              // dup #2: normalized plain domain in same suffix bucket
 		"127.0.0.1 TRACKER.example", // dup #3: hosts exact duplicate across lists
@@ -665,7 +671,13 @@ func TestDuplicateCountCrossSubscription(t *testing.T) {
 		"@@||shared.example^",           // allow bucket != block bucket
 		"||shared.example^$important",   // important bucket != block bucket
 		"||tracker.example^",            // suffix != exact hosts
-	)
+	}, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subBStats.Added != 4 || subBStats.Duplicates != 6 {
+		t.Fatalf("subB stats = %+v, want Added=4 Duplicates=6", subBStats)
+	}
 	// Personal block sits in a higher priority band than subscription block.
 	loadLines(t, e, "personal", true,
 		"||ads.example^",
@@ -674,8 +686,12 @@ func TestDuplicateCountCrossSubscription(t *testing.T) {
 	if _, err := e.LoadRewriteList("rwA", strings.NewReader("140.82.114.4 github.com\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.LoadRewriteList("rwB", strings.NewReader("140.82.114.4 github.com\n140.82.114.3 github.com\n")); err != nil {
+	rwBStats, err := e.LoadRewriteList("rwB", strings.NewReader("140.82.114.4 github.com\n140.82.114.3 github.com\n"))
+	if err != nil {
 		t.Fatal(err)
+	}
+	if rwBStats.Added != 1 || rwBStats.Duplicates != 1 {
+		t.Fatalf("rwB stats = %+v, want Added=1 Duplicates=1", rwBStats)
 	}
 
 	// Effective rules: 6 (subA) + 4 unique (subB) + 1 (personal) + 2 (rewrites) = 13.

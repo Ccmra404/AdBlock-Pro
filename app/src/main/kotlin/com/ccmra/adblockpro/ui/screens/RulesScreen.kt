@@ -858,8 +858,13 @@ fun RulesScreen(
                     sub.enabled && sub.listType == "block" && filterHits.isNotEmpty() -> " · 本周未命中"
                     else -> ""
                 }
+                val detailDupSuffix = if (sub.enabled && sub.duplicateRules > 0) {
+                    " · 已去重 ${numberFmt.format(sub.duplicateRules)} 条"
+                } else {
+                    ""
+                }
                 Text(
-                    text = "类型：$detailType · ${sub.rulesCount?.let { "${numberFmt.format(it)} $countUnit" } ?: "待更新"}$detailHitSuffix",
+                    text = "类型：$detailType · ${sub.rulesCount?.let { "${numberFmt.format(it)} $countUnit" } ?: "待更新"}$detailDupSuffix$detailHitSuffix",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
@@ -999,6 +1004,9 @@ private fun SubscriptionRow(
                 val unit = if (sub.isRewrite) "条映射" else "条规则"
                 add("${numberFmt.format(it)} $unit")
             }
+        }
+        if (sub.enabled && sub.duplicateRules > 0) {
+            add("已去重 ${numberFmt.format(sub.duplicateRules)} 条")
         }
         when {
             weeklyHits != null && weeklyHits > 0L -> add("本周命中 ${numberFmt.format(weeklyHits)} 次")
