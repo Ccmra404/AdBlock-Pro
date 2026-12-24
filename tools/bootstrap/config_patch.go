@@ -66,7 +66,7 @@ func readDNSPolicy(input io.Reader, output io.Writer) error {
 		}
 		if raw, ok := dnsObj["aaaa_policy"]; ok && json.Unmarshal(raw, &s) == nil {
 			switch s {
-			case "off", "nodata_all":
+			case "off", "ipv4_preferred", "nodata_all":
 				aaaaPolicy = s
 			}
 		}
@@ -94,7 +94,7 @@ func patchDNSPolicy(args []string, input io.Reader, output io.Writer) error {
 		return errors.New("invalid boolean policy flag")
 	}
 	switch aaaaPolicy {
-	case "off", "nodata_all":
+	case "off", "ipv4_preferred", "nodata_all":
 	default:
 		return errors.New("invalid aaaa_policy")
 	}

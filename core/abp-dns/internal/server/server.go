@@ -45,6 +45,9 @@ type AAAAPolicy string
 const (
 	// AAAAPolicyOff forwards AAAA queries normally (default).
 	AAAAPolicyOff AAAAPolicy = "off"
+	// AAAAPolicyIPv4Preferred returns authoritative empty NOERROR for AAAA only
+	// when an A record exists for the name, preserving pure-IPv6-only hosts.
+	AAAAPolicyIPv4Preferred AAAAPolicy = "ipv4_preferred"
 	// AAAAPolicyNoDataAll returns authoritative empty NOERROR for allowed,
 	// non-rewritten, non-NAT64 AAAA queries.
 	AAAAPolicyNoDataAll AAAAPolicy = "nodata_all"
@@ -215,7 +218,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.AAAAPolicy = AAAAPolicyOff
 	}
 	switch cfg.AAAAPolicy {
-	case AAAAPolicyOff, AAAAPolicyNoDataAll:
+	case AAAAPolicyOff, AAAAPolicyIPv4Preferred, AAAAPolicyNoDataAll:
 	default:
 		return nil, fmt.Errorf("server: unknown aaaa policy %q", cfg.AAAAPolicy)
 	}
@@ -691,6 +694,33 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 		resp = new(dns.Msg)
 		resp.SetRcode(req, dns.RcodeServerFailure)
 	default:
+		if s.cfg.AAAAPolicy == AAAAPolicyIPv4Preferred && q.Qtype == dns.TypeAAAA && !nat64Probe {
+			aReq := new(dns.Msg)
+			aReq.SetQuestion(q.Name, dns.TypeA)
+			aReq.RecursionDesired = req.RecursionDesired
+			aCtx, aCancel := context.WithTimeout(context.Background(), s.cfg.Timeout)
+			aResp, aErr := exchangeUpstream(aCtx, upstreamClient, aReq, false)
+			aCancel()
+			if aErr == nil && hasARecord(aResp) {
+				if match.Verdict != rules.VerdictAllow {
+					if target, cnameRes := blockedCNAME(engine, aResp, q); target != "" {
+						event.Blocked = true
+						event.CNAME = target
+						event.Verdict = cnameRes.Verdict
+						event.Rule = cnameRes.Rule
+						event.ListID = cnameRes.ListID
+						resp = s.blockedResponse(req, q)
+						break
+					}
+				}
+				event.Blocked = false
+				event.Upstream = "aaaa_policy"
+				resp = new(dns.Msg)
+				resp.SetReply(req)
+				resp.Authoritative = true
+				break
+			}
+		}
 		event.Upstream = upstreamClient.Describe()
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.Timeout)
 		upstreamResp, err := exchangeUpstream(ctx, upstreamClient, req, nat64Probe)
@@ -729,6 +759,18 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 		s.cfg.OnQuery(event)
 	}
 	return resp
+}
+
+func hasARecord(msg *dns.Msg) bool {
+	if msg == nil || msg.Rcode != dns.RcodeSuccess {
+		return false
+	}
+	for _, rr := range msg.Answer {
+		if _, ok := rr.(*dns.A); ok {
+			return true
+		}
+	}
+	return false
 }
 
 const defaultRewriteTTL uint32 = 60

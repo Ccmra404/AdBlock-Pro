@@ -273,7 +273,7 @@ read_dns_policy() {
       value=$(printf '%s\n' "$policy_out" | "$BB" sed -n 's/^block_doh_canary=//p' | "$BB" head -n 1)
       case "$value" in on|off) dns_block_doh_canary=$value ;; esac
       value=$(printf '%s\n' "$policy_out" | "$BB" sed -n 's/^aaaa_policy=//p' | "$BB" head -n 1)
-      case "$value" in off|nodata_all) dns_aaaa_policy=$value ;; esac
+      case "$value" in off|ipv4_preferred|nodata_all) dns_aaaa_policy=$value ;; esac
     else
       value=$("$BB" grep -Eo '"block_mode"[[:space:]]*:[[:space:]]*"[^"]*"' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]"')
       case "$value" in ip|nxdomain|refused) dns_block_mode=$value ;; esac
@@ -282,7 +282,7 @@ read_dns_policy() {
       value=$("$BB" grep -Eo '"block_doh_canary"[[:space:]]*:[[:space:]]*(true|false)' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
       case "$value" in true) dns_block_doh_canary=on ;; esac
       value=$("$BB" grep -Eo '"aaaa_policy"[[:space:]]*:[[:space:]]*"[^"]*"' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]"')
-      case "$value" in off|nodata_all) dns_aaaa_policy=$value ;; esac
+      case "$value" in off|ipv4_preferred|nodata_all) dns_aaaa_policy=$value ;; esac
     fi
   fi
   if [ -r "$dns_policy_settings" ]; then
@@ -386,7 +386,7 @@ apply_dns_policy() {
   case "$optimistic" in on|off) ;; *) echo '[!] 乐观缓存设置无效。' >&2; return 1 ;; esac
   case "$canary" in on|off) ;; *) echo '[!] DoH Canary 设置无效。' >&2; return 1 ;; esac
   case "$dot" in on|off) ;; *) echo '[!] DoT 阻断设置无效。' >&2; return 1 ;; esac
-  case "$aaaa_policy" in off|nodata_all) ;; *) echo '[!] AAAA 策略无效。' >&2; return 1 ;; esac
+  case "$aaaa_policy" in off|ipv4_preferred|nodata_all) ;; *) echo '[!] AAAA 策略无效。' >&2; return 1 ;; esac
   case "$doh" in on|off) ;; *) echo '[!] DoH 阻断设置无效。' >&2; return 1 ;; esac
   [ -s "$dns_policy_json" ] || { echo '[!] 找不到 DNS 配置，策略未更改。' >&2; return 1; }
   [ -r "$dns_policy_settings" ] || { echo '[!] 找不到运行设置，策略未更改。' >&2; return 1; }
@@ -2247,7 +2247,7 @@ case "$1" in
       export ABP_UPDATE_LOCKED=1
       exec "$BB" flock -n "$STATE/update.lock" "$BB" sh "$0" "$@"
     fi
-    printf '%s\n' "$2" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)(:(off|nodata_all)(:(on|off))?)?$' || {
+    printf '%s\n' "$2" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)(:(off|ipv4_preferred|nodata_all)(:(on|off))?)?$' || {
       echo '[!] Invalid DNS policy payload.' >&2
       exit 1
     }
