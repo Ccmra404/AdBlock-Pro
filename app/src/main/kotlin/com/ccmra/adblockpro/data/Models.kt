@@ -1,5 +1,14 @@
 package com.ccmra.adblockpro.data
 
+/** Live per-upstream latency and health metrics reported by `/api/v1/status`. */
+data class UpstreamEndpointHealth(
+    val server: String,
+    val avgMs: Long = 0L,
+    val successes: Long = 0L,
+    val failures: Long = 0L,
+    val penalized: Boolean = false,
+)
+
 /** State of the native `AdBlockPro DNS` core, read from `/api/v1/status`. */
 data class CoreStatus(
     val displayName: String,
@@ -15,8 +24,12 @@ data class CoreStatus(
     val apiVersion: Int? = null,
     val duplicateRules: Int = 0,
     val capabilities: Set<String> = emptySet(),
+    val upstreamHealth: List<UpstreamEndpointHealth> = emptyList(),
 ) {
     fun hasCapability(name: String): Boolean = name in capabilities
+
+    val penalizedUpstreamCount: Int
+        get() = upstreamHealth.count { it.penalized }
 
     val blockRate: Double
         get() = if (queriesTotal <= 0L) 0.0 else queriesBlocked.toDouble() / queriesTotal.toDouble()

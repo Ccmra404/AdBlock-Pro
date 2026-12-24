@@ -234,9 +234,17 @@ fun SettingsScreen(
                         )
                     },
                     {
+                        val healthList = snapshot?.core?.upstreamHealth.orEmpty()
+                        val penalizedCount = snapshot?.core?.penalizedUpstreamCount ?: 0
+                        val minAvgMs = healthList.asSequence().filter { it.avgMs > 0L && !it.penalized }.minOfOrNull { it.avgMs }
+                        val dnsSummary = when {
+                            penalizedCount > 0 -> "$penalizedCount 个上游异常降权，点击查看或切换"
+                            minAvgMs != null -> "上游健康 · 均延 ${minAvgMs}ms · 设置上游与缓存"
+                            else -> "设置上游、备用、引导 DNS 与清理缓存"
+                        }
                         DualArrowRow(
                             title = "DNS 上游设置",
-                            summary = "设置上游、备用、引导 DNS 与清理缓存",
+                            summary = dnsSummary,
                             icon = Icons.Rounded.Dns,
                             onClick = { onOpenWebTool(WebToolSection.DNS_UPSTREAM) },
                         )
