@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +112,9 @@ fun HomeScreen(
     val style = LocalUiStyle.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val stackMetricTiles = configuration.screenWidthDp < 340 || configuration.fontScale >= 1.25f
+    val sideBySideSections = isWide && configuration.screenWidthDp >= 720
     var showTopBlockedModal by remember { mutableStateOf(false) }
     val core = snapshot?.core
     val module = snapshot?.module
@@ -359,15 +363,15 @@ fun HomeScreen(
                 Spacer(Modifier.height(if (isMiuix) 16.dp else 14.dp))
 
                 if (showBlockedCounter) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .then(
                                 if (topBlocked.isNotEmpty()) Modifier.clickable { showTopBlockedModal = true }
                                 else Modifier,
                             ),
-                        verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         AnimatedCounterText(
                             targetValue = blockedCount ?: 0L,
@@ -479,34 +483,58 @@ fun HomeScreen(
         // Joined 2-Column Metrics (M3 Expressive 20/5 joined corners, 2.5.dp gap)
         item(key = "metrics") {
             val gap = if (style == UiStyle.MIUIX) 10.dp else 2.5.dp
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                MetricTile(
-                    icon = Icons.Rounded.Public,
-                    title = "DNS 查询统计",
-                    numericTarget = totalQueries,
-                    staticText = "—",
-                    subtitle = if (totalQueries == null || totalQueries <= 0L) "等待查询统计" else "本周累计 DNS 解析请求",
-                    isLeft = true,
-                    modifier = Modifier.weight(1f),
-                )
-                MetricTile(
-                    icon = Icons.Rounded.Memory,
-                    title = "DNS 核心内存",
-                    numericTarget = null,
-                    staticText = memValue,
-                    unitSuffix = if (memValue == "—") null else "MB",
-                    subtitle = memFoot,
-                    isLeft = false,
-                    modifier = Modifier.weight(1f),
-                )
+            if (stackMetricTiles) {
+                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                    MetricTile(
+                        icon = Icons.Rounded.Public,
+                        title = "DNS 查询统计",
+                        numericTarget = totalQueries,
+                        staticText = "—",
+                        subtitle = if (totalQueries == null || totalQueries <= 0L) "等待查询统计" else "本周累计 DNS 解析请求",
+                        isLeft = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    MetricTile(
+                        icon = Icons.Rounded.Memory,
+                        title = "DNS 核心内存",
+                        numericTarget = null,
+                        staticText = memValue,
+                        unitSuffix = if (memValue == "—") null else "MB",
+                        subtitle = memFoot,
+                        isLeft = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    MetricTile(
+                        icon = Icons.Rounded.Public,
+                        title = "DNS 查询统计",
+                        numericTarget = totalQueries,
+                        staticText = "—",
+                        subtitle = if (totalQueries == null || totalQueries <= 0L) "等待查询统计" else "本周累计 DNS 解析请求",
+                        isLeft = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MetricTile(
+                        icon = Icons.Rounded.Memory,
+                        title = "DNS 核心内存",
+                        numericTarget = null,
+                        staticText = memValue,
+                        unitSuffix = if (memValue == "—") null else "MB",
+                        subtitle = memFoot,
+                        isLeft = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
         item(key = "shortcuts_and_status") {
-            if (isWide) {
+            if (sideBySideSections) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -553,7 +581,10 @@ fun HomeScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 400.dp),
+                    .heightIn(
+                        max = minOf(400.dp, (LocalConfiguration.current.screenHeightDp * 0.52f).dp)
+                            .coerceAtLeast(160.dp),
+                    ),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 itemsIndexed(topBlocked, key = { _, item -> item.domain }) { idx, item ->
@@ -754,7 +785,7 @@ private fun ServiceStatusBlock(
             {
                 DualArrowRow(
                     title = "最近规则更新",
-                    trailingText = formatFullUpdateTime(module?.lastUpdateEpoch ?: 0L),
+                    trailingText = formatShortUpdateTime(module?.lastUpdateEpoch ?: 0L),
                     trailingColor = tokens.onCanvasSecondary,
                     icon = Icons.Rounded.Update,
                     showArrow = false,
@@ -920,7 +951,7 @@ private fun MetricTile(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
             color = tokens.onCanvasSecondary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -954,10 +985,10 @@ private fun formatMemoryView(coreRssBytes: Long, module: ModuleStatus?): Pair<St
     return value to label
 }
 
-private fun formatFullUpdateTime(epochSec: Long): String {
+private fun formatShortUpdateTime(epochSec: Long): String {
     if (epochSec <= 0L) return "尚未更新"
     return try {
-        SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.CHINA).format(Date(epochSec * 1000L))
+        SimpleDateFormat("MM/dd HH:mm", Locale.CHINA).format(Date(epochSec * 1000L))
     } catch (_: Exception) {
         "已更新"
     }

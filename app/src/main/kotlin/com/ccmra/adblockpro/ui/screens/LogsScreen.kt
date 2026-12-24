@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -265,6 +266,7 @@ fun LogsScreen(
             title = selectedDetailTitle,
             onDismiss = onDismissDetail,
             confirmText = "复制输出",
+            confirmEnabled = !(selectedDetailBody.isBlank() || selectedDetailBody == "正在读取日志输出…"),
             onConfirm = {
                 clipboard.setText(AnnotatedString(selectedDetailBody))
                 onShowMessage("已复制命令输出")
@@ -281,7 +283,7 @@ fun LogsScreen(
                 color = tokens.onCanvas,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceIn(140.dp, 320.dp))
                     .verticalScroll(rememberScrollState()),
             )
         }

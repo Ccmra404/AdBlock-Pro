@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ccmra.adblockpro.data.BundledCompanionUpdate
@@ -111,6 +112,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalAppTokens.current
+    val configuration = LocalConfiguration.current
+    val stackDonateButtons = configuration.screenWidthDp < 360 || configuration.fontScale >= 1.15f
     val module = snapshot?.module
     val idle = busyAction == null
     val moduleIdle = idle && module != null
@@ -460,18 +463,35 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DualPrimaryButton(
-                        text = "GitHub Star",
-                        leadingIcon = Icons.Rounded.Star,
-                        onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
-                        modifier = Modifier.weight(1f),
-                    )
-                    DualTonalButton(
-                        text = "支持维护",
-                        leadingIcon = Icons.Rounded.Favorite,
-                        onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro#%E6%94%AF%E6%8C%81%E9%A1%B9%E7%9B%AE") },
-                    )
+                if (stackDonateButtons) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DualPrimaryButton(
+                            text = "GitHub Star",
+                            leadingIcon = Icons.Rounded.Star,
+                            onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        DualTonalButton(
+                            text = "支持维护",
+                            leadingIcon = Icons.Rounded.Favorite,
+                            onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro#%E6%94%AF%E6%8C%81%E9%A1%B9%E7%9B%AE") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DualPrimaryButton(
+                            text = "GitHub Star",
+                            leadingIcon = Icons.Rounded.Star,
+                            onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro") },
+                            modifier = Modifier.weight(1f),
+                        )
+                        DualTonalButton(
+                            text = "支持维护",
+                            leadingIcon = Icons.Rounded.Favorite,
+                            onClick = { onOpenExternalUrl("https://github.com/Ccmra404/AdBlock-Pro#%E6%94%AF%E6%8C%81%E9%A1%B9%E7%9B%AE") },
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -579,7 +599,7 @@ private fun DnsPolicyDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp.coerceIn(160.dp, 420.dp))
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
