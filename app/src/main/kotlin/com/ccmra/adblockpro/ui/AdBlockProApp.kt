@@ -211,6 +211,8 @@ fun AdBlockProApp(
     var queryLogResult by remember { mutableStateOf<QueryLogResult?>(null) }
     var queryLogEnabled by remember { mutableStateOf<Boolean?>(null) }
     var queryLoading by remember { mutableStateOf(false) }
+    var pendingQueryLogDomain by remember { mutableStateOf<String?>(null) }
+    var pendingQueryLogToken by remember { mutableIntStateOf(0) }
     var selectedUid by rememberSaveable { mutableStateOf<Int?>(null) }
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var observationRunning by remember { mutableStateOf(false) }
@@ -578,6 +580,12 @@ fun AdBlockProApp(
                                 repository.addPersonalDomain(isBlock = false, rawDomain = domain, applyNow = true)
                             }
                         },
+                        onInspectDomainInQueryLog = { domain ->
+                            selectedUid = null
+                            pendingQueryLogDomain = domain
+                            pendingQueryLogToken++
+                            currentTab = MainTab.LISTS
+                        },
                         onShowMessage = ::showMessage,
                         onRunDiagnose = ::startDiagnose,
                         onNavigateTab = { currentTab = it },
@@ -706,6 +714,9 @@ fun AdBlockProApp(
                         sharedRules = sharedRules,
                         sharedRulesError = sharedRulesError,
                         openSharedRulesTrigger = openSharedRulesTrigger,
+                        pendingQueryLogDomain = pendingQueryLogDomain,
+                        pendingQueryLogToken = pendingQueryLogToken,
+                        onConsumePendingQueryLogDomain = { pendingQueryLogDomain = null },
                         isActiveTab = currentTab == MainTab.LISTS,
                         busyAction = busyAction,
                         onRefreshApps = {
