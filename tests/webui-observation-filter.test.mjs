@@ -72,3 +72,19 @@ test('displayed matched rule text is escaped', () => {
   assert.match(markup, /命中规则：&lt;script&gt;/);
   assert.doesNotMatch(markup, /<script>/);
 });
+
+test('companion app TimedObservationRow hides redundant block/allow actions and empty action row', () => {
+  const kotlin = readFileSync(
+    new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/screens/ObserveAndListsScreen.kt', import.meta.url),
+    'utf8',
+  );
+  const start = kotlin.indexOf('private fun TimedObservationRow(');
+  assert.ok(start > 0, 'TimedObservationRow composable should exist');
+  const end = kotlin.indexOf('private fun LiveStreamSection(', start);
+  assert.ok(end > start, 'LiveStreamSection should follow TimedObservationRow');
+  const body = kotlin.slice(start, end);
+  assert.match(body, /val actions = observationRowActions\(/);
+  assert.match(body, /if \(actions\.hasAny\)/);
+  assert.match(body, /if \(actions\.showBlock\)[\s\S]*?label = "拦截"/);
+  assert.match(body, /if \(actions\.showAllow\)[\s\S]*?label = "放行"/);
+});
