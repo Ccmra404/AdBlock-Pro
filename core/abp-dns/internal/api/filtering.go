@@ -290,6 +290,13 @@ type refreshResponse struct {
 	Errors  map[string]string `json:"errors,omitempty"`
 }
 
+func resolveRefreshKind(kind string, whitelist bool) (string, bool) {
+	if strings.EqualFold(strings.TrimSpace(kind), config.ListAll) {
+		return config.ListAll, true
+	}
+	return resolveListKind(kind, whitelist)
+}
+
 func (s *Server) handleFilteringRefresh(w http.ResponseWriter, r *http.Request) {
 	var req refreshFilterRequest
 	if err := decodeOptional(w, r, &req, true); err != nil {
@@ -300,7 +307,7 @@ func (s *Server) handleFilteringRefresh(w http.ResponseWriter, r *http.Request) 
 	if req.Whitelist != nil {
 		whitelist = *req.Whitelist
 	}
-	listKind, ok := resolveListKind(req.Kind, whitelist)
+	listKind, ok := resolveRefreshKind(req.Kind, whitelist)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "filter kind is invalid")
 		return
