@@ -311,6 +311,18 @@ if [ ! -s "$DATA_DIR/abp-dns.json" ]; then
     fail "Cannot create or migrate the abp-dns configuration."
 fi
 [ -s "$DATA_DIR/abp-dns.json" ] || fail "The abp-dns configuration is missing or empty."
+if "$BB" grep -Eq '"name"[[:space:]]*:[[:space:]]*"(10007 Reward-Preserving Ads|AWAvenue Ads \(Wang Fugui mirror\))"' "$DATA_DIR/abp-dns.json"; then
+  tmp_cfg="$DATA_DIR/.abp-dns.json.rename.$$"
+  if "$BB" sed \
+    -e 's/"name"\([[:space:]]*:[[:space:]]*\)"10007 Reward-Preserving Ads"/"name"\1"10007 基础广告规则"/g' \
+    -e 's/"name"\([[:space:]]*:[[:space:]]*\)"AWAvenue Ads (Wang Fugui mirror)"/"name"\1"秋风 AdGuard 全规则"/g' \
+    "$DATA_DIR/abp-dns.json" > "$tmp_cfg" && [ -s "$tmp_cfg" ]; then
+    chmod 600 "$tmp_cfg" 2>/dev/null || true
+    mv -f "$tmp_cfg" "$DATA_DIR/abp-dns.json" || rm -f "$tmp_cfg"
+  else
+    rm -f "$tmp_cfg"
+  fi
+fi
 abp_mkdir_p "$DATA_DIR/bin/userfilters" || fail "Cannot prepare the personal rule directory."
 
 if [ ! -f "$STATE_DIR/v3-installed" ]; then

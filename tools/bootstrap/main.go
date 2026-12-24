@@ -40,11 +40,11 @@ filtering:
 filters:
   - enabled: true
     url: https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward
-    name: 10007 Reward-Preserving Ads
+    name: 10007 基础广告规则
     id: 10007
   - enabled: true
     url: https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt
-    name: AWAvenue Ads (Wang Fugui mirror)
+    name: 秋风 AdGuard 全规则
     id: 1791638912
   - enabled: true
     url: /data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt

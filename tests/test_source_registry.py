@@ -13,7 +13,7 @@ class SourceRegistryCheckTests(unittest.TestCase):
     def test_bundled_registry_and_unsafe_entries(self):
         text = (ROOT / 'rules/source-registry.tsv').read_text(encoding='utf-8')
         revision, entries = checker.parse_registry(text)
-        self.assertEqual(revision, '2026102801')
+        self.assertEqual(revision, '2026122401')
         self.assertEqual({source for source, _ in entries}, checker.IDS)
         for url in ['http://example.com/list', 'https://127.0.0.1/private',
                     'https://host.local/private', 'https://example.com/list?token=x']:

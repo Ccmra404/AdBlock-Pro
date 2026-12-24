@@ -16,7 +16,7 @@ REGISTRY_MIRRORS = (
     'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/source-registry.tsv',
     'https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/source-registry.tsv',
     'https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/source-registry.tsv',
-    'https://ghfast.top/raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/source-registry.tsv',
+    'https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/source-registry.tsv',
 )
 PATH_PATTERN = re.compile(r'/[A-Za-z0-9._~%/@:+-]*\Z')
 LABEL_PATTERN = re.compile(r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\Z')

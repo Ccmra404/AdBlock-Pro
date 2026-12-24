@@ -110,7 +110,7 @@ test('shared sync uses the updated registry without changing personal lists', t=
   const original = 'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt';
   const mirror = 'https://rules.example.org/shared.txt';
   const registry = readFileSync(new URL('../rules/source-registry.tsv', import.meta.url), 'utf8')
-    .replace('revision: 2026102801', 'revision: 2026102802').replace(original, mirror);
+    .replace('revision: 2026122401', 'revision: 2026122402').replace(original, mirror);
   const f = fixture(t, { registry }); const before=f.privateSnapshot();
   assert.equal(f.run('init').status,0);
   const result=f.run('sync'); assert.equal(result.status,0,result.stderr+result.stdout);
@@ -121,7 +121,7 @@ test('shared sync uses the updated registry without changing personal lists', t=
 test('a test build uses commit-scoped shared mirrors instead of the production registry', t=>{
   const original = 'https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/shared-app-domains.txt';
   const registry = readFileSync(new URL('../rules/source-registry.tsv', import.meta.url), 'utf8')
-    .replace('revision: 2026102801', 'revision: 2026102802').replace(original, 'https://rules.example.org/shared.txt');
+    .replace('revision: 2026122401', 'revision: 2026122402').replace(original, 'https://rules.example.org/shared.txt');
   const f = fixture(t, { registry }); const commitUrl=original.replace('/main/', '/' + 'a'.repeat(40) + '/');
   f.env.ABP_SHARED_RULES_URL=commitUrl;
   f.env.FAIL_URL=commitUrl;

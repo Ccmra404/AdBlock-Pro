@@ -156,7 +156,7 @@ test('updated built-in mirror is used without changing custom sources or selecte
   const original = 'https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward';
   const mirror = 'https://rules.example.org/reward.txt';
   const registry = readFileSync(new URL('../rules/source-registry.tsv', import.meta.url), 'utf8')
-    .replace('revision: 2026102801', 'revision: 2026102802').replace(original, mirror);
+    .replace('revision: 2026122401', 'revision: 2026122402').replace(original, mirror);
   const sources = 'mode\tbalanced\nsource\t10007\t10007\t' + original + '\tenabled\tconfigured\tremovable\n' +
     'source\tcustom\tCustom\t' + feed + '\tenabled\tconfigured\tremovable\n' +
     'source\tawa-full\tDisabled\thttps://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt\tdisabled\tcatalog\tremovable\n';
@@ -170,7 +170,7 @@ test('a rule update refreshes the online registry before downloading enabled bui
   const original = 'https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward';
   const mirror = 'https://rules.example.org/reward.txt';
   const bundled = readFileSync(new URL('../rules/source-registry.tsv', import.meta.url), 'utf8');
-  const remote = bundled.replace('revision: 2026102801', 'revision: 2026102802').replace(original, mirror);
+  const remote = bundled.replace('revision: 2026122401', 'revision: 2026122402').replace(original, mirror);
   const sources = 'mode\tbalanced\nsource\t10007\t10007\t' + original + '\tenabled\tconfigured\tremovable\n';
   const f = fixture(t, { sources, registry: bundled });
   const remotePath = path.join(f.state, 'registry-remote'); writeFileSync(remotePath, remote); f.env.REGISTRY_REMOTE = shellPath(remotePath);
@@ -210,7 +210,9 @@ test('online GOODBYEADS mirrors keep the block and companion lists paired', t =>
   const dnsMirror = 'https://rules.example.org/GOODBYEADS/master/data/rules/dns.txt';
   const allowMirror = dnsMirror.replace('/dns.txt', '/allow.txt');
   const registry = readFileSync(new URL('../rules/source-registry.tsv', import.meta.url), 'utf8')
-    .replace('revision: 2026102801', 'revision: 2026102802').replace(goodbye, dnsMirror).replace(goodbyeAllow, allowMirror);
+    .replace('revision: 2026122401', 'revision: 2026122402')
+    .replace('https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/dns.txt', dnsMirror)
+    .replace('https://gcore.jsdelivr.net/gh/8680/GOODBYEADS@master/data/rules/allow.txt', allowMirror);
   const f = fixture(t, { sources: 'mode\tbalanced\n' + goodbyeRow, registry });
   const result = f.run(); assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.deepEqual(readFileSync(f.curlCalls, 'utf8').trim().split('\n'), [dnsMirror, allowMirror]);
@@ -231,8 +233,8 @@ test('GOODBYEADS uses HTTPS fallback independently for the block and companion l
 });
 
 for (const [source, mirror] of [
-  ['https://anti-ad.net/easylist.txt', 'https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt'],
-  ['https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt', 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt'],
+  ['https://anti-ad.net/easylist.txt', 'https://gcore.jsdelivr.net/gh/privacy-protection-tools/anti-AD@master/anti-ad-easylist.txt'],
+  ['https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt', 'https://gcore.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/light.txt'],
   ['https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt', 'https://gcore.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/pro.mini.txt'],
 ]) test('optional large list retries mirror with a bounded download budget: ' + source, t => {
   const row = 'source\tcustom\tOptional\t' + source + '\tenabled\tconfigured\tremovable\n';
@@ -407,7 +409,7 @@ test('built-in sources retry their verified HTTPS mirrors when original URLs fai
     ['https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward', 'https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward'],
     ['https://gcore.jsdelivr.net/gh/TG-Twilight/AWAvenue-Ads-Rule@main/AWAvenue-Ads-Rule.txt', 'https://script.cx.ms/awavenue/AWAvenue-Ads-Rule-Adguard.txt'],
     ['https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward', 'https://cdn.jsdelivr.net/gh/lingeringsound/10007_auto@master/reward'],
-    ['https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt', 'https://raw.githubusercontent.com/AdguardTeam/AdGuardSDNSFilter/gh-pages/Filters/filter.txt'],
+    ['https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt', 'https://gcore.jsdelivr.net/gh/AdguardTeam/AdGuardSDNSFilter@gh-pages/Filters/filter.txt'],
   ];
   for (const [original, mirror] of cases) {
     const sources = 'mode\tbalanced\nsource\tcustom\tExample Feed\t' + original + '\tenabled\tconfigured\tremovable\n';

@@ -20,13 +20,13 @@ import (
 var defaultFilters = []config.FilterList{
 	{
 		ID:      10007,
-		Name:    "10007 Reward-Preserving Ads",
+		Name:    "10007 基础广告规则",
 		URL:     "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/lingeringsound/10007_auto/master/reward",
 		Enabled: true,
 	},
 	{
 		ID:      1791638912,
-		Name:    "AWAvenue Ads (Wang Fugui mirror)",
+		Name:    "秋风 AdGuard 全规则",
 		URL:     "https://cdn.uura.cn/AWAvenue/AWAvenue-Ads-Rule.txt",
 		Enabled: true,
 	},
