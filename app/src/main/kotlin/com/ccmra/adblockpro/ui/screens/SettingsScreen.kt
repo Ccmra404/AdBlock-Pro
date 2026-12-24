@@ -605,8 +605,8 @@ private fun DnsPolicyDialog(
             ) {
                 DualGroupedSection(
                     dividerStartInset = 18.dp,
-                    items = listOf(
-                        {
+                    items = buildList {
+                        add {
                             DualDropdownRow(
                                 title = "拦截返回模式",
                                 summary = "命中拦截规则时返回的 DNS 响应类型",
@@ -620,8 +620,8 @@ private fun DnsPolicyDialog(
                                     }
                                 },
                             )
-                        },
-                        {
+                        }
+                        add {
                             DualDropdownRow(
                                 title = "IPv6 DNS 双栈接管",
                                 summary = when (draft.ipv6DnsMode) {
@@ -639,40 +639,40 @@ private fun DnsPolicyDialog(
                                     }
                                 },
                             )
-                        },
-                        {
+                        }
+                        add {
                             DualSwitchRow(
                                 title = "乐观缓存",
                                 summary = "命中过期缓存时先返回再异步刷新，降低解析延迟",
                                 checked = draft.optimisticCache,
                                 onCheckedChange = { draft = draft.copy(optimisticCache = it) },
                             )
-                        },
-                        {
+                        }
+                        add {
                             DualSwitchRow(
                                 title = "拦截 DoH Canary / DDR",
                                 summary = "阻止浏览器与应用探测并自动升级到内置 DoH",
                                 checked = draft.blockDohCanary,
                                 onCheckedChange = { draft = draft.copy(blockDohCanary = it) },
                             )
-                        },
-                        {
+                        }
+                        add {
                             DualSwitchRow(
                                 title = "阻断 DoT 853 端口",
                                 summary = "防止应用绕过本地 DNS 直连外部 853 端口",
                                 checked = draft.blockDot853,
                                 onCheckedChange = { draft = draft.copy(blockDot853 = it) },
                             )
-                        },
-                        {
+                        }
+                        add {
                             DualSwitchRow(
                                 title = "HTTPDNS 快速降级",
                                 summary = "阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS",
                                 checked = draft.blockHttpDns,
                                 onCheckedChange = { draft = draft.copy(blockHttpDns = it) },
                             )
-                        },
-                        {
+                        }
+                        add {
                             DualSwitchRow(
                                 title = "纯 DNS 抑制 AAAA",
                                 summary = if (draft.aaaaPolicySupported) {
@@ -684,8 +684,19 @@ private fun DnsPolicyDialog(
                                 enabled = draft.aaaaPolicySupported,
                                 onCheckedChange = { draft = draft.copy(aaaaPolicy = if (it) "nodata_all" else "off") },
                             )
-                        },
-                    ),
+                        }
+                        if (draft.supportsBlockDoh) {
+                            add {
+                                DualSwitchRow(
+                                    title = "阻断公共 DoH（443）",
+                                    summary = "默认关闭；开启后快速拒绝主流公共 DoH 节点 443 端口（豁免本模块自身上游），促使应用回退到本地 DNS。",
+                                    checked = draft.blockDoh,
+                                    enabled = !saving,
+                                    onCheckedChange = { draft = draft.copy(blockDoh = it) },
+                                )
+                            }
+                        }
+                    },
                 )
             }
         }

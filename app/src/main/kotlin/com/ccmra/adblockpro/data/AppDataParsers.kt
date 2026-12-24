@@ -324,7 +324,22 @@ object AppDataParsers {
             ipv6DnsMode = normalizedV6,
             aaaaPolicy = map["aaaa_policy"]?.takeIf { it in setOf("off", "nodata_all") } ?: "off",
             aaaaPolicySupported = "aaaa_policy" in map,
+            blockDoh = map["block_doh"] == "on",
+            supportsBlockDoh = "block_doh" in map,
         )
+    }
+
+    /** Builds the `--dns-policy` positional payload gated by module capabilities. */
+    fun buildDnsPolicyPayload(policy: DnsPolicyInfo): String {
+        val base = "${policy.blockMode}:${if (policy.optimisticCache) "on" else "off"}:" +
+            "${if (policy.blockDohCanary) "on" else "off"}:${if (policy.blockDot853) "on" else "off"}"
+        if (!policy.aaaaPolicySupported && !policy.supportsBlockDoh) return base
+        val withAaaa = "$base:${if (policy.aaaaPolicy == "nodata_all") "nodata_all" else "off"}"
+        return if (policy.supportsBlockDoh) {
+            "$withAaaa:${if (policy.blockDoh) "on" else "off"}"
+        } else {
+            withAaaa
+        }
     }
 
     /** Parses `bindhosts.sh --check-domain <domain>` JSON output. */

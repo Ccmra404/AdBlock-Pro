@@ -100,6 +100,46 @@ class AppDataParsersTest {
     }
 
     @Test
+    fun parsesDnsPolicyCapabilitiesAndBuildsCompatPayload() {
+        val legacy4 = AppDataParsers.parseDnsPolicy(
+            "available=1\nblock_mode=ip\noptimistic_cache=on\nblock_doh_canary=off\nblock_dot_853=off\n",
+        )
+        assertFalse(legacy4.aaaaPolicySupported)
+        assertFalse(legacy4.supportsBlockDoh)
+        assertFalse(legacy4.blockDoh)
+        assertEquals("ip:on:off:off", AppDataParsers.buildDnsPolicyPayload(legacy4.copy(blockDoh = true)))
+
+        val legacy5 = AppDataParsers.parseDnsPolicy(
+            "available=1\nblock_mode=nxdomain\noptimistic_cache=off\nblock_doh_canary=on\nblock_dot_853=on\naaaa_policy=nodata_all\n",
+        )
+        assertTrue(legacy5.aaaaPolicySupported)
+        assertEquals("nodata_all", legacy5.aaaaPolicy)
+        assertFalse(legacy5.supportsBlockDoh)
+        assertFalse(legacy5.blockDoh)
+        assertEquals(
+            "nxdomain:off:on:on:nodata_all",
+            AppDataParsers.buildDnsPolicyPayload(legacy5.copy(blockDoh = true)),
+        )
+
+        val modern6On = AppDataParsers.parseDnsPolicy(
+            "available=1\nblock_mode=refused\noptimistic_cache=on\nblock_doh_canary=off\nblock_dot_853=on\naaaa_policy=off\nblock_doh=on\n",
+        )
+        assertTrue(modern6On.aaaaPolicySupported)
+        assertTrue(modern6On.supportsBlockDoh)
+        assertTrue(modern6On.blockDoh)
+        assertEquals("refused:on:off:on:off:on", AppDataParsers.buildDnsPolicyPayload(modern6On))
+        assertEquals("refused:on:off:on:off:off", AppDataParsers.buildDnsPolicyPayload(modern6On.copy(blockDoh = false)))
+
+        val blockDohWithoutAaaa = AppDataParsers.parseDnsPolicy(
+            "available=1\nblock_mode=ip\noptimistic_cache=on\nblock_doh_canary=off\nblock_dot_853=off\nblock_doh=on\n",
+        )
+        assertFalse(blockDohWithoutAaaa.aaaaPolicySupported)
+        assertTrue(blockDohWithoutAaaa.supportsBlockDoh)
+        assertTrue(blockDohWithoutAaaa.blockDoh)
+        assertEquals("ip:on:off:off:off:on", AppDataParsers.buildDnsPolicyPayload(blockDohWithoutAaaa))
+    }
+
+    @Test
     fun parsesObservationResultAndSdkHint() {
         val raw = "domain\trequests\tlast_seen\treason\tfilter_id\trule\tsource\n" +
             "ad.gdt.qq.com\t5\t1797430000\tFilteredBlackList\t12\t||gdt.qq.com^\tdns\n"
