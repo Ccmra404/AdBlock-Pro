@@ -283,7 +283,32 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 const textOf = result => [result.stdout || '', result.stderr || ''].filter(Boolean).join('\n').trim();
 const fmt = value => Number(value || 0).toLocaleString();
 const when = seconds => Number(seconds) > 0 ? new Date(Number(seconds) * 1000).toLocaleString() : '尚无成功更新记录';
-const toast = message => { const node = $('#toast'); node.textContent = message; node.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { node.hidden = true; }, 3200); };
+const activeOpenDialog = () => {
+  if (typeof document.querySelectorAll !== 'function') return null;
+  try {
+    const openDialogs = document.querySelectorAll('dialog[open]');
+    return openDialogs && openDialogs.length ? openDialogs[openDialogs.length - 1] : null;
+  } catch { return null; }
+};
+const restoreToastToBody = () => {
+  const node = $('#toast');
+  if (!node || !document.body || node.parentNode === document.body) return;
+  if (typeof document.body.appendChild === 'function') {
+    try { document.body.appendChild(node); } catch { /* keep the current host */ }
+  }
+};
+const toast = message => {
+  const node = $('#toast');
+  if (!node) return;
+  const host = activeOpenDialog() || document.body;
+  if (host && node.parentNode !== host && typeof host.appendChild === 'function') {
+    try { host.appendChild(node); } catch { /* keep the current host */ }
+  }
+  node.textContent = message;
+  node.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { node.hidden = true; }, 3200);
+};
 // Haptics and rendered app icons only exist in the standalone app host; every
 // other WebUI host keeps the plain text rows without errors.
 const haptic = kind => { try { if (typeof window !== 'undefined') window.ksu?.haptic?.(kind); } catch { /* optional */ } };
@@ -773,6 +798,7 @@ function openNoticeModal(index = 0) {
   state.noticeOpen = true;
   const dialog = $('#notice-modal');
   if (!dialog) return;
+  restoreToastToBody();
   dialog.innerHTML = noticeModalMarkup();
   if (!dialog.open) {
     if (typeof dialog.showModal === 'function') dialog.showModal();
@@ -788,6 +814,7 @@ function closeNoticeModal() {
   if (!dialog) return;
   if (dialog.open && typeof dialog.close === 'function') dialog.close();
   else dialog.open = false;
+  restoreToastToBody();
   dialog.innerHTML = '';
   syncModalOpenClass();
 }
@@ -815,6 +842,7 @@ function renderNoticeModal() {
   const dialog = $('#notice-modal');
   if (!dialog) return;
   if (state.noticeHistoryMode) {
+    restoreToastToBody();
     dialog.innerHTML = noticeHistoryModalMarkup();
     if (state.noticeOpen && !dialog.open) {
       if (typeof dialog.showModal === 'function') dialog.showModal();
@@ -825,6 +853,7 @@ function renderNoticeModal() {
   }
   if (!state.notices.length) { closeNoticeModal(); return; }
   state.noticeIndex = Math.max(0, Math.min(state.noticeIndex, state.notices.length - 1));
+  restoreToastToBody();
   dialog.innerHTML = noticeModalMarkup();
   if (state.noticeOpen && !dialog.open) {
     if (typeof dialog.showModal === 'function') dialog.showModal();
@@ -902,7 +931,7 @@ async function dismissNotice(id) {
   if (state.noticeHistoryMode || state.notices.length) renderNoticeModal();
   else if (state.noticeOpen) {
     const dialog = $('#notice-modal');
-    if (dialog) dialog.innerHTML = '';
+    if (dialog) { restoreToastToBody(); dialog.innerHTML = ''; }
   }
   try {
     const result = await exec(`${COMMAND} --notice dismiss ${shellArg(id)}`);
@@ -3842,7 +3871,8 @@ function syncModalOpenClass() {
 }
 function confirm(title, message, yesLabel, onYes) {
   const modal = $('#modal');
-  modal.innerHTML = `<section class="dialog"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel" autofocus>取消</button><button type="button" class="btn btn-primary" data-modal="yes">${esc(yesLabel)}</button></div></section>`;
+  restoreToastToBody();
+  modal.innerHTML = `<section class="dialog"><div class="dialog-body"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p></div><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel" autofocus>取消</button><button type="button" class="btn btn-primary" data-modal="yes">${esc(yesLabel)}</button></div></section>`;
   modal.callback = onYes;
   if (modal.open) $('[data-modal="cancel"]', modal).focus();
   else modal.showModal();
@@ -3876,7 +3906,8 @@ function openTopBlockedModal() {
       }).join('')}</div>`
     : '<p class="field-help">本周拦截统计已清空或尚无命中记录。</p>';
   modal.callback = null;
-  modal.innerHTML = `<section class="dialog top-blocked-dialog"><h2 id="dialog-title">本周拦截排行</h2><p id="dialog-description">${items.length ? `前 ${items.length} 个高频拦截域名 · 按命中次数降序` : '暂无本周拦截记录'}</p>${rows}<div class="dialog-actions"><button type="button" class="btn btn-primary" data-modal="cancel">关闭</button></div></section>`;
+  restoreToastToBody();
+  modal.innerHTML = `<section class="dialog top-blocked-dialog"><div class="dialog-body"><h2 id="dialog-title">本周拦截排行</h2><p id="dialog-description">${items.length ? `前 ${items.length} 个高频拦截域名 · 按命中次数降序` : '暂无本周拦截记录'}</p>${rows}</div><div class="dialog-actions"><button type="button" class="btn btn-primary" data-modal="cancel">关闭</button></div></section>`;
   if (!modal.open) modal.showModal();
   setModalOpen(true);
 }
@@ -3885,7 +3916,8 @@ function openFormDialog(title, message, formClass, subKey, fieldHtml, submitLabe
   const modal = $('#modal');
   if (!modal) return;
   modal.callback = null;
-  modal.innerHTML = `<section class="dialog"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p><form class="${formClass} dialog-form" data-sub-key="${esc(subKey)}">${fieldHtml}<div class="dialog-actions"><button type="button" class="btn" data-modal="cancel">取消</button><button class="btn btn-primary" type="submit">${esc(submitLabel)}</button></div></form></section>`;
+  restoreToastToBody();
+  modal.innerHTML = `<section class="dialog"><div class="dialog-body"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p></div><form class="${formClass} dialog-form" data-sub-key="${esc(subKey)}"><div class="dialog-body">${fieldHtml}</div><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel">取消</button><button class="btn btn-primary" type="submit">${esc(submitLabel)}</button></div></form></section>`;
   if (!modal.open) modal.showModal();
   setModalOpen(true);
   const field = $('input, textarea', modal);
@@ -5240,7 +5272,9 @@ document.addEventListener('keydown', event => {
 
 document.addEventListener('close', event => {
   const modal = event.target;
+  restoreToastToBody();
   syncModalOpenClass();
+  if (!isTextInputElement(document.activeElement)) setKeyboardOpen(false);
   if (modal.id === 'feedback-sheet') {
     if (!modal.open) state.feedbackOpen = false;
     return;
@@ -5272,10 +5306,16 @@ function setKeyboardOpen(open) {
   body.classList.toggle('keyboard-open', Boolean(open));
   if (!open) keyboardSawViewportShrink = false;
 }
+function isVisualViewportFullHeight() {
+  const viewportHeight = window.visualViewport?.height;
+  const fullHeight = window.innerHeight || 0;
+  if (!viewportHeight || !fullHeight) return false;
+  return viewportHeight >= fullHeight - 2;
+}
 document.addEventListener('focusin', event => {
   if (!isTextInputElement(event.target)) return;
   if (keyboardBlurTimer) { clearTimeout(keyboardBlurTimer); keyboardBlurTimer = 0; }
-  keyboardSawViewportShrink = false;
+  if (!document.body?.classList?.contains?.('keyboard-open')) keyboardSawViewportShrink = false;
   setKeyboardOpen(true);
 });
 document.addEventListener('focusout', () => {
@@ -5296,6 +5336,12 @@ if (window.visualViewport) {
     if (keyboardSawViewportShrink && viewportHeight >= fullHeight - 2) setKeyboardOpen(false);
   });
 }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const body = document.body;
+  if (!body?.classList?.contains?.('keyboard-open')) return;
+  if (isVisualViewportFullHeight()) setKeyboardOpen(false);
+});
 
 watchSystemTheme();
 async function init() {
