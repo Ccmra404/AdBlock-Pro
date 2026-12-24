@@ -11,6 +11,7 @@ const policy = (overrides = {}) => [
   'block_doh_canary=off',
   'block_dot_853=off',
   'aaaa_policy=off',
+  'block_doh=off',
   ...Object.entries(overrides).map(([key, value]) => `${key}=${value}`),
 ].join('\n');
 function harness() {
@@ -223,14 +224,18 @@ test('policy info is read from the DNS helper and rendered with its current valu
   const read = h.loadDNSPolicy();
   const request = h.pending.shift();
   assert.match(request.command, / --dns-policy-info$/);
-  request.resolve({ errno: 0, stdout: policy({ block_mode: 'refused', optimistic_cache: 'off', block_doh_canary: 'on', block_dot_853: 'on' }) });
+  request.resolve({ errno: 0, stdout: policy({ block_mode: 'refused', optimistic_cache: 'off', block_doh_canary: 'on', block_dot_853: 'on', block_doh: 'on' }) });
   await read;
   assert.equal(h.state.dnsPolicyInfo.available, true);
+  assert.equal(h.state.dnsPolicyInfo.block_doh_supported, true);
   assert.equal(h.state.dnsPolicyDraft.block_mode, 'refused');
+  assert.equal(h.state.dnsPolicyDraft.block_doh, 'on');
   assert.match(h.panel.innerHTML, /<option value="refused" selected>/);
   assert.doesNotMatch(h.panel.innerHTML, /data-toggle="policy-optimistic" checked/);
   assert.match(h.panel.innerHTML, /data-toggle="policy-canary" checked/);
   assert.match(h.panel.innerHTML, /data-toggle="policy-block-dot" checked/);
+  assert.match(h.panel.innerHTML, /data-toggle="policy-block-doh" checked/);
+  assert.match(h.panel.innerHTML, /阻断公共 DoH（443）/);
 });
 
 test('malformed policy output never enables the controls', async () => {
@@ -255,31 +260,35 @@ test('an unavailable configuration is explained and cannot be submitted', async 
   assert.throws(() => h.dnsPolicyPayload(), /请先读取/);
 });
 
-test('policy payload carries the five supported values', async () => {
+test('policy payload carries the six supported values', async () => {
   const h = harness();
   assert.throws(() => h.dnsPolicyPayload(), /请先读取/);
   await load(h);
-  assert.equal(h.dnsPolicyPayload(), 'ip:on:off:off:off');
+  assert.equal(h.dnsPolicyPayload(), 'ip:on:off:off:off:off');
   h.state.dnsPolicyDraft.block_mode = 'nxdomain';
   h.state.dnsPolicyDraft.optimistic_cache = 'off';
   h.state.dnsPolicyDraft.block_doh_canary = 'on';
   h.state.dnsPolicyDraft.block_dot_853 = 'on';
   h.state.dnsPolicyDraft.aaaa_policy = 'nodata_all';
-  assert.equal(h.dnsPolicyPayload(), 'nxdomain:off:on:on:nodata_all');
+  h.state.dnsPolicyDraft.block_doh = 'on';
+  assert.equal(h.dnsPolicyPayload(), 'nxdomain:off:on:on:nodata_all:on');
 });
 
-test('DoT, DoH and AAAA toggles submit one DNS policy job built from the draft', async () => {
+test('DoT, DoH, AAAA and block-DoH toggles submit one DNS policy job built from the draft', async () => {
   const h = harness();
   await load(h);
   vm.runInContext('startJob = async (action, argument) => { state.started = { action, argument }; };', h.context);
   await h.change(toggleInput('policy-block-dot', true));
-  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:off:on:off' });
+  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:off:on:off:off' });
   h.state.started = undefined;
   await h.change(toggleInput('policy-canary', true));
-  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:on:on:off' });
+  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:on:on:off:off' });
   h.state.started = undefined;
   await h.change(toggleInput('policy-aaaa', true));
-  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:on:on:nodata_all' });
+  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:on:on:nodata_all:off' });
+  h.state.started = undefined;
+  await h.change(toggleInput('policy-block-doh', true));
+  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:on:on:nodata_all:on' });
   assert.match(h.toast.textContent, /已提交/);
 });
 
@@ -288,7 +297,7 @@ test('the block mode select submits the same validated policy job', async () => 
   await load(h);
   vm.runInContext('startJob = async (action, argument) => { state.started = { action, argument }; };', h.context);
   await h.change({ matches: selector => selector === '[data-policy-field]', dataset: { policyField: 'block_mode' }, value: 'refused' });
-  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'refused:on:off:off:off' });
+  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'refused:on:off:off:off:off' });
   await h.change({ matches: selector => selector === '[data-policy-field]', dataset: { policyField: 'block_mode' }, value: 'bogus' });
   assert.equal(h.state.dnsPolicyDraft.block_mode, 'refused');
 });
@@ -304,7 +313,7 @@ test('a failed submission restores the previous toggle state', async () => {
   assert.match(h.toast.textContent, /已有后台任务/);
 });
 
-test('older 4-field modules keep 4-part payloads without exposing aaaa toggle', async () => {
+test('older 4-field modules keep 4-part payloads without exposing aaaa or block_doh toggles', async () => {
   const h = harness();
   const pendingLoad = h.loadDNSPolicy();
   h.pending[0].resolve({
@@ -313,8 +322,27 @@ test('older 4-field modules keep 4-part payloads without exposing aaaa toggle', 
   });
   await pendingLoad;
   assert.equal(h.state.dnsPolicyInfo.aaaa_policy_supported, false);
+  assert.equal(h.state.dnsPolicyInfo.block_doh_supported, false);
+  h.state.dnsPolicyDraft.block_doh = 'on';
   assert.equal(h.dnsPolicyPayload(), 'ip:on:off:off');
   assert.doesNotMatch(h.dnsPolicyMarkup(), /data-toggle="policy-aaaa"/);
+  assert.doesNotMatch(h.dnsPolicyMarkup(), /data-toggle="policy-block-doh"/);
+});
+
+test('older 5-field modules keep 5-part payloads without exposing block_doh toggle', async () => {
+  const h = harness();
+  const pendingLoad = h.loadDNSPolicy();
+  h.pending[0].resolve({
+    errno: 0,
+    stdout: 'available=1\nblock_mode=ip\noptimistic_cache=on\nblock_doh_canary=off\nblock_dot_853=off\naaaa_policy=nodata_all\n',
+  });
+  await pendingLoad;
+  assert.equal(h.state.dnsPolicyInfo.aaaa_policy_supported, true);
+  assert.equal(h.state.dnsPolicyInfo.block_doh_supported, false);
+  h.state.dnsPolicyDraft.block_doh = 'on';
+  assert.equal(h.dnsPolicyPayload(), 'ip:on:off:off:nodata_all');
+  assert.match(h.dnsPolicyMarkup(), /data-toggle="policy-aaaa"/);
+  assert.doesNotMatch(h.dnsPolicyMarkup(), /data-toggle="policy-block-doh"/);
 });
 
 test('failed policy-aaaa submission restores nodata_all/off state', async () => {
@@ -324,5 +352,15 @@ test('failed policy-aaaa submission restores nodata_all/off state', async () => 
   const input = toggleInput('policy-aaaa', true);
   await h.change(input);
   assert.equal(h.state.dnsPolicyDraft.aaaa_policy, 'off');
+  assert.equal(input.checked, false);
+});
+
+test('failed policy-block-doh submission restores previous state', async () => {
+  const h = harness();
+  await load(h);
+  vm.runInContext('startJob = async () => { throw new Error("保存失败"); };', h.context);
+  const input = toggleInput('policy-block-doh', true);
+  await h.change(input);
+  assert.equal(h.state.dnsPolicyDraft.block_doh, 'off');
   assert.equal(input.checked, false);
 });

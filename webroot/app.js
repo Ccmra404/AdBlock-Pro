@@ -1625,7 +1625,7 @@ function dnsPolicySummary() {
 }
 function dnsPolicyMarkup() {
   const info = state.dnsPolicyInfo;
-  const p = state.dnsPolicyDraft || { block_mode: 'ip', optimistic_cache: 'on', block_doh_canary: 'off', block_dot_853: 'off', aaaa_policy: 'off', aaaa_policy_supported: false };
+  const p = state.dnsPolicyDraft || { block_mode: 'ip', optimistic_cache: 'on', block_doh_canary: 'off', block_dot_853: 'off', aaaa_policy: 'off', aaaa_policy_supported: false, block_doh: 'off', block_doh_supported: false };
   const available = Boolean(state.dnsPolicyLoaded && info?.available);
   const disabled = Boolean(state.dnsPolicyBusy || state.busy || !available);
   const modes = [['ip', '0.0.0.0'], ['nxdomain', 'NXDOMAIN'], ['refused', 'REFUSED']];
@@ -1652,6 +1652,7 @@ function dnsPolicyMarkup() {
         ${row('globe', '阻断 DoT 853 端口', '防止应用绕过本地 DNS 直连外部 853 端口；VPN 时自动暂停', toggle('policy-block-dot', p.block_dot_853 === 'on', '阻断 DoT 853 端口'))}
         ${row('shield', 'HTTPDNS 快速降级', '阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS', toggle('httpdns', httpdnsOn, 'HTTPDNS 快速降级'))}
         ${p.aaaa_policy_supported ? row('globe', '纯 DNS 抑制 AAAA', '兼容第三方代理（零 ip6tables 干扰），可能影响纯 IPv6 站点', toggle('policy-aaaa', p.aaaa_policy === 'nodata_all', '纯 DNS 抑制 AAAA')) : ''}
+        ${p.block_doh_supported ? row('shield', '阻断公共 DoH（443）', '默认关闭；开启后快速拒绝主流公共 DoH 节点 443 端口（豁免本模块自身上游），促使应用回退到本地 DNS。', toggle('policy-block-doh', p.block_doh === 'on', '阻断公共 DoH（443）')) : ''}
       </div>
     </fieldset>
     <div id="dns-policy-feedback" aria-live="polite">${dnsPolicyFeedbackMarkup()}</div>
@@ -1671,14 +1672,16 @@ let dnsPolicyRequestId = 0;
 function parseDNSPolicy(raw) {
   const values = {};
   for (const line of String(raw || '').split(/\r?\n/)) {
-    const match = line.match(/^(available|block_mode|optimistic_cache|block_doh_canary|block_dot_853|aaaa_policy)=([a-z0-9_]+)$/);
+    const match = line.match(/^(available|block_mode|optimistic_cache|block_doh_canary|block_dot_853|aaaa_policy|block_doh)=([a-z0-9_]+)$/);
     if (match) values[match[1]] = match[2];
   }
   const aaaaSupported = Object.prototype.hasOwnProperty.call(values, 'aaaa_policy');
   const aaaaPolicy = ['off', 'nodata_all'].includes(values.aaaa_policy) ? values.aaaa_policy : 'off';
+  const blockDohSupported = Object.prototype.hasOwnProperty.call(values, 'block_doh');
+  const blockDoh = values.block_doh === 'on' ? 'on' : 'off';
   if (values.available !== '0' && values.available !== '1') throw new Error('DNS 引擎策略返回格式无效');
   if (!['ip', 'nxdomain', 'refused'].includes(values.block_mode) || !['on', 'off'].includes(values.optimistic_cache) || !['on', 'off'].includes(values.block_doh_canary) || !['on', 'off'].includes(values.block_dot_853)) throw new Error('DNS 引擎策略返回格式无效');
-  return { available: values.available === '1', block_mode: values.block_mode, optimistic_cache: values.optimistic_cache, block_doh_canary: values.block_doh_canary, block_dot_853: values.block_dot_853, aaaa_policy: aaaaPolicy, aaaa_policy_supported: aaaaSupported };
+  return { available: values.available === '1', block_mode: values.block_mode, optimistic_cache: values.optimistic_cache, block_doh_canary: values.block_doh_canary, block_dot_853: values.block_dot_853, aaaa_policy: aaaaPolicy, aaaa_policy_supported: aaaaSupported, block_doh: blockDoh, block_doh_supported: blockDohSupported };
 }
 async function loadDNSPolicy() {
   if (state.dnsPolicyBusy || state.busy) return;
@@ -1690,7 +1693,7 @@ async function loadDNSPolicy() {
     if (Number(result.errno) !== 0) throw new Error(textOf(result) || '无法读取 DNS 引擎策略');
     const info = parseDNSPolicy(result.stdout);
     state.dnsPolicyInfo = info;
-    state.dnsPolicyDraft = { block_mode: info.block_mode, optimistic_cache: info.optimistic_cache, block_doh_canary: info.block_doh_canary, block_dot_853: info.block_dot_853, aaaa_policy: info.aaaa_policy, aaaa_policy_supported: Boolean(info.aaaa_policy_supported) };
+    state.dnsPolicyDraft = { block_mode: info.block_mode, optimistic_cache: info.optimistic_cache, block_doh_canary: info.block_doh_canary, block_dot_853: info.block_dot_853, aaaa_policy: info.aaaa_policy, aaaa_policy_supported: Boolean(info.aaaa_policy_supported), block_doh: info.block_doh, block_doh_supported: Boolean(info.block_doh_supported) };
     state.dnsPolicyLoaded = true;
   } catch (error) {
     if (requestId === dnsPolicyRequestId) { state.dnsPolicyLoaded = false; state.dnsPolicyInfo = null; state.dnsPolicyError = `${error.message || '读取失败'}；请重试。`; }
@@ -1702,7 +1705,9 @@ function dnsPolicyPayload() {
   const p = state.dnsPolicyDraft;
   if (!p || !state.dnsPolicyInfo?.available) throw new Error('请先读取可用的 DNS 引擎策略');
   const base = `${p.block_mode}:${p.optimistic_cache}:${p.block_doh_canary}:${p.block_dot_853}`;
-  return p.aaaa_policy_supported ? `${base}:${p.aaaa_policy === 'nodata_all' ? 'nodata_all' : 'off'}` : base;
+  if (!p.aaaa_policy_supported && !p.block_doh_supported) return base;
+  const withAaaa = `${base}:${p.aaaa_policy === 'nodata_all' ? 'nodata_all' : 'off'}`;
+  return p.block_doh_supported ? `${withAaaa}:${p.block_doh === 'on' ? 'on' : 'off'}` : withAaaa;
 }
 async function submitDNSPolicy() {
   await startJob('--dns-policy', dnsPolicyPayload());
@@ -5066,7 +5071,7 @@ document.addEventListener('change', async event => {
   }
   const value = key === 'policy-aaaa' ? (input.checked ? 'nodata_all' : 'off') : (input.checked ? 'on' : 'off');
   if (key.startsWith('policy-')) {
-    const field = { 'policy-optimistic': 'optimistic_cache', 'policy-block-dot': 'block_dot_853', 'policy-canary': 'block_doh_canary', 'policy-aaaa': 'aaaa_policy' }[key];
+    const field = { 'policy-optimistic': 'optimistic_cache', 'policy-block-dot': 'block_dot_853', 'policy-canary': 'block_doh_canary', 'policy-aaaa': 'aaaa_policy', 'policy-block-doh': 'block_doh' }[key];
     if (!field || !state.dnsPolicyDraft || !state.dnsPolicyInfo?.available) { input.checked = !input.checked; return; }
     const previous = state.dnsPolicyDraft[field];
     state.dnsPolicyDraft[field] = value;

@@ -101,6 +101,8 @@ data class DnsPolicyInfo(
     val ipv6DnsMode: String = "off", // off | redirect | block
     val aaaaPolicy: String = "off", // off | nodata_all
     val aaaaPolicySupported: Boolean = false,
+    val blockDoh: Boolean = false,
+    val supportsBlockDoh: Boolean = false,
 )
 
 /** Aggregated domain entry from `webui-job.sh observe-result <id>`. */

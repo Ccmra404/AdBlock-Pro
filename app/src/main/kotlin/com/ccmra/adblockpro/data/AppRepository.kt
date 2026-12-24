@@ -562,13 +562,7 @@ class AppRepository(
         previousHttpDns: Boolean,
         previousIpv6Mode: String = "off",
     ): ActionResult = withContext(io) {
-        val base = "${policy.blockMode}:${if (policy.optimisticCache) "on" else "off"}:" +
-            "${if (policy.blockDohCanary) "on" else "off"}:${if (policy.blockDot853) "on" else "off"}"
-        val payload = if (policy.aaaaPolicySupported) {
-            "$base:${if (policy.aaaaPolicy == "nodata_all") "nodata_all" else "off"}"
-        } else {
-            base
-        }
+        val payload = AppDataParsers.buildDnsPolicyPayload(policy)
         val main = runJobSync("--dns-policy", payload, "拦截与缓存策略已保存", 20_000L)
         if (!main.ok) return@withContext main
         if (policy.blockHttpDns != previousHttpDns) {
