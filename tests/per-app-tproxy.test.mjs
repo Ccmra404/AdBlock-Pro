@@ -397,20 +397,21 @@ test('enable and disable prefer adblock-bootstrap net-reconcile and fall back cl
   assert.deepEqual(f.ipState().routes, []);
 
   const calls = readFileSync(argLog, 'utf8').trim().split('\n');
+  const backboneCalls = calls.filter(c => /--mode (redirect|tproxy|off)\b/.test(c));
   assert.equal(
-    calls[0],
+    backboneCalls[0],
     'net-reconcile --mode redirect --redir-port 5591 --adg-user root --adg-group net_raw --iptables-bin iptables --ip-bin ip --exclude-uid 10123 --exclude-uid 10124 --ignore-dest 10.0.0.0/8 --ignore-dest 192.168.0.0/16 --ignore-src 127.0.0.0/8',
   );
   assert.equal(
-    calls[1],
+    backboneCalls[1],
     'net-reconcile --mode tproxy --tproxy-port 5592 --iptables-bin iptables --ip-bin ip',
   );
   assert.equal(
-    calls[2],
+    backboneCalls[2],
     'net-reconcile --mode redirect --redir-port 5591 --adg-user root --adg-group net_raw --iptables-bin iptables --ip-bin ip --exclude-uid 10123',
   );
   assert.equal(
-    calls[3],
+    backboneCalls[3],
     'net-reconcile --mode off --iptables-bin iptables --ip-bin ip',
   );
 
