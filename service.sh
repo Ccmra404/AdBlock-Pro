@@ -944,6 +944,8 @@ fi
   recovery_ticks=0
   recovery_stable=0
   recovery_warning=0
+  last_net_sig=''
+  last_net_pid=''
   while [ -d "$MODDIR" ]; do
     sleep 5 9>&-
     [ -d "$MODDIR" ] || break
@@ -969,6 +971,29 @@ fi
     # Leave a healthy enabled core alone, without polling firewall snapshots.
     if [ "$alive" = 1 ] && [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; then
       cleanup_warning=0
+      if [ "$pid" != "$last_net_pid" ]; then
+        last_net_pid=$pid
+        last_net_sig=''
+      fi
+      # Detect background network/VPN switches (Wi-Fi <-> cellular, IP/gw or
+      # offline -> online) and signal abp-dns to reset idle upstream pools.
+      if command -v ip >/dev/null 2>&1 9>&-; then
+        net_sig=$( (ip route get 1.1.1.1 2>/dev/null 9>&- || ip -6 route get 2606:4700:4700::1111 2>/dev/null 9>&-) | "$BB" awk 'NR==1 {
+          v=""; d=""; s=""
+          for (i=1; i<=NF; i++) {
+            if ($i == "via" && i < NF) v = $(i+1)
+            else if ($i == "dev" && i < NF) d = $(i+1)
+            else if ($i == "src" && i < NF) s = $(i+1)
+          }
+          if (d != "") printf "%s|%s|%s\n", d, v, s
+          exit
+        }' 9>&-)
+        [ -n "$net_sig" ] || net_sig='offline'
+        if [ -n "$last_net_sig" ] && [ "$net_sig" != "$last_net_sig" ]; then
+          [ "$net_sig" = 'offline' ] || kill -USR1 "$pid" 2>/dev/null 9>&- || true
+        fi
+        last_net_sig=$net_sig
+      fi
       if [ -f /data/adb/bindhosts_personal/vpn-compat-state ] ||
          [ "$(cat /data/adb/bindhosts_personal/vpn-compat 2>/dev/null 9>&-)" = on ] ||
          [ "$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null 9>&-)" = off ] ||
@@ -994,6 +1019,8 @@ fi
     fi
     recovery_stable=0
     auto_update_ticks=0
+    last_net_sig=''
+    last_net_pid=''
     # Saved takeover=off cannot prove that a previous redirect was removed.
     # Require the explicit snapshot result: a failed helper can also exit 1.
     redirect_state=$("$AGH/scripts/iptables.sh" status 2>/dev/null 9>&-)
