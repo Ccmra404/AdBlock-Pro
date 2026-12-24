@@ -376,7 +376,7 @@ class AppDataParsersTest {
         assertEquals(false, core!!.queryLogEnabled)
 
         val top = AppDataParsers.parseTopDomains(
-            """{"top_blocked_domains":[{"Ads.Example.COM.":142},{"ads.example.com":8},{"bad":0},{"neg.example":-5},{"str.example":"err 404"},{"track.foo.cn" : 19}],"top_queried_domains":[{"api.example.com":300}]}""",
+            """{"top_blocked_domains":[{"Ads.Example.COM.":142},{"ads.example.com":8},{"bad":0},{"neg.example":-5},{"str.example":"err 404"},{"track.foo.cn" : 19}],"top_queried_domains":[{"api.example.com":300}],"filter_hits":{"10007":842,"1791638912":310,"zero":0,"bad":"x"}}""",
         )
         assertEquals(2, top.blocked.size)
         assertEquals("ads.example.com", top.blocked[0].domain)
@@ -386,6 +386,7 @@ class AppDataParsersTest {
         assertEquals(1, top.queried.size)
         assertEquals("api.example.com", top.queried[0].domain)
         assertEquals(300L, top.queried[0].count)
+        assertEquals(mapOf("10007" to 842L, "1791638912" to 310L), top.filterHits)
         val nullBlocked = AppDataParsers.parseTopDomains(
             """{"top_blocked_domains":null,"top_queried_domains":[{"api.example.com":10}]}""",
         )

@@ -35,6 +35,7 @@ data class TopDomainStat(
 data class TopDomainsSnapshot(
     val blocked: List<TopDomainStat> = emptyList(),
     val queried: List<TopDomainStat> = emptyList(),
+    val filterHits: Map<String, Long> = emptyMap(),
 )
 
 /** Local module-bundled companion APK version compared against installed app versionCode. */

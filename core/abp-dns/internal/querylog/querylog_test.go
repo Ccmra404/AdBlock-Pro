@@ -307,7 +307,7 @@ func TestResetStats(t *testing.T) {
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatalf("decode stats file %q: %v", raw, err)
 	}
-	if persisted != (persistedStats{Week: isoWeekNow()}) {
+	if persisted.Week != isoWeekNow() || persisted.Total != 0 || persisted.Blocked != 0 || persisted.Allowed != 0 || len(persisted.FilterHits) != 0 {
 		t.Fatalf("persisted stats = %+v, want zero for current week", persisted)
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
@@ -753,7 +753,7 @@ func TestWeekRolloverOnSaveRebuildsRankings(t *testing.T) {
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatalf("decode stats file: %v", err)
 	}
-	if persisted != (persistedStats{Week: isoWeekNow()}) {
+	if persisted.Week != isoWeekNow() || persisted.Total != 0 || persisted.Blocked != 0 || persisted.Allowed != 0 || len(persisted.FilterHits) != 0 {
 		t.Fatalf("persisted stats after rollover = %+v, want zero for current week", persisted)
 	}
 }
@@ -1274,5 +1274,40 @@ func TestTimezoneLocationsResolveWithOffsets(t *testing.T) {
 		if _, off := jul.Zone(); off != c.july {
 			t.Fatalf("%s July offset = %d, want %d (%s)", c.zone, off, c.july, c.why)
 		}
+	}
+}
+
+func TestFilterHitsCountPersistAndReset(t *testing.T) {
+	l := newTestLog(t, 16)
+	l.Add(Entry{QName: "ad1.example", Verdict: VerdictBlocked, ListID: "10007"})
+	l.Add(Entry{QName: "ad2.example", Verdict: VerdictBlocked, ListID: "10007"})
+	l.Add(Entry{QName: "white.example", Verdict: VerdictAllowed, ListID: "20001", Rule: "@@||white.example^"})
+	l.Add(Entry{QName: "rw.example", Verdict: VerdictAllowed, ListID: "20002", Upstream: "rewrite"})
+	l.Add(Entry{QName: "plain.example", Verdict: VerdictAllowed})
+	l.Add(Entry{QName: "sni.example", Verdict: VerdictAllowed, Source: "sni", ListID: "99999"})
+
+	hits := l.FilterHits()
+	if hits["10007"] != 2 || hits["20001"] != 1 || hits["20002"] != 1 || len(hits) != 3 {
+		t.Fatalf("FilterHits() = %v, want {10007:2 20001:1 20002:1}", hits)
+	}
+
+	path := filepath.Join(t.TempDir(), "stats.json")
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("SaveStats: %v", err)
+	}
+	reloaded := newTestLog(t, 16)
+	if err := reloaded.LoadStats(path); err != nil {
+		t.Fatalf("LoadStats: %v", err)
+	}
+	got := reloaded.FilterHits()
+	if got["10007"] != 2 || got["20001"] != 1 || got["20002"] != 1 || len(got) != 3 {
+		t.Fatalf("reloaded FilterHits() = %v, want {10007:2 20001:1 20002:1}", got)
+	}
+
+	if err := reloaded.ResetStats(path); err != nil {
+		t.Fatalf("ResetStats: %v", err)
+	}
+	if got := reloaded.FilterHits(); got != nil {
+		t.Fatalf("FilterHits() after ResetStats = %v, want nil", got)
 	}
 }

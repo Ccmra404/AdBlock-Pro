@@ -98,6 +98,7 @@ private enum class RulesMoreTool { NONE, HISTORY, DOMAIN_CHECK }
 fun RulesScreen(
     snapshot: Snapshot?,
     sourcesSnapshot: RuleSourcesSnapshot,
+    filterHits: Map<String, Long> = emptyMap(),
     catalog: RuleCatalog?,
     catalogLoading: Boolean,
     catalogError: String?,
@@ -643,6 +644,8 @@ fun RulesScreen(
                         {
                             SubscriptionRow(
                                 sub = sub,
+                                weeklyHits = filterHits[sub.id.toString()],
+                                hasHitStats = filterHits.isNotEmpty(),
                                 numberFmt = numberFmt,
                                 enabled = !updatingRules && busyAction == null,
                                 onToggle = { checked -> onToggleSubscription(sub, checked) },
@@ -849,8 +852,14 @@ fun RulesScreen(
                     else -> "拦截订阅"
                 }
                 val countUnit = if (sub.isRewrite) "条映射" else "条规则"
+                val detailHits = filterHits[sub.id.toString()]
+                val detailHitSuffix = when {
+                    detailHits != null && detailHits > 0L -> " · 本周命中 ${numberFmt.format(detailHits)} 次"
+                    sub.enabled && sub.listType == "block" && filterHits.isNotEmpty() -> " · 本周未命中"
+                    else -> ""
+                }
                 Text(
-                    text = "类型：$detailType · ${sub.rulesCount?.let { "${numberFmt.format(it)} $countUnit" } ?: "待更新"}",
+                    text = "类型：$detailType · ${sub.rulesCount?.let { "${numberFmt.format(it)} $countUnit" } ?: "待更新"}$detailHitSuffix",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
@@ -961,6 +970,8 @@ private fun CatalogItemRow(
 @Composable
 private fun SubscriptionRow(
     sub: ActiveSubscription,
+    weeklyHits: Long? = null,
+    hasHitStats: Boolean = false,
     numberFmt: NumberFormat,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
@@ -988,6 +999,10 @@ private fun SubscriptionRow(
                 val unit = if (sub.isRewrite) "条映射" else "条规则"
                 add("${numberFmt.format(it)} $unit")
             }
+        }
+        when {
+            weeklyHits != null && weeklyHits > 0L -> add("本周命中 ${numberFmt.format(weeklyHits)} 次")
+            sub.enabled && sub.listType == "block" && hasHitStats -> add("本周未命中")
         }
         if (sub.lastUpdated.length >= 16) {
             add(sub.lastUpdated.substring(5, 16).replace('T', ' '))

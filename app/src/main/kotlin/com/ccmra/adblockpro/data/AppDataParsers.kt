@@ -146,13 +146,31 @@ object AppDataParsers {
         return s.substring(0, end)
     }
 
-    /** Parses `top_blocked_domains` and `top_queried_domains` from `GET /api/v1/stats`. */
+    /** Parses `top_blocked_domains`, `top_queried_domains`, and `filter_hits` from `GET /api/v1/stats`. */
     fun parseTopDomains(body: String): TopDomainsSnapshot {
         if (body.isBlank()) return TopDomainsSnapshot()
         return TopDomainsSnapshot(
             blocked = parseTopDomainArray(body, "top_blocked_domains"),
             queried = parseTopDomainArray(body, "top_queried_domains"),
+            filterHits = parsePositiveCountMap(body, "filter_hits"),
         )
+    }
+
+    private fun parsePositiveCountMap(body: String, key: String): Map<String, Long> {
+        val keyMatch = Regex("\"${Regex.escape(key)}\"\\s*:\\s*\\{").find(body) ?: return emptyMap()
+        val start = keyMatch.range.last + 1
+        val end = body.indexOf('}', start)
+        if (end < 0) return emptyMap()
+        val inner = body.substring(start, end)
+        val out = LinkedHashMap<String, Long>()
+        for (m in Regex("\"([^\"\\\\]+)\"\\s*:\\s*([0-9]+)").findAll(inner)) {
+            val id = m.groupValues[1].trim()
+            val count = m.groupValues[2].toLongOrNull() ?: continue
+            if (id.isNotEmpty() && count > 0L) {
+                out[id] = count
+            }
+        }
+        return out
     }
 
     private fun parseTopDomainArray(body: String, key: String): List<TopDomainStat> {

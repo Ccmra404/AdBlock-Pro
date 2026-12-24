@@ -58,6 +58,9 @@ const DefaultCapacity = 2000
 // grows past this limit the least frequent domains are evicted.
 const MaxTrackedDomains = 4096
 
+// MaxTrackedFilters caps the distinct subscription IDs tracked in filterHits.
+const MaxTrackedFilters = 256
+
 // DomainCount is one entry of the top-domains ranking.
 type DomainCount struct {
 	Domain string
@@ -152,6 +155,7 @@ type Log struct {
 	queried        map[string]uint64
 	blockedDomains map[string]uint64
 	unblockedSDK   map[string]uint64
+	filterHits     map[string]uint64
 }
 
 // New creates a log with the given ring capacity. A capacity <= 0 selects
@@ -165,6 +169,7 @@ func New(capacity int) *Log {
 		queried:        make(map[string]uint64),
 		blockedDomains: make(map[string]uint64),
 		unblockedSDK:   make(map[string]uint64),
+		filterHits:     make(map[string]uint64),
 	}
 }
 
@@ -226,6 +231,16 @@ func (l *Log) Add(e Entry) bool {
 	}
 	if l.unblockedSDK == nil {
 		l.unblockedSDK = make(map[string]uint64)
+	}
+	if l.filterHits == nil {
+		l.filterHits = make(map[string]uint64)
+	}
+	if e.Source != "sni" {
+		if id := strings.TrimSpace(e.ListID); id != "" {
+			if _, exists := l.filterHits[id]; exists || len(l.filterHits) < MaxTrackedFilters {
+				l.filterHits[id]++
+			}
+		}
 	}
 	// Per-domain counters feed /control/stats and stay active even when the
 	// query log itself is disabled or the domain is ignored.
@@ -372,10 +387,11 @@ func (l *Log) Stats() Stats {
 }
 
 type persistedStats struct {
-	Week    string `json:"week,omitempty"`
-	Total   uint64 `json:"total"`
-	Blocked uint64 `json:"blocked"`
-	Allowed uint64 `json:"allowed"`
+	Week       string            `json:"week,omitempty"`
+	Total      uint64            `json:"total"`
+	Blocked    uint64            `json:"blocked"`
+	Allowed    uint64            `json:"allowed"`
+	FilterHits map[string]uint64 `json:"filter_hits,omitempty"`
 }
 
 // isoWeekStart returns the local Monday 00:00 of the ISO week named by week
@@ -445,6 +461,7 @@ func (l *Log) ensureCurrentWeekLocked() {
 	clear(l.queried)
 	clear(l.blockedDomains)
 	clear(l.unblockedSDK)
+	clear(l.filterHits)
 	l.week = cur
 	l.dirty = true
 }
@@ -489,6 +506,23 @@ func (l *Log) LoadStats(path string) error {
 	if s.Allowed > l.allowed {
 		l.allowed = s.Allowed
 	}
+	if len(s.FilterHits) > 0 {
+		if l.filterHits == nil {
+			l.filterHits = make(map[string]uint64, len(s.FilterHits))
+		}
+		for id, count := range s.FilterHits {
+			id = strings.TrimSpace(id)
+			if id == "" || count == 0 {
+				continue
+			}
+			if _, exists := l.filterHits[id]; !exists && len(l.filterHits) >= MaxTrackedFilters {
+				continue
+			}
+			if count > l.filterHits[id] {
+				l.filterHits[id] = count
+			}
+		}
+	}
 	l.savedTotal = s.Total
 	l.savedWeek = s.Week
 	l.dirty = l.total != s.Total || l.blocked != s.Blocked || l.allowed != s.Allowed
@@ -523,11 +557,21 @@ func (l *Log) saveStats(path string, write func(string, persistedStats) error) e
 		l.mu.Unlock()
 		return nil
 	}
+	var filterHits map[string]uint64
+	if len(l.filterHits) > 0 {
+		filterHits = make(map[string]uint64, len(l.filterHits))
+		for id, count := range l.filterHits {
+			if count > 0 {
+				filterHits[id] = count
+			}
+		}
+	}
 	s := persistedStats{
-		Week:    l.week,
-		Total:   l.total,
-		Blocked: l.blocked,
-		Allowed: l.allowed,
+		Week:       l.week,
+		Total:      l.total,
+		Blocked:    l.blocked,
+		Allowed:    l.allowed,
+		FilterHits: filterHits,
 	}
 	l.mu.Unlock()
 
@@ -575,6 +619,7 @@ func (l *Log) resetStats(path string, write func(string, persistedStats) error) 
 	clear(l.queried)
 	clear(l.blockedDomains)
 	clear(l.unblockedSDK)
+	clear(l.filterHits)
 	l.week = isoWeekNow()
 	// The zeroed counters are not on disk yet: stay dirty until a write
 	// succeeds, whatever path this call got (an empty path used to record the
@@ -644,6 +689,33 @@ func (l *Log) TopQueried(limit int) []DomainCount {
 		return []DomainCount{}
 	}
 	return topDomains(l.queried, limit)
+}
+
+// FilterHits returns a snapshot of weekly rule-hit counts keyed by filter list ID.
+func (l *Log) FilterHits() map[string]uint64 {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.week != "" {
+		if cur := isoWeekNow(); l.week != cur && shouldRollOver(l.week, cur) {
+			return nil
+		}
+	}
+	if len(l.filterHits) == 0 {
+		return nil
+	}
+	out := make(map[string]uint64, len(l.filterHits))
+	for id, count := range l.filterHits {
+		if count > 0 {
+			out[id] = count
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // TopBlocked returns the most frequently blocked domains, limited to limit
