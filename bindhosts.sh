@@ -222,6 +222,11 @@ restore_querylog_config() {
   json="$AGH/abp-dns.json"
   [ -f "$json" ] || return 1
   tmp="$json.observe.$$"
+  if [ -n "${BOOTSTRAP:-}" ] && [ -x "$BOOTSTRAP" ]; then
+    "$BOOTSTRAP" querylog-config-patch "$cfg_enabled" "$cfg_anonymize" < "$json" > "$tmp" || { rm -f "$tmp"; return 1; }
+    chmod 600 "$tmp" && mv "$tmp" "$json"
+    return $?
+  fi
   "$BB" awk -v enabled="$cfg_enabled" -v anon="$cfg_anonymize" '
     /"querylog"[[:space:]]*:[[:space:]]*\{/ {
       match($0, /"querylog"[[:space:]]*:[[:space:]]*\{/)
@@ -259,14 +264,26 @@ read_dns_policy() {
   dns_aaaa_policy=off
   dns_block_doh=off
   if [ -s "$dns_policy_json" ]; then
-    value=$("$BB" grep -Eo '"block_mode"[[:space:]]*:[[:space:]]*"[^"]*"' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]"')
-    case "$value" in ip|nxdomain|refused) dns_block_mode=$value ;; esac
-    value=$("$BB" grep -Eo '"optimistic_cache"[[:space:]]*:[[:space:]]*(true|false)' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
-    case "$value" in false) dns_optimistic_cache=off ;; esac
-    value=$("$BB" grep -Eo '"block_doh_canary"[[:space:]]*:[[:space:]]*(true|false)' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
-    case "$value" in true) dns_block_doh_canary=on ;; esac
-    value=$("$BB" grep -Eo '"aaaa_policy"[[:space:]]*:[[:space:]]*"[^"]*"' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]"')
-    case "$value" in off|nodata_all) dns_aaaa_policy=$value ;; esac
+    if [ -n "${BOOTSTRAP:-}" ] && [ -x "$BOOTSTRAP" ] &&
+      policy_out=$("$BOOTSTRAP" dns-policy-read < "$dns_policy_json" 2>/dev/null); then
+      value=$(printf '%s\n' "$policy_out" | "$BB" sed -n 's/^block_mode=//p' | "$BB" head -n 1)
+      case "$value" in ip|nxdomain|refused) dns_block_mode=$value ;; esac
+      value=$(printf '%s\n' "$policy_out" | "$BB" sed -n 's/^optimistic_cache=//p' | "$BB" head -n 1)
+      case "$value" in on|off) dns_optimistic_cache=$value ;; esac
+      value=$(printf '%s\n' "$policy_out" | "$BB" sed -n 's/^block_doh_canary=//p' | "$BB" head -n 1)
+      case "$value" in on|off) dns_block_doh_canary=$value ;; esac
+      value=$(printf '%s\n' "$policy_out" | "$BB" sed -n 's/^aaaa_policy=//p' | "$BB" head -n 1)
+      case "$value" in off|nodata_all) dns_aaaa_policy=$value ;; esac
+    else
+      value=$("$BB" grep -Eo '"block_mode"[[:space:]]*:[[:space:]]*"[^"]*"' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]"')
+      case "$value" in ip|nxdomain|refused) dns_block_mode=$value ;; esac
+      value=$("$BB" grep -Eo '"optimistic_cache"[[:space:]]*:[[:space:]]*(true|false)' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
+      case "$value" in false) dns_optimistic_cache=off ;; esac
+      value=$("$BB" grep -Eo '"block_doh_canary"[[:space:]]*:[[:space:]]*(true|false)' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]')
+      case "$value" in true) dns_block_doh_canary=on ;; esac
+      value=$("$BB" grep -Eo '"aaaa_policy"[[:space:]]*:[[:space:]]*"[^"]*"' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]"')
+      case "$value" in off|nodata_all) dns_aaaa_policy=$value ;; esac
+    fi
   fi
   if [ -r "$dns_policy_settings" ]; then
     value=$("$BB" sed -n 's/^block_dot_853=//p' "$dns_policy_settings" 2>/dev/null | "$BB" tail -n 1)
@@ -288,6 +305,10 @@ print_dns_policy() {
 # commas valid when a key has to be appended before the closing brace.
 write_dns_policy_json() {
   mode=$1 optimistic=$2 canary=$3 destination=$4 aaaa_policy=${5:-off}
+  if [ -n "${BOOTSTRAP:-}" ] && [ -x "$BOOTSTRAP" ]; then
+    "$BOOTSTRAP" dns-policy-patch "$mode" "$optimistic" "$canary" "$aaaa_policy" < "$dns_policy_json" > "$destination"
+    return $?
+  fi
   "$BB" awk -v mode="$mode" -v optimistic="$optimistic" -v canary="$canary" -v aaaa_policy="$aaaa_policy" '
     function flush_pending() { if (pending != "") { print pending; pending="" } }
     BEGIN { in_dns=0; seen_mode=0; seen_optimistic=0; seen_canary=0; seen_aaaa=0; pending="" }
