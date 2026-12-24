@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -532,4 +533,93 @@ func TestAppControlQueryLogUIDFilter(t *testing.T) {
 		}
 		assertErrorJSON(t, raw)
 	}
+}
+
+func TestAppControlQueryLogVerdictFilter(t *testing.T) {
+	qlog := querylog.New(512)
+	qlog.Configure(querylog.Settings{Enabled: true})
+	env := newAppTestEnv(t, func(o *Options) { o.QueryLog = qlog })
+
+	base := time.Now().Add(-5 * time.Minute)
+	for i := 0; i < 6; i++ {
+		qlog.Add(querylog.Entry{
+			Time:      base.Add(time.Duration(i) * time.Second),
+			QName:     fmt.Sprintf("ad-%d.app.example", i),
+			ClientUID: 10123,
+			Verdict:   querylog.VerdictBlocked,
+			Rule:      "||app.example^",
+		})
+	}
+	qlog.Add(querylog.Entry{
+		Time:      base.Add(20 * time.Second),
+		QName:     "white.app.example",
+		ClientUID: 10123,
+		Verdict:   querylog.VerdictAllowed,
+		Rule:      "@@||white.app.example^",
+		Upstream:  "load_balance 223.5.5.5:53",
+	})
+	qlog.Add(querylog.Entry{
+		Time:      base.Add(30 * time.Second),
+		QName:     "rewrite.app.example",
+		ClientUID: 10123,
+		Verdict:   querylog.VerdictAllowed,
+		Rule:      "140.82.114.4 rewrite.app.example",
+		Upstream:  "rewrite",
+	})
+	for i := 0; i < 210; i++ {
+		qlog.Add(querylog.Entry{
+			Time:      base.Add(time.Minute + time.Duration(i)*time.Second),
+			QName:     fmt.Sprintf("ok-%d.app.example", i),
+			ClientUID: 10123,
+			Verdict:   querylog.VerdictAllowed,
+			Upstream:  "load_balance 223.5.5.5:53",
+		})
+	}
+
+	session := env.issueSession(10123)
+	get := func(query string) (int, []byte) {
+		t.Helper()
+		status, raw, _ := doJSONRequest(t, env.client, http.MethodGet,
+			env.appBase+"/api/v1/querylog?"+query, nil,
+			func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+session.Token) })
+		return status, raw
+	}
+
+	status, raw := get("uid=10123&verdict=blocked&limit=5")
+	if status != http.StatusOK {
+		t.Fatalf("app querylog uid+blocked = %d (%s)", status, raw)
+	}
+	var blocked queryLogResponse
+	if err := json.Unmarshal(raw, &blocked); err != nil {
+		t.Fatalf("decode blocked: %v", err)
+	}
+	if len(blocked.Data) != 5 || blocked.Data[0].Question.Name != "ad-5.app.example" || blocked.Data[4].Question.Name != "ad-1.app.example" {
+		t.Fatalf("app querylog uid+blocked = %+v", blocked.Data)
+	}
+
+	for _, tc := range []struct {
+		verdict string
+		want    string
+	}{
+		{"whitelisted", "white.app.example"},
+		{"rewritten", "rewrite.app.example"},
+	} {
+		status, raw = get("verdict=" + tc.verdict)
+		if status != http.StatusOK {
+			t.Fatalf("app querylog verdict=%s = %d (%s)", tc.verdict, status, raw)
+		}
+		var page queryLogResponse
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatalf("decode %s: %v", tc.verdict, err)
+		}
+		if len(page.Data) != 1 || page.Data[0].Question.Name != tc.want {
+			t.Fatalf("app querylog verdict=%s = %+v, want [%s]", tc.verdict, page.Data, tc.want)
+		}
+	}
+
+	status, raw = get("verdict=bogus")
+	if status != http.StatusBadRequest {
+		t.Fatalf("app querylog verdict=bogus = %d, want 400 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
 }

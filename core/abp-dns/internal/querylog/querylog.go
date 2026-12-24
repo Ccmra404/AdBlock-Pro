@@ -20,11 +20,36 @@ import (
 type Verdict string
 
 const (
+	// VerdictAll matches every entry when used as a Query.Verdict filter.
+	VerdictAll Verdict = "all"
 	// VerdictAllowed marks a query that was not blocked.
 	VerdictAllowed Verdict = "allowed"
 	// VerdictBlocked marks a query that was blocked by a rule.
 	VerdictBlocked Verdict = "blocked"
+	// VerdictWhitelisted filters for queries explicitly allowed by a whitelist rule.
+	VerdictWhitelisted Verdict = "whitelisted"
+	// VerdictRewritten filters for queries answered by a local DNS rewrite rule.
+	VerdictRewritten Verdict = "rewritten"
 )
+
+// ParseVerdictFilter validates and normalizes a query verdict filter value.
+// Empty values and "all" normalize to "" (no filtering).
+func ParseVerdictFilter(raw string) (Verdict, bool) {
+	switch Verdict(strings.ToLower(strings.TrimSpace(raw))) {
+	case "", VerdictAll:
+		return "", true
+	case VerdictBlocked:
+		return VerdictBlocked, true
+	case VerdictAllowed:
+		return VerdictAllowed, true
+	case VerdictWhitelisted:
+		return VerdictWhitelisted, true
+	case VerdictRewritten:
+		return VerdictRewritten, true
+	default:
+		return "", false
+	}
+}
 
 // DefaultCapacity is the ring buffer size used when New receives no size.
 const DefaultCapacity = 2000
@@ -259,6 +284,10 @@ func (l *Log) Entries(q Query) []Entry {
 		q.Offset = 0
 	}
 	search := strings.ToLower(strings.TrimSpace(q.Search))
+	verdict := Verdict(strings.ToLower(strings.TrimSpace(string(q.Verdict))))
+	if verdict == VerdictAll {
+		verdict = ""
+	}
 	out := make([]Entry, 0)
 	skipped := 0
 	for i := 0; i < l.n; i++ {
@@ -267,7 +296,7 @@ func (l *Log) Entries(q Query) []Entry {
 		if !q.OlderThan.IsZero() && !e.Time.Before(q.OlderThan) {
 			continue
 		}
-		if q.Verdict != "" && e.Verdict != q.Verdict {
+		if verdict != "" && !matchesVerdict(e, verdict) {
 			continue
 		}
 		if q.UID > 0 && e.ClientUID != q.UID {
@@ -670,6 +699,23 @@ func trimDomainCounters(counters map[string]uint64) {
 	})
 	for _, domain := range keys[:len(counters)-target] {
 		delete(counters, domain)
+	}
+}
+
+func matchesVerdict(e Entry, verdict Verdict) bool {
+	switch verdict {
+	case "", VerdictAll:
+		return true
+	case VerdictBlocked:
+		return e.Source != "sni" && e.Verdict == VerdictBlocked
+	case VerdictAllowed:
+		return e.Verdict == VerdictAllowed
+	case VerdictWhitelisted:
+		return e.Source != "sni" && e.Verdict != VerdictBlocked && e.Upstream != "rewrite" && e.Rule != ""
+	case VerdictRewritten:
+		return e.Source != "sni" && e.Verdict != VerdictBlocked && e.Upstream == "rewrite"
+	default:
+		return false
 	}
 }
 

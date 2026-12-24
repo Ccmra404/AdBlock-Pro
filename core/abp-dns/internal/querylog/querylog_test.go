@@ -414,6 +414,134 @@ func TestEntriesFilterByUID(t *testing.T) {
 	}
 }
 
+func TestParseVerdictFilter(t *testing.T) {
+	valid := []struct {
+		raw  string
+		want Verdict
+	}{
+		{"", ""},
+		{"   ", ""},
+		{"all", ""},
+		{" ALL ", ""},
+		{"blocked", VerdictBlocked},
+		{"  BLOCKED  ", VerdictBlocked},
+		{"allowed", VerdictAllowed},
+		{"Allowed", VerdictAllowed},
+		{"whitelisted", VerdictWhitelisted},
+		{" WhiteListed ", VerdictWhitelisted},
+		{"rewritten", VerdictRewritten},
+		{"REWRITTEN", VerdictRewritten},
+	}
+	for _, tc := range valid {
+		got, ok := ParseVerdictFilter(tc.raw)
+		if !ok || got != tc.want {
+			t.Errorf("ParseVerdictFilter(%q) = (%q, %v), want (%q, true)", tc.raw, got, ok, tc.want)
+		}
+	}
+	for _, bad := range []string{"bogus", "block", "allow", "rewrite", "whitelist", "sni"} {
+		if got, ok := ParseVerdictFilter(bad); ok || got != "" {
+			t.Errorf("ParseVerdictFilter(%q) = (%q, %v), want (\"\", false)", bad, got, ok)
+		}
+	}
+}
+
+func TestEntriesFilterByVerdict(t *testing.T) {
+	l := newTestLog(t, 16)
+	base := time.Now().Add(-time.Minute)
+	l.Add(Entry{Time: base, QName: "plain.example", Verdict: VerdictAllowed, Upstream: "load_balance 223.5.5.5:53"})
+	l.Add(Entry{Time: base.Add(time.Second), QName: "blocked.example", Verdict: VerdictBlocked, Rule: "||blocked.example^", ListID: "1"})
+	l.Add(Entry{Time: base.Add(2 * time.Second), QName: "white.example", Verdict: VerdictAllowed, Rule: "@@||white.example^", ListID: "2", Upstream: "load_balance 223.5.5.5:53"})
+	l.Add(Entry{Time: base.Add(3 * time.Second), QName: "rewrite.example", Verdict: VerdictAllowed, Rule: "140.82.114.4 rewrite.example", ListID: "3", Upstream: "rewrite"})
+	l.Add(Entry{Time: base.Add(4 * time.Second), QName: "sni.example", Verdict: VerdictAllowed, Source: "sni"})
+
+	names := func(entries []Entry) []string {
+		out := make([]string, len(entries))
+		for i, e := range entries {
+			out[i] = e.QName
+		}
+		return out
+	}
+	assertNames := func(verdict Verdict, want ...string) {
+		t.Helper()
+		got := names(l.Entries(Query{Verdict: verdict}))
+		if len(got) != len(want) {
+			t.Fatalf("Entries(Verdict=%q) = %v, want %v", verdict, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("Entries(Verdict=%q)[%d] = %q, want %q (all %v)", verdict, i, got[i], want[i], got)
+			}
+		}
+	}
+
+	assertNames("", "sni.example", "rewrite.example", "white.example", "blocked.example", "plain.example")
+	assertNames(VerdictAll, "sni.example", "rewrite.example", "white.example", "blocked.example", "plain.example")
+	assertNames(Verdict(" ALL "), "sni.example", "rewrite.example", "white.example", "blocked.example", "plain.example")
+	assertNames(VerdictBlocked, "blocked.example")
+	assertNames(VerdictAllowed, "sni.example", "rewrite.example", "white.example", "plain.example")
+	assertNames(VerdictWhitelisted, "white.example")
+	assertNames(VerdictRewritten, "rewrite.example")
+	assertNames(Verdict("bogus"))
+}
+
+func TestEntriesFilterByUIDVerdictSearchAndPagination(t *testing.T) {
+	l := newTestLog(t, 512)
+	base := time.Now().Add(-10 * time.Minute)
+	// Seed 8 older blocked entries for target UID 10123, plus blocked noise from another UID.
+	for i := 0; i < 8; i++ {
+		l.Add(Entry{
+			Time:      base.Add(time.Duration(i) * time.Second),
+			QName:     fmt.Sprintf("ad-%d.target.example", i),
+			ClientUID: 10123,
+			Verdict:   VerdictBlocked,
+			Rule:      "||target.example^",
+		})
+		l.Add(Entry{
+			Time:      base.Add(time.Duration(i)*time.Second + 500*time.Millisecond),
+			QName:     fmt.Sprintf("ad-%d.other.example", i),
+			ClientUID: 10999,
+			Verdict:   VerdictBlocked,
+			Rule:      "||other.example^",
+		})
+	}
+	// Flood with 250 newer allowed queries from UID 10123 so an unfiltered limit=200 misses old blocks.
+	for i := 0; i < 250; i++ {
+		l.Add(Entry{
+			Time:      base.Add(time.Minute + time.Duration(i)*time.Second),
+			QName:     fmt.Sprintf("ok-%d.target.example", i),
+			ClientUID: 10123,
+			Verdict:   VerdictAllowed,
+			Upstream:  "load_balance 223.5.5.5:53",
+		})
+	}
+
+	page1 := l.Entries(Query{UID: 10123, Verdict: VerdictBlocked, Limit: 5})
+	if len(page1) != 5 {
+		t.Fatalf("page1 len = %d, want 5", len(page1))
+	}
+	for i, want := range []string{"ad-7.target.example", "ad-6.target.example", "ad-5.target.example", "ad-4.target.example", "ad-3.target.example"} {
+		if page1[i].QName != want || page1[i].ClientUID != 10123 || page1[i].Verdict != VerdictBlocked {
+			t.Fatalf("page1[%d] = %+v, want %s", i, page1[i], want)
+		}
+	}
+
+	page2 := l.Entries(Query{UID: 10123, Verdict: VerdictBlocked, Limit: 5, Offset: 5})
+	if len(page2) != 3 {
+		t.Fatalf("page2 len = %d, want 3", len(page2))
+	}
+	for i, want := range []string{"ad-2.target.example", "ad-1.target.example", "ad-0.target.example"} {
+		if page2[i].QName != want {
+			t.Fatalf("page2[%d] = %q, want %q", i, page2[i].QName, want)
+		}
+	}
+
+	// Combine uid + verdict + search + pagination.
+	searched := l.Entries(Query{UID: 10123, Verdict: VerdictBlocked, Search: "AD-4", Limit: 5})
+	if len(searched) != 1 || searched[0].QName != "ad-4.target.example" {
+		t.Fatalf("searched = %+v, want [ad-4.target.example]", searched)
+	}
+}
+
 func TestTopDomainsWhenQueryLogDisabled(t *testing.T) {
 	l := New(8)
 	l.Configure(Settings{Enabled: false})
