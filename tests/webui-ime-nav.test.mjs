@@ -64,9 +64,15 @@ function modalHarness() {
       return [];
     },
   };
+  const vvHandlers = {};
+  const visualViewport = {
+    height: 800,
+    addEventListener(type, handler) { (vvHandlers[type] ||= []).push(handler); },
+  };
+  const window = { innerHeight: 800, visualViewport };
   const context = vm.createContext({
     document,
-    window: {},
+    window,
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
     requestAnimationFrame() { return 1; },
     cancelAnimationFrame() {},
@@ -76,8 +82,9 @@ function modalHarness() {
   });
   vm.runInContext(source, context);
   const fire = (type, event) => (handlers[type] || []).forEach(handler => handler(event));
+  const fireVisualViewport = type => (vvHandlers[type] || []).forEach(handler => handler({ type }));
   return {
-    context, document, body, classes, modal, field, handlers, timers, extraDialogs, fire,
+    context, document, body, classes, modal, field, handlers, timers, extraDialogs, window, visualViewport, fire, fireVisualViewport,
     get focused() { return focused; },
     flushTimers() {
       for (const [id, timer] of [...timers]) {
@@ -138,4 +145,76 @@ test('confirm dialogs track modal-open and stacked dialogs keep it until the las
   secondary.open = false;
   h.fire('close', { target: secondary });
   assert.equal(h.classes.has('modal-open'), false);
+});
+
+test('switching text inputs keeps the shrink signal so dismissing the IME clears keyboard-open', () => {
+  const h = modalHarness();
+  const fieldA = { tagName: 'INPUT', type: 'text', getAttribute: () => 'text' };
+  const fieldB = { tagName: 'INPUT', type: 'text', getAttribute: () => 'text' };
+
+  h.document.activeElement = fieldA;
+  h.fire('focusin', { target: fieldA });
+  assert.equal(h.classes.has('keyboard-open'), true);
+
+  h.visualViewport.height = 500;
+  h.fireVisualViewport('resize');
+
+  // Focus moves directly to fieldB while the keyboard stays open; WebView may not
+  // emit focusout for fieldA and focusin must not forget the observed shrink.
+  h.document.activeElement = fieldB;
+  h.fire('focusin', { target: fieldB });
+  assert.equal(h.classes.has('keyboard-open'), true);
+
+  // System back dismisses the keyboard: viewport returns to full height, fieldB keeps
+  // focus (no focusout), and the bottom navigation must be restored.
+  h.visualViewport.height = 800;
+  h.fireVisualViewport('resize');
+  assert.equal(h.classes.has('keyboard-open'), false);
+  assert.equal(h.classes.has('modal-open'), false);
+});
+
+test('returning to the foreground with a full-height viewport clears stale keyboard-open', () => {
+  const h = modalHarness();
+  const field = { tagName: 'INPUT', type: 'text', getAttribute: () => 'text' };
+  h.document.activeElement = field;
+  h.fire('focusin', { target: field });
+  assert.equal(h.classes.has('keyboard-open'), true);
+
+  // Still shrunk while backgrounded: visibilitychange must not clear it.
+  h.visualViewport.height = 500;
+  h.fireVisualViewport('resize');
+  h.document.hidden = false;
+  h.fire('visibilitychange', {});
+  assert.equal(h.classes.has('keyboard-open'), true);
+
+  // Foreground with full height after an IME dismissal that never fired focusout.
+  h.visualViewport.height = 800;
+  h.document.hidden = false;
+  h.fire('visibilitychange', {});
+  assert.equal(h.classes.has('keyboard-open'), false);
+});
+
+test('closing a dialog after its input loses focus clears keyboard-open and modal-open', () => {
+  const h = modalHarness();
+  vm.runInContext(`confirm('删除订阅？', '确定移除订阅吗？', '删除', () => {})`, h.context);
+  h.fire('focusin', { target: h.field });
+  h.document.activeElement = h.body;
+  assert.equal(h.classes.has('keyboard-open'), true);
+  assert.equal(h.classes.has('modal-open'), true);
+
+  h.modal.open = false;
+  h.fire('close', { target: h.modal });
+  assert.equal(h.classes.has('keyboard-open'), false);
+  assert.equal(h.classes.has('modal-open'), false);
+});
+
+test('safe-area tokens and top/side padding cover viewport-fit=cover across breakpoints', () => {
+  assert.match(style, /--safe-top:env\(safe-area-inset-top,0px\)/);
+  assert.match(style, /--safe-left:env\(safe-area-inset-left,0px\)/);
+  assert.match(style, /--safe-right:env\(safe-area-inset-right,0px\)/);
+  assert.match(style, /\.sidebar\{[^}]*padding-top:calc\(var\(--space-4\) \+ var\(--safe-top\)\)/);
+  assert.match(style, /\.sidebar\{[^}]*padding-left:max\(var\(--space-4\),var\(--safe-left\)\)/);
+  assert.match(style, /\.container\{[^}]*padding:var\(--safe-top\) max\(2\.375rem,var\(--safe-right\)\) 3rem max\(2\.375rem,var\(--safe-left\)\)/);
+  assert.match(style, /@media\(max-width:1050px\)\{\.container\{padding:var\(--safe-top\) max\(25px,var\(--safe-right\)\) 45px max\(25px,var\(--safe-left\)\)\}\}/);
+  assert.match(style, /@media\(max-width:790px\)\{[\s\S]*?\.container\{padding:var\(--safe-top\) max\(var\(--page-gutter\),var\(--safe-right\)\) calc\(var\(--nav-height\) \+ var\(--safe-bottom\) \+ var\(--space-4\)\) max\(var\(--page-gutter\),var\(--safe-left\)\)\}/);
 });

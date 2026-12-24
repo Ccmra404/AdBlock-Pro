@@ -5241,6 +5241,7 @@ document.addEventListener('keydown', event => {
 document.addEventListener('close', event => {
   const modal = event.target;
   syncModalOpenClass();
+  if (!isTextInputElement(document.activeElement)) setKeyboardOpen(false);
   if (modal.id === 'feedback-sheet') {
     if (!modal.open) state.feedbackOpen = false;
     return;
@@ -5272,10 +5273,16 @@ function setKeyboardOpen(open) {
   body.classList.toggle('keyboard-open', Boolean(open));
   if (!open) keyboardSawViewportShrink = false;
 }
+function isVisualViewportFullHeight() {
+  const viewportHeight = window.visualViewport?.height;
+  const fullHeight = window.innerHeight || 0;
+  if (!viewportHeight || !fullHeight) return false;
+  return viewportHeight >= fullHeight - 2;
+}
 document.addEventListener('focusin', event => {
   if (!isTextInputElement(event.target)) return;
   if (keyboardBlurTimer) { clearTimeout(keyboardBlurTimer); keyboardBlurTimer = 0; }
-  keyboardSawViewportShrink = false;
+  if (!document.body?.classList?.contains?.('keyboard-open')) keyboardSawViewportShrink = false;
   setKeyboardOpen(true);
 });
 document.addEventListener('focusout', () => {
@@ -5296,6 +5303,12 @@ if (window.visualViewport) {
     if (keyboardSawViewportShrink && viewportHeight >= fullHeight - 2) setKeyboardOpen(false);
   });
 }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const body = document.body;
+  if (!body?.classList?.contains?.('keyboard-open')) return;
+  if (isVisualViewportFullHeight()) setKeyboardOpen(false);
+});
 
 watchSystemTheme();
 async function init() {
