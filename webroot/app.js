@@ -778,6 +778,7 @@ function openNoticeModal(index = 0) {
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.open = true;
   }
+  setModalOpen(true);
 }
 function closeNoticeModal() {
   state.noticeOpen = false;
@@ -788,6 +789,7 @@ function closeNoticeModal() {
   if (dialog.open && typeof dialog.close === 'function') dialog.close();
   else dialog.open = false;
   dialog.innerHTML = '';
+  syncModalOpenClass();
 }
 function noticeHistoryModalMarkup() {
   const list = Array.isArray(state.noticeHistory) ? state.noticeHistory : [];
@@ -818,6 +820,7 @@ function renderNoticeModal() {
       if (typeof dialog.showModal === 'function') dialog.showModal();
       else dialog.open = true;
     }
+    if (state.noticeOpen) setModalOpen(true);
     return;
   }
   if (!state.notices.length) { closeNoticeModal(); return; }
@@ -827,6 +830,7 @@ function renderNoticeModal() {
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.open = true;
   }
+  if (state.noticeOpen) setModalOpen(true);
 }
 function maybeAutoOpenNotice() {
   if (state.noticeAutoOpened || state.noticeOpen || !state.notices.length) return;
@@ -2053,12 +2057,14 @@ function openFeedbackSheet() {
   if (sheet && !sheet.open) {
     try { sheet.showModal(); } catch { /* already open */ }
   }
+  if (sheet) setModalOpen(true);
   if (state.feedbackPreviewOpen && feedbackKindValid() && feedbackTextValid()) void loadFeedbackPreview();
 }
 function closeFeedbackSheet() {
   state.feedbackOpen = false;
   const sheet = $('#feedback-sheet');
   if (sheet?.open) sheet.close();
+  syncModalOpenClass();
 }
 function resetFeedbackForm() {
   state.feedbackReceiptId = '';
@@ -3821,12 +3827,26 @@ async function disablePrivateDns() {
     toast(error.message || '关闭系统私人 DNS 失败');
   } finally { setBusy(false); }
 }
+// Keep the fixed bottom navigation hidden while a modal <dialog> owns the viewport.
+// Android WebView fires close asynchronously and ignores :has(), so drive an explicit
+// body class from every showModal/close path instead of relying on focus state alone.
+function setModalOpen(open) {
+  const body = document.body;
+  if (body?.classList) body.classList.toggle('modal-open', Boolean(open));
+}
+function syncModalOpenClass() {
+  const body = document.body;
+  if (!body?.classList) return;
+  const openDialogs = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('dialog[open]') : null;
+  body.classList.toggle('modal-open', Boolean(openDialogs && openDialogs.length));
+}
 function confirm(title, message, yesLabel, onYes) {
   const modal = $('#modal');
   modal.innerHTML = `<section class="dialog"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel" autofocus>取消</button><button type="button" class="btn btn-primary" data-modal="yes">${esc(yesLabel)}</button></div></section>`;
   modal.callback = onYes;
   if (modal.open) $('[data-modal="cancel"]', modal).focus();
   else modal.showModal();
+  setModalOpen(true);
 }
 
 function openTopBlockedModal() {
@@ -3858,6 +3878,7 @@ function openTopBlockedModal() {
   modal.callback = null;
   modal.innerHTML = `<section class="dialog top-blocked-dialog"><h2 id="dialog-title">本周拦截排行</h2><p id="dialog-description">${items.length ? `前 ${items.length} 个高频拦截域名 · 按命中次数降序` : '暂无本周拦截记录'}</p>${rows}<div class="dialog-actions"><button type="button" class="btn btn-primary" data-modal="cancel">关闭</button></div></section>`;
   if (!modal.open) modal.showModal();
+  setModalOpen(true);
 }
 
 function openFormDialog(title, message, formClass, subKey, fieldHtml, submitLabel) {
@@ -3866,6 +3887,7 @@ function openFormDialog(title, message, formClass, subKey, fieldHtml, submitLabe
   modal.callback = null;
   modal.innerHTML = `<section class="dialog"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p><form class="${formClass} dialog-form" data-sub-key="${esc(subKey)}">${fieldHtml}<div class="dialog-actions"><button type="button" class="btn" data-modal="cancel">取消</button><button class="btn btn-primary" type="submit">${esc(submitLabel)}</button></div></form></section>`;
   if (!modal.open) modal.showModal();
+  setModalOpen(true);
   const field = $('input, textarea', modal);
   if (field?.focus) {
     field.focus();
@@ -5218,6 +5240,7 @@ document.addEventListener('keydown', event => {
 
 document.addEventListener('close', event => {
   const modal = event.target;
+  syncModalOpenClass();
   if (modal.id === 'feedback-sheet') {
     if (!modal.open) state.feedbackOpen = false;
     return;
