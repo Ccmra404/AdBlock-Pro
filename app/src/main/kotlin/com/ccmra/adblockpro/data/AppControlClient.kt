@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
+import java.util.Locale
 
 /** In-memory loopback session. It is never persisted, logged or written to disk. */
 data class AppSession(val port: Int, val token: String)
@@ -99,14 +100,31 @@ class AppControlClient(
         }
     }
 
-    fun fetchQueryLog(uid: Int? = null, limit: Int = 200): QueryLogResult {
-        val query = buildString {
+    fun fetchQueryLog(
+        uid: Int? = null,
+        limit: Int = 200,
+        verdict: String? = null,
+    ): QueryLogResult {
+        val normalizedVerdict = verdict
+            ?.trim()
+            ?.lowercase(Locale.US)
+            ?.takeUnless { it.isEmpty() || it == "all" }
+        val baseQuery = buildString {
             if (uid != null) {
                 append("uid=").append(uid).append('&')
             }
             append("limit=").append(limit)
         }
-        val response = request("GET", "/api/v1/querylog?$query")
+        val query = if (normalizedVerdict != null) {
+            "$baseQuery&verdict=$normalizedVerdict"
+        } else {
+            baseQuery
+        }
+        var response = request("GET", "/api/v1/querylog?$query")
+        if (!response.ok && response.statusCode == 400 && normalizedVerdict != null) {
+            // Backward compatibility: older abp-dns cores may return 400 on ?verdict=.
+            response = request("GET", "/api/v1/querylog?$baseQuery")
+        }
         if (!response.ok) {
             return QueryLogResult(
                 ok = false,
@@ -128,7 +146,7 @@ class AppControlClient(
 
     private fun allowed(method: String, path: String): Boolean {
         if (path.contains('#') || path.contains("..")) return false
-        if (method == "GET" && QUERYLOG_ROUTE_PATTERN.matches(path)) return true
+        if (method == "GET" && isAllowedQueryLogPath(path)) return true
         if (path.contains('?')) return false
         return when (method) {
             "GET" -> path in GET_ROUTES
@@ -420,9 +438,44 @@ private const val HANDSHAKE_SCRIPT = "/data/adb/adblockpro/scripts/app-session.s
 private const val MAX_TOKEN_LENGTH = 256
 private const val MAX_RESPONSE_BYTES = 256 * 1024
 
-private val QUERYLOG_ROUTE_PATTERN = Regex(
-    "^/api/v1/querylog(?:\\?(?:uid=[1-9][0-9]{0,8}(?:&limit=[1-9][0-9]{0,3})?|limit=[1-9][0-9]{0,3}(?:&uid=[1-9][0-9]{0,8})?))?$",
+internal val ALLOWED_QUERYLOG_VERDICTS = setOf(
+    "blocked",
+    "allowed",
+    "whitelisted",
+    "rewritten",
 )
+
+internal fun normalizeQueryLogVerdict(verdict: String?): String? {
+    val trimmed = verdict?.trim()?.lowercase(Locale.US)
+    if (trimmed.isNullOrEmpty() || trimmed == "all") return null
+    return trimmed.takeIf { it in ALLOWED_QUERYLOG_VERDICTS }
+}
+
+private val QUERYLOG_UID_PATTERN = Regex("^[1-9][0-9]{0,8}$")
+private val QUERYLOG_LIMIT_PATTERN = Regex("^[1-9][0-9]{0,3}$")
+
+private fun isAllowedQueryLogPath(path: String): Boolean {
+    if (path == "/api/v1/querylog") return true
+    if (!path.startsWith("/api/v1/querylog?")) return false
+    val query = path.substring("/api/v1/querylog?".length)
+    if (query.isEmpty()) return false
+    val seen = HashSet<String>(4)
+    for (part in query.split('&')) {
+        val eq = part.indexOf('=')
+        if (eq <= 0) return false
+        val key = part.substring(0, eq)
+        val value = part.substring(eq + 1)
+        if (!seen.add(key)) return false
+        val valid = when (key) {
+            "uid" -> QUERYLOG_UID_PATTERN.matches(value)
+            "limit" -> QUERYLOG_LIMIT_PATTERN.matches(value)
+            "verdict" -> value in ALLOWED_QUERYLOG_VERDICTS
+            else -> false
+        }
+        if (!valid) return false
+    }
+    return true
+}
 
 private val GET_ROUTES = setOf(
     "/api/v1/health",

@@ -138,15 +138,25 @@ class AppRepository(
         }
     }
 
-    suspend fun loadQueryLog(uid: Int? = null, limit: Int = 200): QueryLogResult = withContext(io) {
-        val res = appControl.fetchQueryLog(uid = uid, limit = limit)
+    suspend fun loadQueryLog(
+        uid: Int? = null,
+        limit: Int = 200,
+        verdict: String? = null,
+    ): QueryLogResult = withContext(io) {
+        val res = appControl.fetchQueryLog(uid = uid, limit = limit, verdict = verdict)
         if (res.ok) return@withContext res
         if (res.transportUnavailable) {
-            val query = buildString {
+            val safeVerdict = normalizeQueryLogVerdict(verdict)
+            val baseQuery = buildString {
                 if (uid != null) append("uid=").append(uid).append('&')
                 append("limit=").append(limit)
             }
-            val fallback = Shell.run("$CURL $CURL_ARGS '$API/querylog?$query'", 3_000L, maxOutput = 262_144)
+            val query = if (safeVerdict != null) "$baseQuery&verdict=$safeVerdict" else baseQuery
+            var fallback = Shell.run("$CURL $CURL_ARGS '$API/querylog?$query'", 3_000L, maxOutput = 262_144)
+            if (!fallback.ok && safeVerdict != null && fallback.error.contains("400")) {
+                // Backward compatibility: older abp-dns cores may return 400 on ?verdict=.
+                fallback = Shell.run("$CURL $CURL_ARGS '$API/querylog?$baseQuery'", 3_000L, maxOutput = 262_144)
+            }
             if (fallback.ok) {
                 val payload = QueryLogParser.parsePayload(fallback.stdout)
                 if (payload != null) {

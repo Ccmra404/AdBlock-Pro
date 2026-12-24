@@ -6,6 +6,22 @@ const observeScreen = readFileSync(
   new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/screens/ObserveAndListsScreen.kt', import.meta.url),
   'utf8',
 );
+const adBlockApp = readFileSync(
+  new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/AdBlockProApp.kt', import.meta.url),
+  'utf8',
+);
+const controlClient = readFileSync(
+  new URL('../app/src/main/kotlin/com/ccmra/adblockpro/data/AppControlClient.kt', import.meta.url),
+  'utf8',
+);
+const appRepo = readFileSync(
+  new URL('../app/src/main/kotlin/com/ccmra/adblockpro/data/AppRepository.kt', import.meta.url),
+  'utf8',
+);
+const controlClientTest = readFileSync(
+  new URL('../app/src/test/kotlin/com/ccmra/adblockpro/data/AppControlClientTest.kt', import.meta.url),
+  'utf8',
+);
 const helper = readFileSync(
   new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/screens/FalsePositiveTroubleshooting.kt', import.meta.url),
   'utf8',
@@ -65,14 +81,61 @@ test('FalsePositiveTroubleshootModal enforces height cap, external AI reuse, act
   assert.match(modal, /开启实时查询记录/);
   assert.ok(!modal.includes('%'), 'FalsePositiveTroubleshootModal must not contain any percent/block-rate copy');
 
-  const wiring = slice(observeScreen, 'if (showFalsePositiveModal && !showFalsePositiveAppPicker)', 'if (showSharedDialog)');
+  const wiring = slice(observeScreen, 'if (showFalsePositiveModal && !showFalsePositiveAppPicker && clearCacheTarget == null)', 'if (showSharedDialog)');
+  assert.match(wiring, /onClearAppCache = \{ app -> clearCacheTarget = app \}/);
+  assert.match(wiring, /onRefresh = \{ onSelectQueryLogVerdict\("blocked", true\) \}/);
   assert.match(wiring, /onAllowDomain = \{ domain -> onAddPersonalDomain\(false, domain\) \}/);
   assert.match(wiring, /onAskExternalAi = \{ domain -> shareExternalAiPrompt\(listOf\(domain\)\) \}/);
   assert.match(wiring, /onCopyDomain = \{ domain -> copyDomainsToClipboard\(listOf\(domain\)\) \}/);
+  assert.match(wiring, /onDismiss = \{ dismissFalsePositiveWizard\(true\) \}/);
   assert.match(wiring, /AppPickerDialog\(/);
-  assert.match(wiring, /onSelectUid\(app\?\.uid\)\s*\n\s*onRefreshQueryLog\(\)/);
+  assert.match(wiring, /onSelectQueryLogVerdict\("blocked", false\)\s*\n\s*onSelectUid\(app\?\.uid\)/);
   assert.match(observeScreen, /AppDataParsers\.buildExternalAiPrompt\(domains\)/);
   assert.match(observeScreen, /shareTextToExternalApp\(context, prompt, "分享给外部 AI"\)/);
+});
+
+test('AppControlClient and AppRepository pass optional verdict and fall back once on 400', () => {
+  assert.match(controlClient, /fun fetchQueryLog\(\s*uid: Int\? = null,\s*limit: Int = 200,\s*verdict: String\? = null,/);
+  assert.match(controlClient, /it\.isEmpty\(\) \|\| it == "all"/);
+  assert.match(controlClient, /"\$baseQuery&verdict=\$normalizedVerdict"/);
+  assert.match(controlClient, /if \(!response\.ok && response\.statusCode == 400 && normalizedVerdict != null\)/);
+  assert.match(controlClient, /request\("GET", "\/api\/v1\/querylog\?\$baseQuery"\)/);
+  assert.match(controlClient, /"blocked",\s*"allowed",\s*"whitelisted",\s*"rewritten",/);
+
+  const repoLoadQueryLog = slice(appRepo, 'suspend fun loadQueryLog(', 'suspend fun setFiltering(');
+  assert.match(repoLoadQueryLog, /verdict: String\? = null/);
+  assert.match(repoLoadQueryLog, /appControl\.fetchQueryLog\(uid = uid, limit = limit, verdict = verdict\)/);
+  assert.match(repoLoadQueryLog, /val safeVerdict = normalizeQueryLogVerdict\(verdict\)/);
+  assert.match(repoLoadQueryLog, /if \(!fallback\.ok && safeVerdict != null && fallback\.error\.contains\("400"\)\)/);
+
+  assert.match(controlClientTest, /falls back once without verdict on 400 from older core/);
+  assert.match(controlClientTest, /does not retry 400 when verdict was not sent/);
+});
+
+test('ObserveAndListsScreen and AdBlockProApp wire server-side verdict filtering and wizard clear-cache action', () => {
+  assert.match(adBlockApp, /var queryLogVerdict by remember \{ mutableStateOf<String\?>\(null\) \}/);
+  assert.match(adBlockApp, /fun refreshQueryLog\(uid: Int\? = selectedUid, verdict: String\? = queryLogVerdict\)/);
+  assert.match(adBlockApp, /repository\.loadQueryLog\(uid = uid, limit = 200, verdict = verdict\)/);
+  assert.match(adBlockApp, /onSelectQueryLogVerdict = \{ verdict, refresh ->/);
+
+  const verdictEnum = slice(observeScreen, 'private enum class VerdictFilter(', 'private enum class ObservationFilter(');
+  assert.match(verdictEnum, /ALL\("全部", null\)/);
+  assert.match(verdictEnum, /BLOCKED\("已拦截", "blocked"\)/);
+  assert.match(verdictEnum, /ALLOWED\("未拦截", "allowed"\)/);
+  assert.match(verdictEnum, /WHITELISTED\("白名单", "whitelisted"\)/);
+  assert.match(verdictEnum, /REWRITTEN\("已重写", "rewritten"\)/);
+
+  assert.match(observeScreen, /onVerdictChange = \{ next ->\s*\n\s*liveVerdict = next\s*\n\s*onSelectQueryLogVerdict\(next\.apiValue, queryLogEnabled != false\)/);
+  assert.match(observeScreen, /onOpenFalsePositiveWizard = \{\s*\n\s*showFalsePositiveModal = true\s*\n\s*onSelectQueryLogVerdict\("blocked", queryLogEnabled != false\)/);
+  assert.match(observeScreen, /val restored = liveVerdict\.apiValue/);
+
+  const modal = slice(observeScreen, 'private fun FalsePositiveTroubleshootModal(');
+  assert.match(modal, /onClearAppCache: \(\(InstalledAppInfo\) -> Unit\)\? = null/);
+  assert.match(modal, /selectedApp != null && onClearAppCache != null/);
+  assert.match(modal, /selectedApp\.packageName != "android"/);
+  assert.match(modal, /selectedApp\.packageName != "com\.android\.systemui"/);
+  assert.match(modal, /label = "清缓存"/);
+  assert.match(modal, /onClick = \{ onClearAppCache\(selectedApp\) \}/);
 });
 
 test('FalsePositiveTroubleshootingTest covers JUnit4 core false-positive sorting cases', () => {

@@ -215,6 +215,7 @@ fun AdBlockProApp(
     var pendingQueryLogDomain by remember { mutableStateOf<String?>(null) }
     var pendingQueryLogToken by remember { mutableIntStateOf(0) }
     var selectedUid by rememberSaveable { mutableStateOf<Int?>(null) }
+    var queryLogVerdict by remember { mutableStateOf<String?>(null) }
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var observationRunning by remember { mutableStateOf(false) }
     var observationStatus by remember { mutableStateOf("") }
@@ -391,13 +392,13 @@ fun AdBlockProApp(
         }
     }
 
-    fun refreshQueryLog(uid: Int? = selectedUid) {
+    fun refreshQueryLog(uid: Int? = selectedUid, verdict: String? = queryLogVerdict) {
         queryLogJob.value?.cancel()
         queryLogJob.value = scope.launch {
             queryLoading = true
             try {
                 queryLogEnabled = repository.loadQueryLogEnabled()
-                queryLogResult = repository.loadQueryLog(uid = uid, limit = 200)
+                queryLogResult = repository.loadQueryLog(uid = uid, limit = 200, verdict = verdict)
             } finally {
                 queryLoading = false
             }
@@ -586,6 +587,7 @@ fun AdBlockProApp(
                             pendingQueryLogDomain = domain
                             pendingQueryLogToken++
                             currentTab = MainTab.LISTS
+                            queryLogVerdict = null
                         },
                         onShowMessage = ::showMessage,
                         onRunDiagnose = ::startDiagnose,
@@ -785,6 +787,10 @@ fun AdBlockProApp(
                             refreshQueryLog(uid)
                         },
                         onRefreshQueryLog = { refreshQueryLog(selectedUid) },
+                        onSelectQueryLogVerdict = { verdict, refresh ->
+                            queryLogVerdict = verdict
+                            if (refresh) refreshQueryLog(selectedUid, verdict)
+                        },
                         onToggleQueryLogEnabled = { enabled ->
                             if (busyAction != null) return@ObserveAndListsScreen
                             busyAction = "querylog_toggle"

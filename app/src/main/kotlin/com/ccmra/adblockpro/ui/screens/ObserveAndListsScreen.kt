@@ -128,11 +128,12 @@ import java.util.Locale
 
 private val OBSERVE_DURATIONS = listOf(5, 10, 15, 30)
 
-private enum class VerdictFilter(val label: String) {
-    ALL("全部"),
-    BLOCKED("已拦截"),
-    ALLOWED("未拦截"),
-    REWRITTEN("已重写"),
+private enum class VerdictFilter(val label: String, val apiValue: String?) {
+    ALL("全部", null),
+    BLOCKED("已拦截", "blocked"),
+    ALLOWED("未拦截", "allowed"),
+    WHITELISTED("白名单", "whitelisted"),
+    REWRITTEN("已重写", "rewritten"),
 }
 
 private enum class ObservationFilter(val label: String) {
@@ -194,6 +195,7 @@ fun ObserveAndListsScreen(
     onBatchImportPersonal: (isBlock: Boolean, domains: List<String>) -> Unit,
     onSelectUid: (Int?) -> Unit,
     onRefreshQueryLog: () -> Unit,
+    onSelectQueryLogVerdict: (verdict: String?, refresh: Boolean) -> Unit = { _, _ -> },
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onAddPersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
     onRemovePersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
@@ -283,11 +285,22 @@ fun ObserveAndListsScreen(
         }
     }
 
+    val dismissFalsePositiveWizard: (Boolean) -> Unit = { shouldRefresh ->
+        if (showFalsePositiveModal) {
+            showFalsePositiveModal = false
+            val restored = liveVerdict.apiValue
+            onSelectQueryLogVerdict(
+                restored,
+                shouldRefresh && queryLogEnabled != false && restored != "blocked",
+            )
+        }
+    }
+
     LaunchedEffect(isActiveTab) {
         if (!isActiveTab) {
             detailQueryTarget = null
-            showFalsePositiveModal = false
             showFalsePositiveAppPicker = false
+            dismissFalsePositiveWizard(false)
         }
     }
 
@@ -300,9 +313,12 @@ fun ObserveAndListsScreen(
 
     LaunchedEffect(pendingQueryLogToken, pendingQueryLogDomain) {
         val target = pendingQueryLogDomain?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        showFalsePositiveModal = false
+        showFalsePositiveAppPicker = false
         observeMode = 1
         liveSearch = target
         liveVerdict = VerdictFilter.ALL
+        onSelectQueryLogVerdict(null, false)
         if (queryLogEnabled != false) onRefreshQueryLog()
         onConsumePendingQueryLogDomain()
     }
@@ -391,7 +407,7 @@ fun ObserveAndListsScreen(
                     selectedIndex = observeMode,
                     onSelected = {
                         observeMode = it
-                        if (it == 1) onRefreshQueryLog()
+                        if (it == 1) onSelectQueryLogVerdict(liveVerdict.apiValue, true)
                     },
                 )
                 Spacer(Modifier.height(12.dp))
@@ -1017,14 +1033,17 @@ fun ObserveAndListsScreen(
                         search = liveSearch,
                         onSearchChange = { liveSearch = it },
                         verdict = liveVerdict,
-                        onVerdictChange = { liveVerdict = it },
+                        onVerdictChange = { next ->
+                            liveVerdict = next
+                            onSelectQueryLogVerdict(next.apiValue, queryLogEnabled != false)
+                        },
                         autoRefresh = autoRefresh,
                         onToggleAutoRefresh = { autoRefresh = !autoRefresh },
                         busyAction = busyAction,
                         onOpenAppPicker = { showLiveAppPicker = true },
                         onOpenFalsePositiveWizard = {
                             showFalsePositiveModal = true
-                            if (queryLogEnabled != false) onRefreshQueryLog()
+                            onSelectQueryLogVerdict("blocked", queryLogEnabled != false)
                         },
                         onRefresh = onRefreshQueryLog,
                         onToggleQueryLogEnabled = onToggleQueryLogEnabled,
@@ -1336,7 +1355,7 @@ fun ObserveAndListsScreen(
         )
     }
 
-    if (showFalsePositiveModal && !showFalsePositiveAppPicker) {
+    if (showFalsePositiveModal && !showFalsePositiveAppPicker && clearCacheTarget == null) {
         FalsePositiveTroubleshootModal(
             result = queryLogResult,
             queryLogEnabled = queryLogEnabled,
@@ -1346,12 +1365,13 @@ fun ObserveAndListsScreen(
             subscriptionNames = subscriptionNames,
             busy = busyAction != null,
             onOpenAppPicker = { showFalsePositiveAppPicker = true },
-            onRefresh = onRefreshQueryLog,
+            onClearAppCache = { app -> clearCacheTarget = app },
+            onRefresh = { onSelectQueryLogVerdict("blocked", true) },
             onToggleQueryLogEnabled = onToggleQueryLogEnabled,
             onAllowDomain = { domain -> onAddPersonalDomain(false, domain) },
             onAskExternalAi = { domain -> shareExternalAiPrompt(listOf(domain)) },
             onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
-            onDismiss = { showFalsePositiveModal = false },
+            onDismiss = { dismissFalsePositiveWizard(true) },
         )
     }
 
@@ -1363,8 +1383,8 @@ fun ObserveAndListsScreen(
             selectedPkg = selectedLiveApp?.packageName,
             onSelect = { app ->
                 showFalsePositiveAppPicker = false
+                onSelectQueryLogVerdict("blocked", false)
                 onSelectUid(app?.uid)
-                onRefreshQueryLog()
             },
             onDismiss = { showFalsePositiveAppPicker = false },
         )
@@ -1700,6 +1720,7 @@ private fun LiveStreamSection(
                 VerdictFilter.ALL -> true
                 VerdictFilter.BLOCKED -> e.blocked
                 VerdictFilter.ALLOWED -> !e.blocked
+                VerdictFilter.WHITELISTED -> e.whitelisted
                 VerdictFilter.REWRITTEN -> e.rewritten
             }
             if (!okVerdict) return@filter false
@@ -2548,6 +2569,7 @@ private fun FalsePositiveTroubleshootModal(
     subscriptionNames: Map<Long, String>,
     busy: Boolean,
     onOpenAppPicker: () -> Unit,
+    onClearAppCache: ((InstalledAppInfo) -> Unit)? = null,
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onAllowDomain: (String) -> Unit,
@@ -2636,6 +2658,17 @@ private fun FalsePositiveTroubleshootModal(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                    }
+                    if (selectedApp != null && onClearAppCache != null) {
+                        val canClearCache = !busy &&
+                            selectedApp.packageName != "android" &&
+                            selectedApp.packageName != "com.android.systemui"
+                        FilterPillButton(
+                            label = "清缓存",
+                            selected = false,
+                            enabled = canClearCache,
+                            onClick = { onClearAppCache(selectedApp) },
+                        )
                     }
                     Surface(
                         modifier = Modifier
