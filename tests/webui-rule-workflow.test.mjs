@@ -954,8 +954,9 @@ test('external subscriptions keep open menu and rename draft when periodic statu
 
 test('rule catalog refresh tries domestic mirrors and reports the refreshed revision', async () => {
  const script = readFileSync(new URL('../webui-config.sh', import.meta.url), 'utf8');
- assert.match(script, /https:\/\/ghfast\.top\/raw\.githubusercontent\.com\/Ccmra404\/AdBlock-Pro\/main\/rules\/catalog\.json/);
+ assert.doesNotMatch(script, /https:\/\/ghfast\.top\/raw\.githubusercontent\.com\/Ccmra404\/AdBlock-Pro\/main\/rules\/catalog\.json/);
  assert.match(script, /https:\/\/edgeone\.gh-proxy\.org\/https:\/\/raw\.githubusercontent\.com\/Ccmra404\/AdBlock-Pro\/main\/rules\/catalog\.json/);
+ assert.match(script, /https:\/\/gcore\.jsdelivr\.net\/gh\/Ccmra404\/AdBlock-Pro@main\/rules\/catalog\.json/);
  assert.match(script, /--connect-timeout 4 --max-time 8/);
  const h = harness();
  const toastNode = { textContent: '', hidden: true };
