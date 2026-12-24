@@ -881,7 +881,8 @@ test('operation logs use recorded dates and handle unknown dates without fabrica
 test('personal rules page offers a paste importer compatible with AdAway and bindhosts',()=>{
   const h=harness();
   const page=h.personalRulesPage();
-  assert.match(page,/导入规则（兼容 AdAway \/ bindhosts）/);
+  assert.match(page,/class="m3-row group-disclosure paste-import"/);
+  assert.match(page,/<summary class="action-row">.*<strong>导入规则<\/strong><small>兼容 AdAway \/ bindhosts<\/small>/);
   assert.match(page,/id="personal-import-target"/);
   assert.match(page,/<option value="block">拦截黑名单<\/option>/);
   assert.match(page,/<option value="allow">放行白名单<\/option>/);

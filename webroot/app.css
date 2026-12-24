@@ -14,6 +14,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 .disclosure-body{min-width:0;padding:0 1rem 1rem;overflow-wrap:anywhere}
 .disclosure-body>.field-help:first-child{margin-top:0}
 .m3-group>.group-disclosure{padding:0}
+:root[data-ui-style="miuix"] .m3-group>.group-disclosure{border:0;box-shadow:none;background:transparent;border-radius:0}
 #rule-directory{background:transparent}
 #rule-directory>summary{background:var(--subtle)}
 #rule-directory>.disclosure-body{padding:.75rem 0 0}
@@ -340,7 +341,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 :root[data-ui-style="miuix"] .observation-icon{border-radius:14px}
 :root[data-ui-style="miuix"] .observation-card .field{background-color:var(--surface)}
 
-.paste-import>summary{cursor:pointer;font-weight:650;padding:2px 0;transition:transform 120ms var(--motion-ease)}.paste-import .stack{margin-top:12px}.paste-import .field-label{display:grid;gap:7px}.paste-import textarea.field{min-height:120px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.dns-cache-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--card-border);margin-top:8px}.dns-cache-row .field-help{margin:2px 0 0}@media(max-width:500px){.dns-cache-row{align-items:flex-start;flex-direction:column}}
+.paste-import .disclosure-body{border-top:1px solid var(--outline-variant);padding-top:12px}.paste-import .stack{margin-top:0}.paste-import .field-label{display:grid;gap:7px}.paste-import textarea.field{min-height:120px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.dns-cache-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--card-border);margin-top:8px}.dns-cache-row .field-help{margin:2px 0 0}@media(max-width:500px){.dns-cache-row{align-items:flex-start;flex-direction:column}}
 
 /* Standalone-app icons: only rendered when the host reports haptics. */
 .app-icon{display:inline-block;width:28px;height:28px;border-radius:8px;object-fit:cover;background:var(--surface-high);flex:none;vertical-align:middle}
