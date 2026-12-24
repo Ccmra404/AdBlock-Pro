@@ -83,7 +83,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -144,6 +146,41 @@ import top.yukonga.miuix.kmp.extra.SuperDialog as MiuixSuperDialog
 import top.yukonga.miuix.kmp.extra.SuperSwitch as MiuixSuperSwitch
 
 val LocalModalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState?> { null }
+
+/**
+ * Counts currently composed modal dialogs/sheets so the host can keep the bottom navigation
+ * hidden while any modal owns the screen. Dialog windows receive their own IME insets, so the
+ * host Activity's WindowInsets.ime may stay 0 while a dialog text field opens the keyboard.
+ */
+@Stable
+class ModalPresenceState {
+    private var openCount = 0
+    private val openState = mutableStateOf(false)
+
+    val isOpen: Boolean get() = openState.value
+
+    fun acquire() {
+        openCount += 1
+        openState.value = true
+    }
+
+    fun release() {
+        if (openCount <= 0) return
+        openCount -= 1
+        openState.value = openCount > 0
+    }
+}
+
+val LocalModalPresence = staticCompositionLocalOf<ModalPresenceState?> { null }
+
+@Composable
+fun ModalPresenceEffect() {
+    val presence = LocalModalPresence.current
+    DisposableEffect(presence) {
+        presence?.acquire()
+        onDispose { presence?.release() }
+    }
+}
 
 /**
  * Tactile spring press scale matching the WebUI's `--motion-spring` active feedback.
@@ -1742,6 +1779,7 @@ fun DualConfirmDialog(
     val scaledDensity = LocalDensity.current
     val scope = rememberCoroutineScope()
     var dismissing by remember { mutableStateOf(false) }
+    ModalPresenceEffect()
 
     if (LocalUiStyle.current == UiStyle.MIUIX) {
         // Start false so Miuix SuperDialog runs its native enter spring; play exit before unmount.
@@ -1907,6 +1945,7 @@ fun DualSheetModal(
     val modalSnackbar = LocalModalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     var dismissing by remember { mutableStateOf(false) }
+    ModalPresenceEffect()
 
     if (presentation == ModalPresentation.CENTER) {
         var visible by remember { mutableStateOf(false) }

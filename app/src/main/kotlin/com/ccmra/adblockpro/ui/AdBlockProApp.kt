@@ -148,8 +148,11 @@ import com.ccmra.adblockpro.ui.theme.DualTonalButton
 import com.ccmra.adblockpro.ui.theme.LocalAppTokens
 import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.LocalIsDarkTheme
+import com.ccmra.adblockpro.ui.theme.LocalModalPresence
 import com.ccmra.adblockpro.ui.theme.LocalModalSnackbarHostState
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
+import com.ccmra.adblockpro.ui.theme.ModalPresenceEffect
+import com.ccmra.adblockpro.ui.theme.ModalPresenceState
 import com.ccmra.adblockpro.ui.theme.ModalPresentation
 import com.ccmra.adblockpro.ui.theme.PulsingStatusDot
 import com.ccmra.adblockpro.ui.theme.StatusPill
@@ -179,6 +182,7 @@ fun AdBlockProApp(
     val tokens = LocalAppTokens.current
     val uiStyle = LocalUiStyle.current
     val latestPrivateDnsOverride by rememberUpdatedState(privateDnsOverrideMode)
+    val modalPresence = remember { ModalPresenceState() }
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var snapshot by remember { mutableStateOf<Snapshot?>(null) }
@@ -1297,7 +1301,10 @@ fun AdBlockProApp(
         }
     }
 
-    CompositionLocalProvider(LocalModalSnackbarHostState provides snackbarHostState) {
+    CompositionLocalProvider(
+        LocalModalSnackbarHostState provides snackbarHostState,
+        LocalModalPresence provides modalPresence,
+    ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -1309,6 +1316,8 @@ fun AdBlockProApp(
             val imeVisible by remember(imeInsets, density) {
                 derivedStateOf { imeInsets.getBottom(density) > 0 }
             }
+            val modalOpen = modalPresence.isOpen
+            val hideBottomBar = imeVisible || modalOpen
             if (isWide) {
                 val wideContent: @Composable (PaddingValues) -> Unit = { innerPadding ->
                     Row(
@@ -1383,10 +1392,10 @@ fun AdBlockProApp(
                             .padding(top = innerPadding.calculateTopPadding())
                             .imePadding(),
                     ) {
-                        CompositionLocalProvider(LocalFloatingBottomInset provides if (imeVisible) 0.dp else 96.dp) {
+                        CompositionLocalProvider(LocalFloatingBottomInset provides if (hideBottomBar) 0.dp else 96.dp) {
                             renderTabContent(Modifier.fillMaxSize(), false)
                         }
-                        if (!imeVisible) {
+                        if (!hideBottomBar) {
                             MiuixFloatingBottomBar(
                                 currentTab = currentTab,
                                 onSelectTab = { currentTab = it },
@@ -1410,7 +1419,7 @@ fun AdBlockProApp(
                         )
                     },
                     bottomBar = {
-                        if (!imeVisible) {
+                        if (!hideBottomBar) {
                             NavigationBar(containerColor = tokens.navBar, tonalElevation = 0.dp) {
                                 MainTab.entries.forEach { tab ->
                                     val selected = currentTab == tab
@@ -1757,6 +1766,7 @@ private fun NoticeSpotlightDialog(
     val scaledDensity = LocalDensity.current
     val scope = rememberCoroutineScope()
     val current = notices.getOrNull(activeIndex.coerceIn(0, (notices.size - 1).coerceAtLeast(0))) ?: return
+    ModalPresenceEffect()
 
     val isPoll = current.type == "poll"
     val kindLabel = if (isPoll) "功能投票" else "维护公告"

@@ -465,6 +465,12 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
 
 /* Responsive shell: keep desktop sidebar, switch to 5-item bottom nav <=790px. */
 .mobile-nav{display:none}
+/* Hide the fixed bottom nav consistently across every mobile breakpoint while typing or
+   while a modal <dialog> owns the screen (Android 10 WebView has no :has() support). */
+@media(max-width:840px){
+  body.keyboard-open .mobile-nav,body.modal-open .mobile-nav{display:none}
+  body.keyboard-open .container,body.modal-open .container{padding-bottom:var(--space-4)}
+}
 @media(max-width:1050px){.container{padding:0 25px 45px}}
 @media(max-width:790px){
   .app{display:block}
@@ -484,8 +490,6 @@ textarea.field{height:auto;min-height:6rem;padding:var(--space-3)}
   .mobile-item.selected svg{background:var(--primary-container);color:var(--on-primary-container)}
   .mobile-item:active svg{transform:scale(.9)}
   .toast{bottom:calc(var(--nav-height) + var(--safe-bottom) + var(--space-2));right:.9375rem;left:.9375rem;max-width:none}
-  body.keyboard-open .mobile-nav{display:none}
-  body.keyboard-open .container{padding-bottom:var(--space-4)}
   .twocol{grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:500px){
