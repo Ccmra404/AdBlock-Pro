@@ -80,6 +80,7 @@ import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 
 private val BLOCK_MODES = listOf("ip" to "0.0.0.0", "nxdomain" to "NXDOMAIN", "refused" to "REFUSED")
 private val IPV6_MODES = listOf("off" to "关闭", "redirect" to "智能双栈", "block" to "阻断回退")
+private val AAAA_POLICIES = listOf("off" to "关闭", "ipv4_preferred" to "优先 IPv4", "nodata_all" to "全部抑制")
 
 @Composable
 fun SettingsScreen(
@@ -544,6 +545,7 @@ private fun DnsPolicyDialog(
     var draft by remember(initial) { mutableStateOf(initial) }
     val modeIdx = BLOCK_MODES.indexOfFirst { it.first == draft.blockMode }.coerceAtLeast(0)
     val ipv6Idx = IPV6_MODES.indexOfFirst { it.first == draft.ipv6DnsMode }.coerceAtLeast(0)
+    val aaaaIdx = AAAA_POLICIES.indexOfFirst { it.first == draft.aaaaPolicy }.coerceAtLeast(0)
     val canSave = !loading && !saving && initial.available
 
     DualSheetModal(
@@ -672,18 +674,26 @@ private fun DnsPolicyDialog(
                                 onCheckedChange = { draft = draft.copy(blockHttpDns = it) },
                             )
                         }
-                        add {
-                            DualSwitchRow(
-                                title = "纯 DNS 抑制 AAAA",
-                                summary = if (draft.aaaaPolicySupported) {
-                                    "兼容第三方代理（零 ip6tables 干扰），可能影响纯 IPv6 站点"
-                                } else {
-                                    "需要更新模块核心后方可启用"
-                                },
-                                checked = draft.aaaaPolicy == "nodata_all",
-                                enabled = draft.aaaaPolicySupported,
-                                onCheckedChange = { draft = draft.copy(aaaaPolicy = if (it) "nodata_all" else "off") },
-                            )
+                        if (draft.aaaaPolicySupported) {
+                            add {
+                                DualDropdownRow(
+                                    title = "纯 DNS 抑制 AAAA",
+                                    summary = when (draft.aaaaPolicy) {
+                                        "ipv4_preferred" -> "仅在域名有 A 记录时抑制 AAAA，兼顾第三方代理共存与纯 IPv6 站点"
+                                        "nodata_all" -> "无条件返回空 AAAA（零 ip6tables 干扰），可能影响纯 IPv6 站点"
+                                        else -> "关闭；与第三方代理共存且遇 IPv6 漏拦时建议选「优先 IPv4」"
+                                    },
+                                    items = AAAA_POLICIES.map { it.second },
+                                    selectedIndex = aaaaIdx,
+                                    onSelected = { idx ->
+                                        if (!saving) {
+                                            AAAA_POLICIES.getOrNull(idx)?.let { (key, _) ->
+                                                draft = draft.copy(aaaaPolicy = key)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
                         }
                         if (draft.supportsBlockDoh) {
                             add {
