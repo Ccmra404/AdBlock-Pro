@@ -29,18 +29,22 @@ const (
 )
 
 type reconcileSpec struct {
-	Mode        string
-	RedirPort   int
-	TProxyPort  int
-	AdgUser     string
-	AdgGroup    string
-	ExcludeUIDs []string
-	IgnoreDest  []string
-	IgnoreSrc   []string
-	IptablesBin string
-	IPBin       string
-	PlanOnly    bool
-	JSON        bool
+	Mode         string
+	RedirPort    int
+	TProxyPort   int
+	AdgUser      string
+	AdgGroup     string
+	ExcludeUIDs  []string
+	IgnoreDest   []string
+	IgnoreSrc    []string
+	TargetIPv4   []string
+	TargetIPv6   []string
+	IPv6Filter   bool
+	IptablesBin  string
+	IP6tablesBin string
+	IPBin        string
+	PlanOnly     bool
+	JSON         bool
 }
 
 type reconcileCmd struct {
@@ -58,16 +62,17 @@ type reconcilePlan struct {
 
 type reconcileRunner func(ctx context.Context, args []string) error
 
-var errReconcileUsage = errors.New("usage: adblock-bootstrap net-reconcile --mode off|redirect|tproxy [--redir-port P] [--tproxy-port P] [--adg-user U] [--adg-group G] [--exclude-uid UID]... [--ignore-dest CIDR]... [--ignore-src CIDR]... [--iptables-bin PATH] [--ip-bin PATH] [--plan] [--json]")
+var errReconcileUsage = errors.New("usage: adblock-bootstrap net-reconcile --mode off|redirect|tproxy|dot-on|dot-off|httpdns-on|httpdns-off|doh-on|doh-off|ipv6-block|ipv6-block-off|ipv6-redirect|ipv6-redirect-off [--redir-port P] [--tproxy-port P] [--adg-user U] [--adg-group G] [--exclude-uid UID]... [--ignore-dest CIDR]... [--ignore-src CIDR]... [--target-ipv4 IP]... [--target-ipv6 IP]... [--ipv6-filter] [--iptables-bin PATH] [--ip6tables-bin PATH] [--ip-bin PATH] [--plan] [--json]")
 
 func defaultReconcileSpec() reconcileSpec {
 	return reconcileSpec{
-		RedirPort:   5591,
-		TProxyPort:  5592,
-		AdgUser:     "root",
-		AdgGroup:    "net_raw",
-		IptablesBin: "iptables",
-		IPBin:       "ip",
+		RedirPort:    5591,
+		TProxyPort:   5592,
+		AdgUser:      "root",
+		AdgGroup:     "net_raw",
+		IptablesBin:  "iptables",
+		IP6tablesBin: "ip6tables",
+		IPBin:        "ip",
 	}
 }
 
@@ -141,19 +146,33 @@ func parseReconcileArgs(args []string) (reconcileSpec, error) {
 			if err != nil {
 				return spec, err
 			}
-			if !validIPv4CIDROrAddr(v) {
-				return spec, fmt.Errorf("invalid --ignore-dest %q", v)
-			}
 			spec.IgnoreDest = append(spec.IgnoreDest, v)
 		case "--ignore-src":
 			v, err := needVal()
 			if err != nil {
 				return spec, err
 			}
-			if !validIPv4CIDROrAddr(v) {
-				return spec, fmt.Errorf("invalid --ignore-src %q", v)
-			}
 			spec.IgnoreSrc = append(spec.IgnoreSrc, v)
+		case "--target-ipv4":
+			v, err := needVal()
+			if err != nil {
+				return spec, err
+			}
+			if !validIPv4CIDROrAddr(v) {
+				return spec, fmt.Errorf("invalid --target-ipv4 %q", v)
+			}
+			spec.TargetIPv4 = append(spec.TargetIPv4, v)
+		case "--target-ipv6":
+			v, err := needVal()
+			if err != nil {
+				return spec, err
+			}
+			if !validIPv6CIDROrAddr(v) {
+				return spec, fmt.Errorf("invalid --target-ipv6 %q", v)
+			}
+			spec.TargetIPv6 = append(spec.TargetIPv6, v)
+		case "--ipv6-filter":
+			spec.IPv6Filter = true
 		case "--iptables-bin":
 			v, err := needVal()
 			if err != nil {
@@ -163,6 +182,15 @@ func parseReconcileArgs(args []string) (reconcileSpec, error) {
 				return spec, fmt.Errorf("invalid --iptables-bin %q", v)
 			}
 			spec.IptablesBin = v
+		case "--ip6tables-bin":
+			v, err := needVal()
+			if err != nil {
+				return spec, err
+			}
+			if v == "" || strings.HasPrefix(v, "-") {
+				return spec, fmt.Errorf("invalid --ip6tables-bin %q", v)
+			}
+			spec.IP6tablesBin = v
 		case "--ip-bin":
 			v, err := needVal()
 			if err != nil {
@@ -192,9 +220,14 @@ func parseReconcileArgs(args []string) (reconcileSpec, error) {
 
 func validateReconcileSpec(spec reconcileSpec) error {
 	switch spec.Mode {
-	case "off", "redirect", "tproxy":
+	case "off", "redirect", "tproxy",
+		"dot-on", "dot-off",
+		"httpdns-on", "httpdns-off",
+		"doh-on", "doh-off",
+		"ipv6-block", "ipv6-block-off",
+		"ipv6-redirect", "ipv6-redirect-off":
 	default:
-		return fmt.Errorf("%w: mode must be off, redirect, or tproxy", errReconcileUsage)
+		return fmt.Errorf("%w: unsupported mode %q", errReconcileUsage, spec.Mode)
 	}
 	if spec.RedirPort < 1 || spec.RedirPort > 65535 {
 		return fmt.Errorf("invalid redir port %d", spec.RedirPort)
@@ -213,14 +246,28 @@ func validateReconcileSpec(spec reconcileSpec) error {
 			return fmt.Errorf("invalid exclude uid %q", uid)
 		}
 	}
+	cidrCheck := validIPv4CIDROrAddr
+	if spec.Mode == "ipv6-redirect" {
+		cidrCheck = validIPv6CIDROrAddr
+	}
 	for _, cidr := range spec.IgnoreDest {
-		if !validIPv4CIDROrAddr(cidr) {
+		if !cidrCheck(cidr) {
 			return fmt.Errorf("invalid ignore-dest %q", cidr)
 		}
 	}
 	for _, cidr := range spec.IgnoreSrc {
-		if !validIPv4CIDROrAddr(cidr) {
+		if !cidrCheck(cidr) {
 			return fmt.Errorf("invalid ignore-src %q", cidr)
+		}
+	}
+	for _, ip := range spec.TargetIPv4 {
+		if !validIPv4CIDROrAddr(ip) {
+			return fmt.Errorf("invalid target-ipv4 %q", ip)
+		}
+	}
+	for _, ip := range spec.TargetIPv6 {
+		if !validIPv6CIDROrAddr(ip) {
+			return fmt.Errorf("invalid target-ipv6 %q", ip)
 		}
 	}
 	return nil
@@ -335,6 +382,8 @@ func buildReconcilePlan(spec reconcileSpec) (reconcilePlan, error) {
 			reconcileCmd{Args: []string{ipBin, "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "src", "127.0.0.1", "table", reconcileTProxyTable}},
 		)
 		plan.Rollback = tproxyCleanupCmds(ipt, ipBin)
+	default:
+		return buildOuterReconcilePlan(spec)
 	}
 	return plan, nil
 }

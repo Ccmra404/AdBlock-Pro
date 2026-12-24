@@ -408,10 +408,18 @@ cleanup_legacy_tproxy_rules() {
   return 0
 }
 
-# Prefer Go net-reconcile for the IPv4 backbone (REDIRECT / TPROXY / off) with
-# seamless fallback to the shell path when the helper is absent, older, or fails.
+# Prefer Go net-reconcile for both the IPv4 backbone (REDIRECT / TPROXY / off)
+# and outer chains (DoT / HTTPDNS / DoH / IPv6) with seamless fallback to the
+# shell path when the helper is absent, older, or fails.
+bootstrap_ipv6_filter_flag() {
+  command -v ip6tables >/dev/null 2>&1 || return 1
+  check_ipv6_filter_support
+  case "$?" in 1) return 1 ;; esac
+  return 0
+}
+
 bootstrap_net_reconcile() {
-  local mode=$1 uid subnet out rc
+  local mode=$1 uid subnet ip out rc
   [ -x "$ABP_BOOTSTRAP_BIN" ] || return 1
   case "$mode" in
     off)
@@ -437,6 +445,86 @@ bootstrap_net_reconcile() {
       set -- net-reconcile --mode tproxy \
         --tproxy-port "${tproxy_port:-5592}" \
         --iptables-bin iptables --ip-bin ip
+      ;;
+    dot-on)
+      set -- net-reconcile --mode dot-on \
+        --adg-user "$adg_user" \
+        --adg-group "$adg_group" \
+        --iptables-bin iptables --ip6tables-bin ip6tables
+      if bootstrap_ipv6_filter_flag; then
+        set -- "$@" --ipv6-filter
+      fi
+      ;;
+    dot-off|httpdns-off|doh-off)
+      set -- net-reconcile --mode "$mode" \
+        --iptables-bin iptables --ip6tables-bin ip6tables
+      if bootstrap_ipv6_filter_flag; then
+        set -- "$@" --ipv6-filter
+      fi
+      ;;
+    httpdns-on)
+      set -- net-reconcile --mode httpdns-on \
+        --adg-user "$adg_user" \
+        --adg-group "$adg_group" \
+        --iptables-bin iptables --ip6tables-bin ip6tables
+      for uid in $app_excluded_uids; do
+        set -- "$@" --exclude-uid "$uid"
+      done
+      for ip in $HTTPDNS_IPV4_LIST; do
+        set -- "$@" --target-ipv4 "$ip"
+      done
+      if bootstrap_ipv6_filter_flag; then
+        set -- "$@" --ipv6-filter
+        for ip in $HTTPDNS_IPV6_LIST; do
+          set -- "$@" --target-ipv6 "$ip"
+        done
+      fi
+      ;;
+    doh-on)
+      set -- net-reconcile --mode doh-on \
+        --adg-user "$adg_user" \
+        --adg-group "$adg_group" \
+        --iptables-bin iptables --ip6tables-bin ip6tables
+      for uid in $app_excluded_uids; do
+        set -- "$@" --exclude-uid "$uid"
+      done
+      for ip in $DOH_IPV4_LIST; do
+        set -- "$@" --target-ipv4 "$ip"
+      done
+      if bootstrap_ipv6_filter_flag; then
+        set -- "$@" --ipv6-filter
+        for ip in $DOH_IPV6_LIST; do
+          set -- "$@" --target-ipv6 "$ip"
+        done
+      fi
+      ;;
+    ipv6-block)
+      set -- net-reconcile --mode ipv6-block \
+        --adg-user "$adg_user" \
+        --adg-group "$adg_group" \
+        --ip6tables-bin ip6tables
+      for uid in $app_excluded_uids; do
+        set -- "$@" --exclude-uid "$uid"
+      done
+      ;;
+    ipv6-block-off|ipv6-redirect-off)
+      set -- net-reconcile --mode "$mode" --ip6tables-bin ip6tables
+      ;;
+    ipv6-redirect)
+      set -- net-reconcile --mode ipv6-redirect \
+        --redir-port "${redir_port:-5591}" \
+        --adg-user "$adg_user" \
+        --adg-group "$adg_group" \
+        --ip6tables-bin ip6tables
+      for uid in $app_excluded_uids; do
+        set -- "$@" --exclude-uid "$uid"
+      done
+      for subnet in $ignore_dest_list; do
+        set -- "$@" --ignore-dest "$subnet"
+      done
+      for subnet in $ignore_src_list; do
+        set -- "$@" --ignore-src "$subnet"
+      done
       ;;
     *) return 1 ;;
   esac
@@ -547,6 +635,9 @@ disable_sni_nfqueue() {
 
 add_block_ipv6_dns() {
   local chain=ADGUARD_BLOCK_DNS
+  if bootstrap_net_reconcile ipv6-block; then
+    return 0
+  fi
   # Legacy mode is opt-in. Avoid silently blocking IPv6 when incomplete.
   remove_chain_jumps "$ip6tables_w" filter "$chain" || return 1
   if $ip6tables_w -t filter -L "$chain" >/dev/null 2>&1; then
@@ -572,6 +663,9 @@ add_block_ipv6_dns() {
 del_block_ipv6_dns() {
   check_ipv6_filter_support
   case "$?" in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  if bootstrap_net_reconcile ipv6-block-off; then
+    return 0
+  fi
   disable_iptables_chain "$ip6tables_w" ADGUARD_BLOCK_DNS filter
 }
 
@@ -601,6 +695,10 @@ enable_ipv6_iptables() {
     disable_ipv6_iptables >/dev/null 2>&1
     log "IPv6 listener is not ready; IPv6 DNS redirect skipped" \
       "IPv6 监听尚未就绪，已跳过 IPv6 DNS 重定向"
+    return 0
+  fi
+  if bootstrap_net_reconcile ipv6-redirect; then
+    log "Applied ADGUARD_REDIRECT_DNS6 DNS redirection" "已启用 ADGUARD_REDIRECT_DNS6 DNS 重定向"
     return 0
   fi
   enable_iptables_chain "$ip6tables_w" "ADGUARD_REDIRECT_DNS6"
@@ -654,6 +752,9 @@ enable_block_dot_chain() {
 }
 
 enable_block_dot() {
+  if bootstrap_net_reconcile dot-on; then
+    return 0
+  fi
   enable_block_dot_chain "$iptables_w" icmp-port-unreachable || return 1
   command -v ip6tables >/dev/null 2>&1 || return 0
   check_ipv6_filter_support
@@ -667,6 +768,9 @@ enable_block_dot() {
 }
 
 disable_block_dot() {
+  if bootstrap_net_reconcile dot-off; then
+    return 0
+  fi
   disable_iptables_chain "$iptables_w" "$BLOCK_DOT_CHAIN" filter || return 1
   command -v ip6tables >/dev/null 2>&1 || return 0
   check_ipv6_filter_support
@@ -741,10 +845,16 @@ enable_block_httpdns_chain() {
 }
 
 enable_block_httpdns() {
+  if bootstrap_net_reconcile httpdns-on; then
+    return 0
+  fi
   enable_block_ip_pair "$BLOCK_HTTPDNS_CHAIN" "$HTTPDNS_IPV4_LIST" "$HTTPDNS_IPV6_LIST" 1
 }
 
 disable_block_httpdns() {
+  if bootstrap_net_reconcile httpdns-off; then
+    return 0
+  fi
   disable_block_ip_pair "$BLOCK_HTTPDNS_CHAIN"
 }
 
@@ -755,10 +865,16 @@ enable_block_doh_chain() {
 }
 
 enable_block_doh() {
+  if bootstrap_net_reconcile doh-on; then
+    return 0
+  fi
   enable_block_ip_pair "$BLOCK_DOH_CHAIN" "$DOH_IPV4_LIST" "$DOH_IPV6_LIST" 0
 }
 
 disable_block_doh() {
+  if bootstrap_net_reconcile doh-off; then
+    return 0
+  fi
   disable_block_ip_pair "$BLOCK_DOH_CHAIN"
 }
 
@@ -772,6 +888,9 @@ disable_ipv6_iptables() {
   # Only an explicitly unsupported table can be skipped, not a query error.
   check_ipv6_nat_support
   case "$?" in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  if bootstrap_net_reconcile ipv6-redirect-off; then
+    return 0
+  fi
   disable_iptables_chain "$ip6tables_w" "ADGUARD_REDIRECT_DNS6"
 }
 
