@@ -649,3 +649,36 @@ test('sync_sources registers rewrite hosts subscriptions with kind=rewrite', t =
   assert.match(calls, /POST\t\/filtering\/add_url\t.*"kind":"rewrite"/);
   assert.match(calls, /"whitelist":false/);
 });
+
+test('update_rules refreshes all list kinds while sync_shared_rules keeps block-only refresh', t => {
+  const f = fixture(t, { sources: 'mode\tbalanced\n', pendingAdd: '' });
+  const ruleStore = path.join(f.state, 'fake-rule-store.sh');
+  writeFileSync(ruleStore, '#!/bin/sh\nexit 0\n');
+  const sharedSection = bindhosts.slice(bindhosts.indexOf('sync_shared_rules() {'), bindhosts.indexOf('\nsync_personal_filter() {'));
+  const updateSection = bindhosts.slice(bindhosts.indexOf('update_rules() {'), bindhosts.indexOf('\nauto_update_rules() {'));
+  const wrapper = readFileSync(f.script, 'utf8').replace(/\nsync_sources$/, '\n' + [
+    'api() { printf "%s\\t%s\\t%s\\t%s\\n" "$1" "$2" "$3" "$4" >> "$API_CALLS"; case "$1 $2" in "GET /status") printf "{}\\n";; "GET /filtering/status") printf "{\\"filters\\":[],\\"whitelist_filters\\":[],\\"rewrite_filters\\":[]}\\n";; "POST /filtering/refresh") printf "{\\"updated\\":0}\\n";; *) return 0;; esac; }',
+    'save_snapshot() { return 0; }',
+    'ensure_shared_filter() { return 0; }',
+    'sync_sources() { return 0; }',
+    'sync_personal_filter() { return 0; }',
+    'rules_count() { echo 1; }',
+    'update_failed() { return 1; }',
+    'RULE_STORE=' + shellPath(ruleStore),
+    sharedSection,
+    updateSection,
+    'update_rules',
+    'sync_shared_rules',
+  ].join('\n'));
+  writeFileSync(f.script, wrapper);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const refreshCalls = readFileSync(f.calls, 'utf8')
+    .trim()
+    .split('\n')
+    .filter(line => line.startsWith('POST\t/filtering/refresh\t'));
+  assert.deepEqual(refreshCalls, [
+    'POST\t/filtering/refresh\t{"kind":"all"}\t180',
+    'POST\t/filtering/refresh\t{"whitelist":false}\t30',
+  ]);
+});
