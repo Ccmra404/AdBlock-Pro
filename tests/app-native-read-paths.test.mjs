@@ -12,6 +12,7 @@ const repo = readFileSync(
 );
 const webuiConfig = readFileSync(new URL('../webui-config.sh', import.meta.url), 'utf8');
 const moduleProp = readFileSync(new URL('../module.prop', import.meta.url), 'utf8');
+const noticeScript = readFileSync(new URL('../scripts/notice.sh', import.meta.url), 'utf8');
 
 function sliceFunction(source, signature, nextAnchor) {
   const start = source.indexOf(signature);
@@ -45,9 +46,17 @@ test('NativeHttpFetcher URL lists stay 1:1 aligned with webui-config.sh and modu
 
   const propUpdateMatch = moduleProp.match(/^updateJson=(https:\/\/\S+)/m);
   assert.ok(propUpdateMatch, 'module.prop must define updateJson');
-  const fetcherUpdateBlock = sliceFunction(fetcher, 'val UPDATE_JSON_URLS', 'val shared:');
+  const fetcherUpdateBlock = sliceFunction(fetcher, 'val UPDATE_JSON_URLS', 'val NOTICE_JSON_URLS');
   const fetcherUpdateUrls = [...fetcherUpdateBlock.matchAll(/"(https:\/\/[^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(fetcherUpdateUrls, [propUpdateMatch[1]]);
+
+  const noticePrimary = noticeScript.match(/NOTICE_URL=\$\{ABP_NOTICE_URL:-(https:\/\/[^}]+)\}/);
+  const noticeFallbacks = noticeScript.match(/NOTICE_FALLBACK_URLS='([^']+)'/);
+  assert.ok(noticePrimary && noticeFallbacks, 'scripts/notice.sh must define notice primary and fallback URLs');
+  const scriptNoticeUrls = [noticePrimary[1], ...noticeFallbacks[1].trim().split(/\s+/)];
+  const fetcherNoticeBlock = sliceFunction(fetcher, 'val NOTICE_JSON_URLS', 'val shared:');
+  const fetcherNoticeUrls = [...fetcherNoticeBlock.matchAll(/"(https:\/\/[^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(fetcherNoticeUrls, scriptNoticeUrls);
 });
 
 test('AppRepository.loadRuleCatalog tries memory cache and native HTTPS before Shell fallback', () => {
