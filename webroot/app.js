@@ -3922,7 +3922,7 @@ function openFormDialog(title, message, formClass, subKey, fieldHtml, submitLabe
   if (!modal) return;
   modal.callback = null;
   restoreToastToBody();
-  modal.innerHTML = `<section class="dialog"><div class="dialog-body"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p></div><form class="${formClass} dialog-form" data-sub-key="${esc(subKey)}"><div class="dialog-body">${fieldHtml}</div><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel">取消</button><button class="btn btn-primary" type="submit">${esc(submitLabel)}</button></div></form></section>`;
+  modal.innerHTML = `<section class="dialog"><div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p></div><form class="${formClass} dialog-form" data-sub-key="${esc(subKey)}"><div class="dialog-body">${fieldHtml}</div><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel">取消</button><button class="btn btn-primary" type="submit">${esc(submitLabel)}</button></div></form></section>`;
   if (!modal.open) modal.showModal();
   setModalOpen(true);
   const field = $('input, textarea', modal);

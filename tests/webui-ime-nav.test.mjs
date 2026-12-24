@@ -241,7 +241,17 @@ test('responsive layout prevents narrow overflow, short-screen clipping and keep
   assert.match(style, /\.dialog-body\{min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain\}/);
   assert.match(style, /\.dialog-actions\{display:flex;flex:none;flex-wrap:wrap/);
   assert.match(style, /@media\(max-height:500px\)\{[\s\S]*?--nav-height:60px/);
-  assert.match(appCss, /\.dialog-form\{display:flex;flex-direction:column;[\s\S]*?\.dialog-form \.dialog-body\{/);
+  assert.match(appCss, /\.dialog-form\{display:flex;flex-direction:column;align-items:stretch;[\s\S]*?\.dialog-form \.dialog-body\{/);
+  assert.match(appCss, /\.dialog-form \.field\{display:block;width:100%\}/);
+  assert.doesNotMatch(appCss, /\.subscription-(?:rename|edit)-form[^}]*align-items\s*:\s*center/);
+  assert.match(appCss, /\.dialog-url-field\{[^}]*resize:none/);
+  assert.match(appCss, /\.top-blocked-dialog\{width:100%;max-width:100%\}/);
+  const allCss = `${style}\n${appCss}`;
+  const definedVars = new Set([...allCss.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map(m => m[1]));
+  const undefinedVars = [...allCss.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)]
+    .map(m => m[1])
+    .filter(v => !definedVars.has(v));
+  assert.deepEqual([...new Set(undefinedVars)], [], 'every CSS custom property referenced in webroot must be defined');
   assert.match(appCss, /@media\(max-width:380px\)\{\.observe-controls\{grid-template-columns:minmax\(0,1fr\)\}\.feedback-receipt-code\{flex-wrap:wrap\}/);
   assert.match(appCss, /@media\(max-height:500px\)\{/);
   assert.match(appCss, /\.notice-modal\[open\]\{[^}]*max-height:min\(70vh,calc\(100dvh - 2rem - var\(--safe-top\) - var\(--safe-bottom\)\)\)/);
