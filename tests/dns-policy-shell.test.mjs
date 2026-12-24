@@ -46,8 +46,19 @@ function fixture(t) {
   const script = path.join(dir, 'policy.sh');
   writeFileSync(script, `#!/bin/bash\nAGH='${shellPath(agh)}'\nSTATE='${shellPath(path.join(dir, 'state'))}'\nBB='${shellPath(bb)}'\nRUNNING='${shellPath(path.join(dir, 'running'))}'\nis_our_process() { [ -n "$1" ] && [ -f "$RUNNING" ]; }\n${functions}\ncase "$1" in\n  info) read_dns_policy; print_dns_policy ;;\n  apply) shift; apply_dns_policy "$@" ;;\nesac\n`);
   chmodSync(script, 0o755);
-  const run = (...args) => spawnSync('bash', [shellPath(script), ...args], { encoding: 'utf8' });
-  return { dir, agh, run, toolLog: path.join(dir, 'tool.log'), running: path.join(dir, 'running'), failStart: path.join(dir, 'fail-start') };
+  const run = (args, envExtra) => spawnSync('bash', [shellPath(script), ...args], {
+    encoding: 'utf8',
+    env: envExtra ? { ...process.env, ...envExtra } : process.env,
+  });
+  return {
+    dir,
+    agh,
+    run: (...args) => run(args),
+    runWithEnv: (envExtra, ...args) => run(args, envExtra),
+    toolLog: path.join(dir, 'tool.log'),
+    running: path.join(dir, 'running'),
+    failStart: path.join(dir, 'fail-start'),
+  };
 }
 const readJson = f => JSON.parse(readFileSync(path.join(f.agh, 'abp-dns.json'), 'utf8'));
 const readSettings = f => readFileSync(path.join(f.agh, 'settings.conf'), 'utf8');
@@ -169,4 +180,61 @@ test('aaaa_policy defaults off, persists nodata_all, and is preserved by legacy 
   r = f.run('apply', 'ip', 'on', 'off', 'off', 'suppress_blocked');
   assert.notEqual(r.status, 0);
   assert.equal(readJson(f).dns.aaaa_policy, 'nodata_all');
+});
+
+test('bootstrap JSON helper handles minified abp-dns.json and fails closed on helper error', t => {
+  const f = fixture(t);
+  writeFileSync(
+    path.join(f.agh, 'abp-dns.json'),
+    '{"version":1,"dns":{"listen_udp":"127.0.0.1:5591","block_mode":"nxdomain","optimistic_cache":false,"block_doh_canary":true,"aaaa_policy":"nodata_all"},"other":{"block_mode":"refused"}}',
+  );
+  const helper = path.join(f.dir, 'mock-bootstrap');
+  writeFileSync(
+    helper,
+    `#!/bin/bash
+cmd="$1"; shift
+case "$cmd" in
+  dns-policy-read)
+    printf 'block_mode=nxdomain\\noptimistic_cache=off\\nblock_doh_canary=on\\naaaa_policy=nodata_all\\n'
+    ;;
+  dns-policy-patch)
+    [ -z "$FAIL_HELPER" ] || exit 1
+    cat <<JSON
+{
+  "version": 1,
+  "dns": {
+    "listen_udp": "127.0.0.1:5591",
+    "block_mode": "$1",
+    "optimistic_cache": $2,
+    "block_doh_canary": $3,
+    "aaaa_policy": "$4"
+  }
+}
+JSON
+    ;;
+  *) exit 2 ;;
+esac
+`,
+  );
+  chmodSync(helper, 0o755);
+
+  const env = { BOOTSTRAP: shellPath(helper) };
+  let r = f.runWithEnv(env, 'info');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^block_mode=nxdomain$/m);
+  assert.match(r.stdout, /^optimistic_cache=off$/m);
+  assert.match(r.stdout, /^block_doh_canary=on$/m);
+  assert.match(r.stdout, /^aaaa_policy=nodata_all$/m);
+
+  r = f.runWithEnv(env, 'apply', 'refused', 'on', 'off', 'on', 'off');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readJson(f).dns.block_mode, 'refused');
+  assert.equal(readJson(f).dns.optimistic_cache, true);
+  assert.equal(readJson(f).dns.block_doh_canary, false);
+  assert.equal(readJson(f).dns.aaaa_policy, 'off');
+
+  const before = readFileSync(path.join(f.agh, 'abp-dns.json'), 'utf8');
+  r = f.runWithEnv({ ...env, FAIL_HELPER: '1' }, 'apply', 'ip', 'off', 'on', 'off', 'nodata_all');
+  assert.notEqual(r.status, 0);
+  assert.equal(readFileSync(path.join(f.agh, 'abp-dns.json'), 'utf8'), before);
 });
