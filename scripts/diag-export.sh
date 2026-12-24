@@ -727,7 +727,7 @@ summary_bin_blocked_top() {
   if [ -r "$SETTINGS" ]; then
     "$BB" awk '
       BEGIN {
-        n = split("enable_iptables block_ipv6_dns enable_ipv6_dns block_dot_853 notice_enabled redir_port block_httpdns startup_timeout boot_start_delay boot_network_wait adg_user adg_group timezone ignore_dest_list ignore_src_list", keys, " ")
+        n = split("enable_iptables block_ipv6_dns enable_ipv6_dns block_dot_853 notice_enabled redir_port block_httpdns block_doh startup_timeout boot_start_delay boot_network_wait adg_user adg_group timezone ignore_dest_list ignore_src_list", keys, " ")
         for (i = 1; i <= n; i++) allowed[keys[i]] = 1
       }
       { sub(/\r$/, "") }
@@ -988,6 +988,8 @@ logs_found=0
   case "$dot_mode" in '') dot_mode=off_default ;; *[!A-Za-z0-9_-]*) dot_mode=unknown ;; esac
   httpdns_mode=$("$BB" awk -F= '$1 == "block_httpdns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
   case "$httpdns_mode" in on|off) ;; '') httpdns_mode=off_default ;; *) httpdns_mode=unknown ;; esac
+  doh_mode=$("$BB" awk -F= '$1 == "block_doh" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  case "$doh_mode" in on|off) ;; '') doh_mode=off_default ;; *) doh_mode=unknown ;; esac
   doh_canary_mode=$("$BB" awk -F= '$1 == "block_doh_canary" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
   case "$doh_canary_mode" in on|off|true|false) ;; '') doh_canary_mode=off_default ;; *) doh_canary_mode=unknown ;; esac
   ipv6_cfg_enable=$("$BB" awk -F= '$1 == "enable_ipv6_dns" { value = $2; gsub(/["[:space:]]/, "", value); print value }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
@@ -1006,7 +1008,7 @@ logs_found=0
   wl_count=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/whitelist.txt" 2>/dev/null)
   case "$wl_count" in ''|*[!0-9]*) wl_count=0 ;; esac
   printf 'tproxy_mode=%s\ndns_policy_block_dot_853=%s\n' "$tproxy_mode" "$dot_mode"
-  printf 'dns_policy_block_httpdns=%s\ndns_policy_block_doh_canary=%s\ndns_policy_ipv6_mode=%s\n' "$httpdns_mode" "$doh_canary_mode" "$ipv6_mode"
+  printf 'dns_policy_block_httpdns=%s\ndns_policy_block_doh=%s\ndns_policy_block_doh_canary=%s\ndns_policy_ipv6_mode=%s\n' "$httpdns_mode" "$doh_mode" "$doh_canary_mode" "$ipv6_mode"
   printf 'subscriptions_enabled=%s\nsubscriptions_total=%s\n' "$subs_enabled" "$subs_total"
   printf 'blacklist_entries=%s\nwhitelist_entries=%s\n' "$bl_count" "$wl_count"
   # Aggregate category counts only from /control/stats over local UDS (never query logs or domains).

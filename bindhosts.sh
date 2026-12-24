@@ -257,6 +257,7 @@ read_dns_policy() {
   dns_block_doh_canary=off
   dns_block_dot_853=off
   dns_aaaa_policy=off
+  dns_block_doh=off
   if [ -s "$dns_policy_json" ]; then
     value=$("$BB" grep -Eo '"block_mode"[[:space:]]*:[[:space:]]*"[^"]*"' "$dns_policy_json" 2>/dev/null | "$BB" head -n 1 | "$BB" cut -d: -f2 | "$BB" tr -d '[:space:]"')
     case "$value" in ip|nxdomain|refused) dns_block_mode=$value ;; esac
@@ -270,14 +271,16 @@ read_dns_policy() {
   if [ -r "$dns_policy_settings" ]; then
     value=$("$BB" sed -n 's/^block_dot_853=//p' "$dns_policy_settings" 2>/dev/null | "$BB" tail -n 1)
     case "$value" in on) dns_block_dot_853=on ;; esac
+    value=$("$BB" sed -n 's/^[[:blank:]]*block_doh=//p' "$dns_policy_settings" 2>/dev/null | "$BB" tail -n 1 | "$BB" tr -d '[:space:]"')
+    case "$value" in on) dns_block_doh=on ;; esac
   fi
 }
 
 print_dns_policy() {
   available=0
   [ -s "$dns_policy_json" ] && available=1
-  printf 'available=%s\nblock_mode=%s\noptimistic_cache=%s\nblock_doh_canary=%s\nblock_dot_853=%s\naaaa_policy=%s\n' \
-    "$available" "$dns_block_mode" "$dns_optimistic_cache" "$dns_block_doh_canary" "$dns_block_dot_853" "$dns_aaaa_policy"
+  printf 'available=%s\nblock_mode=%s\noptimistic_cache=%s\nblock_doh_canary=%s\nblock_dot_853=%s\naaaa_policy=%s\nblock_doh=%s\n' \
+    "$available" "$dns_block_mode" "$dns_optimistic_cache" "$dns_block_doh_canary" "$dns_block_dot_853" "$dns_aaaa_policy" "$dns_block_doh"
 }
 
 # Replace or insert the DNS policy keys inside the "dns" object. The
@@ -324,12 +327,16 @@ write_dns_policy_json() {
 }
 
 write_dns_policy_settings() {
-  value=$1 destination=$2
-  "$BB" awk -v value="$value" '
-    BEGIN { done=0 }
-    /^block_dot_853=/ { if (!done) { print "block_dot_853=" value; done=1 }; next }
+  dot_value=$1 doh_value=$2 destination=$3
+  "$BB" awk -v dot="$dot_value" -v doh="$doh_value" '
+    BEGIN { done_dot=0; done_doh=0 }
+    /^[[:blank:]]*block_dot_853=/ { if (!done_dot) { print "block_dot_853=" dot; done_dot=1 }; next }
+    /^[[:blank:]]*block_doh=/ { if (!done_doh) { print "block_doh=" doh; done_doh=1 }; next }
     { print }
-    END { if (!done) print "block_dot_853=" value }
+    END {
+      if (!done_dot) print "block_dot_853=" dot
+      if (!done_doh) print "block_doh=" doh
+    }
   ' "$dns_policy_settings" > "$destination"
 }
 
@@ -341,17 +348,25 @@ dns_core_running() {
 
 apply_dns_policy() {
   mode=$1 optimistic=$2 canary=$3 dot=$4
+  if [ "$#" -lt 6 ]; then
+    read_dns_policy
+  fi
   if [ "$#" -ge 5 ]; then
     aaaa_policy=$5
   else
-    read_dns_policy
     aaaa_policy=$dns_aaaa_policy
+  fi
+  if [ "$#" -ge 6 ]; then
+    doh=$6
+  else
+    doh=$dns_block_doh
   fi
   case "$mode" in ip|nxdomain|refused) ;; *) echo '[!] 拦截响应模式无效。' >&2; return 1 ;; esac
   case "$optimistic" in on|off) ;; *) echo '[!] 乐观缓存设置无效。' >&2; return 1 ;; esac
   case "$canary" in on|off) ;; *) echo '[!] DoH Canary 设置无效。' >&2; return 1 ;; esac
   case "$dot" in on|off) ;; *) echo '[!] DoT 阻断设置无效。' >&2; return 1 ;; esac
   case "$aaaa_policy" in off|nodata_all) ;; *) echo '[!] AAAA 策略无效。' >&2; return 1 ;; esac
+  case "$doh" in on|off) ;; *) echo '[!] DoH 阻断设置无效。' >&2; return 1 ;; esac
   [ -s "$dns_policy_json" ] || { echo '[!] 找不到 DNS 配置，策略未更改。' >&2; return 1; }
   [ -r "$dns_policy_settings" ] || { echo '[!] 找不到运行设置，策略未更改。' >&2; return 1; }
   optimistic_json=false
@@ -369,19 +384,20 @@ apply_dns_policy() {
       return 1
     }
   write_dns_policy_json "$mode" "$optimistic_json" "$canary_json" "$work/abp-dns.json" "$aaaa_policy" &&
-    write_dns_policy_settings "$dot" "$work/settings.conf" || {
+    write_dns_policy_settings "$dot" "$doh" "$work/settings.conf" || {
       echo '[!] 无法写入新策略，未做任何更改。' >&2
       return 1
     }
   chmod 600 "$work/abp-dns.json" "$work/settings.conf" || return 1
-  # Round-trip the five values instead of trusting a text edit. A hand-written
+  # Round-trip the six values instead of trusting a text edit. A hand-written
   # or minified file that this one-line-per-key editor cannot patch must fail
   # closed rather than report a save that did not happen.
   "$BB" grep -Eq "\"block_mode\"[[:space:]]*:[[:space:]]*\"$mode\"" "$work/abp-dns.json" &&
     "$BB" grep -Eq "\"optimistic_cache\"[[:space:]]*:[[:space:]]*$optimistic_json(,|[[:space:]]*$)" "$work/abp-dns.json" &&
     "$BB" grep -Eq "\"block_doh_canary\"[[:space:]]*:[[:space:]]*$canary_json(,|[[:space:]]*$)" "$work/abp-dns.json" &&
     "$BB" grep -Eq "\"aaaa_policy\"[[:space:]]*:[[:space:]]*\"$aaaa_policy\"" "$work/abp-dns.json" &&
-    "$BB" grep -Eq "^block_dot_853=$dot$" "$work/settings.conf" || {
+    "$BB" grep -Eq "^block_dot_853=$dot$" "$work/settings.conf" &&
+    "$BB" grep -Eq "^block_doh=$doh$" "$work/settings.conf" || {
       echo '[!] 无法把策略写入当前配置，未做任何更改。' >&2
       return 1
     }
@@ -2207,7 +2223,7 @@ case "$1" in
       export ABP_UPDATE_LOCKED=1
       exec "$BB" flock -n "$STATE/update.lock" "$BB" sh "$0" "$@"
     fi
-    printf '%s\n' "$2" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)(:(off|nodata_all))?$' || {
+    printf '%s\n' "$2" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)(:(off|nodata_all)(:(on|off))?)?$' || {
       echo '[!] Invalid DNS policy payload.' >&2
       exit 1
     }
@@ -2215,7 +2231,9 @@ case "$1" in
     IFS=:
     set -- $2
     IFS=$old_ifs
-    if [ "$#" -ge 5 ]; then
+    if [ "$#" -ge 6 ]; then
+      apply_dns_policy "$1" "$2" "$3" "$4" "$5" "$6"
+    elif [ "$#" -ge 5 ]; then
       apply_dns_policy "$1" "$2" "$3" "$4" "$5"
     else
       apply_dns_policy "$1" "$2" "$3" "$4"

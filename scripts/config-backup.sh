@@ -73,6 +73,7 @@ validate_runtime_settings() {
     /^(enable_iptables|block_ipv6_dns|enable_ipv6_dns)=(true|false)$/ ||
     /^block_dot_853=(on|off)$/ ||
     /^block_httpdns=(on|off)$/ ||
+    /^block_doh=(on|off)$/ ||
     /^notice_enabled=(on|off)$/ ||
     /^per_app_tproxy=(on|off)$/ ||
     /^per_app_dns_mode=(tproxy|redirect)$/ ||

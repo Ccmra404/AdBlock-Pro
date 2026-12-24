@@ -13,14 +13,21 @@ ABP_BOOTSTRAP_BIN=${ABP_BOOTSTRAP_BIN:-${AGH_DIR:-/data/adb/adblockpro}/bin/adbl
 # Keys added after a user installed keep their documented default here.
 block_dot_853=${block_dot_853:-off}
 block_httpdns=${block_httpdns:-off}
+block_doh=${block_doh:-off}
 STATE_DIR=${ABP_STATE_DIR:-/data/adb/bindhosts_personal}
 PROC_DIR=${ABP_PROC_DIR:-/proc}
 BLOCK_DOT_CHAIN=ADGUARD_BLOCK_DOT
 BLOCK_HTTPDNS_CHAIN=ADGUARD_BLOCK_HTTPDNS
+BLOCK_DOH_CHAIN=ADGUARD_BLOCK_DOH
 # Known domestic HTTPDNS endpoints (Alibaba, Tencent DNSPod / Enterprise, Baidu, Volcengine).
 # Only TCP 80/443 and UDP 443 are rejected so SDKs fall back to port-53 DNS.
 HTTPDNS_IPV4_LIST='203.107.1.1 203.107.1.33 203.107.1.34 203.107.1.97 119.29.29.29 119.29.29.98 119.29.29.99 43.132.43.43 43.132.55.55 180.76.76.200 180.184.1.1 180.184.2.2'
 HTTPDNS_IPV6_LIST='2400:3200::1 2400:3200:baba::1 2402:4e00:: 2402:4e00:1:: 2400:da00::6666'
+# Well-known public DoH endpoints (Alibaba, Tencent DNSPod, Cloudflare, Google, Quad9).
+# Only TCP/UDP 443 are rejected (never port 80 or 53, never abp-dns itself) so apps
+# fall back to local DNS without disrupting abp-dns's own DoH upstreams.
+DOH_IPV4_LIST='223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9'
+DOH_IPV6_LIST='2400:3200::1 2400:3200:baba::1 2606:4700:4700::1111 2606:4700:4700::1001 2001:4860:4860::8888 2001:4860:4860::8844 2620:fe::fe'
 # Removed before release; retained only so an earlier test build is cleaned up.
 HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 # Per-app TPROXY is an experimental opt-in; any missing kernel/tool piece
@@ -222,7 +229,7 @@ redirect_status() {
   local count table chain present=0 unknown=0
   ipv4_redirect_status
   case "$?" in 0) present=1 ;; 1) ;; *) unknown=1 ;; esac
-  for chain in "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$SNI_OBS_CHAIN"; do
+  for chain in "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$BLOCK_DOH_CHAIN" "$SNI_OBS_CHAIN"; do
     count=$(count_chain_jumps "$iptables_w" filter "$chain" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
   done
   for table in nat filter; do
@@ -234,7 +241,7 @@ redirect_status() {
             [ "$count" -eq 0 ] || present=1
           } || unknown=1
         else
-          for chain in ADGUARD_BLOCK_DNS "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN"; do
+          for chain in ADGUARD_BLOCK_DNS "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$BLOCK_DOH_CHAIN"; do
             count=$(count_chain_jumps "$ip6tables_w" "$table" "$chain") && {
               [ "$count" -eq 0 ] || present=1
             } || unknown=1
@@ -667,56 +674,92 @@ disable_block_dot() {
   disable_iptables_chain "$ip6tables_w" "$BLOCK_DOT_CHAIN" filter
 }
 
+# Shared fast-reject chain builder for optional endpoint fallback rules
+# (HTTPDNS / public DoH). Always exempts abp-dns itself and excluded app UIDs
+# first, and never touches port 53.
+enable_block_ip_chain() {
+  local command=$1 chain=$2 udp_reject=$3 ip_list=$4 block_tcp80=$5 ip
+  remove_chain_jumps "$command" filter "$chain" || return 1
+  if $command -t filter -L "$chain" >/dev/null 2>&1; then
+    $command -t filter -F "$chain" >/dev/null 2>&1 || return 1
+  else
+    $command -t filter -N "$chain" >/dev/null 2>&1 || return 1
+  fi
+  if ! $command -t filter -A "$chain" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
+     ! add_app_exclusions "$command" filter "$chain"; then
+    disable_iptables_chain "$command" "$chain" filter
+    return 1
+  fi
+  for ip in $ip_list; do
+    if [ "$block_tcp80" = 1 ]; then
+      $command -t filter -A "$chain" -d "$ip" -p tcp --dport 80 -j REJECT --reject-with tcp-reset || {
+        disable_iptables_chain "$command" "$chain" filter
+        return 1
+      }
+    fi
+    if ! $command -t filter -A "$chain" -d "$ip" -p tcp --dport 443 -j REJECT --reject-with tcp-reset ||
+       ! $command -t filter -A "$chain" -d "$ip" -p udp --dport 443 -j REJECT --reject-with "$udp_reject"; then
+      disable_iptables_chain "$command" "$chain" filter
+      return 1
+    fi
+  done
+  if ! $command -t filter -I OUTPUT -j "$chain"; then
+    disable_iptables_chain "$command" "$chain" filter
+    return 1
+  fi
+  return 0
+}
+
+enable_block_ip_pair() {
+  local chain=$1 ipv4_list=$2 ipv6_list=$3 block_tcp80=$4
+  enable_block_ip_chain "$iptables_w" "$chain" icmp-port-unreachable "$ipv4_list" "$block_tcp80" || return 1
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_filter_support
+  case "$?" in 1) return 0 ;; esac
+  if ! enable_block_ip_chain "$ip6tables_w" "$chain" icmp6-port-unreachable "$ipv6_list" "$block_tcp80"; then
+    disable_iptables_chain "$ip6tables_w" "$chain" filter >/dev/null 2>&1
+    disable_iptables_chain "$iptables_w" "$chain" filter >/dev/null 2>&1
+    return 1
+  fi
+  return 0
+}
+
+disable_block_ip_pair() {
+  local chain=$1
+  disable_iptables_chain "$iptables_w" "$chain" filter || return 1
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_filter_support
+  case "$?" in 1) return 0 ;; esac
+  disable_iptables_chain "$ip6tables_w" "$chain" filter
+}
+
 # Optional HTTPDNS fast fallback: reject TCP 80/443 and UDP 443 to known
 # domestic HTTPDNS endpoints (never port 53, never the resolver itself) so app
 # SDKs immediately fall back to system DNS (abp-dns).
 enable_block_httpdns_chain() {
-  local command=$1 udp_reject=$2 ip_list=$3 ip
-  remove_chain_jumps "$command" filter "$BLOCK_HTTPDNS_CHAIN" || return 1
-  if $command -t filter -L "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1; then
-    $command -t filter -F "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1 || return 1
-  else
-    $command -t filter -N "$BLOCK_HTTPDNS_CHAIN" >/dev/null 2>&1 || return 1
-  fi
-  if ! $command -t filter -A "$BLOCK_HTTPDNS_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
-     ! add_app_exclusions "$command" filter "$BLOCK_HTTPDNS_CHAIN"; then
-    disable_iptables_chain "$command" "$BLOCK_HTTPDNS_CHAIN" filter
-    return 1
-  fi
-  for ip in $ip_list; do
-    if ! $command -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p tcp --dport 80 -j REJECT --reject-with tcp-reset ||
-       ! $command -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p tcp --dport 443 -j REJECT --reject-with tcp-reset ||
-       ! $command -t filter -A "$BLOCK_HTTPDNS_CHAIN" -d "$ip" -p udp --dport 443 -j REJECT --reject-with "$udp_reject"; then
-      disable_iptables_chain "$command" "$BLOCK_HTTPDNS_CHAIN" filter
-      return 1
-    fi
-  done
-  if ! $command -t filter -I OUTPUT -j "$BLOCK_HTTPDNS_CHAIN"; then
-    disable_iptables_chain "$command" "$BLOCK_HTTPDNS_CHAIN" filter
-    return 1
-  fi
-  return 0
+  enable_block_ip_chain "$1" "$BLOCK_HTTPDNS_CHAIN" "$2" "$3" 1
 }
 
 enable_block_httpdns() {
-  enable_block_httpdns_chain "$iptables_w" icmp-port-unreachable "$HTTPDNS_IPV4_LIST" || return 1
-  command -v ip6tables >/dev/null 2>&1 || return 0
-  check_ipv6_filter_support
-  case "$?" in 1) return 0 ;; esac
-  if ! enable_block_httpdns_chain "$ip6tables_w" icmp6-port-unreachable "$HTTPDNS_IPV6_LIST"; then
-    disable_iptables_chain "$ip6tables_w" "$BLOCK_HTTPDNS_CHAIN" filter >/dev/null 2>&1
-    disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter >/dev/null 2>&1
-    return 1
-  fi
-  return 0
+  enable_block_ip_pair "$BLOCK_HTTPDNS_CHAIN" "$HTTPDNS_IPV4_LIST" "$HTTPDNS_IPV6_LIST" 1
 }
 
 disable_block_httpdns() {
-  disable_iptables_chain "$iptables_w" "$BLOCK_HTTPDNS_CHAIN" filter || return 1
-  command -v ip6tables >/dev/null 2>&1 || return 0
-  check_ipv6_filter_support
-  case "$?" in 1) return 0 ;; esac
-  disable_iptables_chain "$ip6tables_w" "$BLOCK_HTTPDNS_CHAIN" filter
+  disable_block_ip_pair "$BLOCK_HTTPDNS_CHAIN"
+}
+
+# Optional public DoH fast fallback: reject TCP/UDP 443 only (never port 80 or
+# 53, never abp-dns itself) so apps fall back to local DNS immediately.
+enable_block_doh_chain() {
+  enable_block_ip_chain "$1" "$BLOCK_DOH_CHAIN" "$2" "$3" 0
+}
+
+enable_block_doh() {
+  enable_block_ip_pair "$BLOCK_DOH_CHAIN" "$DOH_IPV4_LIST" "$DOH_IPV6_LIST" 0
+}
+
+disable_block_doh() {
+  disable_block_ip_pair "$BLOCK_DOH_CHAIN"
 }
 
 # The hotspot filter was removed before release. Keep only a one-way cleanup so
@@ -736,6 +779,7 @@ disable_ipv6_iptables() {
 # too. Callers should never be left with only half of the requested firewall.
 rollback_failed_enable() {
   disable_sni_nfqueue >/dev/null 2>&1 || true
+  disable_block_doh >/dev/null 2>&1 || true
   disable_block_httpdns >/dev/null 2>&1 || true
   disable_block_dot >/dev/null 2>&1 || true
   del_block_ipv6_dns >/dev/null 2>&1
@@ -841,6 +885,13 @@ enable)
   else
     disable_block_httpdns || log "Cannot remove the HTTPDNS fast fallback rules" "无法移除 HTTPDNS 快速降级规则"
   fi
+  if [ "$block_doh" = on ] && ! vpn_proxy_active; then
+    enable_block_doh || {
+      log "DoH fast fallback unavailable; its rules were removed again" "公共 DoH 快速降级未生效，已尝试撤销相关规则"
+    }
+  else
+    disable_block_doh || log "Cannot remove the DoH fast fallback rules" "无法移除公共 DoH 快速降级规则"
+  fi
   disable_hotspot_dns || log "Cannot remove a legacy hotspot DNS redirect" "无法移除旧版热点 DNS 重定向"
   ;;
 disable)
@@ -859,6 +910,7 @@ disable)
   disable_ipv6_iptables || disable_rc=1
   disable_block_dot || disable_rc=1
   disable_block_httpdns || disable_rc=1
+  disable_block_doh || disable_rc=1
   disable_hotspot_dns || disable_rc=1
   exit "$disable_rc"
   ;;
