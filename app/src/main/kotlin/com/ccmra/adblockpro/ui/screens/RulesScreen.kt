@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -125,6 +126,8 @@ fun RulesScreen(
 ) {
     val tokens = LocalAppTokens.current
     val clipboard = LocalClipboardManager.current
+    val configuration = LocalConfiguration.current
+    val compactActionBar = configuration.screenWidthDp < 360 || configuration.fontScale >= 1.15f
     val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.CHINA) }
     val module = snapshot?.module
     val activeRules = snapshot?.core?.rules?.takeIf { it > 0 } ?: module?.blockedRules ?: 0
@@ -250,11 +253,7 @@ fun RulesScreen(
                 )
 
                 Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                val addButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                     DualTonalButton(
                         text = if (addPanelOpen) "收起" else "添加",
                         leadingIcon = if (addPanelOpen) Icons.Rounded.Close else Icons.Rounded.Add,
@@ -265,21 +264,27 @@ fun RulesScreen(
                         },
                         enabled = !updatingRules,
                         containerColor = heroSecondaryBtnBg,
+                        modifier = buttonModifier,
                     )
+                }
+                val updateButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                     DualPrimaryButton(
                         text = if (updatingRules) "更新中…" else "全部更新",
                         leadingIcon = Icons.Rounded.Refresh,
                         onClick = onUpdateRules,
                         enabled = !updatingRules && busyAction == null,
-                        modifier = Modifier.weight(1f),
+                        modifier = buttonModifier,
                     )
-                    Box {
+                }
+                val moreButton: @Composable (Modifier) -> Unit = { boxModifier ->
+                    Box(modifier = boxModifier) {
                         DualTonalButton(
                             text = "更多",
                             trailingIcon = Icons.Rounded.KeyboardArrowDown,
                             onClick = { moreMenuExpanded = true },
                             enabled = !updatingRules,
                             containerColor = heroSecondaryBtnBg,
+                            modifier = if (compactActionBar) Modifier.fillMaxWidth() else Modifier,
                         )
                         DualPopupMenu(
                             expanded = moreMenuExpanded,
@@ -303,6 +308,32 @@ fun RulesScreen(
                                 ),
                             ),
                         )
+                    }
+                }
+                if (compactActionBar) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        updateButton(Modifier.fillMaxWidth())
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            addButton(Modifier.weight(1f))
+                            moreButton(Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        addButton(Modifier)
+                        updateButton(Modifier.weight(1f))
+                        moreButton(Modifier)
                     }
                 }
 

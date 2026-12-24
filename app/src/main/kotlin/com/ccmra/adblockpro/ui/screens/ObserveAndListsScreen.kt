@@ -18,6 +18,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,6 +79,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -149,6 +152,7 @@ private enum class ObservationFilter(val label: String) {
  * - Collapsible 导入规则（兼容 AdAway / bindhosts）
  * - 共享抓包规则库 modal
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ObserveAndListsScreen(
     sniSupported: Boolean,
@@ -650,24 +654,24 @@ fun ObserveAndListsScreen(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (reverse) "AI 误杀排查结果" else "AI 域名分析结果",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = tokens.onCanvas,
-                                        )
-                                        Text(
-                                            text = if (aiRunning) aiStatus.ifBlank { "AI 分析中…" } else "共 ${aiResults.size} 项 · 结果仅供核对，不会自动修改名单",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = tokens.onCanvasSecondary,
-                                        )
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = if (reverse) "AI 误杀排查结果" else "AI 域名分析结果",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = tokens.onCanvas,
+                                    )
+                                    Text(
+                                        text = if (aiRunning) aiStatus.ifBlank { "AI 分析中…" } else "共 ${aiResults.size} 项 · 结果仅供核对，不会自动修改名单",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.onCanvasSecondary,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
                                         FilterPillButton(
                                             label = "返回结果",
                                             selected = false,
@@ -1452,6 +1456,7 @@ internal fun observationRowActions(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TimedObservationRow(
     item: ObservationDomain,
@@ -1474,6 +1479,8 @@ private fun TimedObservationRow(
     )
     val effectiveWhitelisted = !actions.showAllow
     val effectiveBlocked = !effectiveWhitelisted && !actions.showBlock
+    val showSniPill = item.source.equals("sni", ignoreCase = true)
+    val showSuspectPill = !effectiveBlocked && !effectiveWhitelisted && sdk != null
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1500,20 +1507,6 @@ private fun TimedObservationRow(
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onCopyDomain),
             )
-            if (item.source.equals("sni", ignoreCase = true)) {
-                StatusPill(
-                    text = "SNI",
-                    containerColor = tokens.accentContainer,
-                    contentColor = tokens.onAccentContainer,
-                )
-            }
-            if (!effectiveBlocked && !effectiveWhitelisted && sdk != null) {
-                StatusPill(
-                    text = "疑似漏拦",
-                    containerColor = tokens.amberContainer,
-                    contentColor = tokens.onAmberContainer,
-                )
-            }
             val obsLabel = when {
                 effectiveWhitelisted -> "白名单"
                 effectiveBlocked -> "已拦截"
@@ -1534,6 +1527,29 @@ private fun TimedObservationRow(
                 containerColor = obsBg,
                 contentColor = obsFg,
             )
+        }
+        if (showSniPill || showSuspectPill) {
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                modifier = Modifier.padding(start = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (showSniPill) {
+                    StatusPill(
+                        text = "SNI",
+                        containerColor = tokens.accentContainer,
+                        contentColor = tokens.onAccentContainer,
+                    )
+                }
+                if (showSuspectPill) {
+                    StatusPill(
+                        text = "疑似漏拦",
+                        containerColor = tokens.amberContainer,
+                        contentColor = tokens.onAmberContainer,
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(3.dp))
         Row(
@@ -2109,7 +2125,7 @@ private fun QueryDetailModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp)
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceIn(140.dp, 360.dp))
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -2323,7 +2339,7 @@ private fun AppPickerDialog(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 380.dp),
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceIn(140.dp, 380.dp)),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (allowAllOption) {
@@ -2456,7 +2472,11 @@ private fun SharedRulesDialog(
                 )
             }
             DualTextField(value = search, onValueChange = { search = it }, placeholder = "搜索共享域名")
-            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceIn(140.dp, 240.dp)),
+            ) {
                 items(filtered.take(100), key = { it }) { d ->
                     Text(
                         text = d,

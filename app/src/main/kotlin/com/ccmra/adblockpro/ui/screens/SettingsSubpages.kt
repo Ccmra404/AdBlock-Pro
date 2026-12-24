@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -200,7 +201,7 @@ fun TrustedWifiModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp)
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp.coerceIn(160.dp, 460.dp))
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -530,7 +531,7 @@ fun AppFilterModal(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 340.dp),
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp.coerceIn(140.dp, 340.dp)),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (filteredApps.isEmpty()) {
@@ -790,7 +791,7 @@ fun DnsUpstreamModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 440.dp)
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp.coerceIn(160.dp, 440.dp))
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1101,7 +1102,7 @@ fun BackupRestoreModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp)
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp.coerceIn(160.dp, 460.dp))
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1337,7 +1338,7 @@ fun AiSettingsModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 440.dp)
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp.coerceIn(160.dp, 440.dp))
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1575,6 +1576,8 @@ fun FeedbackModal(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.58f).dp.coerceAtLeast(180.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1598,7 +1601,7 @@ fun FeedbackModal(
                 DualCard(insidePadding = PaddingValues(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -1608,6 +1611,9 @@ fun FeedbackModal(
                                 fontWeight = FontWeight.Bold,
                             ),
                             color = tokens.onCanvas,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                         DualTonalButton(
                             text = "复制编号",
@@ -1628,7 +1634,7 @@ fun FeedbackModal(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp.coerceIn(160.dp, 420.dp))
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
