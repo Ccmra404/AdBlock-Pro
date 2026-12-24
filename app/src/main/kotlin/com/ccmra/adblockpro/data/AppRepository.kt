@@ -30,6 +30,22 @@ class AppRepository(
     private val moduleVersionLock = Any()
     private var cachedModuleVersion: Pair<String, Int>? = null
 
+    private val noticeCacheLock = Any()
+    private var cachedNoticeEnabled: Boolean? = null
+    private var cachedNoticeDismissed: Set<String> = emptySet()
+    private var cachedNoticeFeedJson: String? = null
+    private var cachedNoticeFeedAtMs: Long = 0L
+
+    internal fun seedNoticeState(enabled: Boolean, dismissedIds: Set<String>, moduleVersionCode: Int? = null) {
+        synchronized(noticeCacheLock) {
+            cachedNoticeEnabled = enabled
+            cachedNoticeDismissed = dismissedIds
+        }
+        if (moduleVersionCode != null && moduleVersionCode > 0) {
+            synchronized(moduleVersionLock) { cachedModuleVersion = "seeded" to moduleVersionCode }
+        }
+    }
+
     suspend fun loadSnapshot(): Snapshot = withContext(io) {
         val moduleResult = Shell.run(EXTENDED_MODULE_STATUS_CMD, 4_500L)
         if (moduleResult.ok) {
@@ -38,6 +54,12 @@ class AppRepository(
             }
         }
         val module = moduleResult.stdout.takeIf { moduleResult.ok }?.let(ModuleStatusParser::parse)
+        if (module != null) {
+            synchronized(noticeCacheLock) {
+                cachedNoticeEnabled = module.noticeEnabled
+                cachedNoticeDismissed = module.noticeDismissedIds
+            }
+        }
 
         val loopbackResp = appControl.request("GET", "/api/v1/status")
         val loopbackOk = loopbackResp.ok
@@ -657,6 +679,7 @@ class AppRepository(
         runJobWithPolling("--diagnose", "", "环境诊断完成", 45_000L, onLog)
 
     suspend fun loadNotices(forceRefresh: Boolean = false): Pair<List<NoticeItem>, String?> = withContext(io) {
+        loadNoticesNativeFirst(includeDismissed = false, forceRefresh = forceRefresh)?.let { return@withContext it }
         val sub = if (forceRefresh) "refresh" else "list"
         val res = Shell.run("sh $BINDHOSTS_SCRIPT --notice $sub", if (forceRefresh) 15_000L else 12_000L)
         if (!res.ok) {
@@ -666,6 +689,7 @@ class AppRepository(
     }
 
     suspend fun loadNoticeHistory(forceRefresh: Boolean = false): Pair<List<NoticeItem>, String?> = withContext(io) {
+        loadNoticesNativeFirst(includeDismissed = true, forceRefresh = forceRefresh)?.let { return@withContext it }
         val sub = if (forceRefresh) "history-refresh" else "history"
         val res = Shell.run("sh $BINDHOSTS_SCRIPT --notice $sub", if (forceRefresh) 15_000L else 12_000L)
         if (!res.ok) {
@@ -674,11 +698,52 @@ class AppRepository(
         AppDataParsers.parseNotices(res.stdout) to null
     }
 
+    private fun loadNoticesNativeFirst(
+        includeDismissed: Boolean,
+        forceRefresh: Boolean,
+    ): Pair<List<NoticeItem>, String?>? {
+        val (enabled, dismissed, cachedRaw, cachedAt) = synchronized(noticeCacheLock) {
+            NoticeCacheSnapshot(
+                enabled = cachedNoticeEnabled,
+                dismissed = cachedNoticeDismissed,
+                feedJson = cachedNoticeFeedJson,
+                fetchedAtMs = cachedNoticeFeedAtMs,
+            )
+        }
+        // Only run native path once snapshot has reported notice_enabled / dismissed state.
+        if (enabled == null) return null
+        if (!enabled) return emptyList<NoticeItem>() to null
+
+        val now = clockMs()
+        val rawJson = if (!forceRefresh && cachedRaw != null && (now - cachedAt) in 0L until NOTICE_CACHE_TTL_MS) {
+            cachedRaw
+        } else {
+            val fetched = httpFetcher.fetchNoticeJson() ?: return null
+            synchronized(noticeCacheLock) {
+                cachedNoticeFeedJson = fetched
+                cachedNoticeFeedAtMs = now
+            }
+            fetched
+        }
+        val versionCode = synchronized(moduleVersionLock) { cachedModuleVersion?.second }
+        val parsed = AppDataParsers.parseAndFilterNotices(
+            rawJson = rawJson,
+            moduleVersionCode = versionCode,
+            dismissedIds = dismissed,
+            includeDismissed = includeDismissed,
+            nowEpochSec = now / 1_000L,
+        ) ?: return null
+        return parsed to null
+    }
+
     suspend fun dismissNotice(id: String): Pair<List<NoticeItem>, String?> = withContext(io) {
         if (id.isBlank()) return@withContext emptyList<NoticeItem>() to null
         val res = Shell.run("sh $BINDHOSTS_SCRIPT --notice dismiss ${RootShell.quote(id)}", 4_000L)
         if (!res.ok) {
             return@withContext emptyList<NoticeItem>() to AppDataParsers.friendlyError(res.error.ifBlank { "关闭公告失败" })
+        }
+        synchronized(noticeCacheLock) {
+            cachedNoticeDismissed = cachedNoticeDismissed + id.trim()
         }
         AppDataParsers.parseNotices(res.stdout) to null
     }
@@ -1159,10 +1224,19 @@ private fun parseModulePropVersion(raw: String): Pair<String, Int>? {
     return if (code > 0) version.ifBlank { "unknown" } to code else null
 }
 
+private data class NoticeCacheSnapshot(
+    val enabled: Boolean?,
+    val dismissed: Set<String>,
+    val feedJson: String?,
+    val fetchedAtMs: Long,
+)
+
 private const val CATALOG_CACHE_TTL_MS = 10 * 60 * 1_000L
+private const val NOTICE_CACHE_TTL_MS = 10 * 60 * 1_000L
 private const val CORE_STATUS_FALLBACK_CMD = "$CURL $CURL_ARGS $API/status"
 private const val EXTENDED_MODULE_STATUS_CMD =
     "sh $BINDHOSTS_SCRIPT --status 2>/dev/null || exit 1; " +
         "grep -E '^(enable_ipv6_dns|block_ipv6_dns|block_httpdns|block_dot_853|notice_enabled|per_app_tproxy)=' " +
         "/data/adb/adblockpro/settings.conf 2>/dev/null || true; " +
-        "grep -E '^(version|versionCode)=' $MODULE_DIR/module.prop 2>/dev/null || true"
+        "grep -E '^(version|versionCode)=' $MODULE_DIR/module.prop 2>/dev/null || true; " +
+        "printf 'notice_dismissed='; tr '\\n' ',' < /data/adb/adblockpro/notice/dismissed 2>/dev/null || true; echo"

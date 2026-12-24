@@ -28,6 +28,9 @@ class NativeHttpFetcher(
             body.startsWith("{") && AppDataParsers.parseUpdateCheck("unknown\t0\n$body").ok
         }
 
+    fun fetchNoticeJson(urls: List<String> = NOTICE_JSON_URLS): String? =
+        fetchFirstValid(urls) { body -> AppDataParsers.isValidNoticeFeed(body) }
+
     private fun fetchFirstValid(
         urls: List<String>,
         validator: (String) -> Boolean,
@@ -67,6 +70,13 @@ class NativeHttpFetcher(
         /** Exact official update URL from `module.prop` and `webui-config.sh` (`check-update`). */
         val UPDATE_JSON_URLS: List<String> = listOf(
             "https://github.com/Ccmra404/AdBlock-Pro/releases/latest/download/update.json",
+        )
+
+        /** Exact official notice URL & mirror order from `scripts/notice.sh`. */
+        val NOTICE_JSON_URLS: List<String> = listOf(
+            "https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/docs/notice.json",
+            "https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/docs/notice.json",
+            "https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/docs/notice.json",
         )
 
         val shared: NativeHttpFetcher by lazy { NativeHttpFetcher() }

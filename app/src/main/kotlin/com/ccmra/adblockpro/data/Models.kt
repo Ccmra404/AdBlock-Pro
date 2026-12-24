@@ -148,6 +148,7 @@ data class ModuleStatus(
     val autoUpdate: Boolean = false,
     val autostart: Boolean = false,
     val noticeEnabled: Boolean = true,
+    val noticeDismissedIds: Set<String> = emptySet(),
     val perAppTproxy: Boolean = false,
     val perAppDnsMode: String = "",
     val tproxySupported: Boolean = false,
