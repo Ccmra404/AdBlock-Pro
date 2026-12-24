@@ -285,6 +285,7 @@ object AppDataParsers {
                         lastUpdated = jsonString(obj, "last_updated"),
                         status = jsonString(obj, "status"),
                         isLocalMirror = sourceUrl.isNotEmpty(),
+                        duplicateRules = jsonLong(obj, "duplicate_rules")?.toInt()?.coerceAtLeast(0) ?: 0,
                     ),
                 )
             }

@@ -15,12 +15,13 @@ import (
 )
 
 type filterJSON struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	URL         string `json:"url"`
-	Enabled     bool   `json:"enabled"`
-	RulesCount  int    `json:"rules_count"`
-	LastUpdated string `json:"last_updated,omitempty"`
+	ID             int64  `json:"id"`
+	Name           string `json:"name"`
+	URL            string `json:"url"`
+	Enabled        bool   `json:"enabled"`
+	RulesCount     int    `json:"rules_count"`
+	DuplicateRules int    `json:"duplicate_rules,omitempty"`
+	LastUpdated    string `json:"last_updated,omitempty"`
 	// Status is the outcome of the last load attempt. Omitted for disabled
 	// lists and for older persisted state, so clients can keep using
 	// rules_count alone.
@@ -45,12 +46,13 @@ func filtersToJSON(lists []config.FilterList) []filterJSON {
 	out := make([]filterJSON, 0, len(lists))
 	for _, list := range lists {
 		entry := filterJSON{
-			ID:         list.ID,
-			Name:       list.Name,
-			URL:        list.URL,
-			Enabled:    list.Enabled,
-			RulesCount: list.RulesCount,
-			Status:     list.Status,
+			ID:             list.ID,
+			Name:           list.Name,
+			URL:            list.URL,
+			Enabled:        list.Enabled,
+			RulesCount:     list.RulesCount,
+			DuplicateRules: list.DuplicateRules,
+			Status:         list.Status,
 		}
 		if !list.LastUpdated.IsZero() {
 			entry.LastUpdated = list.LastUpdated.UTC().Format(time.RFC3339)

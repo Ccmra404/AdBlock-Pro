@@ -63,6 +63,7 @@ data class ActiveSubscription(
     val lastUpdated: String,
     val status: String,
     val isLocalMirror: Boolean,
+    val duplicateRules: Int = 0,
 ) {
     val rawAddress: String get() = sourceUrl.ifBlank { url }
     val isRewrite: Boolean get() = listType == "rewrite"

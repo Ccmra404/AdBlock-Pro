@@ -104,6 +104,9 @@ type FilterList struct {
 	// of abp-dns.json so the on-disk schema stays unchanged, and it is empty
 	// for disabled lists and while filtering is off.
 	Status string `json:"-"`
+	// DuplicateRules is the count of rules in this list skipped as duplicates
+	// of already-loaded rules during the last engine build (runtime only).
+	DuplicateRules int `json:"-"`
 }
 
 // Load status values reported per subscription list. RulesCount of a list
@@ -1152,12 +1155,15 @@ func buildEngine(c *Config) (*rules.Engine, int, error) {
 		// that are not filtering anything.
 		for i := range c.Filters {
 			c.Filters[i].Status = ""
+			c.Filters[i].DuplicateRules = 0
 		}
 		for i := range c.WhitelistFilters {
 			c.WhitelistFilters[i].Status = ""
+			c.WhitelistFilters[i].DuplicateRules = 0
 		}
 		for i := range c.RewriteFilters {
 			c.RewriteFilters[i].Status = ""
+			c.RewriteFilters[i].DuplicateRules = 0
 		}
 		return nil, 0, nil
 	}
@@ -1188,12 +1194,14 @@ func buildEngine(c *Config) (*rules.Engine, int, error) {
 func loadList(c *Config, engine *rules.Engine, list *FilterList, kind string) {
 	if !list.Enabled {
 		list.Status = ""
+		list.DuplicateRules = 0
 		return
 	}
 	source := c.FilterSource(*list)
 	f, err := os.Open(source)
 	if err != nil {
 		list.RulesCount = 0
+		list.DuplicateRules = 0
 		list.Status = FilterStatusCacheMissing
 		log.Printf("WARN: filter %d: cannot open %s: %v", list.ID, source, err)
 		return
@@ -1212,11 +1220,13 @@ func loadList(c *Config, engine *rules.Engine, list *FilterList, kind string) {
 	}
 	if err != nil {
 		list.RulesCount = 0
+		list.DuplicateRules = 0
 		list.Status = FilterStatusParseError
 		log.Printf("WARN: filter %d: cannot parse %s: %v", list.ID, source, err)
 		return
 	}
 	list.RulesCount = stats.Added
+	list.DuplicateRules = stats.Duplicates
 	list.Status = FilterStatusOK
 }
 
@@ -1225,6 +1235,7 @@ func loadList(c *Config, engine *rules.Engine, list *FilterList, kind string) {
 // rule unless it already is one.
 func loadAllowList(engine *rules.Engine, listID string, r io.Reader) (rules.LoadStats, error) {
 	stats := rules.LoadStats{}
+	beforeDup := engine.DuplicateCount()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -1243,6 +1254,7 @@ func loadAllowList(engine *rules.Engine, listID string, r io.Reader) (rules.Load
 			stats.Skipped++
 		}
 	}
+	stats.Duplicates = engine.DuplicateCount() - beforeDup
 	if err := sc.Err(); err != nil {
 		return stats, fmt.Errorf("config: scan whitelist %q: %w", listID, err)
 	}
