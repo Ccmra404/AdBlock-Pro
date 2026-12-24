@@ -45,6 +45,7 @@ SUMMARY=0
 SUMMARY_MAX=${ABP_DIAG_SUMMARY_MAX:-24576}
 case "$SUMMARY_MAX" in ''|*[!0-9]*) SUMMARY_MAX=24576 ;; esac
 PROC_ROOT=${ABP_PROC_ROOT:-/proc}
+SYS_CLASS_NET=${ABP_SYS_CLASS_NET:-/sys/class/net}
 TAR=${ABP_TAR:-tar}
 STAMP=${ABP_DIAG_NOW:-$(date +%Y%m%d-%H%M%S)}
 
@@ -116,6 +117,20 @@ prop() {
   fi
   [ -n "$value" ] || value=unknown
   printf '%s\n' "$value"
+}
+
+# Keep diagnostic output to validated hexadecimal sysfs values only.
+hex_or_unknown() {
+  local value=$1 hex
+  case "$value" in
+    0x*|0X*) ;;
+    *) printf 'unknown'; return 0 ;;
+  esac
+  hex=${value#??}
+  case "$hex" in
+    ''|*[!0-9a-fA-F]*) printf 'unknown' ;;
+    *) printf '%s' "$value" ;;
+  esac
 }
 
 module_value() {
@@ -920,6 +935,18 @@ logs_found=0
   vpn_lines=$("$BB" ip -o link show 2>/dev/null | "$BB" awk '{ split($2, a, ":"); name = a[1]; if (name ~ /^(tun|ppp|wg|tap)/) printf "vpn_interface name=%s state=%s\n", name, ($0 ~ /state UP/ ? "UP" : "DOWN") }')
   printf 'vpn_interface_count=%s\n' "$(printf '%s\n' "$vpn_lines" | "$BB" awk 'NF { n++ } END { print n+0 }')"
   [ -z "$vpn_lines" ] || printf '%s\n' "$vpn_lines"
+  # Any interface exposing tun_flags can trigger vpn-compat detection even when
+  # its name is custom; list name and hex flags only (no addresses or secrets).
+  if [ -d "$SYS_CLASS_NET" ]; then
+    for tun_entry in "$SYS_CLASS_NET"/*; do
+      [ -e "$tun_entry/tun_flags" ] || continue
+      tun_name=${tun_entry##*/}
+      tun_flags_raw=$(cat "$tun_entry/tun_flags" 2>/dev/null)
+      tun_link_flags=$(cat "$tun_entry/flags" 2>/dev/null)
+      printf 'tun_sysfs name=%s flags=%s tun_flags=%s\n' \
+        "$tun_name" "$(hex_or_unknown "$tun_link_flags")" "$(hex_or_unknown "$tun_flags_raw")"
+    done
+  fi
   excluded=$("$BB" awk -F= '$1 == "per_app_exclude_uids" { value = $2; gsub(/["[:space:]]/, "", value); if (value != "") { n = split(value, a, ","); print n } }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
   case "$excluded" in ''|*[!0-9]*) excluded=0 ;; esac
   printf 'per_app_excluded_count=%s\n' "$excluded"
