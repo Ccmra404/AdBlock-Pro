@@ -1613,3 +1613,140 @@ func TestFilteringRefreshAllKinds(t *testing.T) {
 		t.Fatalf("remove_url kind=all = %d, want 400", status)
 	}
 }
+
+func TestQueryLogVerdictFilter(t *testing.T) {
+	qlog := querylog.New(512)
+	qlog.Configure(querylog.Settings{Enabled: true})
+	env := newTestEnv(t, func(o *Options) { o.QueryLog = qlog })
+
+	base := time.Now().Add(-10 * time.Minute)
+	add := func(e querylog.Entry) {
+		t.Helper()
+		if !qlog.Add(e) {
+			t.Fatalf("qlog.Add rejected %+v", e)
+		}
+	}
+
+	// Seed 6 older blocked entries for UID 10123 and 1 for UID 10999.
+	for i := 0; i < 6; i++ {
+		add(querylog.Entry{
+			Time:      base.Add(time.Duration(i) * time.Second),
+			QName:     fmt.Sprintf("ad-%d.example", i),
+			QType:     dns.TypeA,
+			ClientUID: 10123,
+			Verdict:   querylog.VerdictBlocked,
+			Rule:      "||ad.example^",
+			ListID:    "1",
+		})
+	}
+	add(querylog.Entry{
+		Time:      base.Add(10 * time.Second),
+		QName:     "other-ad.example",
+		QType:     dns.TypeA,
+		ClientUID: 10999,
+		Verdict:   querylog.VerdictBlocked,
+		Rule:      "||other-ad.example^",
+		ListID:    "1",
+	})
+	add(querylog.Entry{
+		Time:      base.Add(20 * time.Second),
+		QName:     "white.example",
+		QType:     dns.TypeA,
+		ClientUID: 10123,
+		Verdict:   querylog.VerdictAllowed,
+		Rule:      "@@||white.example^",
+		ListID:    "2",
+		Upstream:  "load_balance 223.5.5.5:53",
+	})
+	add(querylog.Entry{
+		Time:      base.Add(30 * time.Second),
+		QName:     "rewrite.example",
+		QType:     dns.TypeA,
+		ClientUID: 10123,
+		Verdict:   querylog.VerdictAllowed,
+		Rule:      "140.82.114.4 rewrite.example",
+		ListID:    "3",
+		Upstream:  "rewrite",
+	})
+	// Flood with 220 newer allowed entries for UID 10123 so an unfiltered limit=200 hides old blocks.
+	for i := 0; i < 220; i++ {
+		add(querylog.Entry{
+			Time:      base.Add(time.Minute + time.Duration(i)*time.Second),
+			QName:     fmt.Sprintf("ok-%d.example", i),
+			QType:     dns.TypeA,
+			ClientUID: 10123,
+			Verdict:   querylog.VerdictAllowed,
+			Upstream:  "load_balance 223.5.5.5:53",
+		})
+	}
+
+	const totalEntries = 6 + 1 + 1 + 1 + 220
+
+	for _, endpoint := range []string{"/control/querylog", "/api/v1/querylog"} {
+		// Default (no verdict) and verdict=all return all entries.
+		for _, suffix := range []string{"?limit=500", "?verdict=all&limit=500", "?verdict=%20ALL%20&limit=500"} {
+			var page queryLogResponse
+			env.mustJSON(http.MethodGet, endpoint+suffix, nil, &page)
+			if len(page.Data) != totalEntries {
+				t.Fatalf("GET %s%s len = %d, want %d", endpoint, suffix, len(page.Data), totalEntries)
+			}
+		}
+
+		// verdict=blocked (case-insensitive + trimmed).
+		var blocked queryLogResponse
+		env.mustJSON(http.MethodGet, endpoint+"?verdict=%20BLOCKED%20&limit=50", nil, &blocked)
+		if len(blocked.Data) != 7 {
+			t.Fatalf("GET %s blocked len = %d, want 7", endpoint, len(blocked.Data))
+		}
+		for _, item := range blocked.Data {
+			if item.Reason != "FilteredBlackList" {
+				t.Fatalf("GET %s blocked returned unexpected reason %+v", endpoint, item)
+			}
+		}
+
+		// verdict=allowed includes all non-blocked entries (plain + whitelisted + rewritten).
+		var allowed queryLogResponse
+		env.mustJSON(http.MethodGet, endpoint+"?verdict=allowed&limit=500", nil, &allowed)
+		if len(allowed.Data) != 222 {
+			t.Fatalf("GET %s allowed len = %d, want 222", endpoint, len(allowed.Data))
+		}
+		for _, item := range allowed.Data {
+			if item.Reason == "FilteredBlackList" {
+				t.Fatalf("GET %s allowed returned blocked entry %+v", endpoint, item)
+			}
+		}
+
+		// verdict=whitelisted excludes rewritten entries even though both carry Rule.
+		var white queryLogResponse
+		env.mustJSON(http.MethodGet, endpoint+"?verdict=whitelisted&limit=50", nil, &white)
+		if len(white.Data) != 1 || white.Data[0].Question.Name != "white.example" || white.Data[0].Reason != "NotFilteredWhiteList" {
+			t.Fatalf("GET %s whitelisted = %+v", endpoint, white.Data)
+		}
+
+		// verdict=rewritten returns only DNS rewrites.
+		var rw queryLogResponse
+		env.mustJSON(http.MethodGet, endpoint+"?verdict=rewritten&limit=50", nil, &rw)
+		if len(rw.Data) != 1 || rw.Data[0].Question.Name != "rewrite.example" || rw.Data[0].Reason != "Rewrite" {
+			t.Fatalf("GET %s rewritten = %+v", endpoint, rw.Data)
+		}
+
+		// Core regression: uid + verdict=blocked + limit=5 recovers old blocked entries buried under 220 allowed entries.
+		var buried queryLogResponse
+		env.mustJSON(http.MethodGet, endpoint+"?uid=10123&verdict=blocked&limit=5", nil, &buried)
+		if len(buried.Data) != 5 {
+			t.Fatalf("GET %s uid+blocked len = %d, want 5", endpoint, len(buried.Data))
+		}
+		for i, want := range []string{"ad-5.example", "ad-4.example", "ad-3.example", "ad-2.example", "ad-1.example"} {
+			if buried.Data[i].Question.Name != want || buried.Data[i].ClientUID != 10123 {
+				t.Fatalf("GET %s uid+blocked[%d] = %+v, want %s (uid 10123)", endpoint, i, buried.Data[i], want)
+			}
+		}
+
+		// Invalid verdict returns 400 Bad Request with JSON error.
+		status, raw := env.json(http.MethodGet, endpoint+"?verdict=bogus", nil)
+		if status != http.StatusBadRequest {
+			t.Fatalf("GET %s?verdict=bogus = %d, want 400 (%s)", endpoint, status, raw)
+		}
+		assertErrorJSON(t, raw)
+	}
+}

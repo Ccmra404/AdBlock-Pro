@@ -56,8 +56,13 @@ func (s *Server) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 		Limit:  limit,
 		Offset: offset,
 	}
-	if verdict := values.Get("verdict"); verdict != "" {
-		query.Verdict = querylog.Verdict(verdict)
+	if rawVerdict := values.Get("verdict"); rawVerdict != "" {
+		verdict, ok := querylog.ParseVerdictFilter(rawVerdict)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid verdict filter")
+			return
+		}
+		query.Verdict = verdict
 	}
 	if rawUID := values.Get("uid"); rawUID != "" {
 		uid, err := strconv.Atoi(rawUID)
