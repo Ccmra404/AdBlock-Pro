@@ -246,8 +246,13 @@ fun RulesScreen(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
+                val duplicateRules = snapshot?.core?.duplicateRules ?: 0
+                val summarySubtitle = buildString {
+                    append(if (updatedClock.isNotEmpty()) "更新于 $updatedClock" else "点击全部更新拉取最新规则")
+                    if (duplicateRules > 0) append(" · 已自动去重 $duplicateRules 条")
+                }
                 Text(
-                    text = if (updatedClock.isNotEmpty()) "更新于 $updatedClock" else "点击全部更新拉取最新规则",
+                    text = summarySubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = summaryFg.copy(alpha = 0.70f),
                 )
