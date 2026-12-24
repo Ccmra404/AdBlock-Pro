@@ -105,6 +105,15 @@ class ModuleStatusParserTest {
         assertTrue(recovered.watchdogTripped)
         assertFalse(recovered.watchdogFuseActive)
     }
+
+    @Test
+    fun `parses notice_enabled and sanitized notice_dismissed ids`() {
+        val status = ModuleStatusParser.parse(
+            "notice_enabled=off\nnotice_dismissed=2026-12-poll,bad id,../evil,n_2\n",
+        )
+        assertFalse(status.noticeEnabled)
+        assertEquals(setOf("2026-12-poll", "n_2"), status.noticeDismissedIds)
+    }
 }
 
 class CoreStatusParserTest {

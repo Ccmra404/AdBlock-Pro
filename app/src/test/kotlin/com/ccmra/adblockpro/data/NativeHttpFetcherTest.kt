@@ -206,4 +206,60 @@ class NativeHttpFetcherTest {
         assertEquals("v0.15.6", update.remoteVersion)
         assertEquals(1, updateFetches)
     }
+
+    @Test
+    fun nativeNoticesRespectsDisableFlagFiltersVersionExpiryAndCachesForTenMinutes() = runBlocking {
+        val sampleNotices = """
+            {"schema_version":1,"notices":[
+              {"id":"n-active","type":"poll","title":"路线投票","body":"详情","url":"https://adblockpro.ccmra.top/vote/","priority":"high","min_version_code":65,"max_version_code":80,"expires_at":"2027-01-01T00:00:00Z"},
+              {"id":"n-dismissed","type":"maintenance","title":"已关闭公告","expires_at":"2027-01-01T00:00:00Z"},
+              {"id":"n-expired","type":"maintenance","title":"已过期公告","expires_at":"2026-01-01T00:00:00Z"},
+              {"id":"n-out-of-range","type":"maintenance","title":"版本不符","min_version_code":90}
+            ]}
+        """.trimIndent()
+
+        var noticeFetches = 0
+        var nowMs = 1_798_000_000_000L // 2026-12-23 UTC
+        val fetcher = NativeHttpFetcher(
+            transport = { url, _, _, _ ->
+                if (url.contains("notice.json")) {
+                    noticeFetches++
+                    sampleNotices.toByteArray(Charsets.UTF_8)
+                } else {
+                    null
+                }
+            },
+        )
+        val repo = AppRepository(io = Dispatchers.Unconfined, httpFetcher = fetcher, clockMs = { nowMs })
+
+        // notice_enabled=off returns empty immediately without touching network or su.
+        repo.seedNoticeState(enabled = false, dismissedIds = emptySet(), moduleVersionCode = 71)
+        val (disabledList, disabledErr) = repo.loadNotices(forceRefresh = true)
+        assertNull(disabledErr)
+        assertTrue(disabledList.isEmpty())
+        assertEquals(0, noticeFetches)
+
+        // Enabled fetches once, filters out expired/out-of-range/dismissed, and serves history with isRead=true.
+        repo.seedNoticeState(enabled = true, dismissedIds = setOf("n-dismissed"), moduleVersionCode = 71)
+        val (active, activeErr) = repo.loadNotices(forceRefresh = false)
+        assertNull(activeErr)
+        assertEquals(listOf("n-active"), active.map { it.id })
+        assertEquals("high", active[0].priority)
+        assertEquals(1, noticeFetches)
+
+        // Within 10-minute TTL, history reuses cached feed without network.
+        nowMs += 3 * 60 * 1_000L
+        val (history, historyErr) = repo.loadNoticeHistory(forceRefresh = false)
+        assertNull(historyErr)
+        assertEquals(listOf("n-active", "n-dismissed"), history.map { it.id })
+        assertFalse(history[0].isRead)
+        assertTrue(history[1].isRead)
+        assertEquals(1, noticeFetches)
+
+        // Explicit refresh fetches again.
+        val (refreshed, refreshErr) = repo.loadNotices(forceRefresh = true)
+        assertNull(refreshErr)
+        assertEquals(1, refreshed.size)
+        assertEquals(2, noticeFetches)
+    }
 }

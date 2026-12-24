@@ -723,6 +723,104 @@ object AppDataParsers {
         }
     }
 
+    /** Validates that [json] is a schema_version 1 notice document with a `notices` array. */
+    fun isValidNoticeFeed(json: String): Boolean {
+        val trimmed = json.trim()
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false
+        val schemaOk = Regex("\"schema_version\"\\s*:\\s*1\\b").containsMatchIn(trimmed)
+        val hasArray = Regex("\"notices\"\\s*:\\s*\\[").containsMatchIn(trimmed)
+        return schemaOk && hasArray
+    }
+
+    /**
+     * Filters a raw `docs/notice.json` document identically to `scripts/notice.sh`
+     * (schema_version 1, ID/type/length/URL validation, UTC `expires_at`,
+     * `min_version_code`/`max_version_code` bounds, deduplication, dismissed set,
+     * and 3/10 item caps). Returns `null` if the document itself is invalid.
+     */
+    fun parseAndFilterNotices(
+        rawJson: String,
+        moduleVersionCode: Int?,
+        dismissedIds: Set<String>,
+        includeDismissed: Boolean,
+        nowEpochSec: Long = System.currentTimeMillis() / 1_000L,
+    ): List<NoticeItem>? {
+        if (!isValidNoticeFeed(rawJson)) return null
+        val limit = if (includeDismissed) 10 else 3
+        val seen = HashSet<String>()
+        val out = ArrayList<NoticeItem>(limit)
+        for (obj in extractArrayObjects(rawJson, "notices")) {
+            val id = jsonString(obj, "id")
+            if (!NOTICE_ID_PATTERN.matches(id)) continue
+            val type = jsonString(obj, "type")
+            if (type != "maintenance" && type != "poll") continue
+            val title = jsonString(obj, "title")
+            if (title.isEmpty() || title.length > 120) continue
+            val body = jsonString(obj, "body")
+            if (body.length > 1000) continue
+            val url = jsonString(obj, "url")
+            if (url.isNotEmpty() && (url.length > 300 || !NOTICE_URL_PATTERN.matches(url))) continue
+            val priority = if (jsonString(obj, "priority") == "high") "high" else "normal"
+
+            val minVer = extractOptionalNoticeInt(obj, "min_version_code") ?: continue
+            val maxVer = extractOptionalNoticeInt(obj, "max_version_code") ?: continue
+            val expiresRaw = jsonString(obj, "expires_at")
+            if (expiresRaw.isNotEmpty()) {
+                val expEpoch = parseUtcIsoEpochSeconds(expiresRaw) ?: continue
+                if (expEpoch <= nowEpochSec) continue
+            }
+
+            val isRead = id in dismissedIds
+            if (isRead && !includeDismissed) continue
+            if (!seen.add(id)) continue
+            if (moduleVersionCode != null && moduleVersionCode > 0) {
+                if (minVer >= 0 && minVer > moduleVersionCode) continue
+                if (maxVer >= 0 && maxVer < moduleVersionCode) continue
+            }
+            out.add(
+                NoticeItem(
+                    id = id,
+                    type = type,
+                    title = title,
+                    body = body,
+                    url = url,
+                    priority = priority,
+                    isRead = isRead,
+                ),
+            )
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    /** Returns -1 when absent/null, non-negative integer when valid, or null when malformed. */
+    private fun extractOptionalNoticeInt(obj: String, key: String): Int? {
+        val m = Regex("\"${Regex.escape(key)}\"\\s*:\\s*([^,}\\s]+)").find(obj) ?: return -1
+        val raw = m.groupValues[1].trim()
+        if (raw == "null") return -1
+        if (!Regex("^[0-9]{1,10}$").matches(raw)) return null
+        return raw.toIntOrNull()
+    }
+
+    /** Strict UTC `YYYY-MM-DDTHH:MM:SSZ` to Unix epoch seconds (Howard Hinnant algorithm). */
+    internal fun parseUtcIsoEpochSeconds(raw: String): Long? {
+        val m = NOTICE_EXPIRES_PATTERN.matchEntire(raw) ?: return null
+        val y = m.groupValues[1].toInt()
+        val mo = m.groupValues[2].toInt()
+        val d = m.groupValues[3].toInt()
+        val hh = m.groupValues[4].toInt()
+        val mi = m.groupValues[5].toInt()
+        val ss = m.groupValues[6].toInt()
+        if (mo !in 1..12 || d !in 1..31 || hh !in 0..23 || mi !in 0..59 || ss !in 0..59) return null
+        val y2 = if (mo <= 2) y - 1 else y
+        val era = Math.floorDiv(y2, 400)
+        val yoe = y2 - era * 400
+        val doy = (153 * (mo + if (mo > 2) -3 else 9) + 2) / 5 + d - 1
+        val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        val days = era.toLong() * 146097L + doe.toLong() - 719468L
+        return days * 86400L + hh * 3600L + mi * 60L + ss
+    }
+
     fun friendlyError(raw: String): String {
         val text = raw.trim()
         if (text.isEmpty()) return "操作暂未完成，请稍后重试"
@@ -1175,4 +1273,8 @@ object AppDataParsers {
         }
         return sb.toString() to i
     }
+
+    private val NOTICE_ID_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    private val NOTICE_URL_PATTERN = Regex("^https?://\\S+$")
+    private val NOTICE_EXPIRES_PATTERN = Regex("^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})Z$")
 }

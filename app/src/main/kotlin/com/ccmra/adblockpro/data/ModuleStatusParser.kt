@@ -8,6 +8,7 @@ object ModuleStatusParser {
 
     private const val VERSION_SEPARATOR = " / "
     private const val VERSION_PREFIX = "version="
+    private val NOTICE_ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
     fun parse(raw: String): ModuleStatus {
         var status = ModuleStatus()
@@ -130,7 +131,18 @@ object ModuleStatusParser {
             }
             "auto_update" -> status.copy(autoUpdate = value != "off" && value != "false" && value != "0")
             "autostart" -> status.copy(autostart = value != "off" && value != "false" && value != "0")
-            "notice_enabled" -> status.copy(noticeEnabled = value != "off" && value != "false" && value != "0")
+            "notice_enabled" -> {
+                val lowered = value.trim().trim('"').lowercase()
+                status.copy(noticeEnabled = lowered !in setOf("off", "no", "false", "0", "disabled"))
+            }
+            "notice_dismissed" -> {
+                val ids = value.split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && NOTICE_ID_REGEX.matches(it) }
+                    .take(128)
+                    .toSet()
+                status.copy(noticeDismissedIds = ids)
+            }
             "per_app_tproxy" -> status.copy(perAppTproxy = value == "on" || value == "true")
             "per_app_dns_mode" -> status.copy(perAppDnsMode = value)
             "tproxy_supported" -> status.copy(tproxySupported = value == "1" || value == "true" || value == "on")
