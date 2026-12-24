@@ -87,39 +87,23 @@ class AdBlockWidgetProvider : AppWidgetProvider() {
         return status
     }
 
-    private fun widgetViews(context: Context, status: WidgetStatus): RemoteViews =
-        RemoteViews(context.packageName, R.layout.adblock_widget).apply {
-            setTextViewText(
-                R.id.widget_status,
-                context.getString(
-                    when (status.takeover) {
-                        true -> R.string.widget_status_running
-                        false -> R.string.widget_status_paused
-                        null -> R.string.widget_status_unavailable
-                    },
-                ),
-            )
-            val core = status.core
-            setTextViewText(
-                R.id.widget_counts,
-                if (core == null) {
-                    context.getString(R.string.widget_counts_unavailable)
-                } else {
-                    context.getString(R.string.widget_counts, core.queriesBlocked, core.queriesTotal)
-                },
-            )
-            setTextViewText(
-                R.id.widget_toggle,
-                context.getString(
-                    if (status.takeover == true) R.string.widget_toggle_pause else R.string.widget_toggle_takeover,
-                ),
-            )
+    private fun widgetViews(context: Context, status: WidgetStatus): RemoteViews {
+        val model = buildWidgetDisplayModel(status)
+        return RemoteViews(context.packageName, R.layout.adblock_widget).apply {
+            setTextViewText(R.id.widget_status, model.statusText)
+            setTextViewText(R.id.widget_counts, model.countsText)
+            setTextViewText(R.id.widget_toggle, model.actionLabel)
             setOnClickPendingIntent(R.id.widget_open, openAppPendingIntent(context, REQUEST_OPEN))
             setOnClickPendingIntent(
                 R.id.widget_toggle,
-                appBroadcastPendingIntent(context, ACTION_TOGGLE_TAKEOVER, REQUEST_TOGGLE),
+                when (model.actionKind) {
+                    WidgetActionKind.TOGGLE_TAKEOVER ->
+                        appBroadcastPendingIntent(context, ACTION_TOGGLE_TAKEOVER, REQUEST_TOGGLE)
+                    WidgetActionKind.OPEN_APP -> openAppPendingIntent(context, REQUEST_OPEN)
+                },
             )
         }
+    }
 
     companion object {
 
