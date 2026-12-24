@@ -20,6 +20,7 @@ var apiCapabilities = []string{
 	"check_host",
 	"network_reset",
 	"duplicate_rules",
+	"filter_hits",
 }
 
 func currentCapabilities() []string {
@@ -149,6 +150,7 @@ type statsResponse struct {
 	NumReplacedParental     int               `json:"num_replaced_parental"`
 	AvgProcessingTime       float64           `json:"avg_processing_time"`
 	UnblockedSDKCounts      map[string]uint64 `json:"unblocked_sdk_counts,omitempty"`
+	FilterHits              map[string]uint64 `json:"filter_hits,omitempty"`
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -172,6 +174,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		NumReplacedParental:     0,
 		AvgProcessingTime:       stats.AvgDurationMS / 1000,
 		UnblockedSDKCounts:      s.opts.QueryLog.UnblockedSDKCounts(),
+		FilterHits:              s.opts.QueryLog.FilterHits(),
 	})
 }
 

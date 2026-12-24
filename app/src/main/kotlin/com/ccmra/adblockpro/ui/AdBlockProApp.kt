@@ -188,6 +188,7 @@ fun AdBlockProApp(
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var snapshot by remember { mutableStateOf<Snapshot?>(null) }
     var topBlockedDomains by remember { mutableStateOf<List<TopDomainStat>>(emptyList()) }
+    var filterHits by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var overviewLoading by remember { mutableStateOf(true) }
     var busyAction by remember { mutableStateOf<String?>(null) }
 
@@ -326,6 +327,7 @@ fun AdBlockProApp(
             val top = runCatching { repository.loadTopDomains() }.getOrNull()
             if (top != null) {
                 topBlockedDomains = top.blocked
+                filterHits = top.filterHits
             }
         }
     }
@@ -333,6 +335,10 @@ fun AdBlockProApp(
     fun refreshRules() {
         scope.launch {
             sourcesSnapshot = repository.loadRuleSources()
+            runCatching { repository.loadTopDomains() }.getOrNull()?.let { top ->
+                topBlockedDomains = top.blocked
+                filterHits = top.filterHits
+            }
         }
     }
 
@@ -597,6 +603,7 @@ fun AdBlockProApp(
                     MainTab.RULES -> RulesScreen(
                         snapshot = snapshot,
                         sourcesSnapshot = sourcesSnapshot,
+                        filterHits = filterHits,
                         catalog = catalog,
                         catalogLoading = catalogLoading,
                         catalogError = catalogError,
