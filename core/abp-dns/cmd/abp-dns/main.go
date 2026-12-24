@@ -625,6 +625,8 @@ func aaaaPolicyFrom(raw string) (server.AAAAPolicy, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "off":
 		return server.AAAAPolicyOff, nil
+	case "ipv4_preferred":
+		return server.AAAAPolicyIPv4Preferred, nil
 	case "nodata_all":
 		return server.AAAAPolicyNoDataAll, nil
 	default:

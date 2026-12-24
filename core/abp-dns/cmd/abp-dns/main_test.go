@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/server"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/tproxy"
 )
 
@@ -89,5 +90,26 @@ func TestPersistedListen6IsUsedWithoutAFlag(t *testing.T) {
 	}
 	if got != "[::1]:5353" {
 		t.Fatalf("listen6 = %q, want the stored value", got)
+	}
+}
+
+func TestAAAAPolicyFrom(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want server.AAAAPolicy
+	}{
+		{"", server.AAAAPolicyOff},
+		{"off", server.AAAAPolicyOff},
+		{"ipv4_preferred", server.AAAAPolicyIPv4Preferred},
+		{"nodata_all", server.AAAAPolicyNoDataAll},
+	}
+	for _, tc := range cases {
+		got, err := aaaaPolicyFrom(tc.raw)
+		if err != nil || got != tc.want {
+			t.Fatalf("aaaaPolicyFrom(%q) = (%q, %v), want (%q, nil)", tc.raw, got, err, tc.want)
+		}
+	}
+	if _, err := aaaaPolicyFrom("bogus"); err == nil {
+		t.Fatal("aaaaPolicyFrom(bogus) should return error")
 	}
 }
