@@ -7,7 +7,18 @@ import { rootFixture, shellPath } from './shell-fixture.mjs';
 function fixture(t) {
  const f=rootFixture(t);f.addBusybox('Magisk');
  const runtime=path.join(f.dir,'runtime'),state=path.join(f.dir,'state');mkdirSync(path.join(runtime,'bin'),{recursive:true});mkdirSync(path.join(runtime,'scripts'),{recursive:true});
- writeFileSync(path.join(runtime,'bin/adblock-bootstrap'), `#!/bin/sh\ncat >/dev/null\nprintf '{"interval":%s,"enabled":%s,"anonymize_client_ip":%s,"ignored":["keep.example"],"ignored_enabled":true}' "$2" "$3" "$4"\n`);chmodSync(path.join(runtime,'bin/adblock-bootstrap'),0o755);
+ writeFileSync(path.join(runtime,'bin/adblock-bootstrap'), `#!/bin/sh
+case "$1" in
+ querylog-update-body)
+  cat >/dev/null
+  printf '{"interval":%s,"enabled":%s,"anonymize_client_ip":%s,"ignored":["keep.example"],"ignored_enabled":true}' "$2" "$3" "$4"
+  ;;
+ querylog-config-patch)
+  sed -e "s/\\"enabled\\":[[:space:]]*\\(true\\|false\\)/\\"enabled\\": $2/" -e "s/\\"anonymize_client_ip\\":[[:space:]]*\\(true\\|false\\)/\\"anonymize_client_ip\\": $3/"
+  ;;
+ *) exit 2 ;;
+esac
+`);chmodSync(path.join(runtime,'bin/adblock-bootstrap'),0o755);
  writeFileSync(path.join(runtime,'abp-dns.json'),'{"version":1,"filtering_enabled":true,"querylog":{"enabled":false,"interval":86400000,"anonymize_client_ip":false,"ignored":[],"size":2000}}\n');
  writeFileSync(path.join(runtime,'scripts/detach.sh'),'exit 0\n');chmodSync(path.join(runtime,'scripts/detach.sh'),0o755);
  const original=readFileSync(new URL('../bindhosts.sh',import.meta.url),'utf8');
