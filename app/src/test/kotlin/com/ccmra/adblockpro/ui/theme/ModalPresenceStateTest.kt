@@ -16,15 +16,15 @@ class ModalPresenceStateTest {
         assertTrue(state.isOpen)
 
         state.acquire()
-        assertTrue(state.isOpen, "second modal must keep the bar hidden")
+        assertTrue("second modal must keep the bar hidden", state.isOpen)
 
         state.release()
-        assertTrue(state.isOpen, "bar stays hidden until the last modal closes")
+        assertTrue("bar stays hidden until the last modal closes", state.isOpen)
 
         state.release()
         assertFalse(state.isOpen)
 
         state.release()
-        assertFalse(state.isOpen, "extra release must not underflow the counter")
+        assertFalse("extra release must not underflow the counter", state.isOpen)
     }
 }
