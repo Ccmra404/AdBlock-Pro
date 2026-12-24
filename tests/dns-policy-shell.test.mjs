@@ -180,6 +180,12 @@ test('aaaa_policy defaults off, persists nodata_all, and is preserved by legacy 
   r = f.run('apply', 'ip', 'on', 'off', 'off', 'suppress_blocked');
   assert.notEqual(r.status, 0);
   assert.equal(readJson(f).dns.aaaa_policy, 'nodata_all');
+
+  // ipv4_preferred persists and reads back cleanly.
+  r = f.run('apply', 'ip', 'on', 'off', 'off', 'ipv4_preferred');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readJson(f).dns.aaaa_policy, 'ipv4_preferred');
+  assert.match(f.run('info').stdout, /^aaaa_policy=ipv4_preferred$/m);
 });
 
 test('bootstrap JSON helper handles minified abp-dns.json and fails closed on helper error', t => {

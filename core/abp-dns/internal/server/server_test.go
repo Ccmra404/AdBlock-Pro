@@ -1050,3 +1050,95 @@ func TestAAAAPolicyNoDataAll(t *testing.T) {
 		t.Fatal("expected unknown aaaa policy error")
 	}
 }
+
+func TestAAAAPolicyIPv4Preferred(t *testing.T) {
+	eng := rules.New()
+	eng.AddRule("1001", false, "||tracker.example^")
+	if _, err := eng.LoadRewriteList("2001", strings.NewReader("2606:4700::1 rewrite.example\n")); err != nil {
+		t.Fatal(err)
+	}
+	upstreamAddr := startMockUpstream(t, func(req *dns.Msg) *dns.Msg {
+		resp := new(dns.Msg)
+		resp.SetReply(req)
+		if len(req.Question) == 0 {
+			return resp
+		}
+		q := req.Question[0]
+		switch {
+		case q.Name == "dual.example." && q.Qtype == dns.TypeA:
+			rr, _ := dns.NewRR("dual.example. 60 IN A 93.184.216.34")
+			resp.Answer = append(resp.Answer, rr)
+		case q.Name == "dual.example." && q.Qtype == dns.TypeAAAA:
+			rr, _ := dns.NewRR("dual.example. 60 IN AAAA 2606:2800:220:1::1")
+			resp.Answer = append(resp.Answer, rr)
+		case q.Name == "v6only.example." && q.Qtype == dns.TypeA:
+			// Empty NOERROR (no A record).
+		case q.Name == "v6only.example." && q.Qtype == dns.TypeAAAA:
+			rr, _ := dns.NewRR("v6only.example. 60 IN AAAA 2001:db8::6")
+			resp.Answer = append(resp.Answer, rr)
+		case q.Name == "cname-ad.example." && q.Qtype == dns.TypeA:
+			c, _ := dns.NewRR("cname-ad.example. 60 IN CNAME sub.tracker.example.")
+			a, _ := dns.NewRR("sub.tracker.example. 60 IN A 198.51.100.1")
+			resp.Answer = append(resp.Answer, c, a)
+		case q.Name == nat64ProbeName+"." && q.Qtype == dns.TypeAAAA:
+			rr, _ := dns.NewRR(nat64ProbeName + ". 60 IN AAAA 64:ff9b::c000:aa")
+			resp.Answer = append(resp.Answer, rr)
+		}
+		return resp
+	})
+
+	var lastEvent QueryEvent
+	srv, err := New(Config{
+		ListenUDP:  "127.0.0.1:0",
+		AAAAPolicy: AAAAPolicyIPv4Preferred,
+		Upstream:   newUpstream(t, upstreamAddr),
+		Engine:     eng,
+		OnQuery:    func(ev QueryEvent) { lastEvent = ev },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Dual-stack host: AAAA suppressed with authoritative NODATA.
+	reqDual := new(dns.Msg)
+	reqDual.SetQuestion("dual.example.", dns.TypeAAAA)
+	respDual := srv.handle(reqDual, nil, nil)
+	if respDual == nil || respDual.Rcode != dns.RcodeSuccess || !respDual.Authoritative || len(respDual.Answer) != 0 {
+		t.Fatalf("dual.example AAAA = %+v, want authoritative empty NOERROR", respDual)
+	}
+	if lastEvent.Blocked || lastEvent.Upstream != "aaaa_policy" {
+		t.Fatalf("dual.example event = %+v, want aaaa_policy", lastEvent)
+	}
+
+	// 2. Pure IPv6-only host: real AAAA record preserved.
+	reqV6 := new(dns.Msg)
+	reqV6.SetQuestion("v6only.example.", dns.TypeAAAA)
+	respV6 := srv.handle(reqV6, nil, nil)
+	if respV6 == nil || len(respV6.Answer) != 1 || respV6.Answer[0].(*dns.AAAA).AAAA.String() != "2001:db8::6" {
+		t.Fatalf("v6only.example AAAA = %+v, want 2001:db8::6", respV6)
+	}
+
+	// 3. CNAME to blocked tracker on A probe stays blocked.
+	reqCNAME := new(dns.Msg)
+	reqCNAME.SetQuestion("cname-ad.example.", dns.TypeAAAA)
+	respCNAME := srv.handle(reqCNAME, nil, nil)
+	if respCNAME == nil || len(respCNAME.Answer) != 1 || respCNAME.Answer[0].(*dns.AAAA).AAAA.String() != "::" || !lastEvent.Blocked {
+		t.Fatalf("cname-ad.example AAAA = %+v (event=%+v), want blocked ::", respCNAME, lastEvent)
+	}
+
+	// 4. Explicit AAAA rewrite wins.
+	reqRewrite := new(dns.Msg)
+	reqRewrite.SetQuestion("rewrite.example.", dns.TypeAAAA)
+	respRewrite := srv.handle(reqRewrite, nil, nil)
+	if respRewrite == nil || len(respRewrite.Answer) != 1 || respRewrite.Answer[0].(*dns.AAAA).AAAA.String() != "2606:4700::1" {
+		t.Fatalf("rewrite.example AAAA = %+v, want 2606:4700::1", respRewrite)
+	}
+
+	// 5. RFC 7050 NAT64 probe bypasses ipv4_preferred.
+	reqNAT64 := new(dns.Msg)
+	reqNAT64.SetQuestion(nat64ProbeName+".", dns.TypeAAAA)
+	respNAT64 := srv.handle(reqNAT64, nil, nil)
+	if respNAT64 == nil || len(respNAT64.Answer) != 1 {
+		t.Fatalf("ipv4only.arpa AAAA = %+v, want upstream NAT64 answer", respNAT64)
+	}
+}
