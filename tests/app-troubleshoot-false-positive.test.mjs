@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const observeScreen = readFileSync(
+  new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/screens/ObserveAndListsScreen.kt', import.meta.url),
+  'utf8',
+);
+const helper = readFileSync(
+  new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/screens/FalsePositiveTroubleshooting.kt', import.meta.url),
+  'utf8',
+);
+const unitTest = readFileSync(
+  new URL('../app/src/test/kotlin/com/ccmra/adblockpro/ui/screens/FalsePositiveTroubleshootingTest.kt', import.meta.url),
+  'utf8',
+);
+
+function slice(source, startMarker, endMarker) {
+  const start = source.indexOf(startMarker);
+  assert.ok(start >= 0, `expected marker: ${startMarker}`);
+  const end = endMarker ? source.indexOf(endMarker, start + startMarker.length) : source.length;
+  assert.ok(end > start, `expected end marker after ${startMarker}: ${endMarker}`);
+  return source.slice(start, end);
+}
+
+test('FalsePositiveTroubleshooting defines candidate model and false-positive priority sorting', () => {
+  assert.match(helper, /data class BlockedDomainCandidate\(/);
+  assert.match(helper, /fun aggregateBlockedCandidates\(/);
+  assert.match(helper, /sdkMatcher: \(String\) -> String\? = AppDataParsers::matchSdkHint/);
+  assert.match(helper, /domainMatchesPersonalList\(acc\.domain, normalizedWhitelist\)/);
+  assert.match(
+    helper,
+    /compareBy<BlockedDomainCandidate>\s*\{\s*it\.alreadyWhitelisted\s*\}\s*\.thenBy\s*\{\s*it\.sdkHint != null\s*\}\s*\.thenByDescending\s*\{\s*it\.hitCount\s*\}\s*\.thenBy\s*\{\s*it\.domain\s*\}/,
+  );
+  assert.ok(!helper.includes('%'), 'FalsePositiveTroubleshooting.kt must not contain any percent copy');
+});
+
+test('LiveStreamSection exposes false-positive entry pill inside FlowRow', () => {
+  assert.match(observeScreen, /@OptIn\(ExperimentalLayoutApi::class\)\s*\n@Composable\s*\nprivate fun LiveStreamSection\(/);
+  const liveSection = slice(observeScreen, 'private fun LiveStreamSection(', 'private fun LiveQueryCompactRow(');
+  assert.match(liveSection, /FlowRow\(/);
+  assert.match(liveSection, /label = "排误杀"/);
+  assert.match(liveSection, /onClick = onOpenFalsePositiveWizard/);
+});
+
+test('FalsePositiveTroubleshootModal enforces height cap, external AI reuse, actions, and zero percent', () => {
+  assert.match(
+    observeScreen,
+    /@OptIn\(ExperimentalLayoutApi::class\)\s*\n@Composable\s*\nprivate fun FalsePositiveTroubleshootModal\(/,
+  );
+  const modal = slice(observeScreen, 'private fun FalsePositiveTroubleshootModal(');
+  assert.match(modal, /DualSheetModal\(/);
+  assert.match(modal, /screenHeightDp \* 0\.52f\)\.dp\.coerceIn\(140\.dp, 360\.dp\)/);
+  assert.match(modal, /选择打不开或图片异常的应用，优先列出该应用最近被拦截的非广告域名，方便快速放行。/);
+  assert.match(modal, /aggregateBlockedCandidates\(/);
+  assert.match(modal, /text = "疑似误杀"/);
+  assert.match(modal, /text = "广告 SDK · \$\{candidate\.sdkHint\}"/);
+  assert.match(modal, /text = "已放行"/);
+  assert.match(modal, /\$\{candidate\.hitCount\} 次拦截/);
+  assert.match(modal, /subscriptionNames::get/);
+  assert.match(modal, /FlowRow\(/);
+  assert.match(modal, /label = "放行"/);
+  assert.match(modal, /label = "问 AI"/);
+  assert.match(modal, /label = "复制"/);
+  assert.match(modal, /开启实时查询记录/);
+  assert.ok(!modal.includes('%'), 'FalsePositiveTroubleshootModal must not contain any percent/block-rate copy');
+
+  const wiring = slice(observeScreen, 'if (showFalsePositiveModal && !showFalsePositiveAppPicker)', 'if (showSharedDialog)');
+  assert.match(wiring, /onAllowDomain = \{ domain -> onAddPersonalDomain\(false, domain\) \}/);
+  assert.match(wiring, /onAskExternalAi = \{ domain -> shareExternalAiPrompt\(listOf\(domain\)\) \}/);
+  assert.match(wiring, /onCopyDomain = \{ domain -> copyDomainsToClipboard\(listOf\(domain\)\) \}/);
+  assert.match(wiring, /AppPickerDialog\(/);
+  assert.match(wiring, /onSelectUid\(app\?\.uid\)\s*\n\s*onRefreshQueryLog\(\)/);
+  assert.match(observeScreen, /AppDataParsers\.buildExternalAiPrompt\(domains\)/);
+  assert.match(observeScreen, /shareTextToExternalApp\(context, prompt, "分享给外部 AI"\)/);
+});
+
+test('FalsePositiveTroubleshootingTest covers JUnit4 core false-positive sorting cases', () => {
+  assert.match(unitTest, /import org\.junit\.Assert\.assertEquals/);
+  assert.match(unitTest, /import org\.junit\.Assert\.assertFalse/);
+  assert.match(unitTest, /import org\.junit\.Assert\.assertTrue/);
+  assert.match(unitTest, /aggregateBlockedCandidates\(/);
+});

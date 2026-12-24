@@ -247,6 +247,8 @@ fun ObserveAndListsScreen(
     var sniChecked by rememberSaveable { mutableStateOf(false) }
     var showObserveAppPicker by remember { mutableStateOf(false) }
     var showLiveAppPicker by remember { mutableStateOf(false) }
+    var showFalsePositiveModal by remember { mutableStateOf(false) }
+    var showFalsePositiveAppPicker by remember { mutableStateOf(false) }
     var clearCacheTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
     var detailQueryTarget by remember { mutableStateOf<QueryLogEntry?>(null) }
 
@@ -284,6 +286,8 @@ fun ObserveAndListsScreen(
     LaunchedEffect(isActiveTab) {
         if (!isActiveTab) {
             detailQueryTarget = null
+            showFalsePositiveModal = false
+            showFalsePositiveAppPicker = false
         }
     }
 
@@ -1018,6 +1022,10 @@ fun ObserveAndListsScreen(
                         onToggleAutoRefresh = { autoRefresh = !autoRefresh },
                         busyAction = busyAction,
                         onOpenAppPicker = { showLiveAppPicker = true },
+                        onOpenFalsePositiveWizard = {
+                            showFalsePositiveModal = true
+                            if (queryLogEnabled != false) onRefreshQueryLog()
+                        },
                         onRefresh = onRefreshQueryLog,
                         onToggleQueryLogEnabled = onToggleQueryLogEnabled,
                         onQuickBlock = { onAddPersonalDomain(true, it) },
@@ -1328,6 +1336,40 @@ fun ObserveAndListsScreen(
         )
     }
 
+    if (showFalsePositiveModal && !showFalsePositiveAppPicker) {
+        FalsePositiveTroubleshootModal(
+            result = queryLogResult,
+            queryLogEnabled = queryLogEnabled,
+            loading = queryLoading,
+            selectedApp = selectedLiveApp,
+            whitelist = whitelist,
+            subscriptionNames = subscriptionNames,
+            busy = busyAction != null,
+            onOpenAppPicker = { showFalsePositiveAppPicker = true },
+            onRefresh = onRefreshQueryLog,
+            onToggleQueryLogEnabled = onToggleQueryLogEnabled,
+            onAllowDomain = { domain -> onAddPersonalDomain(false, domain) },
+            onAskExternalAi = { domain -> shareExternalAiPrompt(listOf(domain)) },
+            onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
+            onDismiss = { showFalsePositiveModal = false },
+        )
+    }
+
+    if (showFalsePositiveAppPicker) {
+        AppPickerDialog(
+            title = "选择异常应用",
+            apps = installedApps,
+            allowAllOption = true,
+            selectedPkg = selectedLiveApp?.packageName,
+            onSelect = { app ->
+                showFalsePositiveAppPicker = false
+                onSelectUid(app?.uid)
+                onRefreshQueryLog()
+            },
+            onDismiss = { showFalsePositiveAppPicker = false },
+        )
+    }
+
     if (showSharedDialog) {
         SharedRulesDialog(
             rules = sharedRules,
@@ -1622,6 +1664,7 @@ private fun TimedObservationRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveStreamSection(
     result: QueryLogResult?,
@@ -1638,6 +1681,7 @@ private fun LiveStreamSection(
     onToggleAutoRefresh: () -> Unit,
     busyAction: String?,
     onOpenAppPicker: () -> Unit,
+    onOpenFalsePositiveWizard: () -> Unit,
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onQuickBlock: (String) -> Unit,
@@ -1814,12 +1858,10 @@ private fun LiveStreamSection(
             },
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val hasRewritten = entries.any { it.rewritten }
             VerdictFilter.entries.forEach { f ->
@@ -1830,6 +1872,11 @@ private fun LiveStreamSection(
                 label = if (autoRefresh) "自动刷新中" else "自动刷新",
                 selected = autoRefresh,
                 onClick = onToggleAutoRefresh,
+            )
+            FilterPillButton(
+                label = "排误杀",
+                selected = false,
+                onClick = onOpenFalsePositiveWizard,
             )
         }
 
@@ -2484,6 +2531,307 @@ private fun SharedRulesDialog(
                         color = tokens.onCanvas,
                         modifier = Modifier.padding(vertical = 5.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FalsePositiveTroubleshootModal(
+    result: QueryLogResult?,
+    queryLogEnabled: Boolean?,
+    loading: Boolean,
+    selectedApp: InstalledAppInfo?,
+    whitelist: List<String>,
+    subscriptionNames: Map<Long, String>,
+    busy: Boolean,
+    onOpenAppPicker: () -> Unit,
+    onRefresh: () -> Unit,
+    onToggleQueryLogEnabled: (Boolean) -> Unit,
+    onAllowDomain: (String) -> Unit,
+    onAskExternalAi: (String) -> Unit,
+    onCopyDomain: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val rowBg = tokens.card
+    val rowBorder = if (isMiuix || tokens.cardBorder == Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
+    val normalizedWhitelist = remember(whitelist) { normalizePersonalDomainSet(whitelist) }
+    val candidates = remember(result?.entries, normalizedWhitelist) {
+        aggregateBlockedCandidates(
+            entries = result?.entries.orEmpty(),
+            personalWhitelist = normalizedWhitelist,
+        )
+    }
+
+    DualSheetModal(
+        title = "App 异常一键排误杀",
+        subtitle = selectedApp?.label ?: "全部应用",
+        onDismiss = onDismiss,
+        footer = {
+            DualTonalButton(
+                text = "关闭",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceIn(140.dp, 360.dp)),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "fp_guide") {
+                Text(
+                    text = "选择打不开或图片异常的应用，优先列出该应用最近被拦截的非广告域名，方便快速放行。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                )
+            }
+
+            item(key = "fp_app_selector") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenAppPicker),
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        border = rowBorder,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (selectedApp != null) {
+                                AppIconAvatar(
+                                    packageName = selectedApp.packageName,
+                                    label = selectedApp.label,
+                                    size = 24.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Apps,
+                                    contentDescription = null,
+                                    tint = tokens.onCanvasSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Text(
+                                text = selectedApp?.label ?: "选择异常应用（当前：全部应用）",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.onCanvas,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !loading && queryLogEnabled != false, onClick = onRefresh),
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        border = rowBorder,
+                    ) {
+                        Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新",
+                                tint = tokens.onCanvas,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (queryLogEnabled == false) {
+                item(key = "fp_querylog_disabled") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        border = rowBorder,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "实时查询记录未开启",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.onCanvas,
+                            )
+                            Text(
+                                text = "开启后切回异常应用复现问题，再点刷新即可按应用汇总被拦截域名。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                            DualPrimaryButton(
+                                text = "开启实时查询记录",
+                                enabled = !busy,
+                                onClick = { onToggleQueryLogEnabled(true) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (result != null && !result.ok) {
+                item(key = "fp_error") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = tokens.redContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = tokens.onRedContainer,
+                            )
+                            Text(
+                                text = result.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onRedContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilterPillButton(label = "重试", selected = false, onClick = onRefresh)
+                        }
+                    }
+                }
+            } else if (loading && candidates.isEmpty()) {
+                item(key = "fp_loading") {
+                    DualLoadingCard(message = "正在整理最近被拦截域名…", skeletonLines = 2)
+                }
+            } else if (candidates.isEmpty() && queryLogEnabled != false) {
+                item(key = "fp_empty") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        border = rowBorder,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "暂未发现该应用的拦截记录",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.onCanvas,
+                            )
+                            Text(
+                                text = "请先切到目标应用复现打不开或图片空白，再返回点击刷新。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(candidates, key = { it.domain }) { candidate ->
+                    val sourceLabel = candidate.filterListId
+                        ?.let(subscriptionNames::get)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: candidate.ruleText.takeIf { it.isNotBlank() }
+                    val subtitleText = if (sourceLabel != null) {
+                        "${candidate.hitCount} 次拦截 · $sourceLabel"
+                    } else {
+                        "${candidate.hitCount} 次拦截"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        border = rowBorder,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = candidate.domain,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.onCanvas,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (candidate.alreadyWhitelisted) {
+                                    StatusPill(
+                                        text = "已放行",
+                                        containerColor = tokens.greenContainer,
+                                        contentColor = tokens.onGreenContainer,
+                                    )
+                                } else if (candidate.sdkHint == null) {
+                                    StatusPill(
+                                        text = "疑似误杀",
+                                        containerColor = tokens.accentContainer,
+                                        contentColor = tokens.onAccentContainer,
+                                    )
+                                }
+                                if (candidate.sdkHint != null) {
+                                    StatusPill(
+                                        text = "广告 SDK · ${candidate.sdkHint}",
+                                        containerColor = tokens.cardHigh,
+                                        contentColor = tokens.onCanvasSecondary,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!candidate.alreadyWhitelisted) {
+                                    FilterPillButton(
+                                        label = "放行",
+                                        selected = true,
+                                        enabled = !busy,
+                                        onClick = { onAllowDomain(candidate.domain) },
+                                    )
+                                }
+                                FilterPillButton(
+                                    label = "问 AI",
+                                    selected = false,
+                                    onClick = { onAskExternalAi(candidate.domain) },
+                                )
+                                FilterPillButton(
+                                    label = "复制",
+                                    selected = false,
+                                    onClick = { onCopyDomain(candidate.domain) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
