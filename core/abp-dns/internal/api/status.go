@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 )
 
 // APIVersion identifies the control API contract shared between abp-dns and clients.
@@ -22,6 +23,7 @@ var apiCapabilities = []string{
 	"duplicate_rules",
 	"filter_hits",
 	"aaaa_ipv4_preferred",
+	"upstream_health",
 }
 
 func currentCapabilities() []string {
@@ -87,8 +89,9 @@ type nativeStatusResponse struct {
 	FilteringEnabled bool            `json:"filtering_enabled"`
 	QueryLogEnabled  bool            `json:"querylog_enabled"`
 	RSSBytes         uint64          `json:"rss_bytes"`
-	DNS              nativeDNSStatus `json:"dns"`
-	Queries          nativeQueryStat `json:"queries"`
+	DNS              nativeDNSStatus           `json:"dns"`
+	UpstreamHealth   []upstream.EndpointHealth `json:"upstream_health,omitempty"`
+	Queries          nativeQueryStat           `json:"queries"`
 }
 
 type nativeDNSStatus struct {
@@ -129,6 +132,7 @@ func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
 			Fallback:     cfg.DNS.Fallback,
 			UpstreamMode: cfg.DNS.UpstreamMode,
 		},
+		UpstreamHealth: s.upstreamHealth(),
 		Queries: nativeQueryStat{
 			Total:         stats.Total,
 			Blocked:       stats.Blocked,
@@ -204,6 +208,13 @@ func (s *Server) cacheLen() int {
 		return 0
 	}
 	return s.opts.CacheLen()
+}
+
+func (s *Server) upstreamHealth() []upstream.EndpointHealth {
+	if s.opts.UpstreamHealth == nil {
+		return nil
+	}
+	return s.opts.UpstreamHealth()
 }
 
 // domainCountsJSON renders the top-domain ranking in the AdGuard Home wire
