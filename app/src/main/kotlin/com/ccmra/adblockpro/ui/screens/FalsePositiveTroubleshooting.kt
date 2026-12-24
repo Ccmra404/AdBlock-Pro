@@ -13,6 +13,7 @@ data class BlockedDomainCandidate(
     val filterListId: Long?,
     val sdkHint: String?,
     val alreadyWhitelisted: Boolean,
+    val exactWhitelisted: Boolean = false,
 )
 
 /**
@@ -70,6 +71,7 @@ fun aggregateBlockedCandidates(
                 filterListId = acc.filterListId,
                 sdkHint = sdkMatcher(acc.domain)?.takeIf { it.isNotBlank() },
                 alreadyWhitelisted = domainMatchesPersonalList(acc.domain, normalizedWhitelist),
+                exactWhitelisted = acc.domain in normalizedWhitelist,
             )
         }
         .sortedWith(
