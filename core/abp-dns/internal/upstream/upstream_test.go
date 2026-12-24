@@ -1,6 +1,7 @@
 package upstream
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -1151,5 +1152,326 @@ func TestResetNetworkResetsBreaker(t *testing.T) {
 	}
 	if refreshing != 0 {
 		t.Fatalf("in-flight refreshes = %d, want 0 after ResetNetwork", refreshing)
+	}
+}
+
+type flakyDoHTransport struct {
+	closed    atomic.Int64
+	calls     atomic.Int64
+	failCount int64
+	failErr   error
+	answerIP  string
+}
+
+func (t *flakyDoHTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	n := t.calls.Add(1)
+	if t.failCount < 0 || n <= t.failCount {
+		return nil, t.failErr
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	req := new(dns.Msg)
+	if err := req.Unpack(body); err != nil {
+		return nil, err
+	}
+	payload, err := answerA(req, t.answerIP, 60).Pack()
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/dns-message"}},
+		Body:       io.NopCloser(bytes.NewReader(payload)),
+	}, nil
+}
+
+func (t *flakyDoHTransport) CloseIdleConnections() { t.closed.Add(1) }
+
+func TestDoHConnErrorClosesIdleAndRecovers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "eof", err: io.EOF},
+		{name: "timeout", err: context.DeadlineExceeded},
+		{name: "broken_pipe", err: errors.New("write tcp: broken pipe")},
+		{name: "conn_reset", err: errors.New("read tcp: connection reset by peer")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &flakyDoHTransport{failCount: 1, failErr: tc.err, answerIP: "192.0.2.201"}
+			c, err := New(Config{
+				Servers:    []string{"https://dns.test/dns-query"},
+				Timeout:    time.Second,
+				HTTPClient: &http.Client{Transport: tr},
+				CacheSize:  -1,
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer c.Close()
+
+			if _, err := c.Exchange(context.Background(), query("stale.example", dns.TypeA)); err == nil {
+				t.Fatal("first Exchange unexpectedly succeeded")
+			}
+			if got := tr.closed.Load(); got != 1 {
+				t.Fatalf("CloseIdleConnections = %d, want 1 after connection error", got)
+			}
+
+			resp, err := c.Exchange(context.Background(), query("stale.example", dns.TypeA))
+			if err != nil {
+				t.Fatalf("recovery Exchange: %v", err)
+			}
+			if got := firstA(t, resp); got != "192.0.2.201" {
+				t.Fatalf("recovered A = %s, want 192.0.2.201", got)
+			}
+			c.healMu.Lock()
+			connFailures := c.connFailures
+			c.healMu.Unlock()
+			if connFailures != 0 {
+				t.Fatalf("connFailures = %d, want 0 after recovery", connFailures)
+			}
+		})
+	}
+
+	// Caller cancellation must not evict healthy idle connections.
+	tr := &flakyDoHTransport{failCount: -1, failErr: context.Canceled, answerIP: "192.0.2.201"}
+	c, err := New(Config{
+		Servers:    []string{"https://dns.test/dns-query"},
+		Timeout:    time.Second,
+		HTTPClient: &http.Client{Transport: tr},
+		CacheSize:  -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.Exchange(ctx, query("cancel.example", dns.TypeA)); err == nil {
+		t.Fatal("cancelled Exchange unexpectedly succeeded")
+	}
+	if got := tr.closed.Load(); got != 0 {
+		t.Fatalf("CloseIdleConnections = %d on context.Canceled, want 0", got)
+	}
+}
+
+func TestDoTConnErrorRecoversOnNextQuery(t *testing.T) {
+	cert, pool := newTestCert(t)
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	if err != nil {
+		t.Fatalf("listen tls: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var accepted atomic.Int64
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			attempt := accepted.Add(1)
+			go func(c net.Conn, n int64) {
+				defer c.Close()
+				dc := &dns.Conn{Conn: c}
+				req, err := dc.ReadMsg()
+				if err != nil {
+					return
+				}
+				if n == 1 {
+					// Simulate a half-open / abruptly dropped TLS socket.
+					return
+				}
+				_ = dc.WriteMsg(answerA(req, "192.0.2.202", 60))
+			}(conn, attempt)
+		}
+	}()
+
+	c, err := New(Config{
+		Servers:   []string{"tls://" + ln.Addr().String()},
+		Timeout:   2 * time.Second,
+		TLSConfig: &tls.Config{RootCAs: pool, ServerName: "dns.test", MinVersion: tls.VersionTLS12},
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	if _, err := c.Exchange(context.Background(), query("dot-eof.example", dns.TypeA)); err == nil {
+		t.Fatal("first DoT Exchange unexpectedly succeeded")
+	}
+	resp, err := c.Exchange(context.Background(), query("dot-eof.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("second DoT Exchange: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.202" {
+		t.Fatalf("DoT recovered A = %s, want 192.0.2.202", got)
+	}
+}
+
+func TestAutoHealThresholdDebounceAndPreservesCache(t *testing.T) {
+	var bootstrapQueries atomic.Int64
+	bootstrapAddr := startUDP(t, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		bootstrapQueries.Add(1)
+		resp := new(dns.Msg)
+		resp.SetReply(req)
+		resp.Authoritative = true
+		if len(req.Question) > 0 && req.Question[0].Qtype == dns.TypeA && req.Question[0].Name == "dns.test." {
+			resp.Answer = append(resp.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: "dns.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+				A:   net.ParseIP("127.0.0.1").To4(),
+			})
+		}
+		_ = w.WriteMsg(resp)
+	}))
+
+	tr := &flakyDoHTransport{failCount: -1, failErr: io.EOF, answerIP: "192.0.2.205"}
+	c, err := New(Config{
+		Servers:    []string{"https://dns.test/dns-query"},
+		Bootstrap:  []string{bootstrapAddr},
+		Timeout:    time.Second,
+		HTTPClient: &http.Client{Transport: tr},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	var clockMu sync.Mutex
+	current := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return current
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		current = current.Add(d)
+		clockMu.Unlock()
+	}
+
+	ctx := context.Background()
+	if _, err := c.resolver.LookupHost(ctx, "dns.test"); err != nil {
+		t.Fatalf("prime bootstrap: %v", err)
+	}
+	primedBootstrap := bootstrapQueries.Load()
+	if primedBootstrap == 0 {
+		t.Fatal("bootstrap server was not queried")
+	}
+
+	// Prime the DNS response cache; automatic self-heal must keep it intact.
+	cachedQ := query("cached-survives.example", dns.TypeA)
+	if !c.cache.Put(cachedQ.Question[0], answerA(cachedQ, "192.0.2.210", 300)) {
+		t.Fatal("cache Put failed")
+	}
+
+	// Failure 1: below threshold, only drops endpoint idle pool; bootstrap stays cached.
+	if _, err := c.Exchange(ctx, query("miss1.example", dns.TypeA)); err == nil {
+		t.Fatal("miss1 unexpectedly succeeded")
+	}
+	if _, err := c.resolver.LookupHost(ctx, "dns.test"); err != nil {
+		t.Fatalf("lookup after failure 1: %v", err)
+	}
+	if got := bootstrapQueries.Load(); got != primedBootstrap {
+		t.Fatalf("bootstrap flushed too early after 1 failure: queries %d -> %d", primedBootstrap, got)
+	}
+
+	// Failure 2: reaches threshold -> triggers lightweight self-heal (bootstrap flushed).
+	if _, err := c.Exchange(ctx, query("miss2.example", dns.TypeA)); err == nil {
+		t.Fatal("miss2 unexpectedly succeeded")
+	}
+	if _, err := c.resolver.LookupHost(ctx, "dns.test"); err != nil {
+		t.Fatalf("lookup after failure 2: %v", err)
+	}
+	afterFirstHeal := bootstrapQueries.Load()
+	if afterFirstHeal <= primedBootstrap {
+		t.Fatalf("bootstrap was not flushed on 2nd consecutive failure (queries stayed %d)", afterFirstHeal)
+	}
+
+	// DNS response cache must remain intact after auto-heal.
+	resp, err := c.Exchange(ctx, cachedQ)
+	if err != nil {
+		t.Fatalf("cached query failed after auto-heal: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.210" {
+		t.Fatalf("cached A = %s, want 192.0.2.210", got)
+	}
+
+	// Within the 3s cooldown window, further failures must not repeatedly flush bootstrap.
+	advance(time.Second)
+	for i := 3; i <= 5; i++ {
+		_, _ = c.Exchange(ctx, query(fmt.Sprintf("miss%d.example", i), dns.TypeA))
+	}
+	if _, err := c.resolver.LookupHost(ctx, "dns.test"); err != nil {
+		t.Fatalf("lookup during cooldown: %v", err)
+	}
+	if got := bootstrapQueries.Load(); got != afterFirstHeal {
+		t.Fatalf("auto-heal was not debounced during cooldown: queries %d -> %d", afterFirstHeal, got)
+	}
+
+	// Once cooldown expires, the next connection failure may self-heal again.
+	advance(autoHealCooldown)
+	_, _ = c.Exchange(ctx, query("miss6.example", dns.TypeA))
+	if _, err := c.resolver.LookupHost(ctx, "dns.test"); err != nil {
+		t.Fatalf("lookup after cooldown: %v", err)
+	}
+	if got := bootstrapQueries.Load(); got <= afterFirstHeal {
+		t.Fatalf("auto-heal did not re-arm after cooldown (queries stayed %d)", got)
+	}
+}
+
+func TestLoadBalancePenalizesFailedEndpoint(t *testing.T) {
+	badLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen bad tcp: %v", err)
+	}
+	t.Cleanup(func() { _ = badLn.Close() })
+
+	var badHits atomic.Int64
+	go func() {
+		for {
+			conn, err := badLn.Accept()
+			if err != nil {
+				return
+			}
+			badHits.Add(1)
+			_ = conn.Close()
+		}
+	}()
+
+	goodH := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.220", 60) }}
+	goodAddr := startUDP(t, goodH)
+
+	c, err := New(Config{
+		Mode:      ModeLoadBalance,
+		Servers:   []string{"tcp://" + badLn.Addr().String(), goodAddr},
+		Timeout:   time.Second,
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	for i := 0; i < 6; i++ {
+		resp, err := c.Exchange(context.Background(), query(fmt.Sprintf("lb-failover-%d.example", i), dns.TypeA))
+		if err != nil {
+			t.Fatalf("Exchange %d: %v", i, err)
+		}
+		if got := firstA(t, resp); got != "192.0.2.220" {
+			t.Fatalf("Exchange %d A = %s, want 192.0.2.220", i, got)
+		}
+	}
+	if got := badHits.Load(); got != 1 {
+		t.Fatalf("bad endpoint hit %d times, want 1 (penalized after first failure)", got)
+	}
+	if got := goodH.count.Load(); got != 6 {
+		t.Fatalf("good endpoint hit %d times, want 6", got)
 	}
 }

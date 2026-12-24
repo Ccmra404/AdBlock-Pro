@@ -220,6 +220,86 @@ func TestStatusAndNative(t *testing.T) {
 	}
 }
 
+func TestStatusReportsDuplicateRules(t *testing.T) {
+	env := newTestEnv(t, nil)
+	cacheDir := env.store.Snapshot().CacheDir
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	subA, err := env.store.AddFilter("SubA", "https://lists.test/sub-a.txt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subB, err := env.store.AddFilter("SubB", "https://lists.test/sub-b.txt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow, err := env.store.AddFilter("Allow", "https://lists.test/allow.txt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeList := func(id int64, body string) {
+		t.Helper()
+		p := filepath.Join(cacheDir, fmt.Sprintf("filter-%d.txt", id))
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeList(subA.ID, "||dup-ad.example^\n0.0.0.0 dup-host.example\n||only-a.example^\n")
+	writeList(subB.ID, "||dup-ad.example^\n127.0.0.1 DUP-HOST.example\n||only-b.example^\n")
+	writeList(allow.ID, "dup-ad.example\n")
+	if _, err := env.store.Reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	code, raw := env.json(http.MethodGet, "/control/status", nil)
+	if code != http.StatusOK {
+		t.Fatalf("/control/status = %d: %s", code, raw)
+	}
+	if !strings.Contains(string(raw), `"duplicate_rules":2`) {
+		t.Fatalf("/control/status missing duplicate_rules=2: %s", raw)
+	}
+	var status statusResponse
+	if err := json.Unmarshal(raw, &status); err != nil {
+		t.Fatalf("unmarshal /control/status: %v", err)
+	}
+	if status.APIVersion != APIVersion || status.DuplicateRules != 2 {
+		t.Fatalf("/control/status = %+v, want api_version=%d duplicate_rules=2", status, APIVersion)
+	}
+
+	code, raw = env.json(http.MethodGet, "/api/v1/status", nil)
+	if code != http.StatusOK {
+		t.Fatalf("/api/v1/status = %d: %s", code, raw)
+	}
+	if !strings.Contains(string(raw), `"duplicate_rules":2`) {
+		t.Fatalf("/api/v1/status missing duplicate_rules=2: %s", raw)
+	}
+	var native nativeStatusResponse
+	if err := json.Unmarshal(raw, &native); err != nil {
+		t.Fatalf("unmarshal /api/v1/status: %v", err)
+	}
+	if native.APIVersion != APIVersion || native.Rules != 5 || native.DuplicateRules != 2 {
+		t.Fatalf("/api/v1/status = %+v, want api_version=%d rules=5 duplicate_rules=2", native, APIVersion)
+	}
+
+	// Disabling filtering installs a nil engine; both endpoints stay nil-safe and report 0.
+	if err := env.store.SetFilteringEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	var disabledStatus statusResponse
+	env.mustJSON(http.MethodGet, "/control/status", nil, &disabledStatus)
+	if disabledStatus.DuplicateRules != 0 {
+		t.Fatalf("disabled /control/status duplicate_rules = %d, want 0", disabledStatus.DuplicateRules)
+	}
+	var disabledNative nativeStatusResponse
+	env.mustJSON(http.MethodGet, "/api/v1/status", nil, &disabledNative)
+	if disabledNative.DuplicateRules != 0 || disabledNative.Rules != 0 {
+		t.Fatalf("disabled /api/v1/status = %+v, want rules=0 duplicate_rules=0", disabledNative)
+	}
+}
+
 func TestDNSInfoAndConfig(t *testing.T) {
 	var applied config.DNS
 	env := newTestEnv(t, func(o *Options) {

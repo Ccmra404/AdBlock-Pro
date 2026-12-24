@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -186,7 +187,7 @@ func TestClearAndLen(t *testing.T) {
 
 func TestNilEngine(t *testing.T) {
 	var e *Engine
-	if e.Len() != 0 || e.Match("x", dns.TypeA).Verdict != VerdictNone {
+	if e.Len() != 0 || e.DuplicateCount() != 0 || e.Match("x", dns.TypeA).Verdict != VerdictNone {
 		t.Fatalf("nil engine should be inert")
 	}
 	if e.AddRule("x", false, "||x^") {
@@ -209,11 +210,14 @@ func TestConcurrentMatchAndLoad(t *testing.T) {
 		}()
 	}
 	for i := 0; i < 100; i++ {
-		e.AddRule("hot", false, "||hot.example^")
+		e.AddRule("hot", false, "||hot-"+strconv.Itoa(i)+".example^")
 	}
 	wg.Wait()
 	if e.Len() != 101 {
 		t.Fatalf("Len = %d, want 101", e.Len())
+	}
+	if e.DuplicateCount() != 0 {
+		t.Fatalf("DuplicateCount = %d, want 0", e.DuplicateCount())
 	}
 }
 
@@ -610,6 +614,9 @@ func TestLoadRewriteListAndMatchRewrite(t *testing.T) {
 	if e.RewriteLen() != 6 || e.Len() != 6 {
 		t.Fatalf("RewriteLen=%d Len=%d, want 6/6", e.RewriteLen(), e.Len())
 	}
+	if e.DuplicateCount() != 1 {
+		t.Fatalf("DuplicateCount = %d, want 1", e.DuplicateCount())
+	}
 
 	gh := e.MatchRewrite("GitHub.com.")
 	if !gh.Matched || gh.ListID != "1009" || len(gh.IPv4) != 2 || len(gh.IPv6) != 0 {
@@ -631,7 +638,62 @@ func TestLoadRewriteListAndMatchRewrite(t *testing.T) {
 	}
 
 	e.Clear()
-	if e.RewriteLen() != 0 || e.MatchRewrite("github.com").Matched {
+	if e.RewriteLen() != 0 || e.DuplicateCount() != 0 || e.MatchRewrite("github.com").Matched {
 		t.Fatalf("Clear did not reset rewrites")
+	}
+}
+
+func TestDuplicateCountCrossSubscription(t *testing.T) {
+	e := New()
+	loadLines(t, e, "subA", false,
+		"||ads.example^",
+		"0.0.0.0 tracker.example",
+		"@@||safe.example^",
+		"||ad*.cdn.example^",
+		"||typed.example^$dnstype=A",
+		"||shared.example^",
+	)
+	loadLines(t, e, "subB", false,
+		"||ads.example^",            // dup #1: same adblock domain across lists
+		"ADS.Example.",              // dup #2: normalized plain domain in same suffix bucket
+		"127.0.0.1 TRACKER.example", // dup #3: hosts exact duplicate across lists
+		"@@||safe.example^",         // dup #4: duplicate allow rule
+		"||ad*.cdn.example^",        // dup #5: duplicate wildcard rule
+		"||typed.example^$dnstype=A",
+		// dup #6 above; below are NOT duplicates:
+		"||typed.example^$dnstype=AAAA", // different $dnstype modifier
+		"@@||shared.example^",           // allow bucket != block bucket
+		"||shared.example^$important",   // important bucket != block bucket
+		"||tracker.example^",            // suffix != exact hosts
+	)
+	// Personal block sits in a higher priority band than subscription block.
+	loadLines(t, e, "personal", true,
+		"||ads.example^",
+	)
+	// Cross-list rewrite duplicates count only when both domain and IP repeat.
+	if _, err := e.LoadRewriteList("rwA", strings.NewReader("140.82.114.4 github.com\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.LoadRewriteList("rwB", strings.NewReader("140.82.114.4 github.com\n140.82.114.3 github.com\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Effective rules: 6 (subA) + 4 unique (subB) + 1 (personal) + 2 (rewrites) = 13.
+	if got := e.Len(); got != 13 {
+		t.Fatalf("Len = %d, want 13", got)
+	}
+	// Duplicates: 6 filter duplicates + 1 rewrite duplicate = 7.
+	if got := e.DuplicateCount(); got != 7 {
+		t.Fatalf("DuplicateCount = %d, want 7", got)
+	}
+	// Winning list for subscription match stays subA (personal overrides ads.example).
+	assertVerdict(t, e, "tracker.example", dns.TypeA, VerdictBlock, "subA")
+	assertVerdict(t, e, "typed.example", dns.TypeA, VerdictBlock, "subA")
+	assertVerdict(t, e, "typed.example", dns.TypeAAAA, VerdictBlock, "subB")
+	assertVerdict(t, e, "shared.example", dns.TypeA, VerdictBlock, "subB")
+
+	e.Clear()
+	if e.DuplicateCount() != 0 || e.Len() != 0 {
+		t.Fatalf("Clear did not reset counts: len=%d dup=%d", e.Len(), e.DuplicateCount())
 	}
 }
