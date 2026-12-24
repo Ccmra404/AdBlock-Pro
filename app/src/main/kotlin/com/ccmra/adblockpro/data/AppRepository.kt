@@ -134,6 +134,11 @@ class AppRepository(
         if (loopback.ok) {
             CoreStatusParser.parse(loopback.body)?.queryLogEnabled?.let { return@withContext it }
         }
+        val loopbackCfg = appControl.request("GET", "/api/v1/querylog_config")
+        if (loopbackCfg.ok) {
+            Regex("\"enabled\"\\s*:\\s*(true|false)").find(loopbackCfg.body)?.groupValues?.get(1)?.toBoolean()
+                ?.let { return@withContext it }
+        }
         val res = Shell.run("$CURL $CURL_ARGS http://localhost/control/querylog_config", 2_500L)
         if (!res.ok) return@withContext null
         Regex("\"enabled\"\\s*:\\s*(true|false)").find(res.stdout)?.groupValues?.get(1)?.toBoolean()
@@ -141,6 +146,13 @@ class AppRepository(
 
     suspend fun setQueryLogEnabled(enabled: Boolean): ActionResult = withContext(io) {
         val body = """{"enabled":$enabled}"""
+        val loopback = appControl.request("POST", "/api/v1/querylog_config", body)
+        if (loopback.ok) {
+            return@withContext ActionResult(true, if (enabled) "内存实时查询记录已开启" else "内存实时查询记录已暂停")
+        }
+        if (!loopback.transportUnavailable && loopback.statusCode != 404) {
+            return@withContext ActionResult(false, AppDataParsers.friendlyError(loopback.error))
+        }
         val res = Shell.run(
             "$CURL $CURL_ARGS -X POST -H 'Content-Type: application/json' -d '$body' http://localhost/control/querylog_config",
             3_000L,
@@ -397,6 +409,13 @@ class AppRepository(
         val domain = AppDataParsers.normalizeDomain(rawDomain)
         if (!AppDataParsers.isValidDomain(domain)) {
             return@withContext DomainCheckResult(domain, false, "域名格式无效", "请输入完整域名，例如 ads.example.com")
+        }
+        val loopback = appControl.request("GET", "/api/v1/filtering/check_host?name=$domain")
+        if (loopback.ok) {
+            return@withContext AppDataParsers.parseDomainCheck(domain, loopback.body)
+        }
+        if (!loopback.transportUnavailable && loopback.statusCode != 404) {
+            return@withContext DomainCheckResult(domain, false, "检查失败", AppDataParsers.friendlyError(loopback.error))
         }
         val res = Shell.run("sh $BINDHOSTS_SCRIPT --check-domain ${RootShell.quote(domain)}", 16_000L)
         if (!res.ok) {
