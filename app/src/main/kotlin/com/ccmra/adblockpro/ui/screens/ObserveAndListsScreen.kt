@@ -1369,6 +1369,7 @@ fun ObserveAndListsScreen(
             onRefresh = { onSelectQueryLogVerdict("blocked", true) },
             onToggleQueryLogEnabled = onToggleQueryLogEnabled,
             onAllowDomain = { domain -> onAddPersonalDomain(false, domain) },
+            onRevokeAllowDomain = { domain -> onRemovePersonalDomain(false, domain) },
             onAskExternalAi = { domain -> shareExternalAiPrompt(listOf(domain)) },
             onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
             onDismiss = { dismissFalsePositiveWizard(true) },
@@ -2573,6 +2574,7 @@ private fun FalsePositiveTroubleshootModal(
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onAllowDomain: (String) -> Unit,
+    onRevokeAllowDomain: (String) -> Unit,
     onAskExternalAi: (String) -> Unit,
     onCopyDomain: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -2581,6 +2583,7 @@ private fun FalsePositiveTroubleshootModal(
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val rowBg = tokens.card
     val rowBorder = if (isMiuix || tokens.cardBorder == Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
+    var trialAllowedDomains by remember { mutableStateOf(emptySet<String>()) }
     val normalizedWhitelist = remember(whitelist) { normalizePersonalDomainSet(whitelist) }
     val candidates = remember(result?.entries, normalizedWhitelist) {
         aggregateBlockedCandidates(
@@ -2609,7 +2612,7 @@ private fun FalsePositiveTroubleshootModal(
         ) {
             item(key = "fp_guide") {
                 Text(
-                    text = "选择打不开或图片异常的应用，优先列出该应用最近被拦截的非广告域名，方便快速放行。",
+                    text = "选择异常应用，优先试放行非广告被拦域名并清缓存复测；若仍无效可直接点「撤销放行」回退。",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.onCanvasSecondary,
                 )
@@ -2812,8 +2815,9 @@ private fun FalsePositiveTroubleshootModal(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 if (candidate.alreadyWhitelisted) {
+                                    val isTrial = candidate.domain in trialAllowedDomains
                                     StatusPill(
-                                        text = "已放行",
+                                        text = if (isTrial) "已试放行" else "已放行",
                                         containerColor = tokens.greenContainer,
                                         contentColor = tokens.onGreenContainer,
                                     )
@@ -2846,10 +2850,23 @@ private fun FalsePositiveTroubleshootModal(
                             ) {
                                 if (!candidate.alreadyWhitelisted) {
                                     FilterPillButton(
-                                        label = "放行",
+                                        label = "试放行",
                                         selected = true,
                                         enabled = !busy,
-                                        onClick = { onAllowDomain(candidate.domain) },
+                                        onClick = {
+                                            trialAllowedDomains = trialAllowedDomains + candidate.domain
+                                            onAllowDomain(candidate.domain)
+                                        },
+                                    )
+                                } else if (candidate.exactWhitelisted) {
+                                    FilterPillButton(
+                                        label = "撤销放行",
+                                        selected = false,
+                                        enabled = !busy,
+                                        onClick = {
+                                            trialAllowedDomains = trialAllowedDomains - candidate.domain
+                                            onRevokeAllowDomain(candidate.domain)
+                                        },
                                     )
                                 }
                                 FilterPillButton(

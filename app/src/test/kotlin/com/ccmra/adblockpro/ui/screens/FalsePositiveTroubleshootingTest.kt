@@ -106,6 +106,14 @@ class FalsePositiveTroubleshootingTest {
         assertFalse("partial suffix must not match whitelist", result[0].alreadyWhitelisted)
         assertFalse("sdk domain not whitelisted", result[1].alreadyWhitelisted)
         assertTrue("subdomain should match parent whitelist entry", result[2].alreadyWhitelisted)
+        assertFalse("parent-only match must not mark exactWhitelisted", result[2].exactWhitelisted)
+
+        val exact = aggregateBlockedCandidates(
+            entries = listOf(entry("img.coolapk.com", blocked = true)),
+            personalWhitelist = setOf("img.coolapk.com"),
+        )
+        assertTrue("exact match must mark alreadyWhitelisted", exact[0].alreadyWhitelisted)
+        assertTrue("exact match must allow one-tap undo via exactWhitelisted", exact[0].exactWhitelisted)
     }
 
     @Test

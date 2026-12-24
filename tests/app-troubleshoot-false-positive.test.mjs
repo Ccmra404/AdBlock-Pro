@@ -67,15 +67,17 @@ test('FalsePositiveTroubleshootModal enforces height cap, external AI reuse, act
   const modal = slice(observeScreen, 'private fun FalsePositiveTroubleshootModal(');
   assert.match(modal, /DualSheetModal\(/);
   assert.match(modal, /screenHeightDp \* 0\.52f\)\.dp\.coerceIn\(140\.dp, 360\.dp\)/);
-  assert.match(modal, /选择打不开或图片异常的应用，优先列出该应用最近被拦截的非广告域名，方便快速放行。/);
+  assert.match(modal, /选择异常应用，优先试放行非广告被拦域名并清缓存复测；若仍无效可直接点「撤销放行」回退。/);
   assert.match(modal, /aggregateBlockedCandidates\(/);
   assert.match(modal, /text = "疑似误杀"/);
   assert.match(modal, /text = "广告 SDK · \$\{candidate\.sdkHint\}"/);
-  assert.match(modal, /text = "已放行"/);
+  assert.match(modal, /text = if \(isTrial\) "已试放行" else "已放行"/);
   assert.match(modal, /\$\{candidate\.hitCount\} 次拦截/);
   assert.match(modal, /subscriptionNames::get/);
   assert.match(modal, /FlowRow\(/);
-  assert.match(modal, /label = "放行"/);
+  assert.match(modal, /label = "试放行"/);
+  assert.match(modal, /label = "撤销放行"/);
+  assert.match(modal, /candidate\.exactWhitelisted/);
   assert.match(modal, /label = "问 AI"/);
   assert.match(modal, /label = "复制"/);
   assert.match(modal, /开启实时查询记录/);
@@ -85,6 +87,7 @@ test('FalsePositiveTroubleshootModal enforces height cap, external AI reuse, act
   assert.match(wiring, /onClearAppCache = \{ app -> clearCacheTarget = app \}/);
   assert.match(wiring, /onRefresh = \{ onSelectQueryLogVerdict\("blocked", true\) \}/);
   assert.match(wiring, /onAllowDomain = \{ domain -> onAddPersonalDomain\(false, domain\) \}/);
+  assert.match(wiring, /onRevokeAllowDomain = \{ domain -> onRemovePersonalDomain\(false, domain\) \}/);
   assert.match(wiring, /onAskExternalAi = \{ domain -> shareExternalAiPrompt\(listOf\(domain\)\) \}/);
   assert.match(wiring, /onCopyDomain = \{ domain -> copyDomainsToClipboard\(listOf\(domain\)\) \}/);
   assert.match(wiring, /onDismiss = \{ dismissFalsePositiveWizard\(true\) \}/);
