@@ -129,6 +129,11 @@ class AppDataParsersTest {
         assertTrue(modern6On.blockDoh)
         assertEquals("refused:on:off:on:off:on", AppDataParsers.buildDnsPolicyPayload(modern6On))
         assertEquals("refused:on:off:on:off:off", AppDataParsers.buildDnsPolicyPayload(modern6On.copy(blockDoh = false)))
+        val ipv4Pref = AppDataParsers.parseDnsPolicy(
+            "available=1\nblock_mode=ip\noptimistic_cache=on\nblock_doh_canary=off\nblock_dot_853=off\naaaa_policy=ipv4_preferred\nblock_doh=off\n",
+        )
+        assertEquals("ipv4_preferred", ipv4Pref.aaaaPolicy)
+        assertEquals("ip:on:off:off:ipv4_preferred:off", AppDataParsers.buildDnsPolicyPayload(ipv4Pref))
 
         val blockDohWithoutAaaa = AppDataParsers.parseDnsPolicy(
             "available=1\nblock_mode=ip\noptimistic_cache=on\nblock_doh_canary=off\nblock_dot_853=off\nblock_doh=on\n",

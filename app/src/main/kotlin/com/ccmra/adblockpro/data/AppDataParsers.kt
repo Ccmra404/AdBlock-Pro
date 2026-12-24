@@ -340,7 +340,7 @@ object AppDataParsers {
             blockDot853 = map["block_dot_853"] == "on",
             blockHttpDns = httpdnsBlocked || map["block_httpdns"] == "on",
             ipv6DnsMode = normalizedV6,
-            aaaaPolicy = map["aaaa_policy"]?.takeIf { it in setOf("off", "nodata_all") } ?: "off",
+            aaaaPolicy = map["aaaa_policy"]?.takeIf { it in setOf("off", "ipv4_preferred", "nodata_all") } ?: "off",
             aaaaPolicySupported = "aaaa_policy" in map,
             blockDoh = map["block_doh"] == "on",
             supportsBlockDoh = "block_doh" in map,
@@ -352,7 +352,8 @@ object AppDataParsers {
         val base = "${policy.blockMode}:${if (policy.optimisticCache) "on" else "off"}:" +
             "${if (policy.blockDohCanary) "on" else "off"}:${if (policy.blockDot853) "on" else "off"}"
         if (!policy.aaaaPolicySupported && !policy.supportsBlockDoh) return base
-        val withAaaa = "$base:${if (policy.aaaaPolicy == "nodata_all") "nodata_all" else "off"}"
+        val safeAaaa = policy.aaaaPolicy.takeIf { it in setOf("off", "ipv4_preferred", "nodata_all") } ?: "off"
+        val withAaaa = "$base:$safeAaaa"
         return if (policy.supportsBlockDoh) {
             "$withAaaa:${if (policy.blockDoh) "on" else "off"}"
         } else {

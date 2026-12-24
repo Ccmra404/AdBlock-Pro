@@ -284,7 +284,10 @@ test('DoT, DoH, AAAA and block-DoH toggles submit one DNS policy job built from 
   await h.change(toggleInput('policy-canary', true));
   assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:on:on:off:off' });
   h.state.started = undefined;
-  await h.change(toggleInput('policy-aaaa', true));
+  await h.change({ matches: selector => selector === '[data-policy-field]', dataset: { policyField: 'aaaa_policy' }, value: 'ipv4_preferred' });
+  assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:on:on:ipv4_preferred:off' });
+  h.state.started = undefined;
+  await h.change({ matches: selector => selector === '[data-policy-field]', dataset: { policyField: 'aaaa_policy' }, value: 'nodata_all' });
   assert.deepEqual({ ...h.state.started }, { action: '--dns-policy', argument: 'ip:on:on:on:nodata_all:off' });
   h.state.started = undefined;
   await h.change(toggleInput('policy-block-doh', true));
@@ -325,7 +328,7 @@ test('older 4-field modules keep 4-part payloads without exposing aaaa or block_
   assert.equal(h.state.dnsPolicyInfo.block_doh_supported, false);
   h.state.dnsPolicyDraft.block_doh = 'on';
   assert.equal(h.dnsPolicyPayload(), 'ip:on:off:off');
-  assert.doesNotMatch(h.dnsPolicyMarkup(), /data-toggle="policy-aaaa"/);
+  assert.doesNotMatch(h.dnsPolicyMarkup(), /data-policy-field="aaaa_policy"/);
   assert.doesNotMatch(h.dnsPolicyMarkup(), /data-toggle="policy-block-doh"/);
 });
 
@@ -341,18 +344,18 @@ test('older 5-field modules keep 5-part payloads without exposing block_doh togg
   assert.equal(h.state.dnsPolicyInfo.block_doh_supported, false);
   h.state.dnsPolicyDraft.block_doh = 'on';
   assert.equal(h.dnsPolicyPayload(), 'ip:on:off:off:nodata_all');
-  assert.match(h.dnsPolicyMarkup(), /data-toggle="policy-aaaa"/);
+  assert.match(h.dnsPolicyMarkup(), /data-policy-field="aaaa_policy"/);
   assert.doesNotMatch(h.dnsPolicyMarkup(), /data-toggle="policy-block-doh"/);
 });
 
-test('failed policy-aaaa submission restores nodata_all/off state', async () => {
+test('failed aaaa_policy select submission restores previous state and rejects invalid values', async () => {
   const h = harness();
   await load(h);
   vm.runInContext('startJob = async () => { throw new Error("保存失败"); };', h.context);
-  const input = toggleInput('policy-aaaa', true);
-  await h.change(input);
+  await h.change({ matches: selector => selector === '[data-policy-field]', dataset: { policyField: 'aaaa_policy' }, value: 'ipv4_preferred' });
   assert.equal(h.state.dnsPolicyDraft.aaaa_policy, 'off');
-  assert.equal(input.checked, false);
+  await h.change({ matches: selector => selector === '[data-policy-field]', dataset: { policyField: 'aaaa_policy' }, value: 'bogus' });
+  assert.equal(h.state.dnsPolicyDraft.aaaa_policy, 'off');
 });
 
 test('failed policy-block-doh submission restores previous state', async () => {

@@ -1630,15 +1630,22 @@ function dnsPolicyMarkup() {
   const disabled = Boolean(state.dnsPolicyBusy || state.busy || !available);
   const modes = [['ip', '0.0.0.0'], ['nxdomain', 'NXDOMAIN'], ['refused', 'REFUSED']];
   const ipv6Modes = [['off', '关闭'], ['redirect', '智能双栈'], ['block', '阻断回退']];
+  const aaaaModes = [['off', '关闭'], ['ipv4_preferred', '优先 IPv4'], ['nodata_all', '全部抑制']];
   const ipv6Mode = ['off', 'redirect', 'block'].includes(state.status?.ipv6_dns_mode) ? state.status.ipv6_dns_mode : 'off';
   const ipv6Summary = ipv6Mode === 'redirect'
     ? '支持 IPv6 NAT 时重定向，纯 IPv6 自动放行不断网'
     : ipv6Mode === 'block'
       ? '拒绝 IPv6 53 端口强制回退 IPv4，纯 IPv6 勿用'
       : '保持系统 IPv6 原样；双栈漏拦时建议选智能双栈';
+  const aaaaSummary = p.aaaa_policy === 'ipv4_preferred'
+    ? '仅在域名有 A 记录时抑制 AAAA，兼顾第三方代理共存与纯 IPv6 站点'
+    : p.aaaa_policy === 'nodata_all'
+      ? '无条件返回空 AAAA（零 ip6tables 干扰），可能影响纯 IPv6 站点'
+      : '关闭；与第三方代理共存且遇 IPv6 漏拦时建议选「优先 IPv4」';
   const httpdnsOn = state.status?.block_httpdns === 'on';
   const modeSelect = `<select class="field policy-inline-select" data-policy-field="block_mode" aria-label="拦截返回模式">${modes.map(([value, label]) => `<option value="${value}" ${p.block_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   const ipv6Select = `<select class="field policy-inline-select" data-ipv6-mode aria-label="IPv6 DNS 双栈接管">${ipv6Modes.map(([value, label]) => `<option value="${value}" ${ipv6Mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
+  const aaaaSelect = `<select class="field policy-inline-select" data-policy-field="aaaa_policy" aria-label="纯 DNS 抑制 AAAA">${aaaaModes.map(([value, label]) => `<option value="${value}" ${p.aaaa_policy === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   return `<section class="panel settings-subpage dns-policy-page">
     <div class="panel-head"><div><h2 class="section-title">拦截与缓存策略</h2><p class="section-sub">调整响应模式、乐观缓存与防加密 DNS 绕过，切换后立即应用</p></div><button type="button" class="btn" data-action="dns-policy-close">收起</button></div>
     ${state.dnsPolicyBusy ? '<p class="field-help" role="status">正在读取 DNS 引擎策略…</p>' : ''}
@@ -1651,7 +1658,7 @@ function dnsPolicyMarkup() {
         ${row('shield', '拦截 DoH Canary / DDR', '阻止浏览器与应用探测并自动升级到内置 DoH', toggle('policy-canary', p.block_doh_canary === 'on', '拦截 DoH Canary / DDR'))}
         ${row('globe', '阻断 DoT 853 端口', '防止应用绕过本地 DNS 直连外部 853 端口；VPN 时自动暂停', toggle('policy-block-dot', p.block_dot_853 === 'on', '阻断 DoT 853 端口'))}
         ${row('shield', 'HTTPDNS 快速降级', '阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS', toggle('httpdns', httpdnsOn, 'HTTPDNS 快速降级'))}
-        ${p.aaaa_policy_supported ? row('globe', '纯 DNS 抑制 AAAA', '兼容第三方代理（零 ip6tables 干扰），可能影响纯 IPv6 站点', toggle('policy-aaaa', p.aaaa_policy === 'nodata_all', '纯 DNS 抑制 AAAA')) : ''}
+        ${p.aaaa_policy_supported ? row('globe', '纯 DNS 抑制 AAAA', aaaaSummary, aaaaSelect) : ''}
         ${p.block_doh_supported ? row('shield', '阻断公共 DoH（443）', '默认关闭；开启后快速拒绝主流公共 DoH 节点 443 端口（豁免本模块自身上游），促使应用回退到本地 DNS。', toggle('policy-block-doh', p.block_doh === 'on', '阻断公共 DoH（443）')) : ''}
       </div>
     </fieldset>
@@ -1676,7 +1683,7 @@ function parseDNSPolicy(raw) {
     if (match) values[match[1]] = match[2];
   }
   const aaaaSupported = Object.prototype.hasOwnProperty.call(values, 'aaaa_policy');
-  const aaaaPolicy = ['off', 'nodata_all'].includes(values.aaaa_policy) ? values.aaaa_policy : 'off';
+  const aaaaPolicy = ['off', 'ipv4_preferred', 'nodata_all'].includes(values.aaaa_policy) ? values.aaaa_policy : 'off';
   const blockDohSupported = Object.prototype.hasOwnProperty.call(values, 'block_doh');
   const blockDoh = values.block_doh === 'on' ? 'on' : 'off';
   if (values.available !== '0' && values.available !== '1') throw new Error('DNS 引擎策略返回格式无效');
@@ -1706,7 +1713,8 @@ function dnsPolicyPayload() {
   if (!p || !state.dnsPolicyInfo?.available) throw new Error('请先读取可用的 DNS 引擎策略');
   const base = `${p.block_mode}:${p.optimistic_cache}:${p.block_doh_canary}:${p.block_dot_853}`;
   if (!p.aaaa_policy_supported && !p.block_doh_supported) return base;
-  const withAaaa = `${base}:${p.aaaa_policy === 'nodata_all' ? 'nodata_all' : 'off'}`;
+  const safeAaaa = ['off', 'ipv4_preferred', 'nodata_all'].includes(p.aaaa_policy) ? p.aaaa_policy : 'off';
+  const withAaaa = `${base}:${safeAaaa}`;
   return p.block_doh_supported ? `${withAaaa}:${p.block_doh === 'on' ? 'on' : 'off'}` : withAaaa;
 }
 async function submitDNSPolicy() {
@@ -4982,11 +4990,16 @@ document.addEventListener('change', async event => {
   if (input.matches('[data-policy-field]')) {
     if (!state.dnsPolicyDraft || state.busy || state.dnsPolicyBusy) { renderDNSPolicy(); return; }
     const field = input.dataset.policyField;
-    if (field !== 'block_mode' || !['ip', 'nxdomain', 'refused'].includes(input.value)) { renderDNSPolicy(); return; }
-    const previous = state.dnsPolicyDraft.block_mode;
-    state.dnsPolicyDraft.block_mode = input.value;
+    const allowed = field === 'block_mode'
+      ? ['ip', 'nxdomain', 'refused']
+      : field === 'aaaa_policy'
+        ? ['off', 'ipv4_preferred', 'nodata_all']
+        : null;
+    if (!allowed || !allowed.includes(input.value)) { renderDNSPolicy(); return; }
+    const previous = state.dnsPolicyDraft[field];
+    state.dnsPolicyDraft[field] = input.value;
     try { await submitDNSPolicy(); toast('DNS 引擎策略已提交，正在重启解析服务'); }
-    catch (error) { state.dnsPolicyDraft.block_mode = previous; renderDNSPolicy(); toast(error.message || 'DNS 引擎策略保存失败'); }
+    catch (error) { state.dnsPolicyDraft[field] = previous; renderDNSPolicy(); toast(error.message || 'DNS 引擎策略保存失败'); }
     return;
   }
   if (input.matches('[data-ipv6-mode]')) {

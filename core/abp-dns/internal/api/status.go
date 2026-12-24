@@ -21,6 +21,7 @@ var apiCapabilities = []string{
 	"network_reset",
 	"duplicate_rules",
 	"filter_hits",
+	"aaaa_ipv4_preferred",
 }
 
 func currentCapabilities() []string {
