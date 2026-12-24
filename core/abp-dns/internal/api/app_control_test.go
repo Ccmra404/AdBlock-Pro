@@ -242,6 +242,11 @@ func TestAppSessionAndListenerWhitelist(t *testing.T) {
 		{http.MethodGet, "/api/v1/health", nil},
 		{http.MethodGet, "/api/v1/status", nil},
 		{http.MethodGet, "/api/v1/stats", nil},
+		{http.MethodGet, "/api/v1/querylog_config", nil},
+		{http.MethodPost, "/api/v1/querylog_config", map[string]any{"enabled": false}},
+		{http.MethodPost, "/api/v1/querylog/clear", struct{}{}},
+		{http.MethodGet, "/api/v1/filtering/status", nil},
+		{http.MethodGet, "/api/v1/filtering/check_host?name=example.com", nil},
 		{http.MethodPost, "/api/v1/filtering", map[string]any{"enabled": false}},
 		{http.MethodPost, "/api/v1/cache/clear", struct{}{}},
 		{http.MethodPost, "/api/v1/reload", struct{}{}},
@@ -622,4 +627,109 @@ func TestAppControlQueryLogVerdictFilter(t *testing.T) {
 		t.Fatalf("app querylog verdict=bogus = %d, want 400 (%s)", status, raw)
 	}
 	assertErrorJSON(t, raw)
+}
+
+func TestAppListenerFilteringCheckHostAndQueryLogConfig(t *testing.T) {
+	env := newAppTestEnv(t, nil)
+	if err := env.server.opts.Store.SetUserRules([]string{"||ads.example.com^"}); err != nil {
+		t.Fatalf("SetUserRules: %v", err)
+	}
+	env.server.opts.QueryLog.Add(querylog.Entry{
+		Time:   time.Now(),
+		Domain: "seen.example.com",
+		QType:  "A",
+		UID:    10123,
+	})
+	resp := env.issueSession(10123)
+
+	// GET /api/v1/filtering/status returns enabled + user_rules.
+	status, raw := env.appRequest(http.MethodGet, "/api/v1/filtering/status", nil, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("filtering/status = %d (%s)", status, raw)
+	}
+	var fs map[string]any
+	if err := json.Unmarshal(raw, &fs); err != nil {
+		t.Fatalf("decode filtering/status: %v", err)
+	}
+	if enabled, ok := fs["enabled"].(bool); !ok || !enabled {
+		t.Fatalf("filtering/status enabled = %v", fs["enabled"])
+	}
+
+	// GET /api/v1/filtering/check_host returns FilteredBlackList / NotFilteredNotFound / 400.
+	status, raw = env.appRequest(http.MethodGet, "/api/v1/filtering/check_host?name=ads.example.com", nil, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("check_host blocked = %d (%s)", status, raw)
+	}
+	var blocked checkHostResponse
+	if err := json.Unmarshal(raw, &blocked); err != nil {
+		t.Fatalf("decode check_host: %v", err)
+	}
+	if blocked.Reason != "FilteredBlackList" {
+		t.Fatalf("check_host blocked reason = %q, want FilteredBlackList", blocked.Reason)
+	}
+
+	status, raw = env.appRequest(http.MethodGet, "/api/v1/filtering/check_host?name=ok.example.com", nil, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("check_host allowed = %d (%s)", status, raw)
+	}
+	var allowed checkHostResponse
+	if err := json.Unmarshal(raw, &allowed); err != nil {
+		t.Fatalf("decode check_host allowed: %v", err)
+	}
+	if allowed.Reason != "NotFilteredNotFound" {
+		t.Fatalf("check_host allowed reason = %q, want NotFilteredNotFound", allowed.Reason)
+	}
+
+	status, raw = env.appRequest(http.MethodGet, "/api/v1/filtering/check_host", nil, resp.Token)
+	if status != http.StatusBadRequest {
+		t.Fatalf("check_host missing name = %d, want 400 (%s)", status, raw)
+	}
+	assertErrorJSON(t, raw)
+
+	// GET/POST /api/v1/querylog_config toggles enabled state over loopback.
+	status, raw = env.appRequest(http.MethodPost, "/api/v1/querylog_config", map[string]any{"enabled": true}, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("POST querylog_config = %d (%s)", status, raw)
+	}
+	status, raw = env.appRequest(http.MethodGet, "/api/v1/querylog_config", nil, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("GET querylog_config = %d (%s)", status, raw)
+	}
+	var qlCfg map[string]any
+	if err := json.Unmarshal(raw, &qlCfg); err != nil {
+		t.Fatalf("decode querylog_config: %v", err)
+	}
+	if enabled, ok := qlCfg["enabled"].(bool); !ok || !enabled {
+		t.Fatalf("querylog_config enabled = %v, want true", qlCfg["enabled"])
+	}
+
+	// POST /api/v1/querylog/clear empties the in-memory log.
+	status, raw = env.appRequest(http.MethodPost, "/api/v1/querylog/clear", struct{}{}, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("POST querylog/clear = %d (%s)", status, raw)
+	}
+	if got := env.server.opts.QueryLog.Recent(10); len(got) != 0 {
+		t.Fatalf("querylog still has %d entries after clear", len(got))
+	}
+
+	// Unauthenticated and wrong-UID callers remain blocked on the new routes.
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/filtering/status"},
+		{http.MethodGet, "/api/v1/filtering/check_host?name=ads.example.com"},
+		{http.MethodGet, "/api/v1/querylog_config"},
+		{http.MethodPost, "/api/v1/querylog_config"},
+		{http.MethodPost, "/api/v1/querylog/clear"},
+	} {
+		if st, _ := env.appRequest(tc.method, tc.path, map[string]any{}, ""); st != http.StatusUnauthorized {
+			t.Fatalf("no token %s %s = %d, want 401", tc.method, tc.path, st)
+		}
+		env.peerUID.Store(10999)
+		if st, _ := env.appRequest(tc.method, tc.path, map[string]any{}, resp.Token); st != http.StatusForbidden {
+			t.Fatalf("wrong uid %s %s = %d, want 403", tc.method, tc.path, st)
+		}
+		env.peerUID.Store(10123)
+	}
 }
