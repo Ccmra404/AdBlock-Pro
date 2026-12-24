@@ -1289,6 +1289,7 @@ fun AdBlockProApp(
             WebToolSection.DNS_UPSTREAM -> DnsUpstreamModal(
                 repository = repository,
                 cacheEntries = snapshot?.core?.cacheEntries ?: snapshot?.module?.dnsCacheEntries ?: 0,
+                upstreamHealth = snapshot?.core?.upstreamHealth.orEmpty(),
                 onModuleChanged = ::refreshOverview,
                 onShowMessage = ::showMessage,
                 onDismiss = { activeWebTool = null },

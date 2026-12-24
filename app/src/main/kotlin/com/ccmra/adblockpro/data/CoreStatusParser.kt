@@ -32,8 +32,22 @@ object CoreStatusParser {
             apiVersion = integer(body, "api_version")?.toInt(),
             duplicateRules = integer(body, "duplicate_rules")?.toInt()?.coerceAtLeast(0) ?: 0,
             capabilities = stringArray(body, "capabilities"),
+            upstreamHealth = parseUpstreamHealth(body),
         )
     }
+
+    private fun parseUpstreamHealth(body: String): List<UpstreamEndpointHealth> =
+        AppDataParsers.extractArrayObjects(body, "upstream_health").mapNotNull { obj ->
+            val server = string(obj, "server")?.trim().orEmpty()
+            if (server.isEmpty()) return@mapNotNull null
+            UpstreamEndpointHealth(
+                server = server,
+                avgMs = (integer(obj, "avg_ms") ?: 0L).coerceAtLeast(0L),
+                successes = (integer(obj, "successes") ?: 0L).coerceAtLeast(0L),
+                failures = (integer(obj, "failures") ?: 0L).coerceAtLeast(0L),
+                penalized = boolean(obj, "penalized") ?: false,
+            )
+        }
 
     private fun field(body: String, key: String, value: String): String? =
         Regex("\"${Regex.escape(key)}\"\\s*:\\s*$value").find(body)?.groupValues?.get(1)

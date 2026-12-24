@@ -161,6 +161,26 @@ class CoreStatusParserTest {
     }
 
     @Test
+    fun `parses upstream_health entries and counts penalized peers`() {
+        val payload = """
+            {"display_name":"AdBlockPro DNS","queries":{"total":10},"upstream_health":[
+              {"server":"https://dns.alidns.com/dns-query","avg_ms":18,"successes":42,"failures":0,"penalized":false},
+              {"server":"119.29.29.29","avg_ms":410,"successes":3,"failures":5,"penalized":true}
+            ]}
+        """.trimIndent()
+        val status = CoreStatusParser.parse(payload)!!
+        assertEquals(2, status.upstreamHealth.size)
+        assertEquals("https://dns.alidns.com/dns-query", status.upstreamHealth[0].server)
+        assertEquals(18L, status.upstreamHealth[0].avgMs)
+        assertEquals(42L, status.upstreamHealth[0].successes)
+        assertFalse(status.upstreamHealth[0].penalized)
+        assertEquals("119.29.29.29", status.upstreamHealth[1].server)
+        assertEquals(5L, status.upstreamHealth[1].failures)
+        assertTrue(status.upstreamHealth[1].penalized)
+        assertEquals(1, status.penalizedUpstreamCount)
+    }
+
+    @Test
     fun `rejects payloads without a display name`() {
         assertNull(CoreStatusParser.parse(""))
         assertNull(CoreStatusParser.parse("""{"engine":"abp-dns"}"""))

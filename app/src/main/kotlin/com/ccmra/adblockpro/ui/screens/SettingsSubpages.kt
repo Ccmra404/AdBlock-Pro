@@ -81,6 +81,7 @@ import com.ccmra.adblockpro.data.AppRepository
 import com.ccmra.adblockpro.data.DnsTestRow
 import com.ccmra.adblockpro.data.DnsUpstreamConfig
 import com.ccmra.adblockpro.data.DnsUpstreamInfo
+import com.ccmra.adblockpro.data.UpstreamEndpointHealth
 import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.ModuleStatus
 import com.ccmra.adblockpro.data.TrustedWifiState
@@ -626,6 +627,7 @@ fun AppFilterModal(
 fun DnsUpstreamModal(
     repository: AppRepository,
     cacheEntries: Int,
+    upstreamHealth: List<UpstreamEndpointHealth> = emptyList(),
     onModuleChanged: () -> Unit,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -805,6 +807,65 @@ fun DnsUpstreamModal(
             }
             if (!message.isNullOrBlank()) {
                 Text(text = message!!, style = MaterialTheme.typography.bodySmall, color = tokens.accent)
+            }
+
+            if (upstreamHealth.isNotEmpty()) {
+                DualCard(insidePadding = PaddingValues(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "当前上游实时健康",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.onCanvas,
+                        )
+                        upstreamHealth.forEach { ep ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ep.server,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = tokens.onCanvas,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val statsText = buildString {
+                                        if (ep.avgMs > 0L) append("均延 ${ep.avgMs}ms") else append("待采样")
+                                        if (ep.successes > 0L || ep.failures > 0L) {
+                                            append(" · 成功 ${ep.successes}")
+                                            if (ep.failures > 0L) append(" / 失败 ${ep.failures}")
+                                        }
+                                    }
+                                    Text(
+                                        text = statsText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.onCanvasSecondary,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                StatusPill(
+                                    text = when {
+                                        ep.penalized -> "冷却降权"
+                                        ep.successes > 0L -> "健康"
+                                        else -> "待机"
+                                    },
+                                    containerColor = when {
+                                        ep.penalized -> tokens.redContainer
+                                        ep.successes > 0L -> tokens.greenContainer
+                                        else -> tokens.cardHigh
+                                    },
+                                    contentColor = when {
+                                        ep.penalized -> tokens.onRedContainer
+                                        ep.successes > 0L -> tokens.onGreenContainer
+                                        else -> tokens.onCanvasSecondary
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (loading && info == null) {

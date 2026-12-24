@@ -1163,7 +1163,7 @@ object AppDataParsers {
         append(']')
     }
 
-    private fun extractArrayObjects(src: String, fieldName: String): List<String> {
+    internal fun extractArrayObjects(src: String, fieldName: String): List<String> {
         val key = "\"$fieldName\""
         val keyIdx = src.indexOf(key)
         if (keyIdx < 0) return emptyList()
