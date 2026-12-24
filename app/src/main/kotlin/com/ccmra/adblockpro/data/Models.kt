@@ -13,7 +13,11 @@ data class CoreStatus(
     val avgDurationMs: Double,
     val queryLogEnabled: Boolean? = null,
     val apiVersion: Int? = null,
+    val duplicateRules: Int = 0,
+    val capabilities: Set<String> = emptySet(),
 ) {
+    fun hasCapability(name: String): Boolean = name in capabilities
+
     val blockRate: Double
         get() = if (queriesTotal <= 0L) 0.0 else queriesBlocked.toDouble() / queriesTotal.toDouble()
 

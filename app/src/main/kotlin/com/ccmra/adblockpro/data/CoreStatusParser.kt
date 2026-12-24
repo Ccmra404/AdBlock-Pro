@@ -30,6 +30,8 @@ object CoreStatusParser {
             avgDurationMs = number(queries, "avg_duration_ms") ?: 0.0,
             queryLogEnabled = boolean(body, "querylog_enabled"),
             apiVersion = integer(body, "api_version")?.toInt(),
+            duplicateRules = integer(body, "duplicate_rules")?.toInt()?.coerceAtLeast(0) ?: 0,
+            capabilities = stringArray(body, "capabilities"),
         )
     }
 
@@ -47,6 +49,17 @@ object CoreStatusParser {
 
     private fun boolean(body: String, key: String): Boolean? =
         field(body, key, BOOLEAN_VALUE)?.toBoolean()
+
+    private fun stringArray(body: String, key: String): Set<String> {
+        val m = Regex("\"${Regex.escape(key)}\"\\s*:\\s*\\[([^\\]]*)\\]").find(body) ?: return emptySet()
+        val inner = m.groupValues[1]
+        if (inner.isBlank()) return emptySet()
+        return Regex(STRING_VALUE)
+            .findAll(inner)
+            .map { it.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\").trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
 
     /** Flat sub-object: brace matching is enough because it never nests. */
     private fun objectBody(body: String, key: String): String? {

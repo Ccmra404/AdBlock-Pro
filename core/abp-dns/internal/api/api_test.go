@@ -203,11 +203,23 @@ func TestStatusAndNative(t *testing.T) {
 	if !status.FilteringEnabled || !status.ProtectionEnabled {
 		t.Fatalf("filtering flags = %+v", status)
 	}
+	if len(status.Capabilities) == 0 {
+		t.Fatalf("/control/status missing capabilities: %+v", status)
+	}
 
 	var native nativeStatusResponse
 	env.mustJSON(http.MethodGet, "/api/v1/status", nil, &native)
 	if native.APIVersion != APIVersion || native.Engine != EngineName || native.CacheEntries != 7 {
 		t.Fatalf("native = %+v", native)
+	}
+	capSet := make(map[string]bool, len(native.Capabilities))
+	for _, c := range native.Capabilities {
+		capSet[c] = true
+	}
+	for _, want := range []string{"verdict_filter", "querylog_config", "querylog_clear", "filtering_status", "check_host", "network_reset", "duplicate_rules"} {
+		if !capSet[want] {
+			t.Fatalf("/api/v1/status missing capability %q: %+v", want, native.Capabilities)
+		}
 	}
 	if native.DisplayName != DisplayName {
 		t.Fatalf("display_name = %q, want %q", native.DisplayName, DisplayName)

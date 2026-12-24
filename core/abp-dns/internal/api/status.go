@@ -12,8 +12,23 @@ import (
 // APIVersion identifies the control API contract shared between abp-dns and clients.
 const APIVersion = 1
 
+var apiCapabilities = []string{
+	"verdict_filter",
+	"querylog_config",
+	"querylog_clear",
+	"filtering_status",
+	"check_host",
+	"network_reset",
+	"duplicate_rules",
+}
+
+func currentCapabilities() []string {
+	return append([]string(nil), apiCapabilities...)
+}
+
 type statusResponse struct {
 	APIVersion        int      `json:"api_version"`
+	Capabilities      []string `json:"capabilities"`
 	DNSAddresses      []string `json:"dns_addresses"`
 	DNSPort           int      `json:"dns_port"`
 	HTTPPort          int      `json:"http_port"`
@@ -32,6 +47,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	_, httpPort := splitHostPort(s.opts.Listen, 3000)
 	writeJSON(w, http.StatusOK, statusResponse{
 		APIVersion:        APIVersion,
+		Capabilities:      currentCapabilities(),
 		DNSAddresses:      []string{host},
 		DNSPort:           port,
 		HTTPPort:          httpPort,
@@ -58,6 +74,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 type nativeStatusResponse struct {
 	APIVersion       int             `json:"api_version"`
+	Capabilities     []string        `json:"capabilities"`
 	Engine           string          `json:"engine"`
 	DisplayName      string          `json:"display_name"`
 	Version          string          `json:"version"`
@@ -92,6 +109,7 @@ func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
 	stats := s.opts.QueryLog.Stats()
 	writeJSON(w, http.StatusOK, nativeStatusResponse{
 		APIVersion:       APIVersion,
+		Capabilities:     currentCapabilities(),
 		Engine:           EngineName,
 		DisplayName:      DisplayName,
 		Version:          s.opts.Version,

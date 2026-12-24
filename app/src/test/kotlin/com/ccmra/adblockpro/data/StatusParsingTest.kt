@@ -130,10 +130,16 @@ class CoreStatusParserTest {
         assertEquals(256L, status.queriesBlocked)
         assertEquals(12.5, status.avgDurationMs, 0.0001)
         assertNull(status.apiVersion)
-        assertEquals(
-            1,
-            CoreStatusParser.parse("""{"display_name":"AdBlockPro DNS","api_version":1,"queries":{"total":0}}""")!!.apiVersion,
-        )
+        assertEquals(0, status.duplicateRules)
+        assertTrue(status.capabilities.isEmpty())
+        val v1 = CoreStatusParser.parse(
+            """{"display_name":"AdBlockPro DNS","api_version":1,"duplicate_rules":32,"capabilities":["verdict_filter","network_reset","duplicate_rules"],"queries":{"total":0}}""",
+        )!!
+        assertEquals(1, v1.apiVersion)
+        assertEquals(32, v1.duplicateRules)
+        assertTrue(v1.hasCapability("verdict_filter"))
+        assertTrue(v1.hasCapability("network_reset"))
+        assertFalse(v1.hasCapability("nonexistent"))
     }
 
     @Test
