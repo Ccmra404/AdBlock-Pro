@@ -706,7 +706,7 @@ case "$1" in
       fi
       [ -n "$tmp" ] || { echo '[!] 无法创建临时目录文件。' >&2; exit 1; }
       trap 'rm -f "$tmp"' EXIT INT TERM HUP
-      catalog_urls='https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://ghfast.top/raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json'
+      catalog_urls='https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json'
       fetched=0
       next_rev=''
       for catalog_url in $catalog_urls; do

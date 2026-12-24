@@ -59,7 +59,6 @@ class NativeHttpFetcher(
         /** Exact URL & mirror fallback order from `webui-config.sh` (`rule-catalog`). */
         val RULE_CATALOG_URLS: List<String> = listOf(
             "https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json",
-            "https://ghfast.top/raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json",
             "https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/Ccmra404/AdBlock-Pro/main/rules/catalog.json",
             "https://gcore.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json",
             "https://cdn.jsdelivr.net/gh/Ccmra404/AdBlock-Pro@main/rules/catalog.json",
