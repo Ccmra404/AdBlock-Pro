@@ -147,37 +147,98 @@ is_hex_uint() {
   return 0
 }
 
+# Prefer the platform iproute2 binary (also lets tests inject a mock on PATH)
+# and fall back to the BusyBox ip applet. Callers fail open when neither can
+# provide route state.
+ip_route_show_dev() {
+  local family=$1 dev=$2
+  if command -v ip >/dev/null 2>&1; then
+    if [ "$family" = 6 ]; then
+      ip -6 route show table all dev "$dev" 2>/dev/null
+    else
+      ip route show table all dev "$dev" 2>/dev/null
+    fi
+  elif [ "$family" = 6 ]; then
+    "$BB" ip -6 route show table all dev "$dev" 2>/dev/null
+  else
+    "$BB" ip route show table all dev "$dev" 2>/dev/null
+  fi
+}
+
+# Return codes: 0 active proxy route, 1 no default/half-space route, 2 route
+# state unreadable (detect_tunnel treats that as active to avoid missing real
+# proxies). Treat single-family failure (e.g. IPv6 disabled) as non-fatal when
+# the other family is readable, so IPv4-only devices still filter OEM tunnels.
+tunnel_route_active() {
+  local name=$1 family out readable=0
+  for family in 4 6; do
+    if out=$(ip_route_show_dev "$family" "$name"); then
+      readable=1
+      printf '%s\n' "$out" | "$BB" awk '
+        {
+          sub(/\r$/, "")
+          sub(/^[ \t]+/, "")
+          if ($1 == "unreachable" || $1 == "prohibit" || $1 == "blackhole" || $1 == "throw") next
+          dst = ($1 == "unicast" ? $2 : $1)
+          if (dst == "default" || dst == "0.0.0.0/0" || dst == "0.0.0.0/1" ||
+              dst == "128.0.0.0/1" || dst == "::/0" || dst == "::/1" ||
+              dst == "8000::/1") { found = 1; exit }
+        }
+        END { exit !found }
+      ' && return 0
+    fi
+  done
+  [ "$readable" = 1 ] && return 1
+  return 2
+}
+
 # Android VpnService normally exposes a tun* interface; kernel WireGuard
 # exposes wg*; root-mode TUN proxies (Mihomo/sing-box/Tailscale/etc.) may use
 # custom names such as Meta, sing-tun, utun0 or tailscale0, all of which expose
 # sysfs tun_flags via drivers/net/tun.c. Read tun_flags when present so L3 TUN
 # (IFF_TUN = 0x0001) is matched while L2 TAP (IFF_TAP = 0x0002) is ignored;
 # fall back to interface name prefixes only when tun_flags is absent.
+# Known system/OEM virtual interfaces (clatd v4-*/clat*, dummy, tunnel
+# placeholders) never count as VPNs even when they expose tun_flags. Other
+# custom-named L3 TUNs only count when they also carry default/half-space
+# routes, so OEM accelerator interfaces without VPN route semantics are ignored.
 # Return codes: 0 active, 1 absent, 2 unknown (sysfs could not be read).
 detect_tunnel() {
-  local names name flags tun_flags unknown is_tunnel
+  local names name flags tun_flags unknown is_tunnel standard_name route_rc
+  detected_tunnel_name=''
   [ -d "$SYS_CLASS_NET" ] || return 2
   names=$(ls -1 "$SYS_CLASS_NET" 2>/dev/null) || return 2
   unknown=0
   for name in $names; do
+    case "$name" in
+      lo|dummy*|tunl*|sit*|ip6tnl*|gre*|v4-*|clat*) continue ;;
+    esac
+    standard_name=0
+    case "$name" in
+      tun*|utun*|wg*|tailscale*) standard_name=1 ;;
+    esac
     is_tunnel=0
     if [ -e "$SYS_CLASS_NET/$name/tun_flags" ]; then
       tun_flags=$(cat "$SYS_CLASS_NET/$name/tun_flags" 2>/dev/null) || { unknown=1; continue; }
       is_hex_uint "$tun_flags" || { unknown=1; continue; }
       # IFF_TUN (0x0001) marks L3 TUN; IFF_TAP (0x0002) marks L2 TAP.
       [ $((tun_flags & 1)) -ne 0 ] && [ $((tun_flags & 2)) -eq 0 ] && is_tunnel=1
-    else
-      case "$name" in
-        tunl*) ;;
-        tun*|utun*|wg*|tailscale*) is_tunnel=1 ;;
-      esac
+    elif [ "$standard_name" = 1 ]; then
+      is_tunnel=1
     fi
     [ "$is_tunnel" = 1 ] || continue
     # Only treat a tunnel as active when its sysfs flags include IFF_UP; if the
     # state cannot be read, fail open instead of assuming the VPN is absent.
     flags=$(cat "$SYS_CLASS_NET/$name/flags" 2>/dev/null) || { unknown=1; continue; }
     is_hex_uint "$flags" || { unknown=1; continue; }
-    [ $((flags & 1)) -ne 0 ] && return 0
+    [ $((flags & 1)) -ne 0 ] || continue
+    if [ "$standard_name" = 0 ]; then
+      tunnel_route_active "$name"
+      route_rc=$?
+      [ "$route_rc" -eq 1 ] && continue
+    fi
+    detected_tunnel_name=$name
+    return 0
   done
   [ "$unknown" -eq 1 ] && return 2
   return 1
@@ -666,7 +727,13 @@ set_pause() {
   if [ "$reason" != "$previous" ]; then
     describe_safely "$reason"
     case "$reason" in
-      vpn) log_transition '检测到 TUN/VPN 接口，已暂停本模块 DNS 重定向；过滤核心继续运行。' ;;
+      vpn)
+        if [ -n "${detected_tunnel_name:-}" ]; then
+          log_transition "检测到 TUN/VPN 接口（${detected_tunnel_name}），已暂停本模块 DNS 重定向；过滤核心继续运行。"
+        else
+          log_transition '检测到 TUN/VPN 接口，已暂停本模块 DNS 重定向；过滤核心继续运行。'
+        fi
+        ;;
       netproxy_tun|netproxy_ebpf) log_transition "检测到 NetProxy (${reason#netproxy_})，已暂停本模块 DNS 重定向；过滤核心继续运行。" ;;
       unknown) log_transition '无法确认代理状态，已暂时旁路 DNS 重定向以保持联网。' ;;
     esac

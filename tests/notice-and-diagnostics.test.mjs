@@ -473,6 +473,29 @@ for (const archiver of ['auto', 'tar']) {
   });
 }
 
+test('diag-export.sh reports sysfs tun_flags interfaces for VPN compatibility triage', t => {
+  const f = diagFixture(t);
+  const net = path.join(f.dir, 'sys-net');
+  const interfaces = [
+    ['v4-rmnet_data4', '0x1003', '0x1001'],
+    ['Meta', '0x1091', '0x1001'],
+    ['wlan0', '0x1003', undefined],
+    ['broken0', undefined, 'not-hex'],
+  ];
+  for (const [name, flags, tunFlags] of interfaces) {
+    mkdirSync(path.join(net, name), { recursive: true });
+    if (flags !== undefined) writeFileSync(path.join(net, name, 'flags'), flags + '\n');
+    if (tunFlags !== undefined) writeFileSync(path.join(net, name, 'tun_flags'), tunFlags + '\n');
+  }
+  const r = f.run(['--summary'], { ABP_SYS_CLASS_NET: shellPath(net) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('tun_sysfs name=v4-rmnet_data4 flags=0x1003 tun_flags=0x1001'));
+  assert.ok(r.stdout.includes('tun_sysfs name=Meta flags=0x1091 tun_flags=0x1001'));
+  assert.ok(r.stdout.includes('tun_sysfs name=broken0 flags=unknown tun_flags=unknown'));
+  assert.ok(!r.stdout.includes('tun_sysfs name=wlan0'), 'interfaces without tun_flags stay out of tun_sysfs');
+  assert.ok(!r.stdout.includes('192.168.'), 'diagnostics must not expose addresses');
+});
+
 test('diag-export.sh aborts when the staged bundle still contains a secret', t => {
   const f = diagFixture(t);
   const leak = path.join(f.dir, 'leak.txt');

@@ -11,7 +11,7 @@ const helper = new URL('../scripts/vpn-compat.sh', import.meta.url);
 const compatSource = readFileSync(new URL('../scripts/compat.sh', import.meta.url), 'utf8');
 const historyLogger = fileURLToPath(new URL('../scripts/history-log.sh', import.meta.url));
 
-function fixture(t, { vpn = false, paused = vpn, compat = 'on', takeover = 'on', redirect = true, core = true, netReadable = true, failDisable = false, failEnable = false, failDescription = false, interfaces = null, firewallEnabled = 'true', disabled = false, netproxy = null } = {}) {
+function fixture(t, { vpn = false, paused = vpn, compat = 'on', takeover = 'on', redirect = true, core = true, netReadable = true, failDisable = false, failEnable = false, failDescription = false, interfaces = null, firewallEnabled = 'true', disabled = false, netproxy = null, ip = null } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'abp-vpn-compat-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const agh = path.join(root, 'agh');
@@ -79,10 +79,29 @@ esac
     chmodSync(ctl, 0o755);
     writeFileSync(netproxyStatus, netproxy + '\n');
   }
+  let mockIpPath = null;
+  if (ip !== null) {
+    const ipBin = path.join(root, 'mock-ip');
+    mkdirSync(ipBin, { recursive: true });
+    const quote = value => String(value ?? '').replace(/'/g, "'\\''");
+    const v4 = quote(ip.v4);
+    const v6 = quote(ip.v6);
+    const v4Exit = ip.v4Exit ?? 0;
+    const v6Exit = ip.v6Exit ?? 0;
+    const ipScript = path.join(ipBin, 'ip');
+    writeFileSync(ipScript, `#!/bin/sh
+case "$1" in
+  -6) printf '%s\\n' '${v6}'; exit ${v6Exit} ;;
+  *) printf '%s\\n' '${v4}'; exit ${v4Exit} ;;
+esac
+`);
+    chmodSync(ipScript, 0o755);
+    mockIpPath = ipBin + path.delimiter + process.env.PATH;
+  }
   function run(...args) {
     return spawnSync('bash', [shellPath(fileURLToPath(helper)), ...args], {
       encoding: 'utf8', timeout: 10000,
-        env: { ...process.env, BB: shellPath(bb), ABP_HISTORY_LOG_SCRIPT: shellPath(historyLogger), ABP_DNS_TRANSITION_LOCKED: '1',
+        env: { ...process.env, ...(mockIpPath ? { PATH: mockIpPath } : {}), BB: shellPath(bb), ABP_HISTORY_LOG_SCRIPT: shellPath(historyLogger), ABP_DNS_TRANSITION_LOCKED: '1',
         ABP_AGH_DIR: shellPath(agh), ABP_STATE_DIR: shellPath(state), ABP_MODULE_DIR: shellPath(mod),
         ABP_SYS_CLASS_NET: shellPath(sys), ABP_PROC_ROOT: shellPath(proc),
         ABP_NETPROXY_DIR: shellPath(netproxyDir), NETPROXY_STATUS: shellPath(netproxyStatus),
@@ -226,14 +245,126 @@ test('a down kernel tunl0 placeholder is not mistaken for an active VPN', t => {
   assert.equal(r.stdout.trim(), 'absent');
 });
 
-test('custom-named active TUN interface with sysfs tun_flags triggers VPN bypass', t => {
-  const f = fixture(t, { interfaces: [['wlan0', '0x1003'], ['Meta', '0x1091', '0x1001']], paused: false });
+test('custom-named active TUN interface with sysfs tun_flags and default route triggers VPN bypass', t => {
+  const f = fixture(t, {
+    interfaces: [['wlan0', '0x1003'], ['Meta', '0x1091', '0x1001']],
+    paused: false,
+    ip: { v4: 'default dev Meta scope link' },
+  });
   assert.equal(f.run('detect').stdout.trim(), 'active');
   const r = f.run('start-guard');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'paused-vpn');
   assert.equal(f.state('vpn-compat-state'), 'vpn');
   assert.equal(f.firewall(), '0');
+  assert.match(f.history(), /接口（Meta）/);
+});
+
+test('system clatd/dummy/tunnel interfaces with tun_flags are never mistaken for a VPN', t => {
+  const f = fixture(t, {
+    interfaces: [
+      ['wlan0', '0x1003'],
+      ['lo', '0x1003', '0x1001'],
+      ['dummy0', '0x1003', '0x1001'],
+      ['tunl0', '0x1003', '0x1001'],
+      ['sit0', '0x1003', '0x1001'],
+      ['ip6tnl0', '0x1003', '0x1001'],
+      ['gre0', '0x1003', '0x1001'],
+      ['v4-rmnet_data4', '0x1003', '0x1001'],
+      ['v4-wlan0', '0x1003', '0x1001'],
+      ['clat4', '0x1003', '0x1001'],
+    ],
+    // Even a default route mock must not override the known non-VPN ignore list.
+    ip: { v4: 'default dev ignored scope link', v6: 'default dev ignored metric 1024' },
+  });
+  const detect = f.run('detect');
+  assert.equal(detect.status, 0, detect.stderr);
+  assert.equal(detect.stdout.trim(), 'absent');
+  assert.equal(f.run('start-guard').stdout.trim(), 'ready');
+  assert.equal(f.state('vpn-compat-state'), '');
+  assert.equal(f.firewall(), '1');
+});
+
+test('custom-named TUN without default/half-space routes is not treated as a VPN', t => {
+  const f = fixture(t, {
+    interfaces: [['oplus_sla', '0x1091', '0x1001']],
+    paused: false,
+    ip: {
+      v4: '172.30.0.1 dev oplus_sla scope link\n172.30.1.0/24 dev oplus_sla scope link',
+      v6: 'fe80::/64 dev oplus_sla metric 256',
+    },
+  });
+  const detect = f.run('detect');
+  assert.equal(detect.status, 0, detect.stderr);
+  assert.equal(detect.stdout.trim(), 'absent');
+  assert.equal(f.run('start-guard').stdout.trim(), 'ready');
+  assert.equal(f.state('vpn-compat-state'), '');
+  assert.equal(f.firewall(), '1');
+});
+
+test('custom-named TUN with default or half-space routes triggers paused-vpn', t => {
+  const cases = [
+    ['Meta', { v4: 'default dev Meta scope link' }],
+    ['sing-tun', { v4: '0.0.0.0/1 dev sing-tun scope link' }],
+    ['sing-tun', { v4: '128.0.0.0/1 dev sing-tun scope link' }],
+    ['Meta', { v4: '0.0.0.0/0 dev Meta scope link' }],
+    ['Meta', { v6: '::/0 dev Meta metric 1024' }],
+    ['sing-tun', { v6: '::/1 dev sing-tun metric 1024' }],
+    ['sing-tun', { v6: '8000::/1 dev sing-tun metric 1024' }],
+  ];
+  for (const [name, ip] of cases) {
+    const f = fixture(t, { interfaces: [[name, '0x1091', '0x1001']], paused: false, ip });
+    assert.equal(f.run('detect').stdout.trim(), 'active', `${name} ${JSON.stringify(ip)}`);
+  }
+  const defaultRoute = fixture(t, {
+    interfaces: [['Meta', '0x1091', '0x1001']],
+    paused: false,
+    ip: { v4: 'default dev Meta scope link' },
+  });
+  const r = defaultRoute.run('start-guard');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'paused-vpn');
+  assert.equal(defaultRoute.state('vpn-compat-state'), 'vpn');
+  assert.equal(defaultRoute.firewall(), '0');
+  assert.match(defaultRoute.history(), /接口（Meta）/);
+
+  const halfSpace = fixture(t, {
+    interfaces: [['sing-tun', '0x1091', '0x1001']],
+    paused: false,
+    ip: { v4: '0.0.0.0/1 dev sing-tun scope link' },
+  });
+  const half = halfSpace.run('start-guard');
+  assert.equal(half.status, 0, half.stderr);
+  assert.equal(half.stdout.trim(), 'paused-vpn');
+  assert.equal(halfSpace.state('vpn-compat-state'), 'vpn');
+  assert.match(halfSpace.history(), /接口（sing-tun）/);
+});
+
+test('custom-named TUN with unreadable ip route state fails open as active', t => {
+  const f = fixture(t, {
+    interfaces: [['Meta', '0x1091', '0x1001']],
+    paused: false,
+    ip: { v4Exit: 127, v6Exit: 127 },
+  });
+  assert.equal(f.run('detect').stdout.trim(), 'active');
+  const r = f.run('start-guard');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'paused-vpn');
+  assert.equal(f.state('vpn-compat-state'), 'vpn');
+  assert.equal(f.firewall(), '0');
+});
+
+test('standard VPN interface names stay active on IFF_UP without route inspection', t => {
+  for (const name of ['tun0', 'wg0', 'tailscale0']) {
+    const f = fixture(t, {
+      interfaces: [[name, '0x1001', name === 'tun0' ? '0x1001' : undefined]],
+      paused: false,
+      ip: { v4: '172.30.0.1 dev wlan0 scope link' },
+    });
+    const detect = f.run('detect');
+    assert.equal(detect.status, 0, detect.stderr);
+    assert.equal(detect.stdout.trim(), 'active', `${name} should stay active on IFF_UP`);
+  }
 });
 
 test('active TAP or non-IFF_TUN tun_flags is not mistaken for a VPN tunnel', t => {
@@ -742,4 +873,22 @@ test('prefers adblock-bootstrap proxy-conflict when available and falls back to 
   assert.equal(badOut.status, 0, badOut.stderr);
   assert.equal(badOut.stdout.trim(), 'nat_dns');
   assert.match(readFileSync(marker, 'utf8'), /1/);
+});
+
+test('custom TUN route check tolerates single-family ip failure and distinguishes unicast vs unreachable default', t => {
+  // IPv6 disabled (v6Exit=1), IPv4 readable with only non-default/unreachable routes -> not a VPN.
+  const f1 = fixture(t, {
+    interfaces: [['wlan0', '0x1003'], ['oplus_sla', '0x1091', '0x1001']],
+    paused: false,
+    ip: { v4: '172.30.208.0/24 dev oplus_sla scope link\nunreachable default dev oplus_sla', v6Exit: 1 },
+  });
+  assert.equal(f1.run('detect').stdout.trim(), 'absent');
+
+  // Explicit iproute2 `unicast default` still triggers VPN bypass.
+  const f2 = fixture(t, {
+    interfaces: [['wlan0', '0x1003'], ['sing-tun', '0x1091', '0x1001']],
+    paused: false,
+    ip: { v4: 'unicast default dev sing-tun table 2024 scope link', v6Exit: 1 },
+  });
+  assert.equal(f2.run('detect').stdout.trim(), 'active');
 });
