@@ -248,6 +248,25 @@ class AppDataParsersTest {
         assertTrue(testRows[0].ok)
         assertFalse(testRows[1].ok)
 
+        val loopbackBody = AppDataParsers.encodeLoopbackDnsTestJson(
+            DnsUpstreamConfig(
+                upstreamDns = listOf("https://dns.alidns.com/dns-query", "1.1.1.1"),
+                bootstrapDns = listOf("223.5.5.5"),
+            ),
+        )
+        assertTrue(loopbackBody.contains("\"upstream_dns\":[\"https://dns.alidns.com/dns-query\",\"1.1.1.1\"]"))
+        assertTrue(loopbackBody.contains("\"bootstrap_dns\":[\"223.5.5.5\"]"))
+
+        val loopbackRows = AppDataParsers.parseLoopbackDnsTestResults(
+            """{"https://dns.alidns.com/dns-query":"OK","https://dns.alidns.com:443/dns-query":"OK","1.1.1.1":"i/o timeout"}""",
+            listOf("https://dns.alidns.com/dns-query", "1.1.1.1", "1.1.1.1"),
+        )
+        assertEquals(2, loopbackRows.size)
+        assertEquals("https://dns.alidns.com/dns-query", loopbackRows[0].server)
+        assertTrue(loopbackRows[0].ok)
+        assertEquals("1.1.1.1", loopbackRows[1].server)
+        assertFalse(loopbackRows[1].ok)
+
         val ai = AppDataParsers.parseAiConfig("""{"configured":true,"endpoint":"https://api.deepseek.com/chat/completions","model":"","has_key":true}""")
         assertNotNull(ai)
         assertTrue(ai!!.configured)
