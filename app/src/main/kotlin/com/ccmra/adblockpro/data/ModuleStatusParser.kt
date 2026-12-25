@@ -9,6 +9,10 @@ object ModuleStatusParser {
     private const val VERSION_SEPARATOR = " / "
     private const val VERSION_PREFIX = "version="
     private val NOTICE_ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    internal val ALLOWED_COMPANION_SCRIPTS = setOf(
+        "/data/adb/modules/bindhosts_personal/scripts/install-companion.sh",
+        "/data/adb/modules_update/bindhosts_personal/scripts/install-companion.sh",
+    )
 
     fun parse(raw: String): ModuleStatus {
         var status = ModuleStatus()
@@ -166,6 +170,12 @@ object ModuleStatusParser {
             "dns_cache_entries" -> status.copy(dnsCacheEntries = value.toIntOrNull() ?: status.dnsCacheEntries)
             "dns_health" -> status.copy(dnsHealth = value)
             "device_brand" -> status.copy(deviceBrand = value.lowercase())
+            "bundled_companion_version" -> status.copy(
+                bundledCompanionVersion = value.toLongOrNull()?.takeIf { it > 0L } ?: status.bundledCompanionVersion,
+            )
+            "bundled_companion_script" -> status.copy(
+                bundledCompanionScript = value.takeIf { it in ALLOWED_COMPANION_SCRIPTS } ?: status.bundledCompanionScript,
+            )
             else -> status
         }
     }

@@ -116,7 +116,6 @@ import com.ccmra.adblockpro.data.AiAnalysisItem
 import com.ccmra.adblockpro.data.AiConfigState
 import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.AppRepository
-import com.ccmra.adblockpro.data.BundledCompanionUpdate
 import com.ccmra.adblockpro.data.DnsPolicyInfo
 import com.ccmra.adblockpro.data.DomainCheckResult
 import com.ccmra.adblockpro.data.InstalledAppInfo
@@ -264,12 +263,8 @@ fun AdBlockProApp(
     var diagnoseOutput by remember { mutableStateOf<String?>(null) }
     var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var availableRemoteVersion by remember { mutableStateOf(UiPreferencesStore.readCachedRemoteVersion(context)) }
-    var bundledCompanionUpdate by remember { mutableStateOf<BundledCompanionUpdate?>(null) }
-
-    LaunchedEffect(Unit, foregroundTick) {
-        runCatching { repository.checkBundledCompanionUpdate(context) }.getOrNull()?.let {
-            bundledCompanionUpdate = it
-        }
+    val bundledCompanionUpdate = remember(snapshot?.module, context) {
+        repository.resolveBundledCompanionUpdate(context, snapshot?.module)
     }
 
     LaunchedEffect(Unit) {
