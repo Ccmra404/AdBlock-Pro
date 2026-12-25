@@ -324,23 +324,31 @@ func (c *Client) Exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 		return nil, ErrClosed
 	}
 	if c.cache != nil {
-		grace := time.Duration(0)
-		if c.optimistic {
-			grace = c.grace
-		}
-		if msg, stale, ok := c.cache.lookup(req.Question[0], grace); ok {
+		var staleFallback *dns.Msg
+		if msg, stale, ok := c.cache.lookup(req.Question[0], c.grace); ok {
 			// The cached answer carries the transaction ID of the query that
 			// populated it; DNS clients drop replies whose ID does not match.
 			msg.Id = req.Id
-			if stale {
-				c.refresh(req)
+			if !stale {
+				return msg, nil
 			}
-			return msg, nil
+			if c.optimistic {
+				c.refresh(req)
+				return msg, nil
+			}
+			// RFC 8767 serve-stale fallback: when optimistic caching is off,
+			// still try upstream first, keeping the expired entry ready if
+			// every upstream fails or returns SERVFAIL/REFUSED.
+			staleFallback = msg
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return c.exchangeCoalesced(ctx, req)
+		resp, err := c.exchangeCoalesced(ctx, req)
+		if (err != nil || isRetryableRcode(resp)) && staleFallback != nil && ctx.Err() == nil {
+			return staleFallback, nil
+		}
+		return resp, err
 	}
 
 	resp, err := c.query(ctx, req)
@@ -397,7 +405,9 @@ func (c *Client) exchangeCoalesced(ctx context.Context, req *dns.Msg) (*dns.Msg,
 		} else {
 			c.recordSuccess()
 			if c.cache != nil {
-				c.cache.Put(req.Question[0], resp)
+				if !c.cache.Put(req.Question[0], resp) && !isRetryableRcode(resp) {
+					c.cache.Delete(req.Question[0])
+				}
 			}
 		}
 		// Store a detached copy for followers so the leader returning resp
