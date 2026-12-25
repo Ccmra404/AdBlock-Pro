@@ -95,6 +95,7 @@ import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.ObservationDomain
 import com.ccmra.adblockpro.data.QueryLogEntry
 import com.ccmra.adblockpro.data.QueryLogResult
+import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.theme.DualArrowRow
 import com.ccmra.adblockpro.ui.theme.DualCard
@@ -156,6 +157,8 @@ private enum class ObservationFilter(val label: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ObserveAndListsScreen(
+    snapshot: Snapshot? = null,
+    hasIpv6Dns: Boolean = false,
     sniSupported: Boolean,
     ipv6DnsMode: String = "off",
     queryLogResult: QueryLogResult?,
@@ -252,6 +255,8 @@ fun ObserveAndListsScreen(
     var showLiveAppPicker by remember { mutableStateOf(false) }
     var showFalsePositiveModal by remember { mutableStateOf(false) }
     var showFalsePositiveAppPicker by remember { mutableStateOf(false) }
+    var showAdLeakModal by remember { mutableStateOf(false) }
+    var showAdLeakAppPicker by remember { mutableStateOf(false) }
     var clearCacheTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
     var detailQueryTarget by remember { mutableStateOf<QueryLogEntry?>(null) }
 
@@ -297,6 +302,17 @@ fun ObserveAndListsScreen(
         }
     }
 
+    val dismissAdLeakWizard: (Boolean) -> Unit = { shouldRefresh ->
+        if (showAdLeakModal) {
+            showAdLeakModal = false
+            val restored = liveVerdict.apiValue
+            onSelectQueryLogVerdict(
+                restored,
+                shouldRefresh && queryLogEnabled != false && restored != null,
+            )
+        }
+    }
+
     LaunchedEffect(isActiveTab) {
         if (!isActiveTab) {
             detailQueryTarget = null
@@ -316,6 +332,8 @@ fun ObserveAndListsScreen(
         val target = pendingQueryLogDomain?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
         showFalsePositiveModal = false
         showFalsePositiveAppPicker = false
+        showAdLeakModal = false
+        showAdLeakAppPicker = false
         observeMode = 1
         liveSearch = target
         liveVerdict = VerdictFilter.ALL
@@ -1046,6 +1064,10 @@ fun ObserveAndListsScreen(
                             showFalsePositiveModal = true
                             onSelectQueryLogVerdict("blocked", queryLogEnabled != false)
                         },
+                        onOpenAdLeakWizard = {
+                            showAdLeakModal = true
+                            onSelectQueryLogVerdict(null, queryLogEnabled != false)
+                        },
                         onRefresh = onRefreshQueryLog,
                         onToggleQueryLogEnabled = onToggleQueryLogEnabled,
                         onClearQueryLog = onClearQueryLog,
@@ -1393,6 +1415,42 @@ fun ObserveAndListsScreen(
         )
     }
 
+    if (showAdLeakModal && !showAdLeakAppPicker && clearCacheTarget == null) {
+        AdLeakDiagnosisModal(
+            snapshot = snapshot,
+            hasIpv6Dns = hasIpv6Dns,
+            result = queryLogResult,
+            queryLogEnabled = queryLogEnabled,
+            loading = queryLoading,
+            selectedApp = selectedLiveApp,
+            blacklist = blacklist,
+            busy = busyAction != null,
+            onOpenAppPicker = { showAdLeakAppPicker = true },
+            onClearAppCache = { app -> clearCacheTarget = app },
+            onRefresh = { onSelectQueryLogVerdict(null, true) },
+            onToggleQueryLogEnabled = onToggleQueryLogEnabled,
+            onBlockDomain = { domain -> onAddPersonalDomain(true, domain) },
+            onRevokeBlockDomain = { domain -> onRemovePersonalDomain(true, domain) },
+            onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
+            onDismiss = { dismissAdLeakWizard(true) },
+        )
+    }
+
+    if (showAdLeakAppPicker) {
+        AppPickerDialog(
+            title = "选择漏拦广告的应用",
+            apps = installedApps,
+            allowAllOption = true,
+            selectedPkg = selectedLiveApp?.packageName,
+            onSelect = { app ->
+                showAdLeakAppPicker = false
+                onSelectQueryLogVerdict(null, false)
+                onSelectUid(app?.uid)
+            },
+            onDismiss = { showAdLeakAppPicker = false },
+        )
+    }
+
     if (showSharedDialog) {
         SharedRulesDialog(
             rules = sharedRules,
@@ -1705,6 +1763,7 @@ private fun LiveStreamSection(
     busyAction: String?,
     onOpenAppPicker: () -> Unit,
     onOpenFalsePositiveWizard: () -> Unit,
+    onOpenAdLeakWizard: () -> Unit,
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onClearQueryLog: () -> Unit = {},
@@ -1930,6 +1989,11 @@ private fun LiveStreamSection(
                 label = "排误杀",
                 selected = false,
                 onClick = onOpenFalsePositiveWizard,
+            )
+            FilterPillButton(
+                label = "查漏拦",
+                selected = false,
+                onClick = onOpenAdLeakWizard,
             )
         }
 
@@ -2909,6 +2973,287 @@ private fun FalsePositiveTroubleshootModal(
                                     label = "复制",
                                     selected = false,
                                     onClick = { onCopyDomain(candidate.domain) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdLeakDiagnosisModal(
+    snapshot: Snapshot?,
+    hasIpv6Dns: Boolean,
+    result: QueryLogResult?,
+    queryLogEnabled: Boolean?,
+    loading: Boolean,
+    selectedApp: InstalledAppInfo?,
+    blacklist: List<String>,
+    busy: Boolean,
+    onOpenAppPicker: () -> Unit,
+    onClearAppCache: ((InstalledAppInfo) -> Unit)? = null,
+    onRefresh: () -> Unit,
+    onToggleQueryLogEnabled: (Boolean) -> Unit,
+    onBlockDomain: (String) -> Unit,
+    onRevokeBlockDomain: (String) -> Unit,
+    onCopyDomain: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val rowBg = tokens.card
+    val rowBorder = if (isMiuix || tokens.cardBorder == Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
+    val normalizedBlacklist = remember(blacklist) { normalizePersonalDomainSet(blacklist) }
+    val report = remember(snapshot?.module, snapshot?.core, hasIpv6Dns, result?.entries, selectedApp, normalizedBlacklist) {
+        diagnoseAdLeaks(
+            module = snapshot?.module,
+            core = snapshot?.core,
+            hasIpv6Dns = hasIpv6Dns,
+            entries = result?.entries.orEmpty(),
+            selectedApp = selectedApp,
+            personalBlacklist = normalizedBlacklist,
+        )
+    }
+
+    DualSheetModal(
+        title = "广告漏拦根因诊断",
+        subtitle = selectedApp?.label ?: "全部应用",
+        onDismiss = onDismiss,
+        footer = {
+            DualTonalButton(
+                text = "关闭",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.56f).dp.coerceIn(160.dp, 400.dp)),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "leak_guide") {
+                Text(
+                    text = "自动核对网络接管、防绕过开关与近期查询，定位广告漏拦属于环境绕过、规则缺口还是纯 DNS 物理上限。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                )
+            }
+
+            item(key = "leak_app_selector") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenAppPicker),
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        border = rowBorder,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (selectedApp != null) {
+                                AppIconAvatar(
+                                    packageName = selectedApp.packageName,
+                                    label = selectedApp.label,
+                                    size = 24.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Apps,
+                                    contentDescription = null,
+                                    tint = tokens.onCanvasSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Text(
+                                text = selectedApp?.label ?: "选择漏拦应用（当前：全部应用）",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.onCanvas,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (selectedApp != null && onClearAppCache != null) {
+                        val canClearCache = !busy &&
+                            selectedApp.packageName != "android" &&
+                            selectedApp.packageName != "com.android.systemui"
+                        FilterPillButton(
+                            label = "清缓存",
+                            selected = false,
+                            enabled = canClearCache,
+                            onClick = { onClearAppCache(selectedApp) },
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !loading && queryLogEnabled != false, onClick = onRefresh),
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        border = rowBorder,
+                    ) {
+                        Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新",
+                                tint = if (!loading && queryLogEnabled != false) tokens.onCanvas else tokens.onCanvasSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (queryLogEnabled == false) {
+                item(key = "leak_enable_ql") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = tokens.cardHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "内存实时查询日志未开启，当前仅能检测环境与开关；开启后可进一步识别未拦截的广告 SDK 域名。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                            DualPrimaryButton(
+                                text = "开启内存查询日志",
+                                enabled = !busy,
+                                onClick = { onToggleQueryLogEnabled(true) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(report.causes.indices.toList(), key = { idx -> "cause_$idx" }) { idx ->
+                val cause = report.causes[idx]
+                val cardBg = when (cause.severity) {
+                    AdLeakSeverity.BLOCKER -> tokens.redContainer
+                    AdLeakSeverity.WARNING -> tokens.cardHigh
+                    AdLeakSeverity.INFO -> rowBg
+                }
+                val titleColor = when (cause.severity) {
+                    AdLeakSeverity.BLOCKER -> tokens.onRedContainer
+                    AdLeakSeverity.WARNING -> tokens.onCanvas
+                    AdLeakSeverity.INFO -> tokens.onCanvas
+                }
+                val bodyColor = when (cause.severity) {
+                    AdLeakSeverity.BLOCKER -> tokens.onRedContainer.copy(alpha = 0.85f)
+                    else -> tokens.onCanvasSecondary
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = cardBg,
+                    border = if (cause.severity == AdLeakSeverity.INFO) rowBorder else null,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = cause.title,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = titleColor,
+                        )
+                        Text(
+                            text = cause.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = bodyColor,
+                        )
+                    }
+                }
+            }
+
+            if (report.leakedSdkDomains.isNotEmpty()) {
+                item(key = "leak_sdk_header") {
+                    Text(
+                        text = "未拦截的已知广告 SDK 域名（${report.leakedSdkDomains.size} 个）",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.onCanvas,
+                    )
+                }
+                items(report.leakedSdkDomains, key = { it.domain }) { item ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        border = rowBorder,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = item.domain,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.onCanvas,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatusPill(
+                                    text = item.sdkHint,
+                                    containerColor = tokens.cardHigh,
+                                    contentColor = tokens.onCanvasSecondary,
+                                )
+                            }
+                            Text(
+                                text = "最近放行 ${item.hitCount} 次",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!item.alreadyBlacklisted) {
+                                    FilterPillButton(
+                                        label = "试加黑",
+                                        selected = true,
+                                        enabled = !busy,
+                                        onClick = { onBlockDomain(item.domain) },
+                                    )
+                                } else if (item.exactBlacklisted) {
+                                    FilterPillButton(
+                                        label = "撤销加黑",
+                                        selected = false,
+                                        enabled = !busy,
+                                        onClick = { onRevokeBlockDomain(item.domain) },
+                                    )
+                                }
+                                FilterPillButton(
+                                    label = "复制",
+                                    selected = false,
+                                    onClick = { onCopyDomain(item.domain) },
                                 )
                             }
                         }

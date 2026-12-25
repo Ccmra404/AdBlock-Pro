@@ -707,6 +707,8 @@ fun AdBlockProApp(
                         modifier = Modifier.fillMaxSize(),
                     )
                     MainTab.LISTS -> ObserveAndListsScreen(
+                        snapshot = snapshot,
+                        hasIpv6Dns = hasIpv6Dns,
                         sniSupported = snapshot?.module?.sniSupported == true,
                         ipv6DnsMode = snapshot?.module?.ipv6DnsMode ?: "off",
                         queryLogResult = queryLogResult,
