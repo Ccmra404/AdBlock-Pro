@@ -393,6 +393,10 @@ class AppDataParsersTest {
         assertEquals("api.example.com", top.queried[0].domain)
         assertEquals(300L, top.queried[0].count)
         assertEquals(mapOf("10007" to 842L, "1791638912" to 310L), top.filterHits)
+        val withUids = AppDataParsers.parseTopDomains(
+            """{"top_blocked_uids":[{"uid":10202,"count":15},{"uid":10201,"count":88},{"uid":0,"count":99}]}""",
+        )
+        assertEquals(listOf(TopUidStat(10201, 88L), TopUidStat(10202, 15L)), withUids.blockedUids)
         val nullBlocked = AppDataParsers.parseTopDomains(
             """{"top_blocked_domains":null,"top_queried_domains":[{"api.example.com":10}]}""",
         )
