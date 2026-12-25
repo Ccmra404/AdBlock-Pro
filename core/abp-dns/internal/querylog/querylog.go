@@ -72,7 +72,7 @@ type DomainCount struct {
 
 // UIDCount is one entry of the top blocked apps (by client UID) ranking.
 type UIDCount struct {
-	UID   uint32
+	UID   int
 	Count uint64
 }
 
@@ -165,7 +165,7 @@ type Log struct {
 	blockedDomains map[string]uint64
 	unblockedSDK   map[string]uint64
 	filterHits     map[string]uint64
-	uidBlocked     map[uint32]uint64
+	uidBlocked     map[int]uint64
 }
 
 // New creates a log with the given ring capacity. A capacity <= 0 selects
@@ -180,7 +180,7 @@ func New(capacity int) *Log {
 		blockedDomains: make(map[string]uint64),
 		unblockedSDK:   make(map[string]uint64),
 		filterHits:     make(map[string]uint64),
-		uidBlocked:     make(map[uint32]uint64),
+		uidBlocked:     make(map[int]uint64),
 	}
 }
 
@@ -247,7 +247,7 @@ func (l *Log) Add(e Entry) bool {
 		l.filterHits = make(map[string]uint64)
 	}
 	if l.uidBlocked == nil {
-		l.uidBlocked = make(map[uint32]uint64)
+		l.uidBlocked = make(map[int]uint64)
 	}
 	if e.Source != "sni" {
 		if id := strings.TrimSpace(e.ListID); id != "" {
@@ -411,7 +411,7 @@ type persistedStats struct {
 	Blocked    uint64            `json:"blocked"`
 	Allowed    uint64            `json:"allowed"`
 	FilterHits map[string]uint64 `json:"filter_hits,omitempty"`
-	UIDBlocked map[uint32]uint64 `json:"uid_blocked,omitempty"`
+	UIDBlocked map[int]uint64    `json:"uid_blocked,omitempty"`
 }
 
 // isoWeekStart returns the local Monday 00:00 of the ISO week named by week
@@ -546,10 +546,10 @@ func (l *Log) LoadStats(path string) error {
 	}
 	if len(s.UIDBlocked) > 0 {
 		if l.uidBlocked == nil {
-			l.uidBlocked = make(map[uint32]uint64, len(s.UIDBlocked))
+			l.uidBlocked = make(map[int]uint64, len(s.UIDBlocked))
 		}
 		for uid, count := range s.UIDBlocked {
-			if uid == 0 || count == 0 {
+			if uid <= 0 || count == 0 {
 				continue
 			}
 			if _, exists := l.uidBlocked[uid]; !exists && len(l.uidBlocked) >= MaxTrackedUIDs {
@@ -603,9 +603,9 @@ func (l *Log) saveStats(path string, write func(string, persistedStats) error) e
 			}
 		}
 	}
-	var uidBlocked map[uint32]uint64
+	var uidBlocked map[int]uint64
 	if len(l.uidBlocked) > 0 {
-		uidBlocked = make(map[uint32]uint64, len(l.uidBlocked))
+		uidBlocked = make(map[int]uint64, len(l.uidBlocked))
 		for uid, count := range l.uidBlocked {
 			if uid > 0 && count > 0 {
 				uidBlocked[uid] = count

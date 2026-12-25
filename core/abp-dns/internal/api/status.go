@@ -144,7 +144,7 @@ func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type topUIDJSON struct {
-	UID   uint32 `json:"uid"`
+	UID   int    `json:"uid"`
 	Count uint64 `json:"count"`
 }
 
