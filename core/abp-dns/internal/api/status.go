@@ -25,6 +25,8 @@ var apiCapabilities = []string{
 	"aaaa_ipv4_preferred",
 	"upstream_health",
 	"top_blocked_uids",
+	"dns_info",
+	"test_upstream_dns",
 }
 
 func currentCapabilities() []string {

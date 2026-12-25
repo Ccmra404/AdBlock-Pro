@@ -40,6 +40,8 @@ func (s *Server) appHandler() http.Handler {
 		{http.MethodGet, "/api/v1/health"}:               s.handleHealth,
 		{http.MethodGet, "/api/v1/status"}:               s.handleNativeStatus,
 		{http.MethodGet, "/api/v1/stats"}:                s.handleStats,
+		{http.MethodGet, "/api/v1/dns_info"}:             s.handleDNSInfo,
+		{http.MethodPost, "/api/v1/test_upstream_dns"}:   s.handleTestUpstream,
 		{http.MethodGet, "/api/v1/querylog"}:             s.handleQueryLog,
 		{http.MethodGet, "/api/v1/querylog_config"}:      s.handleQueryLogConfigGet,
 		{http.MethodPost, "/api/v1/querylog_config"}:     s.handleQueryLogConfigPost,

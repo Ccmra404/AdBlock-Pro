@@ -126,6 +126,11 @@ func (s *Server) handleTestUpstream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "too many upstream DNS addresses")
 		return
 	}
+	bootstrap := uniqueStrings(req.Bootstrap)
+	if len(bootstrap) > 16 {
+		writeError(w, http.StatusBadRequest, "too many bootstrap DNS addresses")
+		return
+	}
 
 	var results map[string]string
 	if s.opts.TestDNS != nil {
@@ -133,7 +138,7 @@ func (s *Server) handleTestUpstream(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		results = s.opts.TestDNS(ctx, servers)
 	} else {
-		results = s.probeUpstreams(servers)
+		results = s.probeUpstreams(servers, bootstrap)
 	}
 	// AdGuard Home clients look results up by the normalized key as well.
 	for _, server := range servers {
@@ -148,7 +153,7 @@ func (s *Server) handleTestUpstream(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, results)
 }
 
-func (s *Server) probeUpstreams(servers []string) map[string]string {
+func (s *Server) probeUpstreams(servers, bootstrap []string) map[string]string {
 	results := make(map[string]string, len(servers))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -157,7 +162,7 @@ func (s *Server) probeUpstreams(servers []string) map[string]string {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := s.probeUpstream(server)
+			err := s.probeUpstream(server, bootstrap)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -171,9 +176,8 @@ func (s *Server) probeUpstreams(servers []string) map[string]string {
 	return results
 }
 
-func (s *Server) probeUpstream(server string) error {
-	var bootstrap []string
-	if s.opts.Store != nil {
+func (s *Server) probeUpstream(server string, bootstrap []string) error {
+	if len(bootstrap) == 0 && s.opts.Store != nil {
 		bootstrap = s.opts.Store.Snapshot().DNS.Bootstrap
 	}
 	client, err := upstream.New(upstream.Config{
