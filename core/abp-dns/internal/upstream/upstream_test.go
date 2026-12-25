@@ -1848,7 +1848,7 @@ func TestFallbackRecoversFromPrimarySERVFAIL(t *testing.T) {
 	c, err := New(Config{
 		Mode:      ModeLoadBalance,
 		Servers:   []string{primaryAddr},
-		Fallbacks: []string{fallbackAddr},
+		Fallback:  []string{fallbackAddr},
 		Timeout:   time.Second,
 		CacheSize: -1,
 	})
