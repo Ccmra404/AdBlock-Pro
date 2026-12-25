@@ -1060,6 +1060,79 @@ logs_found=0
     fi
   fi
   printf 'unblocked_sdk_counts=%s\n' "$sdk_counts"
+  # Privacy-safe aggregate upstream health & deduplicated rule counts from
+  # /api/v1/status over local UDS (counts & ms only; never server URLs or IPs).
+  upstream_health_summary=unavailable
+  duplicate_rules_count=unavailable
+  if [ -S "$sdk_sock" ] && [ -n "$sdk_curl" ]; then
+    if st_raw=$("$BB" timeout 3 "$sdk_curl" --unix-socket "$sdk_sock" --noproxy '*' --silent --fail --connect-timeout 1 --max-time 2 http://localhost/api/v1/status 2>/dev/null) && [ -n "$st_raw" ]; then
+      st_parsed=$(printf '%s' "$st_raw" | "$BB" awk '
+        BEGIN { buf = "" }
+        { buf = buf $0 }
+        END {
+          if (buf !~ /^[[:space:]]*\{.*\}[[:space:]]*$/) { print "unavailable unavailable"; exit }
+          # Strip server string values first so IPv6 brackets (e.g. [2400::1])
+          # or private DoH URLs can never break bracket matching or leak text.
+          while (match(buf, /"server"[[:space:]]*:[[:space:]]*"/)) {
+            pre = substr(buf, 1, RSTART - 1)
+            j = RSTART + RLENGTH
+            blen = length(buf)
+            while (j <= blen) {
+              ch = substr(buf, j, 1)
+              if (ch == "\\") { j += 2; continue }
+              if (ch == "\"") break
+              j++
+            }
+            if (j > blen) { print "unavailable unavailable"; exit }
+            buf = pre "\"s\":\"\"" substr(buf, j + 1)
+          }
+          dup = "unavailable"
+          if (match(buf, /"duplicate_rules"[[:space:]]*:[[:space:]]*[0-9]+/)) {
+            seg = substr(buf, RSTART, RLENGTH)
+            sub(/^.*:[[:space:]]*/, "", seg)
+            if (seg ~ /^[0-9]+$/) dup = seg
+          }
+          uh = "none"
+          if (match(buf, /"upstream_health"[[:space:]]*:[[:space:]]*\[[^\]]*\]/)) {
+            arr = substr(buf, RSTART, RLENGTH)
+            total = 0; pen = 0; min_ms = -1; max_ms = 0; fails = 0
+            rest = arr
+            while (match(rest, /\{[^}]*\}/)) {
+              obj = substr(rest, RSTART, RLENGTH)
+              rest = substr(rest, RSTART + RLENGTH)
+              total++
+              if (obj ~ /"penalized"[[:space:]]*:[[:space:]]*true/) pen++
+              if (match(obj, /"avg_ms"[[:space:]]*:[[:space:]]*[0-9]+/)) {
+                ms = substr(obj, RSTART, RLENGTH)
+                sub(/^.*:[[:space:]]*/, "", ms)
+                ms += 0
+                if (ms > 0) {
+                  if (min_ms < 0 || ms < min_ms) min_ms = ms
+                  if (ms > max_ms) max_ms = ms
+                }
+              }
+              if (match(obj, /"failures"[[:space:]]*:[[:space:]]*[0-9]+/)) {
+                fc = substr(obj, RSTART, RLENGTH)
+                sub(/^.*:[[:space:]]*/, "", fc)
+                fails += (fc + 0)
+              }
+            }
+            if (total > 0) {
+              if (min_ms < 0) min_ms = 0
+              uh = sprintf("total:%d,penalized:%d,min_ms:%d,max_ms:%d,failures:%d", total, pen, min_ms, max_ms, fails)
+            }
+          }
+          printf "%s %s\n", dup, uh
+        }
+      ' 2>/dev/null)
+      if [ -n "$st_parsed" ]; then
+        duplicate_rules_count=${st_parsed%% *}
+        upstream_health_summary=${st_parsed#* }
+      fi
+    fi
+  fi
+  printf 'duplicate_rules_count=%s\n' "$duplicate_rules_count"
+  printf 'upstream_health_summary=%s\n' "$upstream_health_summary"
 } > "$stage/summary-facts.txt" 2>/dev/null
 
 # 6c. Redacted log tails, staged separately so the summary can shrink only
