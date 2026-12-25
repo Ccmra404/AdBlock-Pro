@@ -811,6 +811,19 @@ fun AdBlockProApp(
                                 refreshQueryLog(selectedUid)
                             }
                         },
+                        onClearQueryLog = {
+                            if (busyAction != null) return@ObserveAndListsScreen
+                            busyAction = "querylog_clear"
+                            scope.launch {
+                                val res = try {
+                                    repository.clearQueryLog()
+                                } finally {
+                                    busyAction = null
+                                }
+                                showMessage(res.message)
+                                refreshQueryLog(selectedUid)
+                            }
+                        },
                         onAddPersonalDomain = { isBlock, domain ->
                             runAction("personal_add", afterRefreshLists = true) {
                                 repository.addPersonalDomain(isBlock, domain, applyNow = true)

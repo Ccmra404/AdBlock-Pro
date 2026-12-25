@@ -186,6 +186,25 @@ class AppRepository(
         }
     }
 
+    suspend fun clearQueryLog(): ActionResult = withContext(io) {
+        val loopback = appControl.request("POST", "/api/v1/querylog/clear", "{}")
+        if (loopback.ok) {
+            return@withContext ActionResult(true, "已清空内存查询记录")
+        }
+        if (!loopback.transportUnavailable && loopback.statusCode != 404) {
+            return@withContext ActionResult(false, AppDataParsers.friendlyError(loopback.error))
+        }
+        val res = Shell.run(
+            "$CURL $CURL_ARGS -X POST http://localhost/control/querylog_clear",
+            3_000L,
+        )
+        if (res.ok) {
+            ActionResult(true, "已清空内存查询记录")
+        } else {
+            ActionResult(false, AppDataParsers.friendlyError(res.error))
+        }
+    }
+
     suspend fun loadQueryLog(
         uid: Int? = null,
         limit: Int = 200,
