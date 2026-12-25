@@ -940,6 +940,23 @@ class AppRepository(
     suspend fun testDnsUpstream(config: DnsUpstreamConfig, revision: String): Pair<List<DnsTestRow>, String?> =
         withContext(io) {
             if (config.upstreamDns.isEmpty()) return@withContext emptyList<DnsTestRow>() to "至少填写一个上游 DNS"
+            val loopbackBody = AppDataParsers.encodeLoopbackDnsTestJson(config)
+            if (loopbackBody.length <= 24_000) {
+                val loopback = appControl.request(
+                    method = "POST",
+                    path = "/api/v1/test_upstream_dns",
+                    body = loopbackBody,
+                    readTimeoutOverrideMs = 15_000,
+                )
+                if (loopback.ok) {
+                    val rows = AppDataParsers.parseLoopbackDnsTestResults(loopback.body, config.upstreamDns)
+                    if (rows.isNotEmpty()) return@withContext rows to null
+                } else if (!loopback.transportUnavailable && loopback.statusCode != 404) {
+                    return@withContext emptyList<DnsTestRow>() to AppDataParsers.friendlyError(
+                        loopback.error.ifBlank { "DNS 测试未完成" },
+                    )
+                }
+            }
             val json = AppDataParsers.encodeDnsSaveJson(config, revision)
             val b64 = Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             if (b64.length > 24_000) return@withContext emptyList<DnsTestRow>() to "DNS 设置过长，请精简地址"

@@ -946,6 +946,28 @@ object AppDataParsers {
         }
     }
 
+    fun encodeLoopbackDnsTestJson(config: DnsUpstreamConfig): String = buildString {
+        append("{\"upstream_dns\":")
+        appendJsonStringArray(config.upstreamDns)
+        append(",\"bootstrap_dns\":")
+        appendJsonStringArray(config.bootstrapDns)
+        append('}')
+    }
+
+    fun parseLoopbackDnsTestResults(raw: String, requested: List<String>): List<DnsTestRow> {
+        val map = parseStringMap(raw)
+        if (map.isEmpty()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val rows = ArrayList<DnsTestRow>(requested.size)
+        for (rawServer in requested) {
+            val server = rawServer.trim()
+            if (server.isEmpty() || !seen.add(server)) continue
+            val result = map[server] ?: continue
+            rows += DnsTestRow(server = server, ok = result.equals("OK", ignoreCase = true))
+        }
+        return rows
+    }
+
     fun encodeDnsSaveJson(config: DnsUpstreamConfig, revision: String): String = buildString {
         append("{\"config\":{")
         append("\"upstream_dns\":")
@@ -1277,6 +1299,30 @@ object AppDataParsers {
     private fun jsonBool(obj: String, key: String): Boolean? {
         val match = Regex("\"${Regex.escape(key)}\"\\s*:\\s*(true|false)").find(obj)
         return match?.groupValues?.get(1)?.toBoolean()
+    }
+
+    private fun parseStringMap(src: String): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        var i = 0
+        while (i < src.length && src[i].isWhitespace()) i++
+        if (i >= src.length || src[i] != '{') return out
+        i++
+        while (i < src.length) {
+            while (i < src.length && (src[i].isWhitespace() || src[i] == ',')) i++
+            if (i >= src.length || src[i] == '}') break
+            if (src[i] != '"') return emptyMap()
+            val (key, afterKey) = readJsonStringWithEnd(src, i + 1)
+            i = afterKey
+            while (i < src.length && src[i].isWhitespace()) i++
+            if (i >= src.length || src[i] != ':') return emptyMap()
+            i++
+            while (i < src.length && src[i].isWhitespace()) i++
+            if (i >= src.length || src[i] != '"') return emptyMap()
+            val (value, afterVal) = readJsonStringWithEnd(src, i + 1)
+            out[key] = value
+            i = afterVal
+        }
+        return out
     }
 
     private fun readJsonStringWithEnd(src: String, start: Int): Pair<String, Int> {

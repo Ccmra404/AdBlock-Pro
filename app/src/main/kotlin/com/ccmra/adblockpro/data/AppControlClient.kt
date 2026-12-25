@@ -55,7 +55,12 @@ class AppControlClient(
     private val networkResetLock = Any()
     private var lastNetworkResetAtMs: Long = Long.MIN_VALUE
 
-    fun request(method: String?, path: String?, body: String? = null): AppControlResponse {
+    fun request(
+        method: String?,
+        path: String?,
+        body: String? = null,
+        readTimeoutOverrideMs: Int? = null,
+    ): AppControlResponse {
         if (method == null || path == null || !allowed(method, path)) {
             return AppControlResponse(
                 ok = false,
@@ -87,7 +92,7 @@ class AppControlClient(
                 active = issued
             }
 
-            val response = performHttp(active, method, path, body)
+            val response = performHttp(active, method, path, body, readTimeoutOverrideMs)
             val retryable = response.statusCode == 401 ||
                 response.statusCode == 403 ||
                 response.statusCode == 0
@@ -224,6 +229,7 @@ class AppControlClient(
         method: String,
         path: String,
         body: String?,
+        readTimeoutOverrideMs: Int? = null,
     ): AppControlResponse {
         var connection: HttpURLConnection? = null
         return try {
@@ -232,7 +238,7 @@ class AppControlClient(
             connection = opened
             opened.requestMethod = method
             opened.connectTimeout = connectTimeoutMs
-            opened.readTimeout = readTimeoutMs
+            opened.readTimeout = readTimeoutOverrideMs ?: readTimeoutMs
             opened.instanceFollowRedirects = false
             opened.useCaches = false
             opened.setRequestProperty("Accept", "application/json")
@@ -541,6 +547,7 @@ private val GET_ROUTES = setOf(
     "/api/v1/health",
     "/api/v1/status",
     "/api/v1/stats",
+    "/api/v1/dns_info",
     "/api/v1/querylog_config",
     "/api/v1/filtering/status",
     "/api/v1/sni-observe",
@@ -548,6 +555,7 @@ private val GET_ROUTES = setOf(
 
 private val POST_ROUTES = setOf(
     "/api/v1/filtering",
+    "/api/v1/test_upstream_dns",
     "/api/v1/querylog_config",
     "/api/v1/querylog/clear",
     "/api/v1/cache/clear",
