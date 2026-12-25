@@ -1,31 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { readFileSync, writeFileSync, mkdirSync, chmodSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { shellPath } from './shell-fixture.mjs';
+import { rootFixture, shellPath } from './shell-fixture.mjs';
 
-const diagScript = new URL('../scripts/diag-export.sh', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const diagSource = readFileSync(new URL('../scripts/diag-export.sh', import.meta.url), 'utf8');
 
 test('diag-export --summary aggregates upstream_health and duplicate_rules without leaking private DoH URLs or IPv6 brackets', (t) => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'abp-diag-uh-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const agh = path.join(dir, 'agh');
+  const f = rootFixture(t);
+  f.addBusybox('Magisk');
+  const dir = f.dir;
+  const scripts = path.join(dir, 'scripts');
+  const tmp = path.join(dir, 'tmp');
+  const out = path.join(dir, 'out');
+  const proc = path.join(dir, 'proc');
   const state = path.join(dir, 'state');
-  const mod = path.join(dir, 'mod');
   const bin = path.join(dir, 'bin');
-  for (const p of [agh, path.join(agh, 'bin'), path.join(agh, 'run'), path.join(agh, 'scripts'), state, mod, bin]) {
-    mkdirSync(p, { recursive: true });
-  }
-  writeFileSync(path.join(mod, 'module.prop'), 'version=v0.15.6\nversionCode=71\n');
-  writeFileSync(path.join(agh, 'settings.conf'), 'enable_ipv6_dns=false\n');
+  for (const p of [scripts, tmp, out, proc, state, bin]) mkdirSync(p, { recursive: true });
+  const diagPath = path.join(scripts, 'diag-export.sh');
+  writeFileSync(diagPath, diagSource);
+  writeFileSync(path.join(dir, 'settings.conf'), 'enable_ipv6_dns=false\n');
+  writeFileSync(path.join(dir, 'module.prop'), 'id=bindhosts_personal\nversion=v0.15.6\nversionCode=71\n');
+  writeFileSync(path.join(dir, 'service.log'), 'service started\n');
 
-  // Mock a Unix domain socket path? BusyBox/sh `[ -S "$sdk_sock" ]` requires a real socket,
-  // so create a short-lived local Unix domain socket if supported or test via node net.createServer.
-  const sockPath = path.join(dir, 'abp.sock');
-  const mockCurl = path.join(bin, 'curl');
   const statusJson = JSON.stringify({
     display_name: 'AdBlockPro DNS',
     duplicate_rules: 21,
@@ -35,6 +34,7 @@ test('diag-export --summary aggregates upstream_health and duplicate_rules witho
     ],
   });
   const statsJson = JSON.stringify({ unblocked_sdk_counts: { umeng: 12 } });
+  const mockCurl = path.join(bin, 'curl');
   writeFileSync(mockCurl, `#!/bin/sh
 case "$*" in
   *"/control/stats"*) printf '%s' '${statsJson}' ;;
@@ -44,16 +44,13 @@ esac
 `);
   chmodSync(mockCurl, 0o755);
 
-  // Create a real Unix socket so `[ -S "$sdk_sock" ]` evaluates true on POSIX/Git-Bash/Linux.
-  // If the host OS cannot bind Unix sockets in temp dir (rare Windows cases), verify the awk
-  // parser logic directly as a fallback while Linux CI exercises the full diag-export.sh run.
+  const sockPath = path.join(dir, 'abp.sock');
   const server = net.createServer();
   return new Promise((resolve, reject) => {
     server.once('error', () => {
       // Fallback for Windows hosts without AF_UNIX `[ -S ]` support in MSYS2:
       // exercise the exact awk block extracted from scripts/diag-export.sh.
-      const src = readFileSync(diagScript, 'utf8');
-      const m = src.match(/st_parsed=\$\(printf '%s' "\$st_raw" \| "\$BB" awk '([\s\S]*?)' 2>\/dev\/null\)/);
+      const m = diagSource.match(/st_parsed=\$\(printf '%s' "\$st_raw" \| "\$BB" awk '([\s\S]*?)' 2>\/dev\/null\)/);
       assert.ok(m, 'upstream_health awk extractor not found');
       const r = spawnSync('awk', [m[1]], { input: statusJson, encoding: 'utf8' });
       assert.equal(r.status, 0, r.stderr);
@@ -65,14 +62,20 @@ esac
     });
     server.listen(sockPath, () => {
       t.after(() => server.close());
-      const res = spawnSync('sh', [shellPath(diagScript), '--summary'], {
+      const res = spawnSync('sh', [shellPath(diagPath), '--summary'], {
         encoding: 'utf8',
         timeout: 15_000,
         env: {
-          ...process.env,
-          ABP_AGH_DIR: shellPath(agh),
+          ...f.env('Magisk'),
+          ABP_AGH_DIR: shellPath(dir),
+          ABP_DIAG_TMP_DIR: shellPath(tmp),
+          ABP_DIAG_OUT_DIR: shellPath(out),
+          ABP_DIAG_ARCHIVER: 'tar',
+          ABP_DIAG_NOW: '20261225-120000',
+          ABP_PROC_ROOT: shellPath(proc),
+          ABP_SETTINGS_FILE: shellPath(path.join(dir, 'settings.conf')),
           ABP_STATE_DIR: shellPath(state),
-          ABP_MODULE_DIR: shellPath(mod),
+          ABP_MODULE_DIR: shellPath(dir),
           ABP_CONTROL_SOCK: shellPath(sockPath),
           ABP_CURL: shellPath(mockCurl),
         },
