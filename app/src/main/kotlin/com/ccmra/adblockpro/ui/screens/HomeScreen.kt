@@ -55,9 +55,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.BundledCompanionUpdate
+import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.ModuleStatus
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.data.TopDomainStat
+import com.ccmra.adblockpro.data.TopUidStat
 import com.ccmra.adblockpro.ui.MainTab
 import com.ccmra.adblockpro.ui.UiStyle
 import com.ccmra.adblockpro.ui.theme.AnimatedCounterText
@@ -66,6 +68,7 @@ import com.ccmra.adblockpro.ui.theme.DualCard
 import com.ccmra.adblockpro.ui.theme.DualDivider
 import com.ccmra.adblockpro.ui.theme.DualGroupedSection
 import com.ccmra.adblockpro.ui.theme.DualPrimaryButton
+import com.ccmra.adblockpro.ui.theme.DualSegmentedTabs
 import com.ccmra.adblockpro.ui.theme.DualSectionTitle
 import com.ccmra.adblockpro.ui.theme.DualSheenCard
 import com.ccmra.adblockpro.ui.theme.DualSheetModal
@@ -93,6 +96,8 @@ fun HomeScreen(
     overviewLoading: Boolean = false,
     hasIpv6Dns: Boolean = false,
     topBlocked: List<TopDomainStat> = emptyList(),
+    topBlockedUids: List<TopUidStat> = emptyList(),
+    installedApps: List<InstalledAppInfo> = emptyList(),
     bundledCompanionUpdate: BundledCompanionUpdate? = null,
     busyAction: String?,
     isWide: Boolean,
@@ -103,6 +108,8 @@ fun HomeScreen(
     onInstallBundledCompanion: () -> Unit = {},
     onQuickAllowDomain: (String) -> Unit = {},
     onInspectDomainInQueryLog: (String) -> Unit = {},
+    onInspectUidInQueryLog: (Int) -> Unit = {},
+    onEnsureInstalledApps: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onRunDiagnose: () -> Unit,
     onNavigateTab: (MainTab) -> Unit,
@@ -367,7 +374,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .then(
-                                if (topBlocked.isNotEmpty()) Modifier.clickable { showTopBlockedModal = true }
+                                if (topBlocked.isNotEmpty() || topBlockedUids.isNotEmpty()) Modifier.clickable { showTopBlockedModal = true }
                                 else Modifier,
                             ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -561,16 +568,151 @@ fun HomeScreen(
     }
 
     if (showTopBlockedModal) {
-        val maxCount = (topBlocked.maxOfOrNull { it.count } ?: 1L).coerceAtLeast(1L)
+        var rankTab by remember { mutableStateOf(0) }
+        val appsByUid = remember(installedApps) { installedApps.associateBy { it.uid } }
+        val showAppTab = topBlockedUids.isNotEmpty()
+        val effectiveTab = if (showAppTab) rankTab else 0
+        if (effectiveTab == 1) {
+            androidx.compose.runtime.LaunchedEffect(Unit) { onEnsureInstalledApps() }
+        }
+        val maxDomainCount = (topBlocked.maxOfOrNull { it.count } ?: 1L).coerceAtLeast(1L)
+        val maxUidCount = (topBlockedUids.maxOfOrNull { it.count } ?: 1L).coerceAtLeast(1L)
+        val modalSubtitle = when {
+            effectiveTab == 1 -> "前 ${topBlockedUids.size} 个高频被拦应用 · 按本周拦截次数降序"
+            topBlocked.isEmpty() -> "暂无本周拦截记录"
+            else -> "前 ${topBlocked.size} 个高频拦截域名 · 按命中次数降序"
+        }
         DualSheetModal(
             title = "本周拦截排行",
-            subtitle = if (topBlocked.isEmpty()) "暂无本周拦截记录" else "前 ${topBlocked.size} 个高频拦截域名 · 按命中次数降序",
+            subtitle = modalSubtitle,
             onDismiss = { showTopBlockedModal = false },
             presentation = ModalPresentation.CENTER,
             maxWidthFraction = 0.90f,
             maxWidth = 372.dp,
         ) {
-            if (topBlocked.isEmpty()) {
+            if (showAppTab) {
+                DualSegmentedTabs(
+                    tabs = listOf("按域名", "按应用"),
+                    selectedIndex = effectiveTab,
+                    onSelected = {
+                        rankTab = it
+                        if (it == 1) onEnsureInstalledApps()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            if (effectiveTab == 1) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(
+                            max = minOf(400.dp, (LocalConfiguration.current.screenHeightDp * 0.52f).dp)
+                                .coerceAtLeast(160.dp),
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    itemsIndexed(topBlockedUids, key = { _, item -> item.uid }) { idx, item ->
+                        val app = appsByUid[item.uid]
+                        val label = app?.label?.ifBlank { app.packageName } ?: "UID ${item.uid}"
+                        val ratio = (item.count.toFloat() / maxUidCount.toFloat()).coerceIn(0.06f, 1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(if (idx < 3) tokens.accentContainer else tokens.cardHigh),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = if (idx < 3) tokens.accent else tokens.onCanvasSecondary,
+                                    )
+                                }
+                                if (app != null) {
+                                    AppIconAvatar(
+                                        packageName = app.packageName,
+                                        label = label,
+                                        size = 24.dp,
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = tokens.onCanvas,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (app != null) {
+                                        Text(
+                                            text = app.packageName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tokens.onCanvasSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${numberFmt.format(item.count)} 次",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = tokens.onCanvasSecondary,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 30.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.cardHigh),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(ratio)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(tokens.accent.copy(alpha = if (idx < 3) 0.85f else 0.50f)),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 30.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilterPillButton(
+                                    label = "查记录",
+                                    selected = false,
+                                    onClick = {
+                                        showTopBlockedModal = false
+                                        onInspectUidInQueryLog(item.uid)
+                                    },
+                                )
+                            }
+                        }
+                        if (idx < topBlockedUids.lastIndex) DualDivider()
+                    }
+                }
+            } else if (topBlocked.isEmpty()) {
                 Text(
                     text = "本周拦截统计已清空或尚无命中记录。",
                     style = MaterialTheme.typography.bodySmall,
@@ -589,7 +731,7 @@ fun HomeScreen(
             ) {
                 itemsIndexed(topBlocked, key = { _, item -> item.domain }) { idx, item ->
                     val sdkHint = AppDataParsers.matchSdkHint(item.domain)
-                    val ratio = (item.count.toFloat() / maxCount.toFloat()).coerceIn(0.06f, 1f)
+                    val ratio = (item.count.toFloat() / maxDomainCount.toFloat()).coerceIn(0.06f, 1f)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

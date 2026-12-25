@@ -44,11 +44,18 @@ data class TopDomainStat(
     val count: Long,
 )
 
-/** Top-N domain rankings returned by `GET /api/v1/stats`. */
+/** One entry from `GET /api/v1/stats` (`top_blocked_uids`). */
+data class TopUidStat(
+    val uid: Int,
+    val count: Long,
+)
+
+/** Top-N rankings returned by `GET /api/v1/stats`. */
 data class TopDomainsSnapshot(
     val blocked: List<TopDomainStat> = emptyList(),
     val queried: List<TopDomainStat> = emptyList(),
     val filterHits: Map<String, Long> = emptyMap(),
+    val blockedUids: List<TopUidStat> = emptyList(),
 )
 
 /** Local module-bundled companion APK version compared against installed app versionCode. */

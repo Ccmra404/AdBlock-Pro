@@ -146,14 +146,29 @@ object AppDataParsers {
         return s.substring(0, end)
     }
 
-    /** Parses `top_blocked_domains`, `top_queried_domains`, and `filter_hits` from `GET /api/v1/stats`. */
+    /** Parses `top_blocked_domains`, `top_queried_domains`, `filter_hits`, and `top_blocked_uids` from `GET /api/v1/stats`. */
     fun parseTopDomains(body: String): TopDomainsSnapshot {
         if (body.isBlank()) return TopDomainsSnapshot()
         return TopDomainsSnapshot(
             blocked = parseTopDomainArray(body, "top_blocked_domains"),
             queried = parseTopDomainArray(body, "top_queried_domains"),
             filterHits = parsePositiveCountMap(body, "filter_hits"),
+            blockedUids = parseTopBlockedUids(body),
         )
+    }
+
+    private fun parseTopBlockedUids(body: String): List<TopUidStat> {
+        val merged = LinkedHashMap<Int, Long>()
+        for (obj in extractArrayObjects(body, "top_blocked_uids")) {
+            val uid = jsonLong(obj, "uid")?.toInt() ?: continue
+            val count = jsonLong(obj, "count") ?: continue
+            if (uid > 0 && count > 0L) {
+                merged[uid] = (merged[uid] ?: 0L) + count
+            }
+        }
+        return merged.entries
+            .map { TopUidStat(uid = it.key, count = it.value) }
+            .sortedWith(compareByDescending<TopUidStat> { it.count }.thenBy { it.uid })
     }
 
     private fun parsePositiveCountMap(body: String, key: String): Map<String, Long> {
