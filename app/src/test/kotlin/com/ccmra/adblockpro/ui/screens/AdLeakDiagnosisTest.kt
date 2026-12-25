@@ -33,13 +33,21 @@ class AdLeakDiagnosisTest {
         whitelisted: Boolean = false,
         rewritten: Boolean = false,
     ) = QueryLogEntry(
-        time = "2026-12-25T12:00:00Z",
         domain = domain,
         qtype = "A",
         blocked = blocked,
-        whitelisted = whitelisted,
-        rewritten = rewritten,
-        reason = if (blocked) "FilteredBlackList" else "NotFilteredNotFound",
+        reason = when {
+            blocked -> "FilteredBlackList"
+            whitelisted -> "FilteredWhiteList"
+            rewritten -> "Rewrite"
+            else -> "NotFilteredNotFound"
+        },
+        rule = "",
+        cname = "",
+        clientUid = 10200,
+        elapsedMs = "1.2",
+        time = "2026-12-25T12:00:00Z",
+        source = "dns",
     )
 
     @Test
@@ -80,7 +88,7 @@ class AdLeakDiagnosisTest {
             core = CoreStatus("AdBlockPro DNS", "0.1.0", 1000, 10, 1024, true, 100, 20, 1.0),
             hasIpv6Dns = false,
             entries = entries,
-            selectedApp = InstalledAppInfo("com.example.app", "示例应用", 10200),
+            selectedApp = InstalledAppInfo(uid = 10200, packageName = "com.example.app", label = "示例应用", isSystem = false),
             personalBlacklist = setOf("gdt.qq.com"),
         )
 
@@ -105,7 +113,7 @@ class AdLeakDiagnosisTest {
             core = null,
             hasIpv6Dns = false,
             entries = emptyList(),
-            selectedApp = InstalledAppInfo("com.example.app", "示例应用", 10200),
+            selectedApp = InstalledAppInfo(uid = 10200, packageName = "com.example.app", label = "示例应用", isSystem = false),
             personalBlacklist = emptySet(),
         )
 
@@ -124,7 +132,7 @@ class AdLeakDiagnosisTest {
             core = null,
             hasIpv6Dns = false,
             entries = entries,
-            selectedApp = InstalledAppInfo("com.example.app", "示例应用", 10200),
+            selectedApp = InstalledAppInfo(uid = 10200, packageName = "com.example.app", label = "示例应用", isSystem = false),
             personalBlacklist = emptySet(),
         )
 
