@@ -307,7 +307,7 @@ func TestResetStats(t *testing.T) {
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatalf("decode stats file %q: %v", raw, err)
 	}
-	if persisted.Week != isoWeekNow() || persisted.Total != 0 || persisted.Blocked != 0 || persisted.Allowed != 0 || len(persisted.FilterHits) != 0 {
+	if persisted.Week != isoWeekNow() || persisted.Total != 0 || persisted.Blocked != 0 || persisted.Allowed != 0 || len(persisted.FilterHits) != 0 || len(persisted.UIDBlocked) != 0 {
 		t.Fatalf("persisted stats = %+v, want zero for current week", persisted)
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
@@ -753,7 +753,7 @@ func TestWeekRolloverOnSaveRebuildsRankings(t *testing.T) {
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatalf("decode stats file: %v", err)
 	}
-	if persisted.Week != isoWeekNow() || persisted.Total != 0 || persisted.Blocked != 0 || persisted.Allowed != 0 || len(persisted.FilterHits) != 0 {
+	if persisted.Week != isoWeekNow() || persisted.Total != 0 || persisted.Blocked != 0 || persisted.Allowed != 0 || len(persisted.FilterHits) != 0 || len(persisted.UIDBlocked) != 0 {
 		t.Fatalf("persisted stats after rollover = %+v, want zero for current week", persisted)
 	}
 }
@@ -1309,5 +1309,41 @@ func TestFilterHitsCountPersistAndReset(t *testing.T) {
 	}
 	if got := reloaded.FilterHits(); got != nil {
 		t.Fatalf("FilterHits() after ResetStats = %v, want nil", got)
+	}
+}
+
+func TestTopBlockedUIDsTracksPersistsAndResets(t *testing.T) {
+	l := newTestLog(t, 16)
+	l.Add(Entry{QName: "ads1.example", Verdict: VerdictBlocked, ClientUID: 10201})
+	l.Add(Entry{QName: "ads2.example", Verdict: VerdictBlocked, ClientUID: 10201})
+	l.Add(Entry{QName: "ads3.example", Verdict: VerdictBlocked, ClientUID: 10202})
+	// Ignored: allowed, SNI-only, and UID 0 (unattributed/root).
+	l.Add(Entry{QName: "ok.example", Verdict: VerdictAllowed, ClientUID: 10202})
+	l.Add(Entry{QName: "sni.example", Verdict: VerdictBlocked, ClientUID: 10203, Source: "sni"})
+	l.Add(Entry{QName: "root.example", Verdict: VerdictBlocked, ClientUID: 0})
+
+	got := l.TopBlockedUIDs(10)
+	if len(got) != 2 || got[0] != (UIDCount{UID: 10201, Count: 2}) || got[1] != (UIDCount{UID: 10202, Count: 1}) {
+		t.Fatalf("TopBlockedUIDs = %+v, want [10201:2 10202:1]", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "stats.json")
+	if err := l.SaveStats(path); err != nil {
+		t.Fatalf("SaveStats: %v", err)
+	}
+	reloaded := newTestLog(t, 16)
+	if err := reloaded.LoadStats(path); err != nil {
+		t.Fatalf("LoadStats: %v", err)
+	}
+	got2 := reloaded.TopBlockedUIDs(10)
+	if len(got2) != 2 || got2[0] != (UIDCount{UID: 10201, Count: 2}) || got2[1] != (UIDCount{UID: 10202, Count: 1}) {
+		t.Fatalf("reloaded TopBlockedUIDs = %+v, want [10201:2 10202:1]", got2)
+	}
+
+	if err := reloaded.ResetStats(path); err != nil {
+		t.Fatalf("ResetStats: %v", err)
+	}
+	if after := reloaded.TopBlockedUIDs(10); len(after) != 0 {
+		t.Fatalf("TopBlockedUIDs after ResetStats = %+v, want empty", after)
 	}
 }

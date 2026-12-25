@@ -61,10 +61,19 @@ const MaxTrackedDomains = 4096
 // MaxTrackedFilters caps the distinct subscription IDs tracked in filterHits.
 const MaxTrackedFilters = 256
 
+// MaxTrackedUIDs caps the distinct Android app UIDs tracked in uidBlocked.
+const MaxTrackedUIDs = 256
+
 // DomainCount is one entry of the top-domains ranking.
 type DomainCount struct {
 	Domain string
 	Count  uint64
+}
+
+// UIDCount is one entry of the top blocked apps (by client UID) ranking.
+type UIDCount struct {
+	UID   int
+	Count uint64
 }
 
 // Entry is one query log record. It intentionally holds only primitives so
@@ -156,6 +165,7 @@ type Log struct {
 	blockedDomains map[string]uint64
 	unblockedSDK   map[string]uint64
 	filterHits     map[string]uint64
+	uidBlocked     map[int]uint64
 }
 
 // New creates a log with the given ring capacity. A capacity <= 0 selects
@@ -170,6 +180,7 @@ func New(capacity int) *Log {
 		blockedDomains: make(map[string]uint64),
 		unblockedSDK:   make(map[string]uint64),
 		filterHits:     make(map[string]uint64),
+		uidBlocked:     make(map[int]uint64),
 	}
 }
 
@@ -235,10 +246,18 @@ func (l *Log) Add(e Entry) bool {
 	if l.filterHits == nil {
 		l.filterHits = make(map[string]uint64)
 	}
+	if l.uidBlocked == nil {
+		l.uidBlocked = make(map[int]uint64)
+	}
 	if e.Source != "sni" {
 		if id := strings.TrimSpace(e.ListID); id != "" {
 			if _, exists := l.filterHits[id]; exists || len(l.filterHits) < MaxTrackedFilters {
 				l.filterHits[id]++
+			}
+		}
+		if e.Verdict == VerdictBlocked && e.ClientUID > 0 {
+			if _, exists := l.uidBlocked[e.ClientUID]; exists || len(l.uidBlocked) < MaxTrackedUIDs {
+				l.uidBlocked[e.ClientUID]++
 			}
 		}
 	}
@@ -392,6 +411,7 @@ type persistedStats struct {
 	Blocked    uint64            `json:"blocked"`
 	Allowed    uint64            `json:"allowed"`
 	FilterHits map[string]uint64 `json:"filter_hits,omitempty"`
+	UIDBlocked map[int]uint64    `json:"uid_blocked,omitempty"`
 }
 
 // isoWeekStart returns the local Monday 00:00 of the ISO week named by week
@@ -462,6 +482,7 @@ func (l *Log) ensureCurrentWeekLocked() {
 	clear(l.blockedDomains)
 	clear(l.unblockedSDK)
 	clear(l.filterHits)
+	clear(l.uidBlocked)
 	l.week = cur
 	l.dirty = true
 }
@@ -523,6 +544,22 @@ func (l *Log) LoadStats(path string) error {
 			}
 		}
 	}
+	if len(s.UIDBlocked) > 0 {
+		if l.uidBlocked == nil {
+			l.uidBlocked = make(map[int]uint64, len(s.UIDBlocked))
+		}
+		for uid, count := range s.UIDBlocked {
+			if uid <= 0 || count == 0 {
+				continue
+			}
+			if _, exists := l.uidBlocked[uid]; !exists && len(l.uidBlocked) >= MaxTrackedUIDs {
+				continue
+			}
+			if count > l.uidBlocked[uid] {
+				l.uidBlocked[uid] = count
+			}
+		}
+	}
 	l.savedTotal = s.Total
 	l.savedWeek = s.Week
 	l.dirty = l.total != s.Total || l.blocked != s.Blocked || l.allowed != s.Allowed
@@ -566,12 +603,22 @@ func (l *Log) saveStats(path string, write func(string, persistedStats) error) e
 			}
 		}
 	}
+	var uidBlocked map[int]uint64
+	if len(l.uidBlocked) > 0 {
+		uidBlocked = make(map[int]uint64, len(l.uidBlocked))
+		for uid, count := range l.uidBlocked {
+			if uid > 0 && count > 0 {
+				uidBlocked[uid] = count
+			}
+		}
+	}
 	s := persistedStats{
 		Week:       l.week,
 		Total:      l.total,
 		Blocked:    l.blocked,
 		Allowed:    l.allowed,
 		FilterHits: filterHits,
+		UIDBlocked: uidBlocked,
 	}
 	l.mu.Unlock()
 
@@ -620,6 +667,7 @@ func (l *Log) resetStats(path string, write func(string, persistedStats) error) 
 	clear(l.blockedDomains)
 	clear(l.unblockedSDK)
 	clear(l.filterHits)
+	clear(l.uidBlocked)
 	l.week = isoWeekNow()
 	// The zeroed counters are not on disk yet: stay dirty until a write
 	// succeeds, whatever path this call got (an empty path used to record the
@@ -714,6 +762,40 @@ func (l *Log) FilterHits() map[string]uint64 {
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	return out
+}
+
+// TopBlockedUIDs returns the most frequently blocked client UIDs for the
+// current ISO week, sorted descending by block count (<= 0 means all tracked).
+func (l *Log) TopBlockedUIDs(limit int) []UIDCount {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.week != "" {
+		if cur := isoWeekNow(); l.week != cur && shouldRollOver(l.week, cur) {
+			return nil
+		}
+	}
+	if len(l.uidBlocked) == 0 {
+		return nil
+	}
+	out := make([]UIDCount, 0, len(l.uidBlocked))
+	for uid, count := range l.uidBlocked {
+		if uid > 0 && count > 0 {
+			out = append(out, UIDCount{UID: uid, Count: count})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].UID < out[j].UID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return out
 }

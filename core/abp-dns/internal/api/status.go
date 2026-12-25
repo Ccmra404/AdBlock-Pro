@@ -24,6 +24,7 @@ var apiCapabilities = []string{
 	"filter_hits",
 	"aaaa_ipv4_preferred",
 	"upstream_health",
+	"top_blocked_uids",
 }
 
 func currentCapabilities() []string {
@@ -142,20 +143,37 @@ func (s *Server) handleNativeStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type topUIDJSON struct {
+	UID   int    `json:"uid"`
+	Count uint64 `json:"count"`
+}
+
 type statsResponse struct {
-	TimeUnits               string   `json:"time_units"`
-	TopQueriedDomains       []any    `json:"top_queried_domains"`
-	TopBlockedDomains       []any    `json:"top_blocked_domains"`
-	TopClients              []any    `json:"top_clients"`
-	DNSQueries              []uint64 `json:"dns_queries"`
-	BlockedFiltering        []uint64 `json:"blocked_filtering"`
-	NumDNSQueries           uint64   `json:"num_dns_queries"`
-	NumBlockedFiltering     uint64   `json:"num_blocked_filtering"`
+	TimeUnits               string            `json:"time_units"`
+	TopQueriedDomains       []any             `json:"top_queried_domains"`
+	TopBlockedDomains       []any             `json:"top_blocked_domains"`
+	TopBlockedUIDs          []topUIDJSON      `json:"top_blocked_uids,omitempty"`
+	TopClients              []any             `json:"top_clients"`
+	DNSQueries              []uint64          `json:"dns_queries"`
+	BlockedFiltering        []uint64          `json:"blocked_filtering"`
+	NumDNSQueries           uint64            `json:"num_dns_queries"`
+	NumBlockedFiltering     uint64            `json:"num_blocked_filtering"`
 	NumReplacedSafebrowsing int               `json:"num_replaced_safebrowsing"`
 	NumReplacedParental     int               `json:"num_replaced_parental"`
 	AvgProcessingTime       float64           `json:"avg_processing_time"`
 	UnblockedSDKCounts      map[string]uint64 `json:"unblocked_sdk_counts,omitempty"`
 	FilterHits              map[string]uint64 `json:"filter_hits,omitempty"`
+}
+
+func uidCountsJSON(entries []querylog.UIDCount) []topUIDJSON {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]topUIDJSON, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, topUIDJSON{UID: entry.UID, Count: entry.Count})
+	}
+	return out
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -170,6 +188,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		TimeUnits:               "seconds",
 		TopQueriedDomains:       domainCountsJSON(s.opts.QueryLog.TopQueried(20)),
 		TopBlockedDomains:       domainCountsJSON(s.opts.QueryLog.TopBlocked(20)),
+		TopBlockedUIDs:          uidCountsJSON(s.opts.QueryLog.TopBlockedUIDs(20)),
 		TopClients:              []any{},
 		DNSQueries:              series,
 		BlockedFiltering:        blockedSeries,
