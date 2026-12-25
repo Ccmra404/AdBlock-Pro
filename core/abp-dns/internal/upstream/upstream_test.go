@@ -1437,6 +1437,67 @@ func TestDoTStalePooledConnRedialsTransparently(t *testing.T) {
 	}
 }
 
+func TestExchangeCoalescesConcurrentCacheMisses(t *testing.T) {
+	var hits atomic.Int64
+	gate := make(chan struct{})
+	firstHit := make(chan struct{}, 1)
+	addr := startUDP(t, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		if hits.Add(1) == 1 {
+			select {
+			case firstHit <- struct{}{}:
+			default:
+			}
+		}
+		<-gate
+		_ = w.WriteMsg(answerA(req, "192.0.2.210", 60))
+	}))
+
+	c, err := New(Config{
+		Servers: []string{addr},
+		Timeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	const waiters = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, waiters)
+	for i := 0; i < waiters; i++ {
+		id := uint16(1000 + i)
+		wg.Add(1)
+		go func(txID uint16) {
+			defer wg.Done()
+			q := query("coalesce.example", dns.TypeA)
+			q.Id = txID
+			resp, err := c.Exchange(context.Background(), q)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if resp.Id != txID {
+				errs <- fmt.Errorf("resp.Id = %d, want %d", resp.Id, txID)
+				return
+			}
+			if got := firstA(t, resp); got != "192.0.2.210" {
+				errs <- fmt.Errorf("A = %s, want 192.0.2.210", got)
+			}
+		}(id)
+	}
+	<-firstHit
+	time.Sleep(40 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("upstream hits = %d, want 1 (coalesced across %d concurrent callers)", got, waiters)
+	}
+}
+
 func TestAutoHealThresholdDebounceAndPreservesCache(t *testing.T) {
 	var bootstrapQueries atomic.Int64
 	bootstrapAddr := startUDP(t, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {

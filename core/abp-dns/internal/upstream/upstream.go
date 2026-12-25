@@ -137,6 +137,16 @@ type Client struct {
 	// now overrides time.Now in tests; nil uses time.Now.
 	now       func() time.Time
 	closeOnce sync.Once
+	// inflightMu coalesces concurrent cache-miss queries for the same question
+	// so cold starts and network switches send one upstream query instead of N.
+	inflightMu sync.Mutex
+	inflight   map[cacheKey]*inflightCall
+}
+
+type inflightCall struct {
+	done chan struct{}
+	resp *dns.Msg
+	err  error
 }
 
 // ErrClosed is returned after Close.
@@ -327,6 +337,10 @@ func (c *Client) Exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 			}
 			return msg, nil
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return c.exchangeCoalesced(ctx, req)
 	}
 
 	resp, err := c.query(ctx, req)
@@ -337,10 +351,71 @@ func (c *Client) Exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 		return nil, err
 	}
 	c.recordSuccess()
-	if c.cache != nil {
-		c.cache.Put(req.Question[0], resp)
-	}
 	return resp, nil
+}
+
+// exchangeCoalesced collapses concurrent cache-miss lookups for the same DNS
+// question into one upstream exchange. Followers wait on the leader's result,
+// clone the response with their own transaction ID, and retry once if the
+// leader's context was cancelled while the follower is still active.
+func (c *Client) exchangeCoalesced(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
+	key := keyFromQuestion(req.Question[0])
+	for {
+		c.inflightMu.Lock()
+		if call, ok := c.inflight[key]; ok {
+			c.inflightMu.Unlock()
+			select {
+			case <-call.done:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if call.err != nil {
+				// If the leader's caller cancelled, retry as a fresh leader
+				// instead of failing still-active followers.
+				if errors.Is(call.err, context.Canceled) && ctx.Err() == nil {
+					continue
+				}
+				return nil, call.err
+			}
+			if call.resp == nil {
+				return nil, errors.New("upstream: empty response")
+			}
+			clone := call.resp.Copy()
+			clone.Id = req.Id
+			return clone, nil
+		}
+		if c.inflight == nil {
+			c.inflight = make(map[cacheKey]*inflightCall)
+		}
+		call := &inflightCall{done: make(chan struct{})}
+		c.inflight[key] = call
+		c.inflightMu.Unlock()
+
+		resp, err := c.query(ctx, req)
+		if err != nil {
+			c.recordFailure()
+		} else {
+			c.recordSuccess()
+			if c.cache != nil {
+				c.cache.Put(req.Question[0], resp)
+			}
+		}
+		// Store a detached copy for followers so the leader returning resp
+		// directly cannot race with follower Copy() reads.
+		if err == nil && resp != nil {
+			call.resp = resp.Copy()
+		}
+		call.err = err
+		c.inflightMu.Lock()
+		delete(c.inflight, key)
+		c.inflightMu.Unlock()
+		close(call.done)
+
+		if err != nil {
+			return nil, err
+		}
+		return resp, nil
+	}
 }
 
 // ExchangePlain resolves req through plaintext UDP/TCP endpoints only and
