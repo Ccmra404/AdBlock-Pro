@@ -1729,3 +1729,139 @@ func TestLoadBalanceFastPeerSkipsHedge(t *testing.T) {
 		t.Fatalf("counts = (%d, %d), want (1, 0) without triggering hedge", p0.count.Load(), p1.count.Load())
 	}
 }
+
+func TestLoadBalanceFailsOverOnRetryableRcode(t *testing.T) {
+	for _, rcode := range []int{dns.RcodeServerFailure, dns.RcodeRefused} {
+		t.Run(dns.RcodeToString[rcode], func(t *testing.T) {
+			badH := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+				m := new(dns.Msg)
+				m.SetRcode(req, rcode)
+				return m
+			}}
+			goodH := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.41", 60) }}
+			badAddr := startUDP(t, badH)
+			goodAddr := startUDP(t, goodH)
+
+			c, err := New(Config{
+				Mode:       ModeLoadBalance,
+				Servers:    []string{badAddr, goodAddr},
+				Timeout:    time.Second,
+				HedgeDelay: 200 * time.Millisecond,
+				CacheSize:  -1,
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer c.Close()
+
+			resp, err := c.Exchange(context.Background(), query("retryable.example", dns.TypeA))
+			if err != nil {
+				t.Fatalf("Exchange: %v", err)
+			}
+			if resp.Rcode != dns.RcodeSuccess || firstA(t, resp) != "192.0.2.41" {
+				t.Fatalf("got rcode=%d answer=%v, want NOERROR 192.0.2.41", resp.Rcode, resp.Answer)
+			}
+			if badH.count.Load() != 1 || goodH.count.Load() != 1 {
+				t.Fatalf("counts = (%d, %d), want (1, 1)", badH.count.Load(), goodH.count.Load())
+			}
+		})
+	}
+}
+
+func TestLoadBalanceDoesNotFailOverOnNXDOMAIN(t *testing.T) {
+	nxH := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		m := new(dns.Msg)
+		m.SetRcode(req, dns.RcodeNameError)
+		return m
+	}}
+	goodH := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.42", 60) }}
+	nxAddr := startUDP(t, nxH)
+	goodAddr := startUDP(t, goodH)
+
+	c, err := New(Config{
+		Mode:       ModeLoadBalance,
+		Servers:    []string{nxAddr, goodAddr},
+		Timeout:    time.Second,
+		HedgeDelay: 200 * time.Millisecond,
+		CacheSize:  -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	resp, err := c.Exchange(context.Background(), query("missing.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("Exchange: %v", err)
+	}
+	if resp.Rcode != dns.RcodeNameError {
+		t.Fatalf("rcode = %d, want NXDOMAIN", resp.Rcode)
+	}
+	if goodH.count.Load() != 0 {
+		t.Fatalf("backup peer hit %d times on NXDOMAIN, want 0", goodH.count.Load())
+	}
+}
+
+func TestParallelPrefersHealthyOverFastSERVFAIL(t *testing.T) {
+	badH := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		m := new(dns.Msg)
+		m.SetRcode(req, dns.RcodeServerFailure)
+		return m
+	}}
+	goodH := &mockHandler{
+		delay: 40 * time.Millisecond,
+		fn:    func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.43", 60) },
+	}
+	badAddr := startUDP(t, badH)
+	goodAddr := startUDP(t, goodH)
+
+	c, err := New(Config{
+		Mode:      ModeParallel,
+		Servers:   []string{badAddr, goodAddr},
+		Timeout:   time.Second,
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	resp, err := c.Exchange(context.Background(), query("parallel-sf.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("Exchange: %v", err)
+	}
+	if resp.Rcode != dns.RcodeSuccess || firstA(t, resp) != "192.0.2.43" {
+		t.Fatalf("got rcode=%d answer=%v, want NOERROR 192.0.2.43", resp.Rcode, resp.Answer)
+	}
+}
+
+func TestFallbackRecoversFromPrimarySERVFAIL(t *testing.T) {
+	primaryH := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		m := new(dns.Msg)
+		m.SetRcode(req, dns.RcodeServerFailure)
+		return m
+	}}
+	fallbackH := &mockHandler{fn: func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.44", 60) }}
+	primaryAddr := startUDP(t, primaryH)
+	fallbackAddr := startUDP(t, fallbackH)
+
+	c, err := New(Config{
+		Mode:      ModeLoadBalance,
+		Servers:   []string{primaryAddr},
+		Fallbacks: []string{fallbackAddr},
+		Timeout:   time.Second,
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	resp, err := c.Exchange(context.Background(), query("fallback-sf.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("Exchange: %v", err)
+	}
+	if resp.Rcode != dns.RcodeSuccess || firstA(t, resp) != "192.0.2.44" {
+		t.Fatalf("got rcode=%d answer=%v, want NOERROR 192.0.2.44", resp.Rcode, resp.Answer)
+	}
+}

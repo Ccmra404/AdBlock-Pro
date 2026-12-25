@@ -545,18 +545,36 @@ func (c *Client) recordSuccess() {
 
 func (c *Client) query(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 	resp, err := c.queryEndpoints(ctx, c.servers, req)
-	if err == nil {
+	if err == nil && resp != nil && !isRetryableRcode(resp) {
 		return resp, nil
 	}
-	primaryErr := err
-	if len(c.fallbacks) == 0 {
+	if len(c.fallbacks) == 0 || ctx.Err() != nil {
+		if err == nil && resp != nil {
+			return resp, nil
+		}
 		return nil, err
 	}
-	resp, ferr := c.queryEndpoints(ctx, c.fallbacks, req)
-	if ferr == nil {
+	fresp, ferr := c.queryEndpoints(ctx, c.fallbacks, req)
+	if ferr == nil && fresp != nil && !isRetryableRcode(fresp) {
+		return fresp, nil
+	}
+	if err == nil && resp != nil {
 		return resp, nil
 	}
-	return nil, fmt.Errorf("upstream: primary failed: %w; fallback failed: %w", primaryErr, ferr)
+	if ferr == nil && fresp != nil {
+		return fresp, nil
+	}
+	return nil, fmt.Errorf("upstream: primary failed: %w; fallback failed: %w", err, ferr)
+}
+
+// isRetryableRcode reports whether a DNS reply indicates a transient upstream
+// failure (SERVFAIL or REFUSED) that another peer or fallback may resolve
+// cleanly. Authoritative negative replies such as NXDOMAIN are never retried.
+func isRetryableRcode(msg *dns.Msg) bool {
+	if msg == nil {
+		return false
+	}
+	return msg.Rcode == dns.RcodeServerFailure || msg.Rcode == dns.RcodeRefused
 }
 
 func (c *Client) queryEndpoints(ctx context.Context, eps []*endpoint, req *dns.Msg) (*dns.Msg, error) {
@@ -724,6 +742,7 @@ func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg)
 	ordered = append(ordered, penalized...)
 
 	var lastErr error
+	var retryableResp *dns.Msg
 	nextIdx := 0
 	// Hedged fast failover: when at least two peers exist and the first does
 	// not answer within hedgeDelay, race the second peer in parallel so one
@@ -731,7 +750,10 @@ func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg)
 	if len(ordered) >= 2 && c.hedgeDelay > 0 {
 		resp, err, tried := c.exchangeHedgedPair(ctx, ordered[0], ordered[1], req)
 		if err == nil && resp != nil {
-			return resp, nil
+			if !isRetryableRcode(resp) {
+				return resp, nil
+			}
+			retryableResp = resp
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -743,7 +765,13 @@ func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg)
 	for i := nextIdx; i < len(ordered); i++ {
 		resp, err := c.exchangeEndpoint(ctx, ordered[i], req)
 		if err == nil && resp != nil {
-			return resp, nil
+			if !isRetryableRcode(resp) {
+				return resp, nil
+			}
+			if retryableResp == nil {
+				retryableResp = resp
+			}
+			continue
 		}
 		if err == nil {
 			err = errors.New("empty response")
@@ -752,6 +780,9 @@ func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+	}
+	if retryableResp != nil {
+		return retryableResp, nil
 	}
 	return nil, fmt.Errorf("upstream: all servers failed: %w", lastErr)
 }
@@ -790,6 +821,7 @@ func (c *Client) exchangeHedgedPair(ctx context.Context, primary, backup *endpoi
 	}()
 
 	var lastErr error
+	var retryableResp *dns.Msg
 	pending := 2
 	c0, c1 := ch0, ch1
 	for pending > 0 {
@@ -800,7 +832,13 @@ func (c *Client) exchangeHedgedPair(ctx context.Context, primary, backup *endpoi
 			c0 = nil
 			pending--
 			if res.err == nil && res.resp != nil {
-				return res.resp, nil, 2
+				if !isRetryableRcode(res.resp) {
+					return res.resp, nil, 2
+				}
+				if retryableResp == nil {
+					retryableResp = res.resp
+				}
+				continue
 			}
 			if res.err != nil {
 				lastErr = res.err
@@ -811,7 +849,13 @@ func (c *Client) exchangeHedgedPair(ctx context.Context, primary, backup *endpoi
 			c1 = nil
 			pending--
 			if res.err == nil && res.resp != nil {
-				return res.resp, nil, 2
+				if !isRetryableRcode(res.resp) {
+					return res.resp, nil, 2
+				}
+				if retryableResp == nil {
+					retryableResp = res.resp
+				}
+				continue
 			}
 			if res.err != nil {
 				lastErr = res.err
@@ -819,6 +863,9 @@ func (c *Client) exchangeHedgedPair(ctx context.Context, primary, backup *endpoi
 				lastErr = errors.New("empty response")
 			}
 		}
+	}
+	if retryableResp != nil {
+		return retryableResp, nil, 2
 	}
 	if lastErr == nil {
 		lastErr = errors.New("no upstream response")
@@ -845,6 +892,7 @@ func (c *Client) raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Ms
 	}
 
 	var first *dns.Msg
+	var retryableResp *dns.Msg
 	var lastErr error
 	for i := 0; i < len(eps); i++ {
 		select {
@@ -854,6 +902,12 @@ func (c *Client) raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Ms
 			if res.err != nil || res.resp == nil {
 				if res.err != nil {
 					lastErr = res.err
+				}
+				continue
+			}
+			if isRetryableRcode(res.resp) {
+				if retryableResp == nil {
+					retryableResp = res.resp
 				}
 				continue
 			}
@@ -870,6 +924,9 @@ func (c *Client) raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Ms
 	}
 	if first != nil {
 		return first, nil
+	}
+	if retryableResp != nil {
+		return retryableResp, nil
 	}
 	if lastErr == nil {
 		lastErr = errors.New("no upstream response")
