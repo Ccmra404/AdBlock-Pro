@@ -104,8 +104,9 @@ rm -f "$abp_mkdir_error"
 [ "$abp_mkdir_failed" -eq 0 ] || fail "Cannot create module data directories."
 # OpenSSL cannot use Android's old-hash CA directory as its native trust store.
 abp_mkdir_p "$DATA_DIR/certs" || fail "Cannot prepare the CA certificate directory."
-cp "$ca_file" "$DATA_DIR/certs/cacert.pem" || fail "Cannot install the CA certificate bundle."
-chmod 644 "$DATA_DIR/certs/cacert.pem" || fail "Cannot read the installed CA certificate bundle."
+cp "$ca_file" "$DATA_DIR/certs/cacert.pem.tmp.$$" || fail "Cannot stage the CA certificate bundle."
+chmod 644 "$DATA_DIR/certs/cacert.pem.tmp.$$" || { rm -f "$DATA_DIR/certs/cacert.pem.tmp.$$"; fail "Cannot read the installed CA certificate bundle."; }
+mv -f "$DATA_DIR/certs/cacert.pem.tmp.$$" "$DATA_DIR/certs/cacert.pem" || { rm -f "$DATA_DIR/certs/cacert.pem.tmp.$$"; fail "Cannot install the CA certificate bundle."; }
 
 # Keep the current package defaults separately from persistent user settings so
 # the WebUI can safely restore a fresh-install state after an overlay upgrade.
@@ -216,8 +217,11 @@ if unzip -l "$ZIPFILE" | grep -Eq '^[[:space:]]*[0-9]+[[:space:]].*[[:space:]]de
 fi
 : > "$MODPATH/skip_mount"
 abp_mkdir_p "$DATA_DIR/.install/bin" "$DATA_DIR/bin" || fail "Cannot prepare the abp-dns upgrade directory."
-cp "$CURL" "$DATA_DIR/bin/curl" || fail "Cannot install the bundled curl binary."
-chmod 755 "$DATA_DIR/bin/curl" || fail "Cannot make the bundled curl binary executable."
+# Stage curl into .install/bin and replace atomically so an in-flight background
+# curl (auto-update / WebUI / App poll) never fails module upgrade with ETXTBSY.
+cp "$CURL" "$DATA_DIR/.install/bin/curl" || fail "Cannot stage the bundled curl binary."
+chmod 755 "$DATA_DIR/.install/bin/curl" || fail "Cannot make the bundled curl binary executable."
+mv -f "$DATA_DIR/.install/bin/curl" "$DATA_DIR/bin/curl" || fail "Cannot install the bundled curl binary."
 unzip -oq "$ZIPFILE" "bin/adblock-bootstrap" -d "$DATA_DIR/.install" || fail "Missing per-device setup helper."
 [ -s "$DATA_DIR/.install/bin/adblock-bootstrap" ] || fail "The per-device setup helper is empty."
 chmod 700 "$DATA_DIR/.install/bin/adblock-bootstrap" || fail "Cannot prepare setup helper."

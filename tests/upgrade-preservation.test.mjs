@@ -82,3 +82,9 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     assert.equal(readFileSync(path.join(runtime, 'scripts/compat.sh'), 'utf8'), readFileSync(path.join(module, 'scripts/compat.sh'), 'utf8'));
   });
 }
+
+test('customize.sh replaces bundled curl atomically via rename to avoid ETXTBSY during upgrades', () => {
+  const src = readFileSync(new URL('../customize.sh', import.meta.url), 'utf8');
+  assert.ok(!src.includes('cp "$CURL" "$DATA_DIR/bin/curl"'), 'must not overwrite live $DATA_DIR/bin/curl in place');
+  assert.ok(src.includes('mv -f "$DATA_DIR/.install/bin/curl" "$DATA_DIR/bin/curl"'), 'must atomically mv staged curl into place');
+});
