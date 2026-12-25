@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
@@ -172,6 +174,9 @@ fun RulesScreen(
     }
 
     val deviceBrand = module?.deviceBrand.orEmpty()
+    val healthFindings = remember(subscriptions, filterHits) {
+        auditRuleHealth(subscriptions, filterHits)
+    }
     val sortedCatalogItems = remember(catalog, deviceBrand) {
         val items = catalog?.items.orEmpty()
         if (deviceBrand.isBlank()) items
@@ -622,6 +627,17 @@ fun RulesScreen(
             }
         }
 
+        // Rule Health Audit (zero-su, zero-%, only shown when actionable findings exist)
+        if (healthFindings.isNotEmpty()) {
+            item(key = "rule_health") {
+                RuleHealthCard(
+                    findings = healthFindings,
+                    enabled = !updatingRules && busyAction == null,
+                    onDisable = { sub -> onToggleSubscription(sub, false) },
+                )
+            }
+        }
+
         // My Active Subscriptions (`dns_filter_json` 1:1)
         item(key = "subs_header") {
             DualSectionTitle("我的订阅（${subscriptions.size} 项）")
@@ -969,6 +985,92 @@ private fun CatalogItemRow(
             selected = !alreadyAdded && !item.isShared,
             onClick = { if (!busy && (!alreadyAdded || item.isShared)) onAdd() },
         )
+    }
+}
+
+@Composable
+private fun RuleHealthCard(
+    findings: List<RuleHealthFinding>,
+    enabled: Boolean,
+    onDisable: (ActiveSubscription) -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val hasBroken = findings.any { it.kind == RuleHealthKind.BROKEN }
+
+    DualCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "规则体检 · 发现 ${findings.size} 项可优化",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (hasBroken) tokens.red else tokens.onCanvas,
+                )
+                Text(
+                    text = findings.first().title + if (findings.size > 1) " 等 ${findings.size} 项" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = tokens.onCanvasSecondary,
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column {
+                DualDivider()
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    findings.forEachIndexed { idx, item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = if (item.kind == RuleHealthKind.BROKEN) tokens.red else tokens.onCanvas,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = item.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.onCanvasSecondary,
+                                )
+                            }
+                            if (item.canDisable) {
+                                FilterPillButton(
+                                    label = "停用",
+                                    selected = false,
+                                    enabled = enabled,
+                                    onClick = { onDisable(item.subscription) },
+                                )
+                            }
+                        }
+                        if (idx < findings.lastIndex) DualDivider()
+                    }
+                }
+            }
+        }
     }
 }
 
