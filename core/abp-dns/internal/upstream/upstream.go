@@ -181,6 +181,11 @@ const (
 	// before racing a second healthy peer in parallel to hide packet loss and
 	// stalled sockets on weak mobile networks.
 	defaultHedgeDelay = 400 * time.Millisecond
+	// dotMaxIdleConns and dotIdleTTL bound the per-endpoint DoT idle pool so
+	// warm DoT queries reuse TLS connections without keeping dead mobile NAT
+	// sockets open indefinitely.
+	dotMaxIdleConns = 4
+	dotIdleTTL      = 25 * time.Second
 )
 
 // EndpointHealth is a read-only snapshot of one primary upstream's live health
@@ -889,6 +894,11 @@ const (
 	endpointHTTPS
 )
 
+type pooledTLSConn struct {
+	conn   *dns.Conn
+	idleAt time.Time
+}
+
 type endpoint struct {
 	raw     string
 	kind    endpointKind
@@ -905,6 +915,9 @@ type endpoint struct {
 	// bootstrap servers instead of the system resolver.
 	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
 	tlsConfig   *tls.Config
+	tlsPoolMu   sync.Mutex
+	tlsPool     []pooledTLSConn
+	tlsGen      uint64
 	// unhealthyUntil stores a UnixNano deadline until which load_balance
 	// deprioritizes this endpoint after a connection error.
 	unhealthyUntil atomic.Int64
@@ -1011,9 +1024,12 @@ func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, erro
 		hc := cfg.HTTPClient
 		if hc == nil {
 			transport := &http.Transport{
-				TLSClientConfig:   cloneTLSConfig(cfg.TLSConfig),
-				ForceAttemptHTTP2: true,
-				DialContext:       cfg.dialContext(timeout),
+				TLSClientConfig:     cloneTLSConfig(cfg.TLSConfig),
+				ForceAttemptHTTP2:   true,
+				MaxIdleConnsPerHost: 4,
+				IdleConnTimeout:     60 * time.Second,
+				TLSHandshakeTimeout: timeout,
+				DialContext:         cfg.dialContext(timeout),
 			}
 			hc = &http.Client{Transport: transport, Timeout: timeout}
 		}
@@ -1070,17 +1086,64 @@ func newUDPEndpoint(raw, addr string, timeout time.Duration, dialer *net.Dialer)
 	}
 }
 
-// resetConnections drops idle keep-alive connections held by the endpoint.
-// DoT and TCP exchanges dial a fresh connection for every query, so only the
-// DoH HTTP transport can keep a socket alive; closing its idle pool makes the
-// next exchange dial through the current network instead of a dead one.
+// resetConnections drops idle keep-alive connections held by the endpoint
+// (both DoH HTTP transport pools and pooled DoT TLS sockets) so the next
+// exchange dials through the current network instead of a dead one.
 func (e *endpoint) resetConnections() {
-	if e == nil || e.http == nil {
+	if e == nil {
 		return
 	}
-	// http.Client.CloseIdleConnections closes the idle connections of the
-	// client's transport, including a caller-supplied one.
-	e.http.CloseIdleConnections()
+	if e.http != nil {
+		// http.Client.CloseIdleConnections closes the idle connections of the
+		// client's transport, including a caller-supplied one.
+		e.http.CloseIdleConnections()
+	}
+	e.tlsPoolMu.Lock()
+	e.tlsGen++
+	stale := e.tlsPool
+	e.tlsPool = nil
+	e.tlsPoolMu.Unlock()
+	for _, p := range stale {
+		_ = p.conn.Close()
+	}
+}
+
+func (e *endpoint) takeTLSConn() (*dns.Conn, uint64) {
+	now := time.Now()
+	var expired []*dns.Conn
+	var chosen *dns.Conn
+	e.tlsPoolMu.Lock()
+	gen := e.tlsGen
+	for len(e.tlsPool) > 0 {
+		last := e.tlsPool[len(e.tlsPool)-1]
+		e.tlsPool = e.tlsPool[:len(e.tlsPool)-1]
+		if now.Sub(last.idleAt) <= dotIdleTTL {
+			chosen = last.conn
+			break
+		}
+		expired = append(expired, last.conn)
+	}
+	e.tlsPoolMu.Unlock()
+	for _, c := range expired {
+		_ = c.Close()
+	}
+	return chosen, gen
+}
+
+func (e *endpoint) putTLSConn(conn *dns.Conn, gen uint64) {
+	if conn == nil {
+		return
+	}
+	keep := false
+	e.tlsPoolMu.Lock()
+	if e.tlsGen == gen && len(e.tlsPool) < dotMaxIdleConns {
+		e.tlsPool = append(e.tlsPool, pooledTLSConn{conn: conn, idleAt: time.Now()})
+		keep = true
+	}
+	e.tlsPoolMu.Unlock()
+	if !keep {
+		_ = conn.Close()
+	}
 }
 
 func (e *endpoint) exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
@@ -1112,11 +1175,35 @@ func (e *endpoint) exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error)
 	}
 }
 
-// exchangeTLS performs one DNS-over-TLS exchange. The connection is dialed
-// through the bootstrap resolver so a host name never depends on
-// /etc/resolv.conf, while the TLS ServerName keeps certificate validation tied
-// to the configured name.
+// exchangeTLS performs one DNS-over-TLS exchange, reusing a pooled idle TLS
+// connection when available and transparently redialing once if a pooled
+// socket was closed while idle. Fresh connections are dialed through the
+// bootstrap resolver so a host name never depends on /etc/resolv.conf.
 func (e *endpoint) exchangeTLS(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
+	deadline, ok := ctx.Deadline()
+	maxDeadline := time.Now().Add(e.timeout)
+	if !ok || maxDeadline.Before(deadline) {
+		deadline = maxDeadline
+	}
+	if pooled, gen := e.takeTLSConn(); pooled != nil {
+		if err := pooled.SetDeadline(deadline); err == nil {
+			if err := pooled.WriteMsg(req); err == nil {
+				if resp, err := pooled.ReadMsg(); err == nil && resp != nil && resp.Id == req.Id {
+					e.putTLSConn(pooled, gen)
+					return resp, nil
+				}
+			}
+		}
+		_ = pooled.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+
+	e.tlsPoolMu.Lock()
+	gen := e.tlsGen
+	e.tlsPoolMu.Unlock()
+
 	dial := e.dialContext
 	if dial == nil {
 		if e.dialer != nil {
@@ -1129,11 +1216,6 @@ func (e *endpoint) exchangeTLS(ctx context.Context, req *dns.Msg) (*dns.Msg, err
 	if err != nil {
 		return nil, err
 	}
-	deadline, ok := ctx.Deadline()
-	maxDeadline := time.Now().Add(e.timeout)
-	if !ok || maxDeadline.Before(deadline) {
-		deadline = maxDeadline
-	}
 	tlsConn := tls.Client(rawConn, e.tlsConfig)
 	if err := tlsConn.SetDeadline(deadline); err != nil {
 		_ = tlsConn.Close()
@@ -1144,13 +1226,19 @@ func (e *endpoint) exchangeTLS(ctx context.Context, req *dns.Msg) (*dns.Msg, err
 		return nil, fmt.Errorf("upstream: TLS handshake with %s: %w", e.addr, err)
 	}
 	conn := &dns.Conn{Conn: tlsConn}
-	defer conn.Close()
 	if err := conn.WriteMsg(req); err != nil {
+		_ = conn.Close()
 		return nil, err
 	}
 	resp, err := conn.ReadMsg()
 	if err != nil {
+		_ = conn.Close()
 		return nil, err
+	}
+	if resp != nil && resp.Id == req.Id {
+		e.putTLSConn(conn, gen)
+	} else {
+		_ = conn.Close()
 	}
 	return resp, nil
 }
@@ -1202,8 +1290,14 @@ func ensurePort(hostport, defaultPort string) string {
 }
 
 func cloneTLSConfig(in *tls.Config) *tls.Config {
+	var out *tls.Config
 	if in != nil {
-		return in.Clone()
+		out = in.Clone()
+	} else {
+		out = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12}
+	if out.ClientSessionCache == nil {
+		out.ClientSessionCache = tls.NewLRUClientSessionCache(32)
+	}
+	return out
 }
