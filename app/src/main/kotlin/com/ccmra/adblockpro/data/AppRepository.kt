@@ -575,17 +575,32 @@ class AppRepository(
     }
 
     suspend fun loadPersonalLists(): Triple<List<String>, List<String>, String?> = withContext(io) {
-        val black = Shell.run("sh $WEBUI_CONFIG list-blacklist", 4_000L, maxOutput = 262_144)
-        val white = Shell.run("sh $WEBUI_CONFIG list-whitelist", 4_000L, maxOutput = 262_144)
-        val err = when {
-            !black.ok -> AppDataParsers.friendlyError(black.error.ifBlank { "读取个人拦截名单失败" })
-            !white.ok -> AppDataParsers.friendlyError(white.error.ifBlank { "读取个人放行名单失败" })
-            else -> null
+        // Fetch both lists in one root shell invocation to halve su spawns on the Lists tab.
+        val res = Shell.run(
+            "[ -r $WEBUI_CONFIG ] || exit 1; sh $WEBUI_CONFIG list-blacklist; echo __ABP_LIST_SEP__; sh $WEBUI_CONFIG list-whitelist; true",
+            4_500L,
+            maxOutput = 524_288,
+        )
+        if (!res.ok) {
+            return@withContext Triple(
+                emptyList(),
+                emptyList(),
+                AppDataParsers.friendlyError(res.error.ifBlank { "读取个人名单失败" }),
+            )
+        }
+        val sep = "\n__ABP_LIST_SEP__\n"
+        val body = res.stdout
+        val (rawBlack, rawWhite) = when {
+            body.contains(sep) -> body.substringBefore(sep) to body.substringAfter(sep)
+            body.startsWith("__ABP_LIST_SEP__") -> "" to body.removePrefix("__ABP_LIST_SEP__").trimStart('\r', '\n')
+            body.endsWith("__ABP_LIST_SEP__") || body.endsWith("__ABP_LIST_SEP__\n") ->
+                body.substringBefore("__ABP_LIST_SEP__") to ""
+            else -> body to ""
         }
         Triple(
-            if (black.ok) AppDataParsers.parseDomainList(black.stdout) else emptyList(),
-            if (white.ok) AppDataParsers.parseDomainList(white.stdout) else emptyList(),
-            err,
+            AppDataParsers.parseDomainList(rawBlack),
+            AppDataParsers.parseDomainList(rawWhite),
+            null,
         )
     }
 
@@ -850,21 +865,39 @@ class AppRepository(
     // ---- Native Deep Settings Subpages (Zero-WebView) ----
 
     suspend fun loadTrustedWifi(withCurrent: Boolean = true): TrustedWifiState = withContext(io) {
-        val listRes = Shell.run("sh $BINDHOSTS_SCRIPT --get-trusted-wifi", 4_000L)
-        if (!listRes.ok) {
+        val cmd = if (withCurrent) {
+            "sh $BINDHOSTS_SCRIPT --get-trusted-wifi || exit \$?; echo __ABP_WIFI_SEP__; sh $BINDHOSTS_SCRIPT --current-wifi-ssid 2>/dev/null || true"
+        } else {
+            "sh $BINDHOSTS_SCRIPT --get-trusted-wifi"
+        }
+        val res = Shell.run(cmd, 5_000L)
+        if (!res.ok) {
             return@withContext TrustedWifiState(
                 loaded = false,
-                error = AppDataParsers.friendlyError(listRes.error.ifBlank { "无法读取信任 Wi-Fi 列表" }),
+                error = AppDataParsers.friendlyError(res.error.ifBlank { "无法读取信任 Wi-Fi 列表" }),
             )
         }
-        val list = AppDataParsers.parseTrustedWifiList(listRes.stdout)
-        val current = if (withCurrent) {
-            val curRes = Shell.run("sh $BINDHOSTS_SCRIPT --current-wifi-ssid", 3_500L)
-            if (curRes.ok) curRes.stdout.trim().take(64) else ""
+        val rawList: String
+        val rawCur: String
+        if (withCurrent) {
+            val out = res.stdout
+            val idx = out.indexOf("__ABP_WIFI_SEP__")
+            if (idx >= 0) {
+                rawList = out.substring(0, idx)
+                rawCur = out.substring(idx + "__ABP_WIFI_SEP__".length)
+            } else {
+                rawList = out
+                rawCur = ""
+            }
         } else {
-            ""
+            rawList = res.stdout
+            rawCur = ""
         }
-        TrustedWifiState(currentSsid = current, ssids = list, loaded = true)
+        TrustedWifiState(
+            currentSsid = rawCur.trim().take(64),
+            ssids = AppDataParsers.parseTrustedWifiList(rawList),
+            loaded = true,
+        )
     }
 
     suspend fun saveTrustedWifi(ssids: List<String>, successMsg: String): ActionResult = withContext(io) {
