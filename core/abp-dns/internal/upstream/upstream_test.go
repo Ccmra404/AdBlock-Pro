@@ -1865,3 +1865,65 @@ func TestFallbackRecoversFromPrimarySERVFAIL(t *testing.T) {
 		t.Fatalf("got rcode=%d answer=%v, want NOERROR 192.0.2.44", resp.Rcode, resp.Answer)
 	}
 }
+
+func TestServeStaleOnUpstreamFailureWhenOptimisticDisabled(t *testing.T) {
+	var mode atomic.Int32 // 0 = healthy, 1 = SERVFAIL, 2 = bad txid (transport error)
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		switch mode.Load() {
+		case 1:
+			m := new(dns.Msg)
+			m.SetRcode(req, dns.RcodeServerFailure)
+			return m
+		case 2:
+			m := new(dns.Msg)
+			m.SetReply(req)
+			m.Id = req.Id ^ 0xFFFF
+			return m
+		default:
+			return answerA(req, "192.0.2.45", 1)
+		}
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{
+		Servers:         []string{addr},
+		Timeout:         300 * time.Millisecond,
+		OptimisticCache: boolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	q := query("rfc8767.example", dns.TypeA)
+	if resp, err := c.Exchange(ctx, q); err != nil || firstA(t, resp) != "192.0.2.45" {
+		t.Fatalf("prime failed: resp=%v err=%v", resp, err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+
+	// SERVFAIL from upstream falls back to the expired cache entry with stale TTL.
+	mode.Store(1)
+	resp, err := c.Exchange(ctx, query("rfc8767.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("stale fallback on SERVFAIL failed: %v", err)
+	}
+	if resp.Rcode != dns.RcodeSuccess || firstA(t, resp) != "192.0.2.45" {
+		t.Fatalf("got rcode=%d answer=%v, want stale 192.0.2.45", resp.Rcode, resp.Answer)
+	}
+	if ttl := resp.Answer[0].Header().Ttl; ttl != 5 {
+		t.Fatalf("stale TTL = %d, want 5", ttl)
+	}
+
+	// Transport failure also falls back to the retained stale entry.
+	mode.Store(2)
+	resp, err = c.Exchange(ctx, query("rfc8767.example", dns.TypeA))
+	if err != nil || firstA(t, resp) != "192.0.2.45" {
+		t.Fatalf("stale fallback on transport error: resp=%v err=%v", resp, err)
+	}
+
+	// Network reset invalidates stale fallback across networks.
+	c.ResetNetwork()
+	if _, err := c.Exchange(ctx, query("rfc8767.example", dns.TypeA)); err == nil {
+		t.Fatal("expected error after ResetNetwork invalidated stale cache")
+	}
+}
