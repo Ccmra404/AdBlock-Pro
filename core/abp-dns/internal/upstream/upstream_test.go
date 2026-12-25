@@ -1315,6 +1315,128 @@ func TestDoTConnErrorRecoversOnNextQuery(t *testing.T) {
 	}
 }
 
+func TestDoTConnectionReuseAndReset(t *testing.T) {
+	cert, pool := newTestCert(t)
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	if err != nil {
+		t.Fatalf("listen tls: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var accepted atomic.Int64
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			go func(c net.Conn) {
+				defer c.Close()
+				dc := &dns.Conn{Conn: c}
+				for {
+					req, err := dc.ReadMsg()
+					if err != nil {
+						return
+					}
+					if err := dc.WriteMsg(answerA(req, "192.0.2.203", 60)); err != nil {
+						return
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	c, err := New(Config{
+		Servers:   []string{"tls://" + ln.Addr().String()},
+		Timeout:   2 * time.Second,
+		TLSConfig: &tls.Config{RootCAs: pool, ServerName: "dns.test", MinVersion: tls.VersionTLS12},
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	for i := 0; i < 3; i++ {
+		resp, err := c.Exchange(context.Background(), query("dot-reuse.example", dns.TypeA))
+		if err != nil {
+			t.Fatalf("query %d: %v", i, err)
+		}
+		if got := firstA(t, resp); got != "192.0.2.203" {
+			t.Fatalf("query %d A = %s, want 192.0.2.203", i, got)
+		}
+	}
+	if got := accepted.Load(); got != 1 {
+		t.Fatalf("TLS connections accepted = %d, want 1 (reused)", got)
+	}
+
+	c.ResetNetwork()
+	if _, err := c.Exchange(context.Background(), query("dot-after-reset.example", dns.TypeA)); err != nil {
+		t.Fatalf("after ResetNetwork: %v", err)
+	}
+	if got := accepted.Load(); got != 2 {
+		t.Fatalf("TLS connections after ResetNetwork = %d, want 2", got)
+	}
+}
+
+func TestDoTStalePooledConnRedialsTransparently(t *testing.T) {
+	cert, pool := newTestCert(t)
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	if err != nil {
+		t.Fatalf("listen tls: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var accepted atomic.Int64
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			go func(c net.Conn) {
+				// Answer exactly one query then close, leaving the client pool
+				// holding a peer-closed socket for the next exchange.
+				defer c.Close()
+				dc := &dns.Conn{Conn: c}
+				req, err := dc.ReadMsg()
+				if err != nil {
+					return
+				}
+				_ = dc.WriteMsg(answerA(req, "192.0.2.204", 60))
+			}(conn)
+		}
+	}()
+
+	c, err := New(Config{
+		Servers:   []string{"tls://" + ln.Addr().String()},
+		Timeout:   2 * time.Second,
+		TLSConfig: &tls.Config{RootCAs: pool, ServerName: "dns.test", MinVersion: tls.VersionTLS12},
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	if _, err := c.Exchange(context.Background(), query("dot-stale-1.example", dns.TypeA)); err != nil {
+		t.Fatalf("first query: %v", err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	resp, err := c.Exchange(context.Background(), query("dot-stale-2.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("second query should transparently redial: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.204" {
+		t.Fatalf("second query A = %s, want 192.0.2.204", got)
+	}
+	if got := accepted.Load(); got != 2 {
+		t.Fatalf("accepted connections = %d, want 2", got)
+	}
+}
+
 func TestAutoHealThresholdDebounceAndPreservesCache(t *testing.T) {
 	var bootstrapQueries atomic.Int64
 	bootstrapAddr := startUDP(t, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
