@@ -98,43 +98,27 @@ class AppRepository(
         null
     }
 
-    /** Checks whether the active module (preferring pending modules_update) bundles a newer companion APK. */
-    suspend fun checkBundledCompanionUpdate(context: Context): BundledCompanionUpdate? = withContext(io) {
+    /** Resolves whether the module snapshot bundles a newer companion APK without spawning `su`. */
+    fun resolveBundledCompanionUpdate(context: Context, module: ModuleStatus?): BundledCompanionUpdate? {
+        if (module == null) return null
         val installedCode = try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
             else @Suppress("DEPRECATION") info.versionCode.toLong()
         } catch (_: Exception) {
-            return@withContext null
+            return null
         }
-        if (installedCode <= 0L) return@withContext null
-        val cmd = """
-            md=/data/adb/modules/bindhosts_personal
-            if [ -d /data/adb/modules_update/bindhosts_personal ] && [ ! -f /data/adb/modules_update/bindhosts_personal/remove ] && [ ! -f /data/adb/modules_update/bindhosts_personal/disable ]; then
-              md=/data/adb/modules_update/bindhosts_personal
-            fi
-            if [ -s "${'$'}md/scripts/install-companion.sh" ] && { [ -s "${'$'}md/AdBlock-Pro.apk" ] || [ -s "${'$'}md/bin/companion.apk" ]; }; then
-              bv=$(cat "${'$'}md/companion.version" 2>/dev/null | tr -d ' \r\n')
-              case "${'$'}bv" in ''|*[!0-9]*) ;; *) printf '%s\t%s\n' "${'$'}bv" "${'$'}md/scripts/install-companion.sh" ;; esac
-            fi
-        """.trimIndent()
-        val res = Shell.run(cmd, 3_000L)
-        if (!res.ok) return@withContext null
-        val line = res.stdout.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
-            ?: return@withContext BundledCompanionUpdate(installedVersionCode = installedCode)
-        val parts = line.split('\t', limit = 2)
-        val bundledCode = parts.getOrNull(0)?.toLongOrNull() ?: 0L
-        val script = parts.getOrNull(1)?.takeIf { it in ALLOWED_COMPANION_SCRIPTS }.orEmpty()
-        BundledCompanionUpdate(
+        if (installedCode <= 0L) return null
+        return BundledCompanionUpdate(
             installedVersionCode = installedCode,
-            bundledVersionCode = bundledCode,
-            scriptPath = script,
+            bundledVersionCode = module.bundledCompanionVersion,
+            scriptPath = module.bundledCompanionScript,
         )
     }
 
     /** Launches detached self-upgrade via the module's audited `install-companion.sh --detach`. */
     suspend fun installBundledCompanion(scriptPath: String): ActionResult = withContext(io) {
-        if (scriptPath !in ALLOWED_COMPANION_SCRIPTS) {
+        if (scriptPath !in ModuleStatusParser.ALLOWED_COMPANION_SCRIPTS) {
             return@withContext ActionResult(false, "伴侣安装脚本路径无效")
         }
         val res = Shell.run("sh $scriptPath --detach", 8_000L)
@@ -1255,10 +1239,6 @@ private const val CURL = "/data/adb/adblockpro/bin/curl"
 private const val CURL_ARGS =
     "--unix-socket /data/adb/adblockpro/run/abp-dns.sock --max-time 2 -fsS"
 private const val API = "http://localhost/api/v1"
-private val ALLOWED_COMPANION_SCRIPTS = setOf(
-    "/data/adb/modules/bindhosts_personal/scripts/install-companion.sh",
-    "/data/adb/modules_update/bindhosts_personal/scripts/install-companion.sh",
-)
 private fun parseModulePropVersion(raw: String): Pair<String, Int>? {
     var version = ""
     var code = 0
@@ -1291,4 +1271,15 @@ private const val EXTENDED_MODULE_STATUS_CMD =
         "grep -E '^(enable_ipv6_dns|block_ipv6_dns|block_httpdns|block_dot_853|notice_enabled|per_app_tproxy)=' " +
         "/data/adb/adblockpro/settings.conf 2>/dev/null || true; " +
         "grep -E '^(version|versionCode)=' $MODULE_DIR/module.prop 2>/dev/null || true; " +
-        "printf 'notice_dismissed='; tr '\\n' ',' < /data/adb/adblockpro/notice/dismissed 2>/dev/null || true; echo"
+        "printf 'notice_dismissed='; tr '\\n' ',' < /data/adb/adblockpro/notice/dismissed 2>/dev/null || true; echo; " +
+        "md=$MODULE_DIR; " +
+        "if [ -d /data/adb/modules_update/bindhosts_personal ] && " +
+        "[ ! -f /data/adb/modules_update/bindhosts_personal/remove ] && " +
+        "[ ! -f /data/adb/modules_update/bindhosts_personal/disable ]; then " +
+        "md=/data/adb/modules_update/bindhosts_personal; fi; " +
+        "if [ -s \"\$md/scripts/install-companion.sh\" ] && " +
+        "{ [ -s \"\$md/AdBlock-Pro.apk\" ] || [ -s \"\$md/bin/companion.apk\" ]; }; then " +
+        "bv=\$(cat \"\$md/companion.version\" 2>/dev/null | tr -d ' \\r\\n'); " +
+        "case \"\$bv\" in ''|*[!0-9]*) ;; *) " +
+        "printf 'bundled_companion_version=%s\\nbundled_companion_script=%s\\n' \"\$bv\" \"\$md/scripts/install-companion.sh\" ;; esac; " +
+        "fi; true"

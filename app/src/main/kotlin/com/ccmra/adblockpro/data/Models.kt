@@ -191,6 +191,8 @@ data class ModuleStatus(
     val dnsCacheEntries: Int = 0,
     val dnsHealth: String = "",
     val deviceBrand: String = "",
+    val bundledCompanionVersion: Long = 0L,
+    val bundledCompanionScript: String = "",
     val subscriptions: List<ActiveSubscription> = emptyList(),
     val history: List<RuleHistoryEntry> = emptyList(),
     val statsQueriesTotal: Long? = null,

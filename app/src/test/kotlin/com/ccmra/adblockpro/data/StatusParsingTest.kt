@@ -114,6 +114,26 @@ class ModuleStatusParserTest {
         assertFalse(status.noticeEnabled)
         assertEquals(setOf("2026-12-poll", "n_2"), status.noticeDismissedIds)
     }
+
+    @Test
+    fun `parses bundled companion update fields and rejects untrusted script paths`() {
+        val valid = ModuleStatusParser.parse(
+            "bundled_companion_version=150600\n" +
+                "bundled_companion_script=/data/adb/modules_update/bindhosts_personal/scripts/install-companion.sh\n",
+        )
+        assertEquals(150600L, valid.bundledCompanionVersion)
+        assertEquals(
+            "/data/adb/modules_update/bindhosts_personal/scripts/install-companion.sh",
+            valid.bundledCompanionScript,
+        )
+
+        val rejected = ModuleStatusParser.parse(
+            "bundled_companion_version=-5\n" +
+                "bundled_companion_script=/data/local/tmp/evil.sh\n",
+        )
+        assertEquals(0L, rejected.bundledCompanionVersion)
+        assertEquals("", rejected.bundledCompanionScript)
+    }
 }
 
 class CoreStatusParserTest {
