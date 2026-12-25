@@ -128,6 +128,7 @@ import com.ccmra.adblockpro.data.RuleCatalog
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.data.TopDomainStat
+import com.ccmra.adblockpro.data.TopUidStat
 import com.ccmra.adblockpro.data.UpdateCheckResult
 import com.ccmra.adblockpro.ui.screens.AiSettingsModal
 import com.ccmra.adblockpro.ui.screens.AppFilterModal
@@ -188,6 +189,7 @@ fun AdBlockProApp(
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var snapshot by remember { mutableStateOf<Snapshot?>(null) }
     var topBlockedDomains by remember { mutableStateOf<List<TopDomainStat>>(emptyList()) }
+    var topBlockedUids by remember { mutableStateOf<List<TopUidStat>>(emptyList()) }
     var filterHits by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var overviewLoading by remember { mutableStateOf(true) }
     var busyAction by remember { mutableStateOf<String?>(null) }
@@ -327,6 +329,7 @@ fun AdBlockProApp(
             val top = runCatching { repository.loadTopDomains() }.getOrNull()
             if (top != null) {
                 topBlockedDomains = top.blocked
+                topBlockedUids = top.blockedUids
                 filterHits = top.filterHits
             }
         }
@@ -337,6 +340,7 @@ fun AdBlockProApp(
             sourcesSnapshot = repository.loadRuleSources()
             runCatching { repository.loadTopDomains() }.getOrNull()?.let { top ->
                 topBlockedDomains = top.blocked
+                topBlockedUids = top.blockedUids
                 filterHits = top.filterHits
             }
         }
@@ -562,6 +566,8 @@ fun AdBlockProApp(
                         overviewLoading = overviewLoading,
                         hasIpv6Dns = hasIpv6Dns,
                         topBlocked = topBlockedDomains,
+                        topBlockedUids = topBlockedUids,
+                        installedApps = installedApps,
                         bundledCompanionUpdate = bundledCompanionUpdate,
                         busyAction = busyAction,
                         isWide = isWide,
@@ -594,6 +600,18 @@ fun AdBlockProApp(
                             pendingQueryLogToken++
                             currentTab = MainTab.LISTS
                             queryLogVerdict = null
+                        },
+                        onInspectUidInQueryLog = { uid ->
+                            selectedUid = uid
+                            pendingQueryLogDomain = null
+                            queryLogVerdict = "blocked"
+                            currentTab = MainTab.LISTS
+                            refreshQueryLog(uid, "blocked")
+                        },
+                        onEnsureInstalledApps = {
+                            if (installedApps.isEmpty()) {
+                                scope.launch { installedApps = repository.loadInstalledApps(context) }
+                            }
                         },
                         onShowMessage = ::showMessage,
                         onRunDiagnose = ::startDiagnose,
