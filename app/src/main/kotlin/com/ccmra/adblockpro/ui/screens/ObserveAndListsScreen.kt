@@ -197,6 +197,7 @@ fun ObserveAndListsScreen(
     onRefreshQueryLog: () -> Unit,
     onSelectQueryLogVerdict: (verdict: String?, refresh: Boolean) -> Unit = { _, _ -> },
     onToggleQueryLogEnabled: (Boolean) -> Unit,
+    onClearQueryLog: () -> Unit = {},
     onAddPersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
     onRemovePersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
     onImportPersonalText: (targetBlock: Boolean, text: String) -> Unit,
@@ -1047,6 +1048,7 @@ fun ObserveAndListsScreen(
                         },
                         onRefresh = onRefreshQueryLog,
                         onToggleQueryLogEnabled = onToggleQueryLogEnabled,
+                        onClearQueryLog = onClearQueryLog,
                         onQuickBlock = { onAddPersonalDomain(true, it) },
                         onQuickAllow = { onAddPersonalDomain(false, it) },
                         onInspectEntry = { detailQueryTarget = it },
@@ -1705,6 +1707,7 @@ private fun LiveStreamSection(
     onOpenFalsePositiveWizard: () -> Unit,
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
+    onClearQueryLog: () -> Unit = {},
     onQuickBlock: (String) -> Unit,
     onQuickAllow: (String) -> Unit,
     onInspectEntry: (QueryLogEntry) -> Unit,
@@ -1774,6 +1777,34 @@ private fun LiveStreamSection(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (entries.isNotEmpty()) {
+                    val isBusy = busyAction != null
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = !isBusy) { onClearQueryLog() },
+                        shape = RoundedCornerShape(999.dp),
+                        color = tokens.cardHigh,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "清空记录",
+                                tint = tokens.onCanvasSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "清空",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.onCanvasSecondary,
+                            )
+                        }
+                    }
                 }
                 if (queryLogEnabled != null) {
                     val isBusy = busyAction != null
