@@ -242,6 +242,7 @@ func TestAppSessionAndListenerWhitelist(t *testing.T) {
 		{http.MethodGet, "/api/v1/health", nil},
 		{http.MethodGet, "/api/v1/status", nil},
 		{http.MethodGet, "/api/v1/stats", nil},
+		{http.MethodGet, "/api/v1/dns_info", nil},
 		{http.MethodGet, "/api/v1/querylog_config", nil},
 		{http.MethodPost, "/api/v1/querylog_config", map[string]any{"enabled": false}},
 		{http.MethodPost, "/api/v1/querylog/clear", struct{}{}},
@@ -737,5 +738,56 @@ func TestAppListenerFilteringCheckHostAndQueryLogConfig(t *testing.T) {
 			t.Fatalf("wrong uid %s %s = %d, want 403", tc.method, tc.path, st)
 		}
 		env.peerUID.Store(10123)
+	}
+}
+
+func TestAppListenerDNSInfoAndTestUpstream(t *testing.T) {
+	env := newAppTestEnv(t, func(opts *Options) {
+		opts.TestDNS = func(_ context.Context, servers []string) map[string]string {
+			out := make(map[string]string, len(servers))
+			for _, s := range servers {
+				out[s] = "OK"
+			}
+			return out
+		}
+	})
+	resp := env.issueSession(10123)
+
+	status, raw := env.appRequest(http.MethodGet, "/api/v1/dns_info", nil, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/dns_info = %d (%s)", status, raw)
+	}
+	var info dnsInfoJSON
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatalf("decode dns_info: %v", err)
+	}
+	if len(info.Upstream) == 0 || info.Mode == "" {
+		t.Fatalf("unexpected dns_info payload: %+v", info)
+	}
+
+	status, raw = env.appRequest(http.MethodPost, "/api/v1/test_upstream_dns", testUpstreamRequest{
+		Upstream:  []string{"223.5.5.5"},
+		Bootstrap: []string{"119.29.29.29"},
+	}, resp.Token)
+	if status != http.StatusOK {
+		t.Fatalf("POST /api/v1/test_upstream_dns = %d (%s)", status, raw)
+	}
+	var results map[string]string
+	if err := json.Unmarshal(raw, &results); err != nil {
+		t.Fatalf("decode test_upstream_dns: %v", err)
+	}
+	if results["223.5.5.5"] != "OK" || results["223.5.5.5:53"] != "OK" {
+		t.Fatalf("unexpected test results: %+v", results)
+	}
+
+	if st, _ := env.appRequest(http.MethodPost, "/api/v1/test_upstream_dns", testUpstreamRequest{}, resp.Token); st != http.StatusBadRequest {
+		t.Fatalf("empty upstream test = %d, want 400", st)
+	}
+	if st, _ := env.appRequest(http.MethodGet, "/api/v1/dns_info", nil, ""); st != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated dns_info = %d, want 401", st)
+	}
+	env.peerUID.Store(10999)
+	if st, _ := env.appRequest(http.MethodPost, "/api/v1/test_upstream_dns", testUpstreamRequest{Upstream: []string{"223.5.5.5"}}, resp.Token); st != http.StatusForbidden {
+		t.Fatalf("wrong uid test_upstream_dns = %d, want 403", st)
 	}
 }
