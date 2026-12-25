@@ -1093,7 +1093,7 @@ logs_found=0
             if (seg ~ /^[0-9]+$/) dup = seg
           }
           uh = "none"
-          if (match(buf, /"upstream_health"[[:space:]]*:[[:space:]]*\[[^\]]*\]/)) {
+          if (match(buf, /"upstream_health"[[:space:]]*:[[:space:]]*\[[^]]*\]/)) {
             arr = substr(buf, RSTART, RLENGTH)
             total = 0; pen = 0; min_ms = -1; max_ms = 0; fails = 0
             rest = arr

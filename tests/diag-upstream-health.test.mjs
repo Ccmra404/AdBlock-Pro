@@ -9,6 +9,8 @@ import { rootFixture, shellPath } from './shell-fixture.mjs';
 const diagSource = readFileSync(new URL('../scripts/diag-export.sh', import.meta.url), 'utf8');
 
 test('diag-export --summary aggregates upstream_health and duplicate_rules without leaking private DoH URLs or IPv6 brackets', (t) => {
+  // Android BusyBox awk (strict POSIX ERE) treats backslash literally inside [...].
+  assert.ok(!diagSource.includes('[^\\]]'), 'diag-export.sh must use POSIX [^]] instead of GNU [^\\]]');
   const f = rootFixture(t);
   f.addBusybox('Magisk');
   const dir = f.dir;
