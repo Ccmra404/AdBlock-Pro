@@ -91,6 +91,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.ccmra.adblockpro.data.AiAnalysisItem
 import com.ccmra.adblockpro.data.AppDataParsers
+import com.ccmra.adblockpro.data.AppScopedRules
 import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.ObservationDomain
 import com.ccmra.adblockpro.data.QueryLogEntry
@@ -178,6 +179,7 @@ fun ObserveAndListsScreen(
     aiError: String? = null,
     blacklist: List<String>,
     whitelist: List<String>,
+    appRules: Map<Int, List<String>> = emptyMap(),
     personalListsError: String? = null,
     sharedRules: List<String>,
     sharedRulesError: String? = null,
@@ -204,6 +206,7 @@ fun ObserveAndListsScreen(
     onClearQueryLog: () -> Unit = {},
     onAddPersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
     onRemovePersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
+    onSetAppScopedRule: ((uid: Int, appLabel: String, domain: String, allow: Boolean?) -> Unit)? = null,
     onImportPersonalText: (targetBlock: Boolean, text: String) -> Unit,
     onExportPersonalRules: () -> Unit,
     onOpenSharedRules: () -> Unit,
@@ -378,6 +381,7 @@ fun ObserveAndListsScreen(
 
     val appsByUid = remember(installedApps) { installedApps.associateBy { it.uid } }
     val selectedLiveApp = selectedUid?.let { appsByUid[it] }
+    val supportsAppRules = snapshot?.core?.hasCapability("app_rules") == true && onSetAppScopedRule != null
     val currentDomains = if (listTab == 0) blacklist else whitelist
     val currentListHasOrigins = remember(currentDomains, domainOrigins) {
         currentDomains.any { !domainOrigins[AppDataParsers.normalizeDomain(it)].isNullOrEmpty() }
@@ -1383,6 +1387,80 @@ fun ObserveAndListsScreen(
             }
         }
 
+        // 3.5 Per-App Scoped DNS Override Rules (shown when present)
+        if (appRules.isNotEmpty()) {
+            item(key = "per_app_rules") {
+                val flatAppRules = remember(appRules, appsByUid) {
+                    buildList {
+                        appRules.entries.sortedBy { it.key }.forEach { (uid, lines) ->
+                            val label = appsByUid[uid]?.label ?: "UID $uid"
+                            lines.forEach { raw ->
+                                AppScopedRules.parseRuleEntry(raw)?.let { entry ->
+                                    add(Triple(uid, label, entry))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (flatAppRules.isNotEmpty()) {
+                    DualCard(insidePadding = PaddingValues(14.dp)) {
+                        Text(
+                            text = "分应用专属规则 (${flatAppRules.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.onCanvas,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "仅对对应应用生效，优先级高于全局订阅，不影响其他应用拦截。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        flatAppRules.forEachIndexed { idx, (uid, label, entry) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = entry.domain,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = tokens.onCanvas,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "$label · ${if (entry.allow) "仅此应用放行" else "仅此应用拦截"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (entry.allow) tokens.green else tokens.red,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (onSetAppScopedRule != null) {
+                                    IconButton(
+                                        onClick = { onSetAppScopedRule(uid, label, entry.domain, null) },
+                                        enabled = busyAction == null,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "删除分应用规则",
+                                            tint = tokens.red,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (idx < flatAppRules.lastIndex) DualDivider()
+                        }
+                    }
+                }
+            }
+        }
+
         // 4. Collapsible Import Rules (1:1 with WebUI paste-import)
         item(key = "import_rules") {
             DualCard {
@@ -1503,12 +1581,23 @@ fun ObserveAndListsScreen(
                 loading = queryLoading,
                 selectedApp = selectedLiveApp,
                 whitelist = whitelist,
+                appScopedRulesForSelected = selectedLiveApp?.uid?.let(appRules::get).orEmpty(),
                 subscriptionNames = subscriptionNames,
                 busy = busyAction != null,
                 onOpenAppPicker = { showFalsePositiveAppPicker = true },
                 onClearAppCache = { app -> clearCacheTarget = app },
                 onExcludeApp = if (onExcludeApp != null) {
                     { app -> excludeAppTarget = app }
+                } else {
+                    null
+                },
+                onAllowDomainForApp = if (supportsAppRules) {
+                    { app, domain -> onSetAppScopedRule?.invoke(app.uid, app.label, domain, true) }
+                } else {
+                    null
+                },
+                onRevokeDomainForApp = if (supportsAppRules) {
+                    { app, domain -> onSetAppScopedRule?.invoke(app.uid, app.label, domain, null) }
                 } else {
                     null
                 },
@@ -1652,25 +1741,42 @@ fun ObserveAndListsScreen(
     }
 
     detailQueryTarget?.let { entry ->
+        val detailApp = appsByUid[entry.clientUid]
+        val detailAppVerdict = if (supportsAppRules && entry.clientUid > 0) {
+            AppScopedRules.findDomainVerdict(appRules[entry.clientUid].orEmpty(), entry.domain)
+        } else {
+            null
+        }
         QueryDetailModal(
             entry = entry,
-            app = appsByUid[entry.clientUid],
+            app = detailApp,
             subscriptionName = entry.filterId.takeIf { it > 0L }?.let(subscriptionNames::get),
             aiRunning = aiRunning,
             observationRunning = observationRunning,
             busy = busyAction != null,
+            supportsAppScopedRule = supportsAppRules && entry.clientUid > 0,
+            appScopedVerdict = detailAppVerdict,
             onCopy = { label, value ->
                 onShowMessage("已复制$label：$value")
             },
             onBlock = {
                 detailQueryTarget = null
-                recordOriginsForApp(listOf(entry.domain), appsByUid[entry.clientUid] ?: selectedLiveApp)
+                recordOriginsForApp(listOf(entry.domain), detailApp ?: selectedLiveApp)
                 onAddPersonalDomain(true, entry.domain)
             },
             onAllow = {
                 detailQueryTarget = null
-                recordOriginsForApp(listOf(entry.domain), appsByUid[entry.clientUid] ?: selectedLiveApp)
+                recordOriginsForApp(listOf(entry.domain), detailApp ?: selectedLiveApp)
                 onAddPersonalDomain(false, entry.domain)
+            },
+            onSetAppScopedRule = if (supportsAppRules && entry.clientUid > 0) {
+                { allow ->
+                    detailQueryTarget = null
+                    val label = detailApp?.label ?: "UID ${entry.clientUid}"
+                    onSetAppScopedRule?.invoke(entry.clientUid, label, entry.domain, allow)
+                }
+            } else {
+                null
             },
             onAiAnalyze = {
                 detailQueryTarget = null
@@ -2350,9 +2456,12 @@ private fun QueryDetailModal(
     aiRunning: Boolean,
     observationRunning: Boolean,
     busy: Boolean,
+    supportsAppScopedRule: Boolean = false,
+    appScopedVerdict: Boolean? = null,
     onCopy: (label: String, value: String) -> Unit,
     onBlock: () -> Unit,
     onAllow: () -> Unit,
+    onSetAppScopedRule: ((Boolean?) -> Unit)? = null,
     onAiAnalyze: () -> Unit,
     onShareExternalAi: () -> Unit = {},
     onCopyExternalAi: () -> Unit = {},
@@ -2441,6 +2550,23 @@ private fun QueryDetailModal(
                         selected = false,
                         onClick = onCopyExternalAi,
                     )
+                    if (supportsAppScopedRule && onSetAppScopedRule != null) {
+                        if (appScopedVerdict != null) {
+                            FilterPillButton(
+                                label = "撤销本应用规则",
+                                selected = false,
+                                enabled = !busy,
+                                onClick = { onSetAppScopedRule(null) },
+                            )
+                        } else {
+                            FilterPillButton(
+                                label = if (entry.blocked) "仅此应用放行" else "仅此应用拦截",
+                                selected = true,
+                                enabled = !busy,
+                                onClick = { onSetAppScopedRule(entry.blocked) },
+                            )
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2837,11 +2963,14 @@ private fun FalsePositiveTroubleshootModal(
     loading: Boolean,
     selectedApp: InstalledAppInfo?,
     whitelist: List<String>,
+    appScopedRulesForSelected: List<String> = emptyList(),
     subscriptionNames: Map<Long, String>,
     busy: Boolean,
     onOpenAppPicker: () -> Unit,
     onClearAppCache: ((InstalledAppInfo) -> Unit)? = null,
     onExcludeApp: ((InstalledAppInfo) -> Unit)? = null,
+    onAllowDomainForApp: ((InstalledAppInfo, String) -> Unit)? = null,
+    onRevokeDomainForApp: ((InstalledAppInfo, String) -> Unit)? = null,
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onAllowDomain: (String) -> Unit,
@@ -3093,7 +3222,15 @@ private fun FalsePositiveTroubleshootModal(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                if (candidate.alreadyWhitelisted) {
+                                val appScopedAllowed = selectedApp != null &&
+                                    AppScopedRules.findDomainVerdict(appScopedRulesForSelected, candidate.domain) == true
+                                if (appScopedAllowed) {
+                                    StatusPill(
+                                        text = "仅本应用放行",
+                                        containerColor = tokens.greenContainer,
+                                        contentColor = tokens.onGreenContainer,
+                                    )
+                                } else if (candidate.alreadyWhitelisted) {
                                     val isTrial = candidate.domain in trialAllowedDomains
                                     StatusPill(
                                         text = if (isTrial) "已试放行" else "已放行",
@@ -3127,10 +3264,29 @@ private fun FalsePositiveTroubleshootModal(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                if (!candidate.alreadyWhitelisted) {
+                                val appScopedAllowed = selectedApp != null &&
+                                    AppScopedRules.findDomainVerdict(appScopedRulesForSelected, candidate.domain) == true
+                                if (selectedApp != null && selectedApp.uid > 0 && onAllowDomainForApp != null && onRevokeDomainForApp != null) {
+                                    if (appScopedAllowed) {
+                                        FilterPillButton(
+                                            label = "撤销本应用放行",
+                                            selected = false,
+                                            enabled = !busy,
+                                            onClick = { onRevokeDomainForApp(selectedApp, candidate.domain) },
+                                        )
+                                    } else if (!candidate.alreadyWhitelisted) {
+                                        FilterPillButton(
+                                            label = "仅此应用放行",
+                                            selected = true,
+                                            enabled = !busy,
+                                            onClick = { onAllowDomainForApp(selectedApp, candidate.domain) },
+                                        )
+                                    }
+                                }
+                                if (!candidate.alreadyWhitelisted && !appScopedAllowed) {
                                     FilterPillButton(
                                         label = "试放行",
-                                        selected = true,
+                                        selected = !(selectedApp != null && selectedApp.uid > 0 && onAllowDomainForApp != null),
                                         enabled = !busy,
                                         onClick = {
                                             trialAllowedDomains = trialAllowedDomains + candidate.domain
