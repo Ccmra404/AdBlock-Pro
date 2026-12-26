@@ -451,6 +451,9 @@ bootstrap_net_reconcile() {
         --adg-user "$adg_user" \
         --adg-group "$adg_group" \
         --iptables-bin iptables --ip6tables-bin ip6tables
+      for uid in $app_excluded_uids; do
+        set -- "$@" --exclude-uid "$uid"
+      done
       if bootstrap_ipv6_filter_flag; then
         set -- "$@" --ipv6-filter
       fi
@@ -742,6 +745,7 @@ enable_block_dot_chain() {
     $command -t filter -N "$BLOCK_DOT_CHAIN" >/dev/null 2>&1 || return 1
   fi
   if ! $command -t filter -A "$BLOCK_DOT_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN ||
+     ! append_excluded_uid_returns "$command" filter "$BLOCK_DOT_CHAIN" ||
      ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p tcp --dport 853 -j REJECT --reject-with tcp-reset ||
      ! $command -t filter -A "$BLOCK_DOT_CHAIN" -p udp --dport 853 -j REJECT --reject-with "$udp_reject" ||
      ! $command -t filter -I OUTPUT -j "$BLOCK_DOT_CHAIN"; then

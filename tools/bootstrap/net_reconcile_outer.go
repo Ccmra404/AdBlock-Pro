@@ -59,6 +59,11 @@ func dotEnableCmds(bin, udpReject string, spec reconcileSpec) []reconcileCmd {
 	cmds = append(cmds,
 		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-N", reconcileBlockDoTChain}},
 		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockDoTChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
+	)
+	for _, uid := range spec.ExcludeUIDs {
+		cmds = append(cmds, reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockDoTChain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
+	}
+	cmds = append(cmds,
 		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockDoTChain, "-p", "tcp", "--dport", "853", "-j", "REJECT", "--reject-with", "tcp-reset"}},
 		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockDoTChain, "-p", "udp", "--dport", "853", "-j", "REJECT", "--reject-with", udpReject}},
 		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-I", "OUTPUT", "-j", reconcileBlockDoTChain}},
