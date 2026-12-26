@@ -1,0 +1,215 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path"
+	"strings"
+	"time"
+)
+
+const reconcileRestoreMinBatch = 3
+
+type restoreBatchRunner func(ctx context.Context, restoreBin string, script string) error
+
+// resolveRestoreBin maps an iptables/ip6tables executable name or path to its
+// companion *-restore binary. Returns "" for unrecognized binaries.
+func resolveRestoreBin(iptBin string) string {
+	if iptBin == "" {
+		return ""
+	}
+	base := path.Base(iptBin)
+	var mapped string
+	switch base {
+	case "iptables":
+		mapped = "iptables-restore"
+	case "ip6tables":
+		mapped = "ip6tables-restore"
+	case "iptables-nft":
+		mapped = "iptables-nft-restore"
+	case "ip6tables-nft":
+		mapped = "ip6tables-nft-restore"
+	case "iptables-legacy":
+		mapped = "iptables-legacy-restore"
+	case "ip6tables-legacy":
+		mapped = "ip6tables-legacy-restore"
+	default:
+		return ""
+	}
+	dir := path.Dir(iptBin)
+	if dir == "." && !strings.ContainsRune(iptBin, '/') {
+		return mapped
+	}
+	return path.Join(dir, mapped)
+}
+
+func tokenSafeForRestore(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		if c <= ' ' || c == '"' || c == '\'' || c == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// parseRestoreLine converts one non-ignored iptables/ip6tables reconcileCmd
+// into its (restoreBin, table, restoreLine) components. Returns ok=false for
+// cleanup/non-iptables commands so they execute sequentially as before.
+func parseRestoreLine(cmd reconcileCmd) (restoreBin, table, line string, ok bool) {
+	if cmd.IgnoreError || cmd.RepeatWhileOK || len(cmd.Args) < 5 {
+		return "", "", "", false
+	}
+	restoreBin = resolveRestoreBin(cmd.Args[0])
+	if restoreBin == "" {
+		return "", "", "", false
+	}
+	i := 1
+	// Skip optional -w [sec]
+	if i < len(cmd.Args) && cmd.Args[i] == "-w" {
+		i++
+		if i < len(cmd.Args) && !strings.HasPrefix(cmd.Args[i], "-") {
+			i++
+		}
+	}
+	if i+1 >= len(cmd.Args) || cmd.Args[i] != "-t" {
+		return "", "", "", false
+	}
+	table = cmd.Args[i+1]
+	switch table {
+	case "filter", "nat", "mangle":
+	default:
+		return "", "", "", false
+	}
+	rest := cmd.Args[i+2:]
+	if len(rest) < 2 {
+		return "", "", "", false
+	}
+	for _, tok := range rest {
+		if !tokenSafeForRestore(tok) {
+			return "", "", "", false
+		}
+	}
+	switch rest[0] {
+	case "-N":
+		if len(rest) != 2 {
+			return "", "", "", false
+		}
+		return restoreBin, table, fmt.Sprintf(":%s - [0:0]", rest[1]), true
+	case "-A", "-I":
+		return restoreBin, table, strings.Join(rest, " "), true
+	default:
+		return "", "", "", false
+	}
+}
+
+func buildRestoreScript(table string, lines []string) string {
+	var b strings.Builder
+	b.WriteByte('*')
+	b.WriteString(table)
+	b.WriteByte('\n')
+	for _, l := range lines {
+		b.WriteString(l)
+		b.WriteByte('\n')
+	}
+	b.WriteString("COMMIT\n")
+	return b.String()
+}
+
+func execRestoreBatch(ctx context.Context, restoreBin string, script string) error {
+	if _, err := exec.LookPath(restoreBin); err != nil {
+		return fmt.Errorf("%w: %s", exec.ErrNotFound, restoreBin)
+	}
+	cctx, cancel := context.WithTimeout(ctx, reconcileCmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, restoreBin, "--noflush", "-w", reconcileWaitSec)
+	cmd.Stdin = strings.NewReader(script)
+	cmd.WaitDelay = 250 * time.Millisecond
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if cctx.Err() != nil {
+			return cctx.Err()
+		}
+		msg := truncateUTF8(strings.TrimSpace(string(out)), 200)
+		if msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+		return err
+	}
+	return nil
+}
+
+// applyReconcilePlanWithBatch executes plan.Apply while coalescing consecutive
+// same-(binary, table) iptables/ip6tables creation runs (>= 3 commands) into a
+// single atomic `*-restore --noflush` transaction. Because `*-restore` commits
+// all-or-nothing in the kernel, any failure transparently falls back to running
+// that slice sequentially via run with full rollback guarantees.
+func applyReconcilePlanWithBatch(
+	ctx context.Context,
+	plan reconcilePlan,
+	run reconcileRunner,
+	runBatch restoreBatchRunner,
+) error {
+	if runBatch == nil {
+		return applyReconcilePlan(ctx, plan, run)
+	}
+	rollback := func(failedDesc string, cause error) error {
+		rbCtx, cancel := context.WithTimeout(context.Background(), reconcileTotalLimit)
+		var rbErrs []string
+		for _, rb := range plan.Rollback {
+			if rbErr := runReconcileCmd(rbCtx, rb, run); rbErr != nil && !rb.IgnoreError {
+				rbErrs = append(rbErrs, rbErr.Error())
+			}
+		}
+		cancel()
+		if len(rbErrs) > 0 {
+			return fmt.Errorf("net-reconcile %s failed at %q (rollback incomplete: %s): %w", plan.Mode, failedDesc, strings.Join(rbErrs, "; "), cause)
+		}
+		return fmt.Errorf("net-reconcile %s failed at %q (rolled back): %w", plan.Mode, failedDesc, cause)
+	}
+
+	disabledRestore := make(map[string]bool)
+	i := 0
+	for i < len(plan.Apply) {
+		restoreBin, table, line, ok := parseRestoreLine(plan.Apply[i])
+		if ok && !disabledRestore[restoreBin] {
+			lines := []string{line}
+			j := i + 1
+			for j < len(plan.Apply) {
+				rb, tb, ln, ok2 := parseRestoreLine(plan.Apply[j])
+				if !ok2 || rb != restoreBin || tb != table {
+					break
+				}
+				lines = append(lines, ln)
+				j++
+			}
+			if len(lines) >= reconcileRestoreMinBatch {
+				script := buildRestoreScript(table, lines)
+				if err := runBatch(ctx, restoreBin, script); err == nil {
+					i = j
+					continue
+				}
+				// Atomic restore failed or unavailable: disable batching for
+				// this binary in this run and execute [i, j) sequentially.
+				disabledRestore[restoreBin] = true
+			}
+		}
+
+		cmd := plan.Apply[i]
+		err := runReconcileCmd(ctx, cmd, run)
+		if err != nil {
+			if cmd.IgnoreError && !errors.Is(err, exec.ErrNotFound) {
+				i++
+				continue
+			}
+			return rollback(strings.Join(cmd.Args, " "), err)
+		}
+		i++
+	}
+	return nil
+}
