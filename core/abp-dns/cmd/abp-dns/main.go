@@ -420,6 +420,50 @@ func run(args []string) error {
 		return fmt.Errorf("read auth file: %w", err)
 	}
 
+	var ruleMu sync.Mutex
+	rulesInstalled := false
+	var updateTPROXYExcludeUIDs func([]uint32) error
+	if *tproxyListen != "" {
+		updateTPROXYExcludeUIDs = func(uids []uint32) error {
+			nextRanges := tproxy.BuildUIDRanges(nil, false, tproxy.DefaultMinUID, tproxy.DefaultMaxUID,
+				tproxyExemptRanges(uids, os.Getuid()))
+			ruleMu.Lock()
+			defer ruleMu.Unlock()
+			if !rulesInstalled {
+				if err := tproxy.CleanupPriority(ruleCfg.Priority); err != nil {
+					log.Printf("per-app tproxy: stale policy rule cleanup failed: %v", err)
+				}
+				if err := tproxy.InstallRules(ruleCfg, nextRanges); err != nil {
+					_ = tproxy.RemoveRules(ruleCfg, nextRanges)
+					return err
+				}
+				ruleRanges = nextRanges
+				rulesInstalled = true
+				log.Printf("per-app tproxy: installed %d UID range(s) (excluded=%d) via pref=%d table=%d",
+					len(nextRanges), len(uids), ruleCfg.Priority, ruleCfg.Table)
+				return nil
+			}
+			toAdd, toDel := diffUIDRanges(nextRanges, ruleRanges)
+			if len(toAdd) > 0 {
+				if err := tproxy.InstallRules(ruleCfg, toAdd); err != nil {
+					_ = tproxy.RemoveRules(ruleCfg, toAdd)
+					return err
+				}
+			}
+			if len(toDel) > 0 {
+				if err := tproxy.RemoveRules(ruleCfg, toDel); err != nil {
+					_ = tproxy.InstallRules(ruleCfg, toDel)
+					_ = tproxy.RemoveRules(ruleCfg, toAdd)
+					return err
+				}
+			}
+			ruleRanges = nextRanges
+			log.Printf("per-app tproxy: updated %d UID range(s) (excluded=%d, +%d/-%d) via pref=%d table=%d",
+				len(nextRanges), len(uids), len(toAdd), len(toDel), ruleCfg.Priority, ruleCfg.Table)
+			return nil
+		}
+	}
+
 	control, err := api.New(api.Options{
 		Listen:         listen,
 		UnixSocket:     *controlUnix,
@@ -482,7 +526,8 @@ func run(args []string) error {
 		SNIStatus: func() (bool, int) {
 			return sniObserver.Running(), int(sniObserver.Queue())
 		},
-		TestTimeout: 3 * time.Second,
+		UpdateTPROXYExcludeUIDs: updateTPROXYExcludeUIDs,
+		TestTimeout:             3 * time.Second,
 	})
 	if err != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -514,8 +559,8 @@ func run(args []string) error {
 	// Install the policy rules only after the resolver is fully listening.
 	// A failure is not fatal: without rules the kernel falls through to the
 	// system table, so DNS keeps working (fail-open) until a later restart.
-	rulesInstalled := false
 	if *tproxyListen != "" {
+		ruleMu.Lock()
 		if err := tproxy.CleanupPriority(ruleCfg.Priority); err != nil {
 			log.Printf("per-app tproxy: stale policy rule cleanup failed: %v", err)
 		}
@@ -527,6 +572,7 @@ func run(args []string) error {
 			log.Printf("per-app tproxy: %d UID range(s) routed via pref=%d table=%d bypass-mark=%#x listen=%s",
 				len(ruleRanges), ruleCfg.Priority, ruleCfg.Table, ruleCfg.BypassMark, *tproxyListen)
 		}
+		ruleMu.Unlock()
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -576,10 +622,12 @@ func run(args []string) error {
 	// Remove the rules before the fail-open TUN disappears, so a partially
 	// removed rule set can never point at a device that no longer exists.
 	if *tproxyListen != "" {
+		ruleMu.Lock()
 		var ruleErr error
 		if rulesInstalled {
 			ruleErr = tproxy.RemoveRules(ruleCfg, ruleRanges)
 		}
+		ruleMu.Unlock()
 		// A sweeper pass catches rules a killed previous run left behind.
 		if err := tproxy.CleanupPriority(ruleCfg.Priority); err != nil && ruleErr == nil {
 			ruleErr = err
@@ -707,6 +755,28 @@ func parseUIDList(raw string) ([]uint32, error) {
 		uids = append(uids, uint32(value))
 	}
 	return uids, nil
+}
+
+// diffUIDRanges computes the ranges to install and remove when transitioning
+// from current to next without hitting EEXIST on unchanged ranges.
+func diffUIDRanges(next, current []tproxy.UIDRange) (toAdd, toDel []tproxy.UIDRange) {
+	curSet := make(map[tproxy.UIDRange]struct{}, len(current))
+	for _, r := range current {
+		curSet[r] = struct{}{}
+	}
+	nextSet := make(map[tproxy.UIDRange]struct{}, len(next))
+	for _, r := range next {
+		nextSet[r] = struct{}{}
+		if _, ok := curSet[r]; !ok {
+			toAdd = append(toAdd, r)
+		}
+	}
+	for _, r := range current {
+		if _, ok := nextSet[r]; !ok {
+			toDel = append(toDel, r)
+		}
+	}
+	return toAdd, toDel
 }
 
 // tproxyExemptRanges removes the resolver's own UID and every excluded UID

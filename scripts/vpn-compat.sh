@@ -791,6 +791,50 @@ silent_cache_clear() {
   return 0
 }
 
+# Push updated excluded UIDs to the running abp-dns core when per-app TPROXY
+# owns the kernel policy rules (pref 9000). Without this, excluding an app in
+# Settings would not take effect on IPv4 port-53 DNS until the next restart.
+sync_tproxy_exclusions() {
+  local app_filter uids_raw uid json_uids sock curl_bin url auth http_code
+  [ "${per_app_dns_mode:-redirect}" = tproxy ] || return 0
+  app_filter=$AGH_DIR/scripts/app-filter.sh
+  uids_raw=''
+  if [ -r "$app_filter" ]; then
+    uids_raw=$("$BB" sh "$app_filter" uids) || return 1
+  fi
+  json_uids=''
+  for uid in $uids_raw; do
+    case "$uid" in ''|*[!0-9]*) return 1 ;; esac
+    [ -z "$json_uids" ] && json_uids=$uid || json_uids="$json_uids,$uid"
+  done
+  sock=${ABP_CONTROL_SOCK:-$AGH_DIR/run/abp-dns.sock}
+  url=${ABP_TPROXY_EXCLUDE_URL:-http://127.0.0.1:3000/control/tproxy/exclude_uids}
+  for curl_bin in ${ABP_CURL:-} "$AGH_DIR/bin/curl" /system/bin/curl curl; do
+    [ -n "$curl_bin" ] || continue
+    command -v "$curl_bin" >/dev/null 2>&1 || [ -x "$curl_bin" ] || continue
+    if [ -S "$sock" ]; then
+      http_code=$("$curl_bin" --noproxy '*' --unix-socket "$sock" --silent --connect-timeout 1 --max-time 3 \
+        -H 'Content-Type: application/json' -X POST --data-binary "{\"uids\":[$json_uids]}" \
+        -o /dev/null -w '%{http_code}' "http://localhost/control/tproxy/exclude_uids" 2>/dev/null) || http_code=000
+    else
+      [ -r "$AGH_DIR/admin.auth" ] || return 0
+      auth=$(cat "$AGH_DIR/admin.auth" 2>/dev/null) || return 0
+      http_code=$("$curl_bin" --noproxy '*' --basic --silent --connect-timeout 1 --max-time 3 \
+        --user "$auth" -H 'Content-Type: application/json' -X POST --data-binary "{\"uids\":[$json_uids]}" \
+        -o /dev/null -w '%{http_code}' "$url" 2>/dev/null) || http_code=000
+    fi
+    case "$http_code" in
+      200) return 0 ;;
+      404)
+        log_transition '当前核心不支持在线热更新分应用 TPROXY 规则，请重启核心后使应用排除生效。'
+        return 0
+        ;;
+      *) return 1 ;;
+    esac
+  done
+  return 0
+}
+
 dns_listener_ready() {
   local port_hex
   [ -r "$AGH_DIR/settings.conf" ] || return 1
@@ -1083,6 +1127,7 @@ refresh() {
       ;;
   esac
   apply_redirect scope || return 1
+  sync_tproxy_exclusions || return 1
   ensure_watchdog
   echo '[+] 应用排除设置已应用，无需更新订阅规则。'
 }

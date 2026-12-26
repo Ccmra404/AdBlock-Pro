@@ -93,6 +93,9 @@ type Options struct {
 	// SNIStatus reports whether the observer is running and its queue number.
 	// Nil reports disabled.
 	SNIStatus func() (enabled bool, queue int)
+	// UpdateTPROXYExcludeUIDs hot-updates the kernel per-app TPROXY policy
+	// routing UID ranges when app exclusions change. Nil when TPROXY is off.
+	UpdateTPROXYExcludeUIDs func(uids []uint32) error
 	// TestDNS overrides the upstream probing implementation (tests only).
 	TestDNS func(ctx context.Context, servers []string) map[string]string
 	// TestTimeout bounds one upstream probe. Defaults to 3s.
@@ -246,6 +249,7 @@ func (s *Server) routes() {
 
 	mux.HandleFunc("GET /control/stats", s.handleStats)
 	mux.HandleFunc("POST /control/cache_clear", s.handleCacheClear)
+	mux.HandleFunc("POST /control/tproxy/exclude_uids", s.handleTPROXYExcludeUIDs)
 
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/status", s.handleNativeStatus)
