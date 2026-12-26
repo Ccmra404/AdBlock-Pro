@@ -360,6 +360,57 @@ func (s *Server) handleFilteringSetRules(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]int{"rules_count": s.opts.Store.RuleCount()})
 }
 
+type setAppRulesRequest struct {
+	UID   uint32    `json:"uid"`
+	Rules *[]string `json:"rules"`
+}
+
+func (s *Server) handleFilteringAppRulesGet(w http.ResponseWriter, r *http.Request) {
+	snap := s.opts.Store.Snapshot()
+	appRules := snap.AppRules
+	if appRules == nil {
+		appRules = map[string][]string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"app_rules": appRules})
+}
+
+func (s *Server) handleFilteringSetAppRules(w http.ResponseWriter, r *http.Request) {
+	var req setAppRulesRequest
+	if err := decodeJSON(w, r, &req, true); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid app rules: "+err.Error())
+		return
+	}
+	if req.UID == 0 {
+		writeError(w, http.StatusBadRequest, "positive uid is required")
+		return
+	}
+	if req.Rules == nil {
+		writeError(w, http.StatusBadRequest, "rules is required")
+		return
+	}
+	if len(*req.Rules) > 2000 {
+		writeError(w, http.StatusBadRequest, "too many rules for one app")
+		return
+	}
+	total := 0
+	for _, line := range *req.Rules {
+		total += len(line)
+		if total > 64*1024 {
+			writeError(w, http.StatusBadRequest, "app rules payload is too large")
+			return
+		}
+	}
+	if err := s.opts.Store.SetAppRules(req.UID, *req.Rules); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"uid":         req.UID,
+		"rules_count": s.opts.Store.RuleCount(),
+	})
+}
+
 type checkHostRuleJSON struct {
 	Text         string `json:"text"`
 	FilterListID int64  `json:"filter_list_id"`
@@ -414,8 +465,8 @@ func checkHostReason(match rules.Result) (reason string, filterID int64) {
 	return reason, filterID
 }
 
-func checkHostOutcome(engine *rules.Engine, name string, qtype uint16) (reason string, rule string, filterID int64, ipAddrs []string) {
-	match := engine.Match(name, qtype)
+func checkHostOutcome(engine *rules.Engine, uid uint32, name string, qtype uint16) (reason string, rule string, filterID int64, ipAddrs []string) {
+	match := engine.MatchForUID(uid, name, qtype)
 	if match.Verdict == rules.VerdictBlock {
 		r, id := checkHostReason(match)
 		return r, match.Rule, id, nil
@@ -478,13 +529,24 @@ func (s *Server) handleFilteringCheckHost(w http.ResponseWriter, r *http.Request
 		explicitQType = qt
 	}
 
+	rawUID := strings.TrimSpace(r.URL.Query().Get("uid"))
+	var clientUID uint32
+	if rawUID != "" {
+		parsed, err := strconv.ParseUint(rawUID, 10, 32)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid uid")
+			return
+		}
+		clientUID = uint32(parsed)
+	}
+
 	engine := s.opts.Store.Engine()
 	if explicitQType != 0 {
 		if engine == nil {
 			writeJSON(w, http.StatusOK, checkHostResponse{QType: explicitQTypeName, Reason: "NotFilteredNotFound"})
 			return
 		}
-		reason, rule, id, ips := checkHostOutcome(engine, name, explicitQType)
+		reason, rule, id, ips := checkHostOutcome(engine, clientUID, name, explicitQType)
 		resp := buildCheckHostResponseFromOutcome(reason, rule, id, ips)
 		resp.QType = explicitQTypeName
 		writeJSON(w, http.StatusOK, resp)
@@ -506,7 +568,7 @@ func (s *Server) handleFilteringCheckHost(w http.ResponseWriter, r *http.Request
 	var ipsA []string
 	allNone := true
 	for _, qt := range defaultCheckQTypes {
-		reason, rule, id, ips := checkHostOutcome(engine, name, qt.qtype)
+		reason, rule, id, ips := checkHostOutcome(engine, clientUID, name, qt.qtype)
 		if qt.qtype == dns.TypeA {
 			reasonA, ruleA, idA, ipsA = reason, rule, id, ips
 		}
@@ -526,7 +588,7 @@ func (s *Server) handleFilteringCheckHost(w http.ResponseWriter, r *http.Request
 	// when A/AAAA/HTTPS all missed so non-standard types (e.g. TXT) remain
 	// visible without misreporting TypeA as blocked.
 	if allNone {
-		if anyMatch := engine.Match(name, 0); anyMatch.Verdict != rules.VerdictNone {
+		if anyMatch := engine.MatchForUID(clientUID, name, 0); anyMatch.Verdict != rules.VerdictNone {
 			_, id := checkHostReason(anyMatch)
 			resp.OtherTypeRule = &checkHostOtherTypeRuleJSON{
 				Text:         anyMatch.Rule,
