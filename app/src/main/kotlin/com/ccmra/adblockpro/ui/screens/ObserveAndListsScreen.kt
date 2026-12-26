@@ -1387,30 +1387,32 @@ fun ObserveAndListsScreen(
         )
     }
 
-    if (showFalsePositiveModal && !showFalsePositiveAppPicker && clearCacheTarget == null && excludeAppTarget == null) {
-        FalsePositiveTroubleshootModal(
-            result = queryLogResult,
-            queryLogEnabled = queryLogEnabled,
-            loading = queryLoading,
-            selectedApp = selectedLiveApp,
-            whitelist = whitelist,
-            subscriptionNames = subscriptionNames,
-            busy = busyAction != null,
-            onOpenAppPicker = { showFalsePositiveAppPicker = true },
-            onClearAppCache = { app -> clearCacheTarget = app },
-            onExcludeApp = if (onExcludeApp != null) {
-                { app -> excludeAppTarget = app }
-            } else {
-                null
-            },
-            onRefresh = { onSelectQueryLogVerdict("blocked", true) },
-            onToggleQueryLogEnabled = onToggleQueryLogEnabled,
-            onAllowDomain = { domain -> onAddPersonalDomain(false, domain) },
-            onRevokeAllowDomain = { domain -> onRemovePersonalDomain(false, domain) },
-            onAskExternalAi = { domain -> shareExternalAiPrompt(listOf(domain)) },
-            onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
-            onDismiss = { dismissFalsePositiveWizard(true) },
-        )
+    if (showFalsePositiveModal && !showFalsePositiveAppPicker && clearCacheTarget == null) {
+        if (excludeAppTarget == null) {
+            FalsePositiveTroubleshootModal(
+                result = queryLogResult,
+                queryLogEnabled = queryLogEnabled,
+                loading = queryLoading,
+                selectedApp = selectedLiveApp,
+                whitelist = whitelist,
+                subscriptionNames = subscriptionNames,
+                busy = busyAction != null,
+                onOpenAppPicker = { showFalsePositiveAppPicker = true },
+                onClearAppCache = { app -> clearCacheTarget = app },
+                onExcludeApp = if (onExcludeApp != null) {
+                    { app -> excludeAppTarget = app }
+                } else {
+                    null
+                },
+                onRefresh = { onSelectQueryLogVerdict("blocked", true) },
+                onToggleQueryLogEnabled = onToggleQueryLogEnabled,
+                onAllowDomain = { domain -> onAddPersonalDomain(false, domain) },
+                onRevokeAllowDomain = { domain -> onRemovePersonalDomain(false, domain) },
+                onAskExternalAi = { domain -> shareExternalAiPrompt(listOf(domain)) },
+                onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
+                onDismiss = { dismissFalsePositiveWizard(true) },
+            )
+        }
     }
 
     if (showFalsePositiveAppPicker) {
@@ -1467,20 +1469,24 @@ fun ObserveAndListsScreen(
     excludeAppTarget?.let { target ->
         DualConfirmDialog(
             title = "排除「${target.label}」？",
-            body = "排除后该应用将完全跳过本模块拦截（含 DNS 53、HTTPDNS、DoH、DoT 与 IPv6 阻断），适合联网游戏或银行/政企应用排障；随时可在「设置 → 分应用过滤」恢复。",
             confirmText = "确认排除",
             onConfirm = {
                 excludeAppTarget = null
                 onExcludeApp?.invoke(target)
             },
             onDismiss = { excludeAppTarget = null },
-        )
+        ) {
+            Text(
+                text = "排除后该应用将完全跳过本模块拦截（含 DNS 53、HTTPDNS、DoH、DoT 与 IPv6 阻断），适合联网游戏或银行/政企应用排障；随时可在「设置 → 分应用过滤」恢复。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.onCanvasSecondary,
+            )
+        }
     }
 
     packageGuardTarget?.let { target ->
         DualConfirmDialog(
             title = "检测到应用包名",
-            body = "「${target.label}」（${target.packageName}）是应用包名而非域名。放行名单仅按域名生效；如需让整个应用跳过过滤（含 DNS / HTTPDNS / DoH / DoT），请直接排除此应用。",
             confirmText = "排除此应用",
             onConfirm = {
                 packageGuardTarget = null
@@ -1488,7 +1494,13 @@ fun ObserveAndListsScreen(
                 onExcludeApp?.invoke(target)
             },
             onDismiss = { packageGuardTarget = null },
-        )
+        ) {
+            Text(
+                text = "「${target.label}」（${target.packageName}）是应用包名而非域名。放行名单仅按域名生效；如需让整个应用跳过过滤（含 DNS / HTTPDNS / DoH / DoT），请直接排除此应用。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.onCanvasSecondary,
+            )
+        }
     }
 
     if (showSharedDialog) {
