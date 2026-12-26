@@ -1927,3 +1927,92 @@ func TestServeStaleOnUpstreamFailureWhenOptimisticDisabled(t *testing.T) {
 		t.Fatal("expected error after ResetNetwork invalidated stale cache")
 	}
 }
+
+func TestLoadBalancePrefersFasterPeerByEWMAAndReprobes(t *testing.T) {
+	var slowFirst atomic.Bool
+	slowFirst.Store(true)
+
+	h1 := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		if slowFirst.Load() {
+			time.Sleep(55 * time.Millisecond)
+		}
+		return answerA(req, "192.0.2.51", 60)
+	}}
+	h2 := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		if !slowFirst.Load() {
+			time.Sleep(55 * time.Millisecond)
+		}
+		return answerA(req, "192.0.2.52", 60)
+	}}
+	a1 := startUDP(t, h1)
+	a2 := startUDP(t, h2)
+
+	c, err := New(Config{
+		Mode:       ModeLoadBalance,
+		Servers:    []string{a1, a2},
+		Timeout:    time.Second,
+		HedgeDelay: -1, // disable hedging so counts reflect direct EWMA routing
+		CacheSize:  -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	// Warm up both peers so both have measured EWMA latency.
+	for i := 0; i < 2; i++ {
+		if _, err := c.Exchange(ctx, query("warmup"+string(rune('a'+i))+".example", dns.TypeA)); err != nil {
+			t.Fatalf("warmup %d: %v", i, err)
+		}
+	}
+
+	fastHits := 0
+	slowHits := 0
+	for i := 0; i < 14; i++ {
+		resp, err := c.Exchange(ctx, query("phase1-"+string(rune('a'+i))+".example", dns.TypeA))
+		if err != nil {
+			t.Fatalf("phase1 %d: %v", i, err)
+		}
+		if firstA(t, resp) == "192.0.2.52" {
+			fastHits++
+		} else {
+			slowHits++
+		}
+	}
+	if fastHits < 11 {
+		t.Fatalf("expected EWMA routing to prefer fast peer (192.0.2.52): fast=%d slow=%d", fastHits, slowHits)
+	}
+
+	// Flip which peer is fast; periodic re-probes must eventually shift traffic to h1.
+	slowFirst.Store(false)
+	for i := 0; i < 36; i++ {
+		if _, err := c.Exchange(ctx, query("flip"+string(rune('a'+(i%26)))+string(rune('0'+(i/26)))+".example", dns.TypeA)); err != nil {
+			t.Fatalf("flip %d: %v", i, err)
+		}
+	}
+	h1After := 0
+	h2After := 0
+	for i := 0; i < 12; i++ {
+		resp, err := c.Exchange(ctx, query("phase2-"+string(rune('a'+i))+".example", dns.TypeA))
+		if err != nil {
+			t.Fatalf("phase2 %d: %v", i, err)
+		}
+		if firstA(t, resp) == "192.0.2.51" {
+			h1After++
+		} else {
+			h2After++
+		}
+	}
+	if h1After < 9 {
+		t.Fatalf("expected periodic re-probe to flip preference to recovered peer (192.0.2.51): h1=%d h2=%d", h1After, h2After)
+	}
+
+	// ResetNetwork clears stale EWMA stats so the next network probes fresh.
+	c.ResetNetwork()
+	for _, h := range c.Health() {
+		if h.AvgMS != 0 {
+			t.Fatalf("expected AvgMS=0 after ResetNetwork, got %+v", h)
+		}
+	}
+}

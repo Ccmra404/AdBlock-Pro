@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -191,6 +192,14 @@ const (
 	// before racing a second healthy peer in parallel to hide packet loss and
 	// stalled sockets on weak mobile networks.
 	defaultHedgeDelay = 400 * time.Millisecond
+	// ewmaLatencySpreadThreshold is the minimum EWMA latency gap between the
+	// fastest and slowest healthy peers before load_balance routes traffic to
+	// lower-latency peers instead of round-robin.
+	ewmaLatencySpreadThreshold = 15 * time.Millisecond
+	// ewmaProbeInterval lets one in every N load_balance queries use round-robin
+	// order so a slower peer is periodically re-measured and can reclaim traffic
+	// once its latency recovers.
+	ewmaProbeInterval = 16
 	// dotMaxIdleConns and dotIdleTTL bound the per-endpoint DoT idle pool so
 	// warm DoT queries reuse TLS connections without keeping dead mobile NAT
 	// sockets open indefinitely.
@@ -736,10 +745,69 @@ func isConnError(err error, ctx context.Context) bool {
 		strings.Contains(msg, "tls handshake timeout")
 }
 
+func orderHealthyByEWMA(healthy []*endpoint, seq uint64) {
+	n := len(healthy)
+	if n <= 1 {
+		return
+	}
+	type scored struct {
+		ep *endpoint
+		us int64
+	}
+	items := make([]scored, n)
+	hasUnmeasured := false
+	minUS := int64(0)
+	maxUS := int64(0)
+	for i, ep := range healthy {
+		us := ep.ewma()
+		items[i] = scored{ep: ep, us: us}
+		if us == 0 {
+			hasUnmeasured = true
+			continue
+		}
+		if minUS == 0 || us < minUS {
+			minUS = us
+		}
+		if us > maxUS {
+			maxUS = us
+		}
+	}
+	if hasUnmeasured {
+		// Probe unmeasured healthy peers first (preserving round-robin order)
+		// so every upstream gets an initial latency measurement.
+		sort.SliceStable(items, func(i, j int) bool {
+			if items[i].us == 0 && items[j].us != 0 {
+				return true
+			}
+			if items[i].us != 0 && items[j].us == 0 {
+				return false
+			}
+			return items[i].us < items[j].us
+		})
+		for i, item := range items {
+			healthy[i] = item.ep
+		}
+		return
+	}
+	if seq%ewmaProbeInterval == 0 {
+		return
+	}
+	if maxUS-minUS < ewmaLatencySpreadThreshold.Microseconds() {
+		return
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].us < items[j].us
+	})
+	for i, item := range items {
+		healthy[i] = item.ep
+	}
+}
+
 func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg) (*dns.Msg, error) {
-	start := int(c.next.Add(1)-1) % len(eps)
+	seq := c.next.Add(1) - 1
+	start := int(seq % uint64(len(eps)))
 	now := c.currentTime()
-	ordered := make([]*endpoint, 0, len(eps))
+	healthy := make([]*endpoint, 0, len(eps))
 	var penalized []*endpoint
 	for i := 0; i < len(eps); i++ {
 		ep := eps[(start+i)%len(eps)]
@@ -747,9 +815,10 @@ func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg)
 			penalized = append(penalized, ep)
 			continue
 		}
-		ordered = append(ordered, ep)
+		healthy = append(healthy, ep)
 	}
-	ordered = append(ordered, penalized...)
+	orderHealthyByEWMA(healthy, seq)
+	ordered := append(healthy, penalized...)
 
 	var lastErr error
 	var retryableResp *dns.Msg
@@ -978,6 +1047,12 @@ func (c *Client) ResetNetwork() {
 		return
 	}
 	c.healNetwork()
+	for _, ep := range c.servers {
+		ep.resetStats()
+	}
+	for _, ep := range c.fallbacks {
+		ep.resetStats()
+	}
 	if c.cache != nil {
 		c.cache.BumpGeneration()
 	}
@@ -1074,8 +1149,8 @@ func (e *endpoint) recordSuccess(d time.Duration) {
 		return
 	}
 	us := d.Microseconds()
-	if us < 0 {
-		us = 0
+	if us < 1 {
+		us = 1
 	}
 	e.statsMu.Lock()
 	e.successes++
@@ -1084,6 +1159,25 @@ func (e *endpoint) recordSuccess(d time.Duration) {
 	} else {
 		e.ewmaMicros = (e.ewmaMicros*3 + us) / 4
 	}
+	e.statsMu.Unlock()
+}
+
+func (e *endpoint) ewma() int64 {
+	if e == nil {
+		return 0
+	}
+	e.statsMu.Lock()
+	us := e.ewmaMicros
+	e.statsMu.Unlock()
+	return us
+}
+
+func (e *endpoint) resetStats() {
+	if e == nil {
+		return
+	}
+	e.statsMu.Lock()
+	e.ewmaMicros = 0
 	e.statsMu.Unlock()
 }
 
