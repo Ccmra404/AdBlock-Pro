@@ -1,5 +1,6 @@
 package com.ccmra.adblockpro.ui.screens
 
+import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.QueryLogEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,5 +146,17 @@ class FalsePositiveTroubleshootingTest {
         assertEquals(2, result[1].hitCount)
         assertEquals(2, result[2].hitCount)
         assertEquals("自定义 SDK", result[3].sdkHint)
+    }
+
+    @Test
+    fun `matches installed app package names typed into whitelist input`() {
+        val apps = listOf(
+            InstalledAppInfo(uid = 10200, packageName = "com.tencent.tmgp.sgame", label = "王者荣耀", isSystem = false),
+            InstalledAppInfo(uid = 10201, packageName = "com.miHoYo.Yuanshen", label = "原神", isSystem = false),
+        )
+        assertEquals("王者荣耀", findInstalledAppByPackageInput("  COM.TENCENT.TMGP.SGAME. ", apps)?.label)
+        assertEquals("原神", findInstalledAppByPackageInput("com.mihoyo.yuanshen", apps)?.label)
+        assertNull(findInstalledAppByPackageInput("login.example.com", apps))
+        assertNull(findInstalledAppByPackageInput("   ", apps))
     }
 }
