@@ -2016,3 +2016,77 @@ func TestLoadBalancePrefersFasterPeerByEWMAAndReprobes(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheProactivePrefetchForHotDomains(t *testing.T) {
+	var upstreamHits atomic.Int32
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		n := upstreamHits.Add(1)
+		if n == 1 {
+			return answerA(req, "192.0.2.81", 60)
+		}
+		return answerA(req, "192.0.2.82", 60)
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{
+		Servers: []string{addr},
+		Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	q := query("hot.example", dns.TypeA)
+	// Initial miss populates cache (hits=0).
+	if resp, err := c.Exchange(ctx, q); err != nil || firstA(t, resp) != "192.0.2.81" {
+		t.Fatalf("prime failed: resp=%v err=%v", resp, err)
+	}
+	// First cache hit (hits=1, still early in TTL) must not trigger prefetch.
+	if resp, err := c.Exchange(ctx, query("hot.example", dns.TypeA)); err != nil || firstA(t, resp) != "192.0.2.81" {
+		t.Fatalf("first hit failed: resp=%v err=%v", resp, err)
+	}
+	if upstreamHits.Load() != 1 {
+		t.Fatalf("early hit triggered upstream: %d", upstreamHits.Load())
+	}
+
+	// Age the cached entry into the final 10% of its 60s TTL (56s elapsed, 4s remaining).
+	key := keyFromQuestion(q.Question[0])
+	c.cache.mu.Lock()
+	el := c.cache.items[key]
+	entry := el.Value.(*cacheEntry)
+	now := time.Now()
+	entry.stored = now.Add(-56 * time.Second)
+	entry.expires = now.Add(4 * time.Second)
+	c.cache.mu.Unlock()
+
+	// Second cache hit inside final 10% returns cached IP immediately and prefetches in background.
+	if resp, err := c.Exchange(ctx, query("hot.example", dns.TypeA)); err != nil || firstA(t, resp) != "192.0.2.81" {
+		t.Fatalf("prefetch hit failed: resp=%v err=%v", resp, err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if upstreamHits.Load() >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if upstreamHits.Load() < 2 {
+		t.Fatalf("expected proactive prefetch upstream call, hits=%d", upstreamHits.Load())
+	}
+
+	// Subsequent query now serves the refreshed IP before expiry!
+	deadline = time.Now().Add(2 * time.Second)
+	gotNew := false
+	for time.Now().Before(deadline) {
+		resp, err := c.Exchange(ctx, query("hot.example", dns.TypeA))
+		if err == nil && firstA(t, resp) == "192.0.2.82" {
+			gotNew = true
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !gotNew {
+		t.Fatal("cache was not refreshed to 192.0.2.82 by proactive prefetch")
+	}
+}
