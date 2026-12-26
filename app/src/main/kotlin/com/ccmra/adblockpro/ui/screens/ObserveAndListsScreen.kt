@@ -277,6 +277,26 @@ fun ObserveAndListsScreen(
     var importTargetBlock by rememberSaveable { mutableStateOf(true) }
     var importText by rememberSaveable { mutableStateOf("") }
     var showSharedDialog by remember { mutableStateOf(false) }
+    var domainOrigins by remember(context) { mutableStateOf(DomainOriginPrefs.load(context)) }
+    val recordOriginsForApp: (Collection<String>, InstalledAppInfo?) -> Unit = { domains, app ->
+        val updated = recordDomainOrigins(domainOrigins, domains, app)
+        if (updated !== domainOrigins) {
+            domainOrigins = updated
+            DomainOriginPrefs.save(context, updated)
+        }
+    }
+    val removeOriginIfUnused: (Boolean, String) -> Unit = { isBlock, domain ->
+        val normalized = AppDataParsers.normalizeDomain(domain)
+        val otherList = if (isBlock) whitelist else blacklist
+        val stillInOtherList = otherList.any { AppDataParsers.normalizeDomain(it) == normalized }
+        if (!stillInOtherList) {
+            val updated = removeDomainOrigin(domainOrigins, domain)
+            if (updated !== domainOrigins) {
+                domainOrigins = updated
+                DomainOriginPrefs.save(context, updated)
+            }
+        }
+    }
 
     LaunchedEffect(observationResults) {
         val valid = observationResults.map { it.domain }.toSet()
@@ -359,9 +379,18 @@ fun ObserveAndListsScreen(
     val appsByUid = remember(installedApps) { installedApps.associateBy { it.uid } }
     val selectedLiveApp = selectedUid?.let { appsByUid[it] }
     val currentDomains = if (listTab == 0) blacklist else whitelist
-    val filteredDomains = remember(currentDomains, listSearch) {
-        val q = listSearch.trim().lowercase()
-        if (q.isEmpty()) currentDomains else currentDomains.filter { it.lowercase().contains(q) }
+    val currentListHasOrigins = remember(currentDomains, domainOrigins) {
+        currentDomains.any { !domainOrigins[AppDataParsers.normalizeDomain(it)].isNullOrEmpty() }
+    }
+    val filteredDomains = remember(currentDomains, listSearch, domainOrigins) {
+        if (listSearch.isBlank()) {
+            currentDomains
+        } else {
+            currentDomains.filter { domain ->
+                val origins = domainOrigins[AppDataParsers.normalizeDomain(domain)].orEmpty()
+                matchesPersonalDomainSearch(domain, origins, listSearch)
+            }
+        }
     }
     val listSdkHints = remember(blacklist, listTab) {
         if (listTab != 0) emptyMap()
@@ -808,6 +837,7 @@ fun ObserveAndListsScreen(
                                         text = if (reverse) "加入个人白名单（${chosenAi.size}）" else "加入个人拦截（${chosenAi.size}）",
                                         enabled = chosenAi.isNotEmpty() && busyAction == null,
                                         onClick = {
+                                            recordOriginsForApp(chosenAi, selectedObserveApp)
                                             onBatchImportPersonal(!reverse, chosenAi)
                                             selectedAiDomains = emptySet()
                                         },
@@ -989,6 +1019,39 @@ fun ObserveAndListsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     FilterPillButton(
+                                        label = "批量拦截 (${orderedSelectedDomains.size})",
+                                        selected = false,
+                                        enabled = orderedSelectedDomains.isNotEmpty() && busyAction == null,
+                                        onClick = {
+                                            if (orderedSelectedDomains.isNotEmpty() && busyAction == null) {
+                                                recordOriginsForApp(orderedSelectedDomains, selectedObserveApp)
+                                                onBatchImportPersonal(true, orderedSelectedDomains)
+                                                selectedObservedDomains = emptySet()
+                                            }
+                                        },
+                                    )
+                                    FilterPillButton(
+                                        label = "批量放行 (${orderedSelectedDomains.size})",
+                                        selected = false,
+                                        enabled = orderedSelectedDomains.isNotEmpty() && busyAction == null,
+                                        onClick = {
+                                            if (orderedSelectedDomains.isNotEmpty() && busyAction == null) {
+                                                recordOriginsForApp(orderedSelectedDomains, selectedObserveApp)
+                                                onBatchImportPersonal(false, orderedSelectedDomains)
+                                                selectedObservedDomains = emptySet()
+                                            }
+                                        },
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilterPillButton(
                                         label = "分享给外部 AI",
                                         selected = false,
                                         enabled = orderedSelectedDomains.isNotEmpty(),
@@ -1034,8 +1097,14 @@ fun ObserveAndListsScreen(
                                                 selectedObservedDomains - item.domain
                                             }
                                         },
-                                        onBlock = { onAddPersonalDomain(true, item.domain) },
-                                        onAllow = { onAddPersonalDomain(false, item.domain) },
+                                        onBlock = {
+                                            recordOriginsForApp(listOf(item.domain), selectedObserveApp)
+                                            onAddPersonalDomain(true, item.domain)
+                                        },
+                                        onAllow = {
+                                            recordOriginsForApp(listOf(item.domain), selectedObserveApp)
+                                            onAddPersonalDomain(false, item.domain)
+                                        },
                                         onCopyDomain = { copyDomainsToClipboard(listOf(item.domain)) },
                                     )
                                     if (idx < visibleResults.lastIndex) DualDivider()
@@ -1074,8 +1143,14 @@ fun ObserveAndListsScreen(
                         onRefresh = onRefreshQueryLog,
                         onToggleQueryLogEnabled = onToggleQueryLogEnabled,
                         onClearQueryLog = onClearQueryLog,
-                        onQuickBlock = { onAddPersonalDomain(true, it) },
-                        onQuickAllow = { onAddPersonalDomain(false, it) },
+                        onQuickBlock = { domain, app ->
+                            recordOriginsForApp(listOf(domain), app ?: selectedLiveApp)
+                            onAddPersonalDomain(true, domain)
+                        },
+                        onQuickAllow = { domain, app ->
+                            recordOriginsForApp(listOf(domain), app ?: selectedLiveApp)
+                            onAddPersonalDomain(false, domain)
+                        },
                         onInspectEntry = { detailQueryTarget = it },
                     )
                 }
@@ -1206,12 +1281,12 @@ fun ObserveAndListsScreen(
                         onClick = submitPersonalDomain,
                     )
                 }
-                if (currentDomains.size > 4) {
+                if (currentDomains.size > 4 || listSearch.isNotEmpty() || currentListHasOrigins) {
                     Spacer(Modifier.height(8.dp))
                     DualTextField(
                         value = listSearch,
                         onValueChange = { listSearch = it },
-                        placeholder = if (isBlock) "搜索拦截名单" else "搜索放行名单",
+                        placeholder = if (isBlock) "搜索拦截域名或来源应用" else "搜索放行域名或来源应用",
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
@@ -1219,6 +1294,20 @@ fun ObserveAndListsScreen(
                                 tint = tokens.onCanvasSecondary,
                                 modifier = Modifier.size(18.dp),
                             )
+                        },
+                        trailingIcon = if (listSearch.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { listSearch = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "清除",
+                                        tint = tokens.onCanvasSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            null
                         },
                     )
                 }
@@ -1233,6 +1322,8 @@ fun ObserveAndListsScreen(
                 } else {
                     filteredDomains.forEachIndexed { idx, domain ->
                         val sdkHint = listSdkHints[domain]
+                        val origins = domainOrigins[AppDataParsers.normalizeDomain(domain)].orEmpty()
+                        val originSummary = formatDomainOriginsSummary(origins)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1247,6 +1338,20 @@ fun ObserveAndListsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (originSummary != null) {
+                                    val filterKeyword = origins.first().label.ifBlank { origins.first().packageName }
+                                    Text(
+                                        text = originSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable { listSearch = filterKeyword }
+                                            .padding(vertical = 1.dp),
+                                    )
+                                }
                                 if (isBlock && sdkHint != null) {
                                     Text(
                                         text = "疑似 $sdkHint",
@@ -1258,7 +1363,10 @@ fun ObserveAndListsScreen(
                                 }
                             }
                             IconButton(
-                                onClick = { onRemovePersonalDomain(isBlock, domain) },
+                                onClick = {
+                                    removeOriginIfUnused(isBlock, domain)
+                                    onRemovePersonalDomain(isBlock, domain)
+                                },
                                 enabled = busyAction == null,
                             ) {
                                 Icon(
@@ -1406,8 +1514,14 @@ fun ObserveAndListsScreen(
                 },
                 onRefresh = { onSelectQueryLogVerdict("blocked", true) },
                 onToggleQueryLogEnabled = onToggleQueryLogEnabled,
-                onAllowDomain = { domain -> onAddPersonalDomain(false, domain) },
-                onRevokeAllowDomain = { domain -> onRemovePersonalDomain(false, domain) },
+                onAllowDomain = { domain ->
+                    recordOriginsForApp(listOf(domain), selectedLiveApp)
+                    onAddPersonalDomain(false, domain)
+                },
+                onRevokeAllowDomain = { domain ->
+                    removeOriginIfUnused(false, domain)
+                    onRemovePersonalDomain(false, domain)
+                },
                 onAskExternalAi = { domain -> shareExternalAiPrompt(listOf(domain)) },
                 onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
                 onDismiss = { dismissFalsePositiveWizard(true) },
@@ -1444,8 +1558,14 @@ fun ObserveAndListsScreen(
             onClearAppCache = { app -> clearCacheTarget = app },
             onRefresh = { onSelectQueryLogVerdict(null, true) },
             onToggleQueryLogEnabled = onToggleQueryLogEnabled,
-            onBlockDomain = { domain -> onAddPersonalDomain(true, domain) },
-            onRevokeBlockDomain = { domain -> onRemovePersonalDomain(true, domain) },
+            onBlockDomain = { domain ->
+                recordOriginsForApp(listOf(domain), selectedLiveApp)
+                onAddPersonalDomain(true, domain)
+            },
+            onRevokeBlockDomain = { domain ->
+                removeOriginIfUnused(true, domain)
+                onRemovePersonalDomain(true, domain)
+            },
             onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
             onDismiss = { dismissAdLeakWizard(true) },
         )
@@ -1544,10 +1664,12 @@ fun ObserveAndListsScreen(
             },
             onBlock = {
                 detailQueryTarget = null
+                recordOriginsForApp(listOf(entry.domain), appsByUid[entry.clientUid] ?: selectedLiveApp)
                 onAddPersonalDomain(true, entry.domain)
             },
             onAllow = {
                 detailQueryTarget = null
+                recordOriginsForApp(listOf(entry.domain), appsByUid[entry.clientUid] ?: selectedLiveApp)
                 onAddPersonalDomain(false, entry.domain)
             },
             onAiAnalyze = {
@@ -1819,8 +1941,8 @@ private fun LiveStreamSection(
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onClearQueryLog: () -> Unit = {},
-    onQuickBlock: (String) -> Unit,
-    onQuickAllow: (String) -> Unit,
+    onQuickBlock: (String, InstalledAppInfo?) -> Unit,
+    onQuickAllow: (String, InstalledAppInfo?) -> Unit,
     onInspectEntry: (QueryLogEntry) -> Unit,
 ) {
     val tokens = LocalAppTokens.current
@@ -2114,12 +2236,13 @@ private fun LiveStreamSection(
                 Surface(shape = RoundedCornerShape(16.dp), color = innerSurfaceBg, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         filtered.take(30).forEachIndexed { idx, entry ->
+                            val rowApp = appsByUid[entry.clientUid]
                             LiveQueryCompactRow(
                                 entry = entry,
-                                appLabel = appsByUid[entry.clientUid]?.label,
+                                appLabel = rowApp?.label,
                                 busy = busyAction != null,
-                                onBlock = { onQuickBlock(entry.domain) },
-                                onAllow = { onQuickAllow(entry.domain) },
+                                onBlock = { onQuickBlock(entry.domain, rowApp) },
+                                onAllow = { onQuickAllow(entry.domain, rowApp) },
                                 onInspect = { onInspectEntry(entry) },
                             )
                             if (idx < minOf(filtered.size, 30) - 1) DualDivider()
