@@ -484,7 +484,7 @@ func runNetReconcile(args []string, stdout io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reconcileTotalLimit)
 	defer cancel()
-	if err := applyReconcilePlan(ctx, plan, execReconcileCmd); err != nil {
+	if err := applyReconcilePlanWithBatch(ctx, plan, execReconcileCmd, execRestoreBatch); err != nil {
 		return err
 	}
 	if spec.JSON {
