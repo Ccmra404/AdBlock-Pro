@@ -14,6 +14,7 @@ import (
 
 	"github.com/miekg/dns"
 
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/fetcher"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
 )
 
@@ -1101,5 +1102,104 @@ func TestStoreAddFilterKindLocalSetsLastUpdatedAndRejectsAll(t *testing.T) {
 	}
 	if _, err := store.RefreshRemoteKind(context.Background(), "bogus", 2); err == nil {
 		t.Fatal("RefreshRemoteKind accepted unknown kind")
+	}
+}
+
+type fakeConditionalFetcher struct {
+	mu           sync.Mutex
+	etag         string
+	body         string
+	lastReceived fetcher.Validators
+}
+
+func (f *fakeConditionalFetcher) Download(ctx context.Context, rawURL, dest string) (int64, error) {
+	res, err := f.DownloadConditional(ctx, rawURL, dest, fetcher.Validators{})
+	return res.Bytes, err
+}
+
+func (f *fakeConditionalFetcher) DownloadConditional(_ context.Context, _ string, dest string, validators fetcher.Validators) (fetcher.DownloadResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastReceived = validators
+	if validators.ETag != "" && validators.ETag == f.etag {
+		return fetcher.DownloadResult{NotModified: true, ETag: f.etag}, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return fetcher.DownloadResult{}, err
+	}
+	if err := os.WriteFile(dest, []byte(f.body), 0o600); err != nil {
+		return fetcher.DownloadResult{}, err
+	}
+	return fetcher.DownloadResult{Bytes: int64(len(f.body)), NotModified: false, ETag: f.etag}, nil
+}
+
+func TestStoreRefreshRemoteSkipsEngineRebuildOn304(t *testing.T) {
+	path, cfg := testConfig(t)
+	oldTime := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	cfg.Filters = []FilterList{
+		{ID: 1001, Name: "ads", URL: "https://example.test/ads.txt", Enabled: true, LastUpdated: oldTime, ETag: `"v1"`},
+	}
+	cfg.WhitelistFilters = nil
+	cfg.RewriteFilters = nil
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1001.txt"), "||old.example^\n")
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	swaps := 0
+	store, err := Open(path, func(*rules.Engine) {
+		mu.Lock()
+		swaps++
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ff := &fakeConditionalFetcher{etag: `"v1"`, body: "||old.example^\n"}
+	store.SetFetcher(ff)
+
+	// 1. Upstream returns 304 -> metadata updates, zero engine rebuilds!
+	report, err := store.RefreshRemote(context.Background(), false, 2)
+	if err != nil {
+		t.Fatalf("RefreshRemote 304: %v", err)
+	}
+	if report.Updated != 1 || report.NotModified != 1 || len(report.Failures) != 0 {
+		t.Fatalf("report = %+v, want Updated=1 NotModified=1", report)
+	}
+	if ff.lastReceived.ETag != `"v1"` {
+		t.Fatalf("expected stored ETag to be sent, got %+v", ff.lastReceived)
+	}
+	mu.Lock()
+	gotSwaps := swaps
+	mu.Unlock()
+	if gotSwaps != 0 {
+		t.Fatalf("engine swaps on 304 = %d, want 0", gotSwaps)
+	}
+	if !store.Snapshot().Filters[0].LastUpdated.After(oldTime) {
+		t.Fatal("LastUpdated was not persisted after 304 refresh")
+	}
+
+	// 2. Upstream changes ETag -> downloads new content and rebuilds engine once.
+	ff.etag = `"v2"`
+	ff.body = "||fresh.example^\n"
+	report2, err := store.RefreshRemote(context.Background(), false, 2)
+	if err != nil {
+		t.Fatalf("RefreshRemote 200: %v", err)
+	}
+	if report2.Updated != 1 || report2.NotModified != 0 {
+		t.Fatalf("report2 = %+v, want Updated=1 NotModified=0", report2)
+	}
+	mu.Lock()
+	gotSwaps = swaps
+	mu.Unlock()
+	if gotSwaps != 1 {
+		t.Fatalf("engine swaps after content change = %d, want 1", gotSwaps)
+	}
+	if got := store.Engine().Match("fresh.example", dns.TypeA).Verdict; got != rules.VerdictBlock {
+		t.Fatalf("fresh.example verdict = %v, want block", got)
+	}
+	if got := store.Snapshot().Filters[0].ETag; got != `"v2"` {
+		t.Fatalf("stored ETag = %q, want %q", got, `"v2"`)
 	}
 }

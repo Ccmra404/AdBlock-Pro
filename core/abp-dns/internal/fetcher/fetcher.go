@@ -199,14 +199,43 @@ func isLoopbackHost(host string) bool {
 	return false
 }
 
+// Validators holds HTTP conditional-request validators captured from an
+// earlier download of the same subscription URL.
+type Validators struct {
+	ETag         string
+	LastModified string
+}
+
+// DownloadResult summarizes one DownloadConditional call.
+type DownloadResult struct {
+	Bytes        int64
+	NotModified  bool
+	ETag         string
+	LastModified string
+}
+
+func hasReusableCacheFile(dest string) bool {
+	info, err := os.Stat(dest)
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
 // Download fetches rawURL and stores its body at dest. The write is atomic:
 // on any error dest keeps its previous content.
 func (f *Fetcher) Download(ctx context.Context, rawURL, dest string) (int64, error) {
+	res, err := f.DownloadConditional(ctx, rawURL, dest, Validators{})
+	return res.Bytes, err
+}
+
+// DownloadConditional fetches rawURL into dest while honoring HTTP ETag /
+// Last-Modified validators when dest already holds a non-empty cache file.
+// When the server answers 304 Not Modified, dest is left untouched and
+// DownloadResult.NotModified is true.
+func (f *Fetcher) DownloadConditional(ctx context.Context, rawURL, dest string, validators Validators) (DownloadResult, error) {
 	if err := f.ValidateURL(rawURL); err != nil {
-		return 0, err
+		return DownloadResult{}, err
 	}
 	if dest == "" {
-		return 0, errors.New("fetcher: empty destination path")
+		return DownloadResult{}, errors.New("fetcher: empty destination path")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
@@ -214,57 +243,88 @@ func (f *Fetcher) Download(ctx context.Context, rawURL, dest string) (int64, err
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return 0, fmt.Errorf("fetcher: build request: %w", err)
+		return DownloadResult{}, fmt.Errorf("fetcher: build request: %w", err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/plain, */*")
 
+	etag := strings.TrimSpace(validators.ETag)
+	lastMod := strings.TrimSpace(validators.LastModified)
+	if (etag != "" || lastMod != "") && hasReusableCacheFile(dest) {
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		if lastMod != "" {
+			req.Header.Set("If-Modified-Since", lastMod)
+		}
+	}
+
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("fetcher: download %s: %w", rawURL, err)
+		return DownloadResult{}, fmt.Errorf("fetcher: download %s: %w", rawURL, err)
 	}
 	defer resp.Body.Close()
 
+	respETag := strings.TrimSpace(resp.Header.Get("ETag"))
+	respLastMod := strings.TrimSpace(resp.Header.Get("Last-Modified"))
+
+	if resp.StatusCode == http.StatusNotModified {
+		if !hasReusableCacheFile(dest) {
+			return DownloadResult{}, fmt.Errorf("fetcher: download %s: unexpected 304 without local cache", rawURL)
+		}
+		if respETag == "" {
+			respETag = etag
+		}
+		if respLastMod == "" {
+			respLastMod = lastMod
+		}
+		return DownloadResult{
+			NotModified:  true,
+			ETag:         respETag,
+			LastModified: respLastMod,
+		}, nil
+	}
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, fmt.Errorf("fetcher: download %s: unexpected status %s", rawURL, resp.Status)
+		return DownloadResult{}, fmt.Errorf("fetcher: download %s: unexpected status %s", rawURL, resp.Status)
 	}
 	if resp.ContentLength > f.maxSize {
-		return 0, fmt.Errorf("%w: %s announced %d bytes (limit %d)", ErrTooLarge, rawURL, resp.ContentLength, f.maxSize)
+		return DownloadResult{}, fmt.Errorf("%w: %s announced %d bytes (limit %d)", ErrTooLarge, rawURL, resp.ContentLength, f.maxSize)
 	}
 
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return 0, fmt.Errorf("fetcher: create cache directory: %w", err)
+		return DownloadResult{}, fmt.Errorf("fetcher: create cache directory: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".abp-dns-fetch-*")
 	if err != nil {
-		return 0, fmt.Errorf("fetcher: create temporary file: %w", err)
+		return DownloadResult{}, fmt.Errorf("fetcher: create temporary file: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
-		return 0, fmt.Errorf("fetcher: chmod temporary file: %w", err)
+		return DownloadResult{}, fmt.Errorf("fetcher: chmod temporary file: %w", err)
 	}
 	n, err := io.Copy(tmp, io.LimitReader(resp.Body, f.maxSize+1))
 	if err != nil {
 		tmp.Close()
-		return 0, fmt.Errorf("fetcher: download %s: %w", rawURL, err)
+		return DownloadResult{}, fmt.Errorf("fetcher: download %s: %w", rawURL, err)
 	}
 	if n > f.maxSize {
 		tmp.Close()
-		return 0, fmt.Errorf("%w: %s is larger than %d bytes", ErrTooLarge, rawURL, f.maxSize)
+		return DownloadResult{}, fmt.Errorf("%w: %s is larger than %d bytes", ErrTooLarge, rawURL, f.maxSize)
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return 0, fmt.Errorf("fetcher: sync temporary file: %w", err)
+		return DownloadResult{}, fmt.Errorf("fetcher: sync temporary file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return 0, fmt.Errorf("fetcher: close temporary file: %w", err)
+		return DownloadResult{}, fmt.Errorf("fetcher: close temporary file: %w", err)
 	}
 	if err := os.Rename(tmpName, dest); err != nil {
-		return 0, fmt.Errorf("fetcher: replace %s: %w", dest, err)
+		return DownloadResult{}, fmt.Errorf("fetcher: replace %s: %w", dest, err)
 	}
 	// Persist the rename itself; a crash right after this call must not lose
 	// the cache file. Failures here are not fatal for the download.
@@ -272,5 +332,10 @@ func (f *Fetcher) Download(ctx context.Context, rawURL, dest string) (int64, err
 		_ = d.Sync()
 		_ = d.Close()
 	}
-	return n, nil
+	return DownloadResult{
+		Bytes:        n,
+		NotModified:  false,
+		ETag:         respETag,
+		LastModified: respLastMod,
+	}, nil
 }

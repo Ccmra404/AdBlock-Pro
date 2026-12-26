@@ -284,3 +284,83 @@ func TestDownloadRejectedURLDoesNotReachServer(t *testing.T) {
 		t.Fatalf("server was contacted %d times", hits)
 	}
 }
+
+func TestDownloadConditionalNotModifiedAndMissingCache(t *testing.T) {
+	etag := `"v1"`
+	lastMod := "Wed, 21 Oct 2026 07:28:00 GMT"
+	body := "||ads-v1.example^\n"
+	var sawIfNoneMatch string
+	var sawIfModSince string
+
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawIfNoneMatch = r.Header.Get("If-None-Match")
+		sawIfModSince = r.Header.Get("If-Modified-Since")
+		if sawIfNoneMatch == etag {
+			w.Header().Set("ETag", etag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Last-Modified", lastMod)
+		fmt.Fprint(w, body)
+	}))
+	defer ts.Close()
+
+	f := New(Options{Client: ts.Client(), AllowLoopback: true})
+	dest := filepath.Join(t.TempDir(), "filter-1.txt")
+
+	// 1. Cold fetch downloads full body and captures validators.
+	res1, err := f.DownloadConditional(context.Background(), ts.URL+"/list.txt", dest, Validators{})
+	if err != nil {
+		t.Fatalf("initial DownloadConditional: %v", err)
+	}
+	if res1.NotModified || res1.ETag != etag || res1.LastModified != lastMod {
+		t.Fatalf("res1 = %+v", res1)
+	}
+
+	// 2. Matching validators hit 304 without rewriting dest.
+	res2, err := f.DownloadConditional(context.Background(), ts.URL+"/list.txt", dest, Validators{
+		ETag:         res1.ETag,
+		LastModified: res1.LastModified,
+	})
+	if err != nil {
+		t.Fatalf("304 DownloadConditional: %v", err)
+	}
+	if !res2.NotModified || sawIfNoneMatch != etag || sawIfModSince != lastMod {
+		t.Fatalf("res2=%+v inm=%q ims=%q", res2, sawIfNoneMatch, sawIfModSince)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != body {
+		t.Fatalf("cached body after 304 = %q err=%v", string(got), err)
+	}
+
+	// 3. Missing local cache file must NOT send validators and must download fresh.
+	if err := os.Remove(dest); err != nil {
+		t.Fatal(err)
+	}
+	res3, err := f.DownloadConditional(context.Background(), ts.URL+"/list.txt", dest, Validators{
+		ETag:         res1.ETag,
+		LastModified: res1.LastModified,
+	})
+	if err != nil {
+		t.Fatalf("missing cache DownloadConditional: %v", err)
+	}
+	if res3.NotModified || sawIfNoneMatch != "" || sawIfModSince != "" {
+		t.Fatalf("missing cache sent validators: res3=%+v inm=%q ims=%q", res3, sawIfNoneMatch, sawIfModSince)
+	}
+
+	// 4. Updated ETag returns 200 and replaces file.
+	etag = `"v2"`
+	body = "||ads-v2.example^\n"
+	res4, err := f.DownloadConditional(context.Background(), ts.URL+"/list.txt", dest, Validators{ETag: res3.ETag})
+	if err != nil {
+		t.Fatalf("updated DownloadConditional: %v", err)
+	}
+	if res4.NotModified || res4.ETag != `"v2"` {
+		t.Fatalf("res4 = %+v", res4)
+	}
+	got, err = os.ReadFile(dest)
+	if err != nil || string(got) != body {
+		t.Fatalf("cached body after v2 = %q err=%v", string(got), err)
+	}
+}

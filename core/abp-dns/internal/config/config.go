@@ -93,12 +93,14 @@ func (d DNS) OptimisticCacheEnabled() bool {
 
 // FilterList is the metadata of one subscription list.
 type FilterList struct {
-	ID          int64     `json:"id"`
-	Name        string    `json:"name"`
-	URL         string    `json:"url"`
-	Enabled     bool      `json:"enabled"`
-	RulesCount  int       `json:"rules_count"`
-	LastUpdated time.Time `json:"last_updated"`
+	ID           int64     `json:"id"`
+	Name         string    `json:"name"`
+	URL          string    `json:"url"`
+	Enabled      bool      `json:"enabled"`
+	RulesCount   int       `json:"rules_count"`
+	LastUpdated  time.Time `json:"last_updated"`
+	ETag         string    `json:"etag,omitempty"`
+	LastModified string    `json:"last_modified,omitempty"`
 	// Status is the outcome of the last load attempt ("ok", "cache_missing"
 	// or "parse_error"). It is runtime state only: the JSON tag keeps it out
 	// of abp-dns.json so the on-disk schema stays unchanged, and it is empty
@@ -477,6 +479,10 @@ type SubscriptionFetcher interface {
 	Download(ctx context.Context, rawURL, dest string) (int64, error)
 }
 
+type conditionalSubscriptionFetcher interface {
+	DownloadConditional(ctx context.Context, rawURL, dest string, validators fetcher.Validators) (fetcher.DownloadResult, error)
+}
+
 // Store owns the configuration, the currently installed rule engine and the
 // atomic save/reload cycle. It is safe for concurrent use.
 type Store struct {
@@ -609,6 +615,32 @@ func (s *Store) Update(fn func(*Config) error) error {
 	if s.onEngine != nil {
 		s.onEngine(engine)
 	}
+	return nil
+}
+
+// updateMetadataOnly persists non-rule metadata updates (such as LastUpdated
+// timestamps and HTTP validators after a 304 Not Modified refresh) without
+// rebuilding or swapping the active rule engine.
+func (s *Store) updateMetadataOnly(fn func(*Config) error) error {
+	if s == nil {
+		return errors.New("config: nil store")
+	}
+	if fn == nil {
+		return errors.New("config: nil update")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	next := s.cfg.Clone()
+	if err := fn(&next); err != nil {
+		return err
+	}
+	Normalize(&next)
+	if err := Save(s.path, &next); err != nil {
+		return err
+	}
+	s.cfg = next
+	s.rev++
 	return nil
 }
 
@@ -804,6 +836,8 @@ func (s *Store) UpdateFilterKind(rawURL, kind string, update FilterUpdate) error
 				}
 			}
 			entry.URL = update.URL
+			entry.ETag = ""
+			entry.LastModified = ""
 		}
 		if update.Enabled != nil {
 			entry.Enabled = *update.Enabled
@@ -848,9 +882,12 @@ func (s *Store) SetQueryLog(update QueryLogUpdate) error {
 
 // RefreshReport summarizes one subscription refresh run.
 type RefreshReport struct {
-	// Updated counts the subscriptions whose cache file was refreshed
-	// successfully in this run.
+	// Updated counts the subscriptions whose cache file was refreshed or
+	// confirmed unchanged (304 Not Modified) in this run.
 	Updated int
+	// NotModified counts the subset of Updated subscriptions whose upstream
+	// answered 304 Not Modified, avoiding re-download and unnecessary rebuilds.
+	NotModified int
 	// Failures maps the subscription URL to the download error. Lists that
 	// failed keep their previous cache file and stay active.
 	Failures map[string]string
@@ -883,8 +920,18 @@ func (s *Store) AddRemoteFilterKind(ctx context.Context, name, rawURL, kind stri
 		return FilterList{}, ErrNoFetcher
 	}
 	dest := filepath.Join(cacheDir, fmt.Sprintf("filter-%d.txt", id))
-	if _, err := f.Download(ctx, rawURL, dest); err != nil {
-		return FilterList{}, err
+	var validators fetcher.Validators
+	if cf, ok := f.(conditionalSubscriptionFetcher); ok {
+		res, err := cf.DownloadConditional(ctx, rawURL, dest, fetcher.Validators{})
+		if err != nil {
+			return FilterList{}, err
+		}
+		validators.ETag = res.ETag
+		validators.LastModified = res.LastModified
+	} else {
+		if _, err := f.Download(ctx, rawURL, dest); err != nil {
+			return FilterList{}, err
+		}
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
@@ -903,11 +950,13 @@ func (s *Store) AddRemoteFilterKind(ctx context.Context, name, rawURL, kind stri
 			}
 		}
 		added = FilterList{
-			ID:          id,
-			Name:        name,
-			URL:         rawURL,
-			Enabled:     true,
-			LastUpdated: now,
+			ID:           id,
+			Name:         name,
+			URL:          rawURL,
+			Enabled:      true,
+			LastUpdated:  now,
+			ETag:         validators.ETag,
+			LastModified: validators.LastModified,
 		}
 		*list = append(*list, added)
 		return nil
@@ -1041,17 +1090,29 @@ func (s *Store) RefreshRemoteKinds(ctx context.Context, kinds []string, concurre
 		}
 	}
 
+	type refreshOutcome struct {
+		changed      bool
+		etag         string
+		lastModified string
+	}
+
 	report := RefreshReport{Failures: make(map[string]string)}
-	updatedIDs := make(map[refreshKey]bool)
+	outcomes := make(map[refreshKey]refreshOutcome)
+	anyChanged := false
 	var (
 		mu  sync.Mutex
 		wg  sync.WaitGroup
 		sem = make(chan struct{}, concurrency)
 	)
-	recordUpdated := func(kind string, id int64) {
+	recordUpdated := func(kind string, id int64, outcome refreshOutcome) {
 		mu.Lock()
 		report.Updated++
-		updatedIDs[refreshKey{kind: kind, id: id}] = true
+		if outcome.changed {
+			anyChanged = true
+		} else {
+			report.NotModified++
+		}
+		outcomes[refreshKey{kind: kind, id: id}] = outcome
 		mu.Unlock()
 	}
 	recordFailure := func(url string, err error) {
@@ -1075,7 +1136,7 @@ func (s *Store) RefreshRemoteKinds(ctx context.Context, kinds []string, concurre
 				recordFailure(list.URL, fmt.Errorf("local filter path is a directory"))
 				continue
 			}
-			recordUpdated(item.kind, list.ID)
+			recordUpdated(item.kind, list.ID, refreshOutcome{changed: true})
 			continue
 		}
 		if f == nil {
@@ -1087,11 +1148,32 @@ func (s *Store) RefreshRemoteKinds(ctx context.Context, kinds []string, concurre
 		go func(item refreshTarget) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if _, err := f.Download(ctx, item.list.URL, snap.FilterSource(item.list)); err != nil {
+			dest := snap.FilterSource(item.list)
+			if cf, ok := f.(conditionalSubscriptionFetcher); ok {
+				var validators fetcher.Validators
+				if item.list.Status == FilterStatusOK {
+					validators = fetcher.Validators{
+						ETag:         item.list.ETag,
+						LastModified: item.list.LastModified,
+					}
+				}
+				res, err := cf.DownloadConditional(ctx, item.list.URL, dest, validators)
+				if err != nil {
+					recordFailure(item.list.URL, err)
+					return
+				}
+				recordUpdated(item.kind, item.list.ID, refreshOutcome{
+					changed:      !res.NotModified || item.list.Status != FilterStatusOK,
+					etag:         res.ETag,
+					lastModified: res.LastModified,
+				})
+				return
+			}
+			if _, err := f.Download(ctx, item.list.URL, dest); err != nil {
 				recordFailure(item.list.URL, err)
 				return
 			}
-			recordUpdated(item.kind, item.list.ID)
+			recordUpdated(item.kind, item.list.ID, refreshOutcome{changed: true})
 		}(item)
 	}
 	wg.Wait()
@@ -1100,20 +1182,30 @@ func (s *Store) RefreshRemoteKinds(ctx context.Context, kinds []string, concurre
 		return report, nil
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	err := s.Update(func(c *Config) error {
+	applyMeta := func(c *Config) error {
 		for _, k := range normalized {
 			lists, sliceErr := filterSlice(c, k)
 			if sliceErr != nil {
 				return sliceErr
 			}
 			for i := range *lists {
-				if updatedIDs[refreshKey{kind: k, id: (*lists)[i].ID}] {
+				if out, ok := outcomes[refreshKey{kind: k, id: (*lists)[i].ID}]; ok {
 					(*lists)[i].LastUpdated = now
+					if IsRemoteURL((*lists)[i].URL) {
+						(*lists)[i].ETag = out.etag
+						(*lists)[i].LastModified = out.lastModified
+					}
 				}
 			}
 		}
 		return nil
-	})
+	}
+	var err error
+	if anyChanged {
+		err = s.Update(applyMeta)
+	} else {
+		err = s.updateMetadataOnly(applyMeta)
+	}
 	if err != nil {
 		return report, err
 	}
