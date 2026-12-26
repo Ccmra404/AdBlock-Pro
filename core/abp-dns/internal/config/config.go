@@ -145,10 +145,11 @@ type Config struct {
 	DNS              DNS          `json:"dns"`
 	FilteringEnabled bool         `json:"filtering_enabled"`
 	Filters          []FilterList `json:"filters"`
-	WhitelistFilters []FilterList `json:"whitelist_filters"`
-	RewriteFilters   []FilterList `json:"rewrite_filters"`
-	UserRules        []string     `json:"user_rules"`
-	QueryLog         QueryLog     `json:"querylog"`
+	WhitelistFilters []FilterList        `json:"whitelist_filters"`
+	RewriteFilters   []FilterList        `json:"rewrite_filters"`
+	UserRules        []string            `json:"user_rules"`
+	AppRules         map[string][]string `json:"app_rules,omitempty"`
+	QueryLog         QueryLog            `json:"querylog"`
 	ControlListen    string       `json:"control_listen"`
 	CacheDir         string       `json:"cache_dir"`
 }
@@ -270,6 +271,12 @@ func (c Config) Clone() Config {
 	out.RewriteFilters = make([]FilterList, len(c.RewriteFilters))
 	copy(out.RewriteFilters, c.RewriteFilters)
 	out.UserRules = cloneStrings(c.UserRules)
+	if len(c.AppRules) > 0 {
+		out.AppRules = make(map[string][]string, len(c.AppRules))
+		for k, v := range c.AppRules {
+			out.AppRules[k] = cloneStrings(v)
+		}
+	}
 	out.QueryLog.Ignored = cloneStrings(c.QueryLog.Ignored)
 	return out
 }
@@ -858,6 +865,41 @@ func (s *Store) SetUserRules(lines []string) error {
 	})
 }
 
+const maxTrackedAppRuleUIDs = 64
+
+// SetAppRules replaces the per-app DNS override rule lines for one Android UID.
+// An empty slice deletes the UID's override entry cleanly.
+func (s *Store) SetAppRules(uid uint32, lines []string) error {
+	if uid == 0 {
+		return errors.New("config: app uid must be positive")
+	}
+	cleaned := make([]string, 0, len(lines))
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line != "" {
+			cleaned = append(cleaned, line)
+		}
+	}
+	key := strconv.FormatUint(uint64(uid), 10)
+	return s.Update(func(c *Config) error {
+		if len(cleaned) == 0 {
+			delete(c.AppRules, key)
+			if len(c.AppRules) == 0 {
+				c.AppRules = nil
+			}
+			return nil
+		}
+		if c.AppRules == nil {
+			c.AppRules = make(map[string][]string)
+		}
+		if _, exists := c.AppRules[key]; !exists && len(c.AppRules) >= maxTrackedAppRuleUIDs {
+			return fmt.Errorf("config: at most %d apps can carry per-app rules", maxTrackedAppRuleUIDs)
+		}
+		c.AppRules[key] = cleaned
+		return nil
+	})
+}
+
 // SetQueryLog updates query log settings.
 func (s *Store) SetQueryLog(update QueryLogUpdate) error {
 	return s.Update(func(c *Config) error {
@@ -1276,6 +1318,13 @@ func buildEngine(c *Config) (*rules.Engine, int, error) {
 		if _, err := engine.LoadList("personal", true, strings.NewReader(source)); err != nil {
 			return nil, 0, fmt.Errorf("config: load personal rules: %w", err)
 		}
+	}
+	for uidStr, lines := range c.AppRules {
+		parsed, err := strconv.ParseUint(strings.TrimSpace(uidStr), 10, 32)
+		if err != nil || parsed == 0 || len(lines) == 0 {
+			continue
+		}
+		engine.LoadUIDLines(uint32(parsed), "app:"+strconv.FormatUint(parsed, 10), lines)
 	}
 	return engine, engine.Len(), nil
 }

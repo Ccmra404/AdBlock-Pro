@@ -639,8 +639,10 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 	if local != nil {
 		event.Proto = local.Network()
 	}
+	var clientUID uint32
 	if s.cfg.ClientUID != nil {
 		if uid, ok := s.cfg.ClientUID(client, local); ok {
+			clientUID = uid
 			event.ClientUID = &uid
 		}
 	}
@@ -654,7 +656,7 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 	var match rules.Result
 	var rewrite rules.RewriteResult
 	if engine != nil && !nat64Probe && !canary {
-		match = engine.Match(name, q.Qtype)
+		match = engine.MatchForUID(clientUID, name, q.Qtype)
 		if match.Verdict != rules.VerdictBlock && isRewriteQType(q.Qtype) {
 			rewrite = engine.MatchRewrite(name)
 		}
@@ -703,7 +705,7 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 			aCancel()
 			if aErr == nil && hasARecord(aResp) {
 				if match.Verdict != rules.VerdictAllow {
-					if target, cnameRes := blockedCNAME(engine, aResp, q); target != "" {
+					if target, cnameRes := blockedCNAME(engine, clientUID, aResp, q); target != "" {
 						event.Blocked = true
 						event.CNAME = target
 						event.Verdict = cnameRes.Verdict
@@ -736,7 +738,7 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 				resp = upstreamResp
 				break
 			}
-			if target, cnameRes := blockedCNAME(engine, upstreamResp, q); target != "" && !nat64Probe {
+			if target, cnameRes := blockedCNAME(engine, clientUID, upstreamResp, q); target != "" && !nat64Probe {
 				event.Blocked = true
 				event.CNAME = target
 				event.Verdict = cnameRes.Verdict
@@ -863,7 +865,7 @@ func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
 // starting at the query name and returns the first blocked target and winning
 // rule result, if any. An explicit allow verdict on an intermediate hop stops
 // traversal along that branch.
-func blockedCNAME(engine *rules.Engine, resp *dns.Msg, q dns.Question) (string, rules.Result) {
+func blockedCNAME(engine *rules.Engine, uid uint32, resp *dns.Msg, q dns.Question) (string, rules.Result) {
 	if engine == nil || resp == nil || len(resp.Answer) == 0 {
 		return "", rules.Result{}
 	}
@@ -905,7 +907,7 @@ func blockedCNAME(engine *rules.Engine, resp *dns.Msg, q dns.Question) (string, 
 				continue
 			}
 			seen[next] = struct{}{}
-			res := engine.Match(next, q.Qtype)
+			res := engine.MatchForUID(uid, next, q.Qtype)
 			switch res.Verdict {
 			case rules.VerdictBlock:
 				return next, res

@@ -237,6 +237,8 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /control/filtering/set_url", s.handleFilteringSet)
 	mux.HandleFunc("POST /control/filtering/refresh", s.handleFilteringRefresh)
 	mux.HandleFunc("POST /control/filtering/set_rules", s.handleFilteringSetRules)
+	mux.HandleFunc("GET /control/filtering/app_rules", s.handleFilteringAppRulesGet)
+	mux.HandleFunc("POST /control/filtering/set_app_rules", s.handleFilteringSetAppRules)
 	mux.HandleFunc("GET /control/filtering/check_host", s.handleFilteringCheckHost)
 
 	mux.HandleFunc("GET /control/querylog", s.handleQueryLog)
@@ -261,6 +263,8 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/v1/querylog_config", s.handleQueryLogConfigPost)
 	mux.HandleFunc("POST /api/v1/querylog/clear", s.handleQueryLogClear)
 	mux.HandleFunc("GET /api/v1/filtering/status", s.handleFilteringStatus)
+	mux.HandleFunc("GET /api/v1/filtering/app_rules", s.handleFilteringAppRulesGet)
+	mux.HandleFunc("POST /api/v1/filtering/set_app_rules", s.handleFilteringSetAppRules)
 	mux.HandleFunc("GET /api/v1/filtering/check_host", s.handleFilteringCheckHost)
 	mux.HandleFunc("POST /api/v1/filtering", s.handleNativeFiltering)
 	mux.HandleFunc("POST /api/v1/cache/clear", s.handleCacheClear)

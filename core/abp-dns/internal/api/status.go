@@ -28,6 +28,7 @@ var apiCapabilities = []string{
 	"dns_info",
 	"test_upstream_dns",
 	"retry_storms",
+	"app_rules",
 }
 
 func currentCapabilities() []string {

@@ -482,11 +482,13 @@ type Engine struct {
 	mu           sync.RWMutex
 	buckets      [numPriorities]bucket
 	rewrites     map[string]*rewriteEntry
+	uidEngines   map[uint32]*Engine
 	listIDs      []string
 	listMap      map[string]uint16
 	arena        stringArena
 	rules        int
 	rewriteRules int
+	uidRules     int
 	duplicates   int
 }
 
@@ -579,14 +581,14 @@ func classifyRaw(raw, pattern string) rawKind {
 	return rawCustom
 }
 
-// Len reports the number of parsed rules (filter + rewrite) in the engine.
+// Len reports the number of parsed rules (filter + rewrite + per-app) in the engine.
 func (e *Engine) Len() int {
 	if e == nil {
 		return 0
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.rules + e.rewriteRules
+	return e.rules + e.rewriteRules + e.uidRules
 }
 
 // RewriteLen reports the number of active domain -> IP rewrite entries.
@@ -618,12 +620,40 @@ func (e *Engine) Clear() {
 	defer e.mu.Unlock()
 	e.buckets = [numPriorities]bucket{}
 	e.rewrites = nil
+	e.uidEngines = nil
 	e.listIDs = nil
 	e.listMap = make(map[string]uint16)
 	e.arena = stringArena{}
 	e.rules = 0
 	e.rewriteRules = 0
+	e.uidRules = 0
 	e.duplicates = 0
+}
+
+// LoadUIDLines parses per-app override rule lines scoped strictly to uid
+// (uid == 0 is ignored). Matching per-app rules take precedence over global
+// personal and subscription rules for that UID only, while leaving all other
+// apps untouched.
+func (e *Engine) LoadUIDLines(uid uint32, listID string, lines []string) LoadStats {
+	if e == nil || uid == 0 || len(lines) == 0 {
+		return LoadStats{}
+	}
+	sub := New()
+	stats, _ := sub.LoadList(listID, true, strings.NewReader(strings.Join(lines, "\n")))
+	if stats.Added == 0 {
+		return stats
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.uidEngines == nil {
+		e.uidEngines = make(map[uint32]*Engine)
+	}
+	if prev := e.uidEngines[uid]; prev != nil {
+		e.uidRules -= prev.Len()
+	}
+	e.uidEngines[uid] = sub
+	e.uidRules += sub.Len()
+	return stats
 }
 
 // LoadList parses all lines from r and adds them under listID. personal
@@ -879,6 +909,12 @@ func containsIP(list []net.IP, target net.IP) bool {
 // Match looks up domain (case insensitive, trailing dot tolerated) for the
 // given query type. qtype 0 matches independent of the DNS type.
 func (e *Engine) Match(domain string, qtype uint16) Result {
+	return e.MatchForUID(0, domain, qtype)
+}
+
+// MatchForUID evaluates per-app rules scoped to uid first (when uid > 0 and
+// per-app overrides exist for that uid) before falling back to global rules.
+func (e *Engine) MatchForUID(uid uint32, domain string, qtype uint16) Result {
 	if e == nil {
 		return Result{}
 	}
@@ -888,8 +924,29 @@ func (e *Engine) Match(domain string, qtype uint16) Result {
 	}
 
 	e.mu.RLock()
-	defer e.mu.RUnlock()
+	var sub *Engine
+	if uid > 0 && len(e.uidEngines) > 0 {
+		sub = e.uidEngines[uid]
+	}
+	if sub != nil {
+		if res := sub.matchNormalized(name, qtype); res.Verdict != VerdictNone {
+			e.mu.RUnlock()
+			return res
+		}
+	}
+	res := e.matchNormalizedLocked(name, qtype)
+	e.mu.RUnlock()
+	return res
+}
 
+func (e *Engine) matchNormalized(name string, qtype uint16) Result {
+	e.mu.RLock()
+	res := e.matchNormalizedLocked(name, qtype)
+	e.mu.RUnlock()
+	return res
+}
+
+func (e *Engine) matchNormalizedLocked(name string, qtype uint16) Result {
 	for p := numPriorities - 1; p >= 0; p-- {
 		if res, hit := e.buckets[p].match(e, name, qtype); hit {
 			return res
