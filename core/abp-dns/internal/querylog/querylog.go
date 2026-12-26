@@ -166,6 +166,7 @@ type Log struct {
 	unblockedSDK   map[string]uint64
 	filterHits     map[string]uint64
 	uidBlocked     map[int]uint64
+	storms         map[stormKey]*stormEntry
 }
 
 // New creates a log with the given ring capacity. A capacity <= 0 selects
@@ -269,6 +270,13 @@ func (l *Log) Add(e Entry) bool {
 		if e.Verdict == VerdictBlocked {
 			l.blockedDomains[name]++
 			trimDomainCounters(l.blockedDomains)
+			if e.Source != "sni" {
+				ts := e.Time
+				if ts.IsZero() {
+					ts = time.Now()
+				}
+				l.recordBlockedBurstLocked(ts, e.ClientUID, name)
+			}
 		} else if isCountableUnblockedSDK(e) {
 			if cat := matchSDKCategory(name); cat != "" {
 				l.unblockedSDK[cat]++
@@ -668,6 +676,7 @@ func (l *Log) resetStats(path string, write func(string, persistedStats) error) 
 	clear(l.unblockedSDK)
 	clear(l.filterHits)
 	clear(l.uidBlocked)
+	clear(l.storms)
 	l.week = isoWeekNow()
 	// The zeroed counters are not on disk yet: stay dirty until a write
 	// succeeds, whatever path this call got (an empty path used to record the

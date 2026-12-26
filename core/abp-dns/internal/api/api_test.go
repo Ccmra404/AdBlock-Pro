@@ -216,7 +216,7 @@ func TestStatusAndNative(t *testing.T) {
 	for _, c := range native.Capabilities {
 		capSet[c] = true
 	}
-	for _, want := range []string{"verdict_filter", "querylog_config", "querylog_clear", "filtering_status", "check_host", "network_reset", "duplicate_rules", "filter_hits", "aaaa_ipv4_preferred", "upstream_health", "top_blocked_uids", "dns_info", "test_upstream_dns"} {
+	for _, want := range []string{"verdict_filter", "querylog_config", "querylog_clear", "filtering_status", "check_host", "network_reset", "duplicate_rules", "filter_hits", "aaaa_ipv4_preferred", "upstream_health", "top_blocked_uids", "dns_info", "test_upstream_dns", "retry_storms"} {
 		if !capSet[want] {
 			t.Fatalf("/api/v1/status missing capability %q: %+v", want, native.Capabilities)
 		}

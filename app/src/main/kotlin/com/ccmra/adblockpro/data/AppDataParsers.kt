@@ -146,7 +146,7 @@ object AppDataParsers {
         return s.substring(0, end)
     }
 
-    /** Parses `top_blocked_domains`, `top_queried_domains`, `filter_hits`, and `top_blocked_uids` from `GET /api/v1/stats`. */
+    /** Parses `top_blocked_domains`, `top_queried_domains`, `filter_hits`, `top_blocked_uids`, and `retry_storms` from `GET /api/v1/stats`. */
     fun parseTopDomains(body: String): TopDomainsSnapshot {
         if (body.isBlank()) return TopDomainsSnapshot()
         return TopDomainsSnapshot(
@@ -154,7 +154,21 @@ object AppDataParsers {
             queried = parseTopDomainArray(body, "top_queried_domains"),
             filterHits = parsePositiveCountMap(body, "filter_hits"),
             blockedUids = parseTopBlockedUids(body),
+            retryStorms = parseRetryStorms(body),
         )
+    }
+
+    private fun parseRetryStorms(body: String): List<RetryStormStat> {
+        val out = ArrayList<RetryStormStat>()
+        for (obj in extractArrayObjects(body, "retry_storms")) {
+            val domain = normalizeDomain(jsonString(obj, "domain"))
+            val count = jsonLong(obj, "count") ?: continue
+            if (domain.isEmpty() || count <= 0L) continue
+            val uid = (jsonLong(obj, "uid")?.toInt() ?: 0).coerceAtLeast(0)
+            val windowSeconds = (jsonLong(obj, "window_seconds")?.toInt() ?: 60).coerceAtLeast(1)
+            out.add(RetryStormStat(uid = uid, domain = domain, count = count, windowSeconds = windowSeconds))
+        }
+        return out.sortedWith(compareByDescending<RetryStormStat> { it.count }.thenBy { it.domain })
     }
 
     private fun parseTopBlockedUids(body: String): List<TopUidStat> {

@@ -123,6 +123,7 @@ import com.ccmra.adblockpro.data.NoticeItem
 import com.ccmra.adblockpro.data.ObservationDomain
 import com.ccmra.adblockpro.data.OperationLogEntry
 import com.ccmra.adblockpro.data.QueryLogResult
+import com.ccmra.adblockpro.data.RetryStormStat
 import com.ccmra.adblockpro.data.RuleCatalog
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
 import com.ccmra.adblockpro.data.Snapshot
@@ -189,6 +190,7 @@ fun AdBlockProApp(
     var snapshot by remember { mutableStateOf<Snapshot?>(null) }
     var topBlockedDomains by remember { mutableStateOf<List<TopDomainStat>>(emptyList()) }
     var topBlockedUids by remember { mutableStateOf<List<TopUidStat>>(emptyList()) }
+    var retryStorms by remember { mutableStateOf<List<RetryStormStat>>(emptyList()) }
     var filterHits by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var overviewLoading by remember { mutableStateOf(true) }
     var busyAction by remember { mutableStateOf<String?>(null) }
@@ -325,6 +327,7 @@ fun AdBlockProApp(
             if (top != null) {
                 topBlockedDomains = top.blocked
                 topBlockedUids = top.blockedUids
+                retryStorms = top.retryStorms
                 filterHits = top.filterHits
             }
         }
@@ -336,6 +339,7 @@ fun AdBlockProApp(
             runCatching { repository.loadTopDomains() }.getOrNull()?.let { top ->
                 topBlockedDomains = top.blocked
                 topBlockedUids = top.blockedUids
+                retryStorms = top.retryStorms
                 filterHits = top.filterHits
             }
         }
@@ -562,6 +566,7 @@ fun AdBlockProApp(
                         hasIpv6Dns = hasIpv6Dns,
                         topBlocked = topBlockedDomains,
                         topBlockedUids = topBlockedUids,
+                        retryStorms = retryStorms,
                         installedApps = installedApps,
                         bundledCompanionUpdate = bundledCompanionUpdate,
                         busyAction = busyAction,

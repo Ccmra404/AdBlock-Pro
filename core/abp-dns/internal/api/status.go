@@ -27,6 +27,7 @@ var apiCapabilities = []string{
 	"top_blocked_uids",
 	"dns_info",
 	"test_upstream_dns",
+	"retry_storms",
 }
 
 func currentCapabilities() []string {
@@ -150,11 +151,19 @@ type topUIDJSON struct {
 	Count uint64 `json:"count"`
 }
 
+type retryStormJSON struct {
+	UID           int    `json:"uid,omitempty"`
+	Domain        string `json:"domain"`
+	Count         uint64 `json:"count"`
+	WindowSeconds int    `json:"window_seconds"`
+}
+
 type statsResponse struct {
 	TimeUnits               string            `json:"time_units"`
 	TopQueriedDomains       []any             `json:"top_queried_domains"`
 	TopBlockedDomains       []any             `json:"top_blocked_domains"`
 	TopBlockedUIDs          []topUIDJSON      `json:"top_blocked_uids,omitempty"`
+	RetryStorms             []retryStormJSON  `json:"retry_storms,omitempty"`
 	TopClients              []any             `json:"top_clients"`
 	DNSQueries              []uint64          `json:"dns_queries"`
 	BlockedFiltering        []uint64          `json:"blocked_filtering"`
@@ -178,6 +187,22 @@ func uidCountsJSON(entries []querylog.UIDCount) []topUIDJSON {
 	return out
 }
 
+func retryStormsJSON(entries []querylog.RetryStorm) []retryStormJSON {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]retryStormJSON, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, retryStormJSON{
+			UID:           entry.UID,
+			Domain:        entry.Domain,
+			Count:         entry.Count,
+			WindowSeconds: entry.WindowSeconds,
+		})
+	}
+	return out
+}
+
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	stats := s.opts.QueryLog.Stats()
 	// The WebUI sums the two series if the scalar fields are missing, so both
@@ -191,6 +216,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		TopQueriedDomains:       domainCountsJSON(s.opts.QueryLog.TopQueried(20)),
 		TopBlockedDomains:       domainCountsJSON(s.opts.QueryLog.TopBlocked(20)),
 		TopBlockedUIDs:          uidCountsJSON(s.opts.QueryLog.TopBlockedUIDs(20)),
+		RetryStorms:             retryStormsJSON(s.opts.QueryLog.RetryStorms(time.Now(), 5)),
 		TopClients:              []any{},
 		DNSQueries:              series,
 		BlockedFiltering:        blockedSeries,
