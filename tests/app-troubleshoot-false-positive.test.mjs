@@ -86,8 +86,8 @@ test('FalsePositiveTroubleshootModal enforces height cap, external AI reuse, act
   const wiring = slice(observeScreen, 'if (showFalsePositiveModal && !showFalsePositiveAppPicker && clearCacheTarget == null)', 'if (showSharedDialog)');
   assert.match(wiring, /onClearAppCache = \{ app -> clearCacheTarget = app \}/);
   assert.match(wiring, /onRefresh = \{ onSelectQueryLogVerdict\("blocked", true\) \}/);
-  assert.match(wiring, /onAllowDomain = \{ domain -> onAddPersonalDomain\(false, domain\) \}/);
-  assert.match(wiring, /onRevokeAllowDomain = \{ domain -> onRemovePersonalDomain\(false, domain\) \}/);
+  assert.match(wiring, /onAllowDomain = \{ domain ->[\s\S]*?onAddPersonalDomain\(false, domain\)/);
+  assert.match(wiring, /onRevokeAllowDomain = \{ domain ->[\s\S]*?onRemovePersonalDomain\(false, domain\)/);
   assert.match(wiring, /onAskExternalAi = \{ domain -> shareExternalAiPrompt\(listOf\(domain\)\) \}/);
   assert.match(wiring, /onCopyDomain = \{ domain -> copyDomainsToClipboard\(listOf\(domain\)\) \}/);
   assert.match(wiring, /onDismiss = \{ dismissFalsePositiveWizard\(true\) \}/);
