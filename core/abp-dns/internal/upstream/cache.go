@@ -15,14 +15,26 @@ type cacheKey struct {
 }
 
 type cacheEntry struct {
-	key     cacheKey
-	msg     *dns.Msg
-	stored  time.Time
-	expires time.Time
+	key        cacheKey
+	msg        *dns.Msg
+	stored     time.Time
+	expires    time.Time
+	hits       uint32
+	prefetched bool
 	// gen is the cache generation the entry was stored in. Entries from an
 	// older generation describe a previous network and are never served.
 	gen uint64
 }
+
+const (
+	// prefetchMinTTL avoids prefetching very short-lived DNS records.
+	prefetchMinTTL = 10 * time.Second
+	// prefetchMinHits limits background prefetching to hot domains queried
+	// multiple times from cache, so one-shot lookups never waste upstream traffic.
+	prefetchMinHits uint32 = 2
+	// prefetchRemainingDivisor triggers prefetch in the final 10% (1/10) of TTL.
+	prefetchRemainingDivisor = 10
+)
 
 // Cache is a bounded, concurrency-safe LRU cache for DNS responses. Entries
 // expire according to the smallest record TTL (or SOA negative TTL for
@@ -90,8 +102,16 @@ func (c *Cache) Get(q dns.Question) (*dns.Msg, bool) {
 // staleTTL so clients do not pin the stale data. grace <= 0 disables stale
 // serving and expired entries are dropped instead.
 func (c *Cache) lookup(q dns.Question, grace time.Duration) (*dns.Msg, bool, bool) {
+	msg, stale, _, ok := c.lookupWithPrefetch(q, grace)
+	return msg, stale, ok
+}
+
+// lookupWithPrefetch behaves like lookup and also reports whether a fresh,
+// frequently hit entry has entered the final 10% of its TTL and should be
+// proactively refreshed in the background.
+func (c *Cache) lookupWithPrefetch(q dns.Question, grace time.Duration) (*dns.Msg, bool, bool, bool) {
 	if c == nil {
-		return nil, false, false
+		return nil, false, false, false
 	}
 	key := keyFromQuestion(q)
 	now := time.Now()
@@ -100,7 +120,7 @@ func (c *Cache) lookup(q dns.Question, grace time.Duration) (*dns.Msg, bool, boo
 	el, ok := c.items[key]
 	if !ok {
 		c.mu.Unlock()
-		return nil, false, false
+		return nil, false, false, false
 	}
 	entry := el.Value.(*cacheEntry)
 	if entry.gen != c.generation {
@@ -109,15 +129,25 @@ func (c *Cache) lookup(q dns.Question, grace time.Duration) (*dns.Msg, bool, boo
 		c.order.Remove(el)
 		delete(c.items, key)
 		c.mu.Unlock()
-		return nil, false, false
+		return nil, false, false, false
 	}
 	if now.Before(entry.expires) {
 		c.order.MoveToFront(el)
+		entry.hits++
+		shouldPrefetch := false
+		if !entry.prefetched && entry.hits >= prefetchMinHits {
+			totalTTL := entry.expires.Sub(entry.stored)
+			remaining := entry.expires.Sub(now)
+			if totalTTL >= prefetchMinTTL && remaining <= totalTTL/prefetchRemainingDivisor {
+				entry.prefetched = true
+				shouldPrefetch = true
+			}
+		}
 		msg := entry.msg.Copy()
 		age := uint32(now.Sub(entry.stored) / time.Second)
 		c.mu.Unlock()
 		ageMessage(msg, age)
-		return msg, false, true
+		return msg, false, shouldPrefetch, true
 	}
 	if grace > 0 && now.Before(entry.expires.Add(grace)) {
 		if !optimisticEligible(entry.msg) {
@@ -126,18 +156,18 @@ func (c *Cache) lookup(q dns.Question, grace time.Duration) (*dns.Msg, bool, boo
 			c.order.Remove(el)
 			delete(c.items, key)
 			c.mu.Unlock()
-			return nil, false, false
+			return nil, false, false, false
 		}
 		c.order.MoveToFront(el)
 		msg := entry.msg.Copy()
 		c.mu.Unlock()
 		setTTLs(msg, staleTTL)
-		return msg, true, true
+		return msg, true, false, true
 	}
 	c.order.Remove(el)
 	delete(c.items, key)
 	c.mu.Unlock()
-	return nil, false, false
+	return nil, false, false, false
 }
 
 // Put stores a copy of msg if it carries a usable TTL. The boolean result

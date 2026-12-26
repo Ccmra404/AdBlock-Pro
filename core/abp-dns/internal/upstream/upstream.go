@@ -334,11 +334,14 @@ func (c *Client) Exchange(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 	}
 	if c.cache != nil {
 		var staleFallback *dns.Msg
-		if msg, stale, ok := c.cache.lookup(req.Question[0], c.grace); ok {
+		if msg, stale, shouldPrefetch, ok := c.cache.lookupWithPrefetch(req.Question[0], c.grace); ok {
 			// The cached answer carries the transaction ID of the query that
 			// populated it; DNS clients drop replies whose ID does not match.
 			msg.Id = req.Id
 			if !stale {
+				if shouldPrefetch && c.optimistic {
+					c.refresh(req)
+				}
 				return msg, nil
 			}
 			if c.optimistic {
