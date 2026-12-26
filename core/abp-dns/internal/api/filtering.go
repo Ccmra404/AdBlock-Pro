@@ -288,8 +288,9 @@ type refreshFilterRequest struct {
 const refreshConcurrency = 4
 
 type refreshResponse struct {
-	Updated int               `json:"updated"`
-	Errors  map[string]string `json:"errors,omitempty"`
+	Updated     int               `json:"updated"`
+	NotModified int               `json:"not_modified,omitempty"`
+	Errors      map[string]string `json:"errors,omitempty"`
 }
 
 func resolveRefreshKind(kind string, whitelist bool) (string, bool) {
@@ -319,7 +320,11 @@ func (s *Server) handleFilteringRefresh(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, refreshResponse{Updated: report.Updated, Errors: report.Failures})
+	writeJSON(w, http.StatusOK, refreshResponse{
+		Updated:     report.Updated,
+		NotModified: report.NotModified,
+		Errors:      report.Failures,
+	})
 }
 
 type setRulesRequest struct {
