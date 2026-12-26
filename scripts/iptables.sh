@@ -229,9 +229,10 @@ redirect_status() {
   local count table chain present=0 unknown=0
   ipv4_redirect_status
   case "$?" in 0) present=1 ;; 1) ;; *) unknown=1 ;; esac
-  for chain in "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$BLOCK_DOH_CHAIN" "$SNI_OBS_CHAIN"; do
+  for chain in "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$BLOCK_DOH_CHAIN"; do
     count=$(count_chain_jumps "$iptables_w" filter "$chain" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
   done
+  count=$(count_chain_jumps "$iptables_w" mangle "$SNI_NFQ_CHAIN" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
   for table in nat filter; do
     check_ipv6_table_support "$table"
     case "$?" in
