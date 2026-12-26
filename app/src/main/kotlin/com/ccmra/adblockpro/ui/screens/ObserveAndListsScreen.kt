@@ -192,6 +192,7 @@ fun ObserveAndListsScreen(
     onRefreshApps: () -> Unit,
     onStartTimedObservation: (pkg: String, durationSec: Int, sni: Boolean) -> Unit,
     onClearAppCache: (pkg: String, label: String) -> Unit,
+    onExcludeApp: ((InstalledAppInfo) -> Unit)? = null,
     onRequestAiAnalysis: (domains: List<String>, falsePositive: Boolean) -> Unit,
     onClearAiResults: () -> Unit,
     onOpenAiSettings: () -> Unit,
@@ -258,6 +259,8 @@ fun ObserveAndListsScreen(
     var showAdLeakModal by remember { mutableStateOf(false) }
     var showAdLeakAppPicker by remember { mutableStateOf(false) }
     var clearCacheTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var excludeAppTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var packageGuardTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
     var detailQueryTarget by remember { mutableStateOf<QueryLogEntry?>(null) }
 
     var selectedObservedDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -1174,28 +1177,33 @@ fun ObserveAndListsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val submitPersonalDomain: () -> Unit = {
+                        if (newDomain.isNotBlank() && busyAction == null) {
+                            val matchedApp = if (!isBlock && onExcludeApp != null) {
+                                findInstalledAppByPackageInput(newDomain, installedApps)
+                            } else {
+                                null
+                            }
+                            if (matchedApp != null) {
+                                packageGuardTarget = matchedApp
+                            } else {
+                                onAddPersonalDomain(isBlock, newDomain)
+                                newDomain = ""
+                            }
+                        }
+                    }
                     DualTextField(
                         value = newDomain,
                         onValueChange = { newDomain = it },
-                        placeholder = if (isBlock) "ads.example.com" else "login.example.com",
+                        placeholder = if (isBlock) "ads.example.com" else "login.example.com（按域名放行）",
                         modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                if (newDomain.isNotBlank() && busyAction == null) {
-                                    onAddPersonalDomain(isBlock, newDomain)
-                                    newDomain = ""
-                                }
-                            },
-                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitPersonalDomain() }),
                     )
                     DualPrimaryButton(
                         text = "添加",
                         enabled = newDomain.isNotBlank() && busyAction == null,
-                        onClick = {
-                            onAddPersonalDomain(isBlock, newDomain)
-                            newDomain = ""
-                        },
+                        onClick = submitPersonalDomain,
                     )
                 }
                 if (currentDomains.size > 4) {
@@ -1380,24 +1388,31 @@ fun ObserveAndListsScreen(
     }
 
     if (showFalsePositiveModal && !showFalsePositiveAppPicker && clearCacheTarget == null) {
-        FalsePositiveTroubleshootModal(
-            result = queryLogResult,
-            queryLogEnabled = queryLogEnabled,
-            loading = queryLoading,
-            selectedApp = selectedLiveApp,
-            whitelist = whitelist,
-            subscriptionNames = subscriptionNames,
-            busy = busyAction != null,
-            onOpenAppPicker = { showFalsePositiveAppPicker = true },
-            onClearAppCache = { app -> clearCacheTarget = app },
-            onRefresh = { onSelectQueryLogVerdict("blocked", true) },
-            onToggleQueryLogEnabled = onToggleQueryLogEnabled,
-            onAllowDomain = { domain -> onAddPersonalDomain(false, domain) },
-            onRevokeAllowDomain = { domain -> onRemovePersonalDomain(false, domain) },
-            onAskExternalAi = { domain -> shareExternalAiPrompt(listOf(domain)) },
-            onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
-            onDismiss = { dismissFalsePositiveWizard(true) },
-        )
+        if (excludeAppTarget == null) {
+            FalsePositiveTroubleshootModal(
+                result = queryLogResult,
+                queryLogEnabled = queryLogEnabled,
+                loading = queryLoading,
+                selectedApp = selectedLiveApp,
+                whitelist = whitelist,
+                subscriptionNames = subscriptionNames,
+                busy = busyAction != null,
+                onOpenAppPicker = { showFalsePositiveAppPicker = true },
+                onClearAppCache = { app -> clearCacheTarget = app },
+                onExcludeApp = if (onExcludeApp != null) {
+                    { app -> excludeAppTarget = app }
+                } else {
+                    null
+                },
+                onRefresh = { onSelectQueryLogVerdict("blocked", true) },
+                onToggleQueryLogEnabled = onToggleQueryLogEnabled,
+                onAllowDomain = { domain -> onAddPersonalDomain(false, domain) },
+                onRevokeAllowDomain = { domain -> onRemovePersonalDomain(false, domain) },
+                onAskExternalAi = { domain -> shareExternalAiPrompt(listOf(domain)) },
+                onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
+                onDismiss = { dismissFalsePositiveWizard(true) },
+            )
+        }
     }
 
     if (showFalsePositiveAppPicker) {
@@ -1449,6 +1464,43 @@ fun ObserveAndListsScreen(
             },
             onDismiss = { showAdLeakAppPicker = false },
         )
+    }
+
+    excludeAppTarget?.let { target ->
+        DualConfirmDialog(
+            title = "排除「${target.label}」？",
+            confirmText = "确认排除",
+            onConfirm = {
+                excludeAppTarget = null
+                onExcludeApp?.invoke(target)
+            },
+            onDismiss = { excludeAppTarget = null },
+        ) {
+            Text(
+                text = "排除后该应用将完全跳过本模块拦截（含 DNS 53、HTTPDNS、DoH、DoT 与 IPv6 阻断），适合联网游戏或银行/政企应用排障；随时可在「设置 → 分应用过滤」恢复。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.onCanvasSecondary,
+            )
+        }
+    }
+
+    packageGuardTarget?.let { target ->
+        DualConfirmDialog(
+            title = "检测到应用包名",
+            confirmText = "排除此应用",
+            onConfirm = {
+                packageGuardTarget = null
+                newDomain = ""
+                onExcludeApp?.invoke(target)
+            },
+            onDismiss = { packageGuardTarget = null },
+        ) {
+            Text(
+                text = "「${target.label}」（${target.packageName}）是应用包名而非域名。放行名单仅按域名生效；如需让整个应用跳过过滤（含 DNS / HTTPDNS / DoH / DoT），请直接排除此应用。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.onCanvasSecondary,
+            )
+        }
     }
 
     if (showSharedDialog) {
@@ -2666,6 +2718,7 @@ private fun FalsePositiveTroubleshootModal(
     busy: Boolean,
     onOpenAppPicker: () -> Unit,
     onClearAppCache: ((InstalledAppInfo) -> Unit)? = null,
+    onExcludeApp: ((InstalledAppInfo) -> Unit)? = null,
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onAllowDomain: (String) -> Unit,
@@ -2707,7 +2760,7 @@ private fun FalsePositiveTroubleshootModal(
         ) {
             item(key = "fp_guide") {
                 Text(
-                    text = "选择异常应用，优先试放行非广告被拦域名并清缓存复测；若仍无效可直接点「撤销放行」回退。",
+                    text = "选择异常应用，优先试放行非广告被拦域名并清缓存复测；若仍无效可直接点「撤销放行」回退。联网游戏或登录若受 HTTPDNS/DoH 影响，也可直接点「排除应用」完全绕过本模块。",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.onCanvasSecondary,
                 )
@@ -2766,6 +2819,14 @@ private fun FalsePositiveTroubleshootModal(
                             selected = false,
                             enabled = canClearCache,
                             onClick = { onClearAppCache(selectedApp) },
+                        )
+                    }
+                    if (selectedApp != null && onExcludeApp != null) {
+                        FilterPillButton(
+                            label = "排除应用",
+                            selected = false,
+                            enabled = !busy,
+                            onClick = { onExcludeApp(selectedApp) },
                         )
                     }
                     Surface(
@@ -2996,6 +3057,7 @@ private fun AdLeakDiagnosisModal(
     busy: Boolean,
     onOpenAppPicker: () -> Unit,
     onClearAppCache: ((InstalledAppInfo) -> Unit)? = null,
+    onExcludeApp: ((InstalledAppInfo) -> Unit)? = null,
     onRefresh: () -> Unit,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onBlockDomain: (String) -> Unit,
@@ -3098,6 +3160,14 @@ private fun AdLeakDiagnosisModal(
                             selected = false,
                             enabled = canClearCache,
                             onClick = { onClearAppCache(selectedApp) },
+                        )
+                    }
+                    if (selectedApp != null && onExcludeApp != null) {
+                        FilterPillButton(
+                            label = "排除应用",
+                            selected = false,
+                            enabled = !busy,
+                            onClick = { onExcludeApp(selectedApp) },
                         )
                     }
                     Surface(

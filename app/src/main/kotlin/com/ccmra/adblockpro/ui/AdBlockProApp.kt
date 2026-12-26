@@ -778,6 +778,11 @@ fun AdBlockProApp(
                         onClearAppCache = { pkg, label ->
                             runAction("clear_app_cache") { repository.clearAppCache(pkg, label) }
                         },
+                        onExcludeApp = { app ->
+                            runAction("exclude_app") {
+                                repository.setAppFilter("0:${app.packageName}", filtered = false)
+                            }
+                        },
                         onRequestAiAnalysis = { domains, falsePositive ->
                             if (aiRunning || busyAction != null) return@ObserveAndListsScreen
                             scope.launch {

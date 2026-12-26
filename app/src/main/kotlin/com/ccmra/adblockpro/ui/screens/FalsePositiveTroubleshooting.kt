@@ -1,6 +1,7 @@
 package com.ccmra.adblockpro.ui.screens
 
 import com.ccmra.adblockpro.data.AppDataParsers
+import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.QueryLogEntry
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -92,6 +93,20 @@ private fun isNewerBlockedTimestamp(candidate: String, current: String): Boolean
     } else {
         candidate > current
     }
+}
+
+/**
+ * Matches a personal whitelist input against installed Android app package names
+ * so users who paste an app package name into the domain whitelist can be
+ * guided straight to per-app exclusion instead of saving a useless domain rule.
+ */
+fun findInstalledAppByPackageInput(
+    rawInput: String,
+    installedApps: List<InstalledAppInfo>,
+): InstalledAppInfo? {
+    val normalized = AppDataParsers.normalizeDomain(rawInput)
+    if (normalized.isEmpty()) return null
+    return installedApps.firstOrNull { it.packageName.equals(normalized, ignoreCase = true) }
 }
 
 private fun parseBlockedIsoMs(raw: String): Long? = try {
