@@ -57,6 +57,7 @@ import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.BundledCompanionUpdate
 import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.ModuleStatus
+import com.ccmra.adblockpro.data.RetryStormStat
 import com.ccmra.adblockpro.data.Snapshot
 import com.ccmra.adblockpro.data.TopDomainStat
 import com.ccmra.adblockpro.data.TopUidStat
@@ -97,6 +98,7 @@ fun HomeScreen(
     hasIpv6Dns: Boolean = false,
     topBlocked: List<TopDomainStat> = emptyList(),
     topBlockedUids: List<TopUidStat> = emptyList(),
+    retryStorms: List<RetryStormStat> = emptyList(),
     installedApps: List<InstalledAppInfo> = emptyList(),
     bundledCompanionUpdate: BundledCompanionUpdate? = null,
     busyAction: String?,
@@ -440,6 +442,82 @@ fun HomeScreen(
                             icon = Icons.Rounded.BarChart,
                             onClick = { showTopBlockedModal = true },
                         )
+                    }
+                }
+            }
+        }
+
+        if (retryStorms.isNotEmpty()) {
+            item(key = "retry_storm_alert") {
+                val topStorm = retryStorms.first()
+                val stormApp = remember(installedApps, topStorm.uid) {
+                    if (topStorm.uid > 0) installedApps.firstOrNull { it.uid == topStorm.uid } else null
+                }
+                val subject = stormApp?.label ?: if (topStorm.uid > 0) "UID ${topStorm.uid}" else "某应用"
+                val extraCount = retryStorms.size - 1
+                DualCard(
+                    containerColor = tokens.amberContainer,
+                    borderColor = tokens.amber.copy(alpha = 0.28f),
+                    insidePadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = tokens.onAmberContainer,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "检测到高频重试（可能增加耗电）",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.onAmberContainer,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = buildString {
+                                        append(subject)
+                                        append(" 近 ")
+                                        append(topStorm.windowSeconds)
+                                        append(" 秒重复请求被拦域名 ")
+                                        append(topStorm.domain)
+                                        append(" 共 ")
+                                        append(numberFmt.format(topStorm.count))
+                                        append(" 次")
+                                        if (extraCount > 0) {
+                                            append("（另有 ")
+                                            append(extraCount)
+                                            append(" 项）")
+                                        }
+                                        append("。可到设置切换拦截响应模式（如 NXDOMAIN）或排查日志。")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.onAmberContainer.copy(alpha = 0.88f),
+                                )
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterPillButton(
+                                label = "查日志",
+                                selected = true,
+                                onClick = { onInspectDomainInQueryLog(topStorm.domain) },
+                            )
+                            FilterPillButton(
+                                label = "调响应模式",
+                                selected = false,
+                                onClick = { onNavigateTab(MainTab.SETTINGS) },
+                            )
+                        }
                     }
                 }
             }

@@ -50,12 +50,21 @@ data class TopUidStat(
     val count: Long,
 )
 
+/** One active blocked-domain retry burst from `GET /api/v1/stats` (`retry_storms`). */
+data class RetryStormStat(
+    val uid: Int = 0,
+    val domain: String,
+    val count: Long,
+    val windowSeconds: Int = 60,
+)
+
 /** Top-N rankings returned by `GET /api/v1/stats`. */
 data class TopDomainsSnapshot(
     val blocked: List<TopDomainStat> = emptyList(),
     val queried: List<TopDomainStat> = emptyList(),
     val filterHits: Map<String, Long> = emptyMap(),
     val blockedUids: List<TopUidStat> = emptyList(),
+    val retryStorms: List<RetryStormStat> = emptyList(),
 )
 
 /** Local module-bundled companion APK version compared against installed app versionCode. */
