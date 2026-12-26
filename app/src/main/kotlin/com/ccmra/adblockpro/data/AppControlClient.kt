@@ -536,6 +536,7 @@ private fun isAllowedCheckHostPath(path: String): Boolean {
                 CHECK_HOST_DOMAIN_PATTERN.matches(value)
             }
             "qtype" -> CHECK_HOST_QTYPE_PATTERN.matches(value)
+            "uid" -> QUERYLOG_UID_PATTERN.matches(value)
             else -> false
         }
         if (!valid) return false
@@ -550,11 +551,13 @@ private val GET_ROUTES = setOf(
     "/api/v1/dns_info",
     "/api/v1/querylog_config",
     "/api/v1/filtering/status",
+    "/api/v1/filtering/app_rules",
     "/api/v1/sni-observe",
 )
 
 private val POST_ROUTES = setOf(
     "/api/v1/filtering",
+    "/api/v1/filtering/set_app_rules",
     "/api/v1/test_upstream_dns",
     "/api/v1/querylog_config",
     "/api/v1/querylog/clear",

@@ -98,6 +98,74 @@ class AppRepository(
         null
     }
 
+    /** Zero-su read of per-app UID-scoped DNS rules (`GET /api/v1/filtering/app_rules`), with UDS fallback. */
+    suspend fun loadAppRules(): Map<Int, List<String>> = withContext(io) {
+        val resp = appControl.request("GET", "/api/v1/filtering/app_rules")
+        if (resp.ok && resp.body.trimStart().startsWith("{")) {
+            return@withContext AppScopedRules.parseAppRulesResponse(resp.body)
+        }
+        if (resp.transportUnavailable) {
+            val fallback = Shell.run("$CURL $CURL_ARGS $API/filtering/app_rules", 3_000L, maxOutput = 65_536)
+            if (fallback.ok && fallback.stdout.trimStart().startsWith("{")) {
+                return@withContext AppScopedRules.parseAppRulesResponse(fallback.stdout)
+            }
+        }
+        emptyMap()
+    }
+
+    /**
+     * Updates one per-app UID-scoped DNS override via loopback `POST /api/v1/filtering/set_app_rules`
+     * (zero `su`, with UDS fallback when loopback session is unavailable).
+     * `allow = true` -> per-app allow, `allow = false` -> per-app block, `allow = null` -> remove.
+     */
+    suspend fun setAppScopedDomainRule(
+        uid: Int,
+        appLabel: String,
+        domain: String,
+        allow: Boolean?,
+        currentRules: Map<Int, List<String>>,
+    ): Pair<ActionResult, Map<Int, List<String>>?> = withContext(io) {
+        val normalized = AppDataParsers.normalizeDomain(domain)
+        if (uid <= 0 || normalized.isEmpty()) {
+            return@withContext ActionResult(false, "应用 UID 或域名无效") to null
+        }
+        val existing = currentRules[uid].orEmpty()
+        val nextForUid = when (allow) {
+            null -> AppScopedRules.removeDomainRule(existing, normalized)
+            else -> AppScopedRules.upsertDomainRule(existing, normalized, allow)
+        }
+        val payload = AppScopedRules.buildSetPayload(uid, nextForUid)
+        val resp = appControl.request("POST", "/api/v1/filtering/set_app_rules", payload)
+        val ok = if (resp.ok) {
+            true
+        } else if (resp.transportUnavailable) {
+            val fallback = Shell.run(
+                "$CURL $CURL_ARGS -X POST -H 'Content-Type: application/json' -d ${RootShell.quote(payload)} $API/filtering/set_app_rules",
+                4_000L,
+            )
+            fallback.ok
+        } else {
+            false
+        }
+        if (!ok) {
+            val detail = resp.error.ifBlank { "更新分应用规则失败（HTTP ${resp.statusCode}）" }
+            return@withContext ActionResult(false, AppDataParsers.friendlyError(detail)) to null
+        }
+        val updated = LinkedHashMap<Int, List<String>>(currentRules)
+        if (nextForUid.isEmpty()) {
+            updated.remove(uid)
+        } else {
+            updated[uid] = nextForUid
+        }
+        val targetLabel = appLabel.ifBlank { "UID $uid" }
+        val msg = when (allow) {
+            true -> "已仅对「$targetLabel」放行 $normalized"
+            false -> "已仅对「$targetLabel」拦截 $normalized"
+            null -> "已撤销「$targetLabel」对 $normalized 的专属规则"
+        }
+        ActionResult(true, msg) to updated
+    }
+
     /** Resolves whether the module snapshot bundles a newer companion APK without spawning `su`. */
     fun resolveBundledCompanionUpdate(context: Context, module: ModuleStatus?): BundledCompanionUpdate? {
         if (module == null) return null

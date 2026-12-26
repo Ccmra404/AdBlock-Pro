@@ -234,6 +234,7 @@ fun AdBlockProApp(
     var pendingAiConfirm by remember { mutableStateOf<Triple<List<String>, Boolean, AiConfigState>?>(null) }
     var blacklist by remember { mutableStateOf<List<String>>(emptyList()) }
     var whitelist by remember { mutableStateOf<List<String>>(emptyList()) }
+    var appRules by remember { mutableStateOf<Map<Int, List<String>>>(emptyMap()) }
     var personalListsError by remember { mutableStateOf<String?>(null) }
     var sharedRules by remember { mutableStateOf<List<String>>(emptyList()) }
     var sharedRulesError by remember { mutableStateOf<String?>(null) }
@@ -420,6 +421,9 @@ fun AdBlockProApp(
             blacklist = b
             whitelist = w
             personalListsError = err
+            if (snapshot?.core?.hasCapability("app_rules") == true) {
+                appRules = runCatching { repository.loadAppRules() }.getOrDefault(appRules)
+            }
         }
     }
 
@@ -740,6 +744,7 @@ fun AdBlockProApp(
                         aiError = aiError,
                         blacklist = blacklist,
                         whitelist = whitelist,
+                        appRules = appRules,
                         personalListsError = personalListsError,
                         sharedRules = sharedRules,
                         sharedRulesError = sharedRulesError,
@@ -857,6 +862,19 @@ fun AdBlockProApp(
                         onRemovePersonalDomain = { isBlock, domain ->
                             runAction("personal_rm", afterRefreshLists = true) {
                                 repository.removePersonalDomain(isBlock, domain, applyNow = true)
+                            }
+                        },
+                        onSetAppScopedRule = { uid, appLabel, domain, allow ->
+                            if (busyAction != null) return@ObserveAndListsScreen
+                            busyAction = "app_rule"
+                            scope.launch {
+                                val (res, updated) = try {
+                                    repository.setAppScopedDomainRule(uid, appLabel, domain, allow, appRules)
+                                } finally {
+                                    busyAction = null
+                                }
+                                if (updated != null) appRules = updated
+                                showMessage(res.message)
                             }
                         },
                         onImportPersonalText = { targetBlock, text ->
