@@ -1467,7 +1467,7 @@ fun ObserveAndListsScreen(
     excludeAppTarget?.let { target ->
         DualConfirmDialog(
             title = "排除「${target.label}」？",
-            message = "排除后该应用将完全跳过本模块拦截（含 DNS 53、HTTPDNS、DoH、DoT 与 IPv6 阻断），适合联网游戏或银行/政企应用排障；随时可在「设置 → 分应用过滤」恢复。",
+            body = "排除后该应用将完全跳过本模块拦截（含 DNS 53、HTTPDNS、DoH、DoT 与 IPv6 阻断），适合联网游戏或银行/政企应用排障；随时可在「设置 → 分应用过滤」恢复。",
             confirmText = "确认排除",
             onConfirm = {
                 excludeAppTarget = null
@@ -1480,7 +1480,7 @@ fun ObserveAndListsScreen(
     packageGuardTarget?.let { target ->
         DualConfirmDialog(
             title = "检测到应用包名",
-            message = "「${target.label}」（${target.packageName}）是应用包名而非域名。放行名单仅按域名生效；如需让整个应用跳过过滤（含 DNS / HTTPDNS / DoH / DoT），请直接排除此应用。",
+            body = "「${target.label}」（${target.packageName}）是应用包名而非域名。放行名单仅按域名生效；如需让整个应用跳过过滤（含 DNS / HTTPDNS / DoH / DoT），请直接排除此应用。",
             confirmText = "排除此应用",
             onConfirm = {
                 packageGuardTarget = null
@@ -2748,7 +2748,7 @@ private fun FalsePositiveTroubleshootModal(
         ) {
             item(key = "fp_guide") {
                 Text(
-                    text = "选择异常应用，优先试放行非广告被拦域名并清缓存复测；若联网游戏或登录受 HTTPDNS/DoH 影响，可直接点「排除应用」完全绕过本模块。",
+                    text = "选择异常应用，优先试放行非广告被拦域名并清缓存复测；若仍无效可直接点「撤销放行」回退。联网游戏或登录若受 HTTPDNS/DoH 影响，也可直接点「排除应用」完全绕过本模块。",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.onCanvasSecondary,
                 )
