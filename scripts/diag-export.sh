@@ -1003,10 +1003,11 @@ logs_found=0
   elif [ "$ipv6_cfg_enable" = false ] || [ "$ipv6_cfg_block" = false ]; then ipv6_mode=off
   else ipv6_mode=unknown
   fi
-  subs_total=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/sources-v2.txt" 2>/dev/null)
+  subs_total=$(cat "$STATE/sources-v2.txt" "$STATE/rewrite-sources.txt" 2>/dev/null | "$BB" awk 'NF && !seen[$0]++ { n++ } END { print n+0 }')
   case "$subs_total" in ''|*[!0-9]*) subs_total=0 ;; esac
-  subs_enabled=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/sources-applied.txt" 2>/dev/null)
+  subs_enabled=$("$BB" awk 'NF && !seen[$0]++ { n++ } END { print n+0 }' "$STATE/sources-applied.txt" 2>/dev/null)
   case "$subs_enabled" in ''|*[!0-9]*) subs_enabled=0 ;; esac
+  if [ "$subs_enabled" -gt "$subs_total" ]; then subs_total=$subs_enabled; fi
   bl_count=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/blacklist.txt" 2>/dev/null)
   case "$bl_count" in ''|*[!0-9]*) bl_count=0 ;; esac
   wl_count=$("$BB" awk 'NF { n++ } END { print n+0 }' "$STATE/whitelist.txt" 2>/dev/null)

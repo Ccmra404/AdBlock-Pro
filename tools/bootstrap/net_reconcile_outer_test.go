@@ -98,8 +98,8 @@ func TestNetReconcileHTTPDNSAndDoTAndIPv6Modes(t *testing.T) {
 		t.Fatalf("httpdns-on without --ipv6-filter must not invoke ip6tables:\n%s", all)
 	}
 
-	// DoT blocks port 853 TCP/UDP and exempts resolver only.
-	spec, err = parseReconcileArgs([]string{"--mode", "dot-on", "--ipv6-filter"})
+	// DoT blocks port 853 TCP/UDP and exempts resolver and excluded app UIDs.
+	spec, err = parseReconcileArgs([]string{"--mode", "dot-on", "--exclude-uid", "10123", "--ipv6-filter"})
 	if err != nil {
 		t.Fatalf("dot-on parse: %v", err)
 	}
@@ -108,9 +108,19 @@ func TestNetReconcileHTTPDNSAndDoTAndIPv6Modes(t *testing.T) {
 		t.Fatalf("dot-on plan: %v", err)
 	}
 	all = joinPlan(plan.Apply)
-	if !strings.Contains(all, "iptables -w 4 -t filter -A ADGUARD_BLOCK_DOT -p tcp --dport 853 -j REJECT --reject-with tcp-reset") ||
-		!strings.Contains(all, "ip6tables -w 4 -t filter -A ADGUARD_BLOCK_DOT -p udp --dport 853 -j REJECT --reject-with icmp6-port-unreachable") {
-		t.Fatalf("unexpected dot-on plan:\n%s", all)
+	for _, want := range []string{
+		"iptables -w 4 -t filter -A ADGUARD_BLOCK_DOT -m owner --uid-owner 10123 -j RETURN",
+		"iptables -w 4 -t filter -A ADGUARD_BLOCK_DOT -p tcp --dport 853 -j REJECT --reject-with tcp-reset",
+		"ip6tables -w 4 -t filter -A ADGUARD_BLOCK_DOT -m owner --uid-owner 10123 -j RETURN",
+		"ip6tables -w 4 -t filter -A ADGUARD_BLOCK_DOT -p udp --dport 853 -j REJECT --reject-with icmp6-port-unreachable",
+	} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("missing %q in dot-on plan:\n%s", want, all)
+		}
+	}
+	if strings.Index(all, "iptables -w 4 -t filter -A ADGUARD_BLOCK_DOT -m owner --uid-owner 10123 -j RETURN") >
+		strings.Index(all, "iptables -w 4 -t filter -A ADGUARD_BLOCK_DOT -p tcp --dport 853 -j REJECT") {
+		t.Fatalf("excluded UID RETURN must precede DoT REJECT:\n%s", all)
 	}
 
 	// IPv6 redirect uses DNAT to [::1]:redirPort (not REDIRECT).
