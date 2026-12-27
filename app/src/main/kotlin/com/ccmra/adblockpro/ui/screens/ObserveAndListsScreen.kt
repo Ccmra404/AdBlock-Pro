@@ -1429,7 +1429,7 @@ fun ObserveAndListsScreen(
         }
 
         // 3.5 Per-App Scoped DNS Override Rules (always accessible when core supports app_rules)
-        if ((supportsAppRules && onSetAppScopedRule != null) || appRules.isNotEmpty()) {
+        if (supportsAppRules || appRules.isNotEmpty()) {
             item(key = "per_app_rules") {
                 val flatAppRules = remember(appRules, appsByUid) {
                     buildList {
@@ -1443,7 +1443,7 @@ fun ObserveAndListsScreen(
                         }
                     }
                 }
-                if (flatAppRules.isNotEmpty() || (supportsAppRules && onSetAppScopedRule != null)) {
+                if (flatAppRules.isNotEmpty() || supportsAppRules) {
                     DualCard(insidePadding = PaddingValues(14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1463,7 +1463,7 @@ fun ObserveAndListsScreen(
                                     color = tokens.onCanvasSecondary,
                                 )
                             }
-                            if (supportsAppRules && onSetAppScopedRule != null) {
+                            if (supportsAppRules) {
                                 FilterPillButton(
                                     label = "+ 添加",
                                     selected = true,

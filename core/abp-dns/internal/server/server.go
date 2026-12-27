@@ -417,12 +417,17 @@ func (s *Server) startTPROXY() error {
 	return nil
 }
 
+// maxTPROXYUDPInflight caps concurrent TPROXY UDP query goroutines so an
+// aggressive retry storm during an upstream outage cannot exhaust GOMEMLIMIT.
+const maxTPROXYUDPInflight = 256
+
 // serveTPROXYUDP reads transparent datagrams until the socket closes. Each
-// packet is handled in its own goroutine: an upstream lookup must never stall
-// the listener and make the kernel drop queued queries.
+// packet is handled in its own bounded goroutine: an upstream lookup must never
+// stall the listener and make the kernel drop queued queries.
 func (s *Server) serveTPROXYUDP(conn *tproxy.UDPConn) {
 	buf := make([]byte, 64*1024)
 	oob := make([]byte, 256)
+	sem := make(chan struct{}, maxTPROXYUDPInflight)
 	for {
 		n, _, src, dst, err := conn.ReadFrom(buf, oob)
 		if err != nil {
@@ -435,9 +440,17 @@ func (s *Server) serveTPROXYUDP(conn *tproxy.UDPConn) {
 		if n == 0 {
 			continue
 		}
-		packet := make([]byte, n)
-		copy(packet, buf[:n])
-		go s.handleTPROXYUDP(conn, packet, src, dst)
+		select {
+		case sem <- struct{}{}:
+			packet := make([]byte, n)
+			copy(packet, buf[:n])
+			go func(pkt []byte, sAddr, dAddr netip.AddrPort) {
+				defer func() { <-sem }()
+				s.handleTPROXYUDP(conn, pkt, sAddr, dAddr)
+			}(packet, src, dst)
+		default:
+			// Extreme flood saturation: shed excess datagram to protect daemon memory.
+		}
 	}
 }
 

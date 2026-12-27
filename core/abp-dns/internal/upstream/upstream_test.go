@@ -2174,3 +2174,47 @@ func TestDoHRFC8484ZeroIDAndStalePooledConnRetry(t *testing.T) {
 		t.Fatalf("hits = %d, want 3 (1 prime + 1 stale EOF + 1 fresh retry)", got)
 	}
 }
+
+func TestLoadBalancePenalizesServfailInsteadOfRewardingLatency(t *testing.T) {
+	badH := &mockHandler{
+		fn: func(req *dns.Msg) *dns.Msg {
+			m := new(dns.Msg)
+			m.SetRcode(req, dns.RcodeServerFailure)
+			return m
+		},
+	}
+	goodH := &mockHandler{
+		delay: 25 * time.Millisecond,
+		fn:    func(req *dns.Msg) *dns.Msg { return answerA(req, "192.0.2.222", 60) },
+	}
+	badAddr := startUDP(t, badH)
+	goodAddr := startUDP(t, goodH)
+
+	c, err := New(Config{
+		Mode:      ModeLoadBalance,
+		Servers:   []string{badAddr, goodAddr},
+		Timeout:   time.Second,
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	for i := 0; i < 6; i++ {
+		resp, err := c.Exchange(context.Background(), query(fmt.Sprintf("sf-%d.example", i), dns.TypeA))
+		if err != nil {
+			t.Fatalf("Exchange %d: %v", i, err)
+		}
+		if got := firstA(t, resp); got != "192.0.2.222" {
+			t.Fatalf("Exchange %d A = %s, want 192.0.2.222", i, got)
+		}
+	}
+	if got := badH.count.Load(); got != 1 {
+		t.Fatalf("fast SERVFAIL peer hit %d times, want 1 (must be penalized, not rewarded by EWMA)", got)
+	}
+	health := c.Health()
+	if len(health) != 2 || !health[0].Penalized || health[0].Failures == 0 || health[0].Successes != 0 {
+		t.Fatalf("unexpected SERVFAIL peer health: %+v", health)
+	}
+}
