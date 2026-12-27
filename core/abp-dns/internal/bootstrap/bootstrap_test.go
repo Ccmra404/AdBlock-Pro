@@ -287,3 +287,26 @@ func TestDialHappyEyeballsFallsOverFastOnStalledPrimaryIP(t *testing.T) {
 		t.Fatalf("Happy Eyeballs failover took %v, expected fast staggered connect", elapsed)
 	}
 }
+
+func TestLookupHostFallsOverWhenPrimaryBootstrapBlackholes(t *testing.T) {
+	// Blackhole UDP socket that silently drops queries so server #1 times out.
+	blackhole, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blackhole.Close()
+
+	// Healthy secondary bootstrap DNS server.
+	healthyAddr, _ := startBootstrapDNS(t, map[string]string{
+		"failover.example": "93.184.216.34",
+	})
+
+	r := New([]string{blackhole.LocalAddr().String(), healthyAddr}, 180*time.Millisecond)
+	addrs, err := r.LookupHost(context.Background(), "failover.example")
+	if err != nil {
+		t.Fatalf("expected secondary bootstrap server to succeed after primary timeout, got %v", err)
+	}
+	if len(addrs) == 0 || addrs[0].String() != "93.184.216.34" {
+		t.Fatalf("addrs = %v, want [93.184.216.34]", addrs)
+	}
+}

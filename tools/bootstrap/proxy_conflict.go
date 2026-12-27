@@ -140,6 +140,8 @@ func detectProxyConflictParallel(
 	base := proxyConflictResult{Kind: conflictNone}
 	v4MangleOK := false
 	v4NatOK := false
+	v4MangleErr := false
+	v4NatErr := false
 	ownPresent := false
 	if len(backends) > 0 {
 		seenOK := false
@@ -147,6 +149,9 @@ func detectProxyConflictParallel(
 			if mangleRes[i].err != nil {
 				if ctx.Err() != nil {
 					return proxyConflictResult{Kind: conflictUnknown}
+				}
+				if b.family == "v4" {
+					v4MangleErr = true
 				}
 				continue
 			}
@@ -172,6 +177,9 @@ func detectProxyConflictParallel(
 				if ctx.Err() != nil {
 					return proxyConflictResult{Kind: conflictUnknown}
 				}
+				if b.family == "v4" {
+					v4NatErr = true
+				}
 				continue
 			}
 			seenOK = true
@@ -195,7 +203,7 @@ func detectProxyConflictParallel(
 			base = proxyConflictResult{Kind: conflictUnknown}
 		} else if ownPresent {
 			base.OwnTakeover = "present"
-		} else if v4MangleOK && v4NatOK {
+		} else if v4MangleOK && v4NatOK && !v4MangleErr && !v4NatErr {
 			base.OwnTakeover = "absent"
 		}
 	}

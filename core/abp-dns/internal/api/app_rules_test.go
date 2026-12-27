@@ -149,6 +149,34 @@ func TestAppRulesPackageBinding(t *testing.T) {
 		t.Fatalf("invalid package status = %d, want 400", st)
 	}
 
+	// Multi-user UID (user 10) defaults bare package to "10:" and rejects mismatched user prefix.
+	if st, raw := env.json(http.MethodPost, "/control/filtering/set_app_rules", map[string]any{
+		"uid":     1010256,
+		"package": "com.example.work",
+		"rules":   []string{"@@||work.example^"},
+	}); st != http.StatusOK {
+		t.Fatalf("multi-user bare package = %d (%s)", st, raw)
+	}
+	if st, _ := env.json(http.MethodPost, "/control/filtering/set_app_rules", map[string]any{
+		"uid":     1010256,
+		"package": "0:com.example.work",
+		"rules":   []string{"@@||work.example^"},
+	}); st != http.StatusBadRequest {
+		t.Fatalf("mismatched userId status = %d, want 400", st)
+	}
+	st, raw = env.json(http.MethodGet, "/api/v1/filtering/app_rules", nil)
+	listed.AppRulePackages = nil
+	_ = json.Unmarshal(raw, &listed)
+	if got := listed.AppRulePackages["1010256"]; got != "10:com.example.work" {
+		t.Fatalf("app_rule_packages[1010256] = %q, want 10:com.example.work", got)
+	}
+	if st, raw := env.json(http.MethodPost, "/control/filtering/set_app_rules", map[string]any{
+		"uid":   1010256,
+		"rules": []string{},
+	}); st != http.StatusOK {
+		t.Fatalf("clear multi-user rules = %d (%s)", st, raw)
+	}
+
 	// Clearing rules deletes both app_rules and app_rule_packages.
 	if st, raw := env.json(http.MethodPost, "/control/filtering/set_app_rules", map[string]any{
 		"uid":   10256,
