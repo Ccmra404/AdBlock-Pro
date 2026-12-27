@@ -361,8 +361,9 @@ func (s *Server) handleFilteringSetRules(w http.ResponseWriter, r *http.Request)
 }
 
 type setAppRulesRequest struct {
-	UID   uint32    `json:"uid"`
-	Rules *[]string `json:"rules"`
+	UID     uint32    `json:"uid"`
+	Package string    `json:"package,omitempty"`
+	Rules   *[]string `json:"rules"`
 }
 
 func (s *Server) handleFilteringAppRulesGet(w http.ResponseWriter, r *http.Request) {
@@ -371,7 +372,11 @@ func (s *Server) handleFilteringAppRulesGet(w http.ResponseWriter, r *http.Reque
 	if appRules == nil {
 		appRules = map[string][]string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"app_rules": appRules})
+	resp := map[string]any{"app_rules": appRules}
+	if len(snap.AppRulePackages) > 0 {
+		resp["app_rule_packages"] = snap.AppRulePackages
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleFilteringSetAppRules(w http.ResponseWriter, r *http.Request) {
@@ -400,7 +405,7 @@ func (s *Server) handleFilteringSetAppRules(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	if err := s.opts.Store.SetAppRules(req.UID, *req.Rules); err != nil {
+	if err := s.opts.Store.SetAppRulesWithPackage(req.UID, req.Package, *req.Rules); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

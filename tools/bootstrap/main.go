@@ -169,6 +169,16 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "app-rules-rebind" {
+		if err := runAppRulesRebind(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			if errors.Is(err, errAppRulesRebindUsage) {
+				os.Exit(2)
+			}
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate-state" {
 		if err := migrateProductionState(); err != nil {
 			fmt.Fprintln(os.Stderr, "state migration failed:", err)
