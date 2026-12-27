@@ -202,6 +202,7 @@ fun ObserveAndListsScreen(
     onSelectUid: (Int?) -> Unit,
     onRefreshQueryLog: () -> Unit,
     onSelectQueryLogVerdict: (verdict: String?, refresh: Boolean) -> Unit = { _, _ -> },
+    onSearchQueryLog: ((search: String?, refresh: Boolean) -> Unit)? = null,
     onToggleQueryLogEnabled: (Boolean) -> Unit,
     onClearQueryLog: () -> Unit = {},
     onAddPersonalDomain: (isBlock: Boolean, domain: String) -> Unit,
@@ -276,6 +277,7 @@ fun ObserveAndListsScreen(
     var observationFilter by remember { mutableStateOf(ObservationFilter.ALL) }
 
     var liveSearch by rememberSaveable { mutableStateOf("") }
+    var lastServerQuerySearch by remember { mutableStateOf<String?>(null) }
     var liveVerdict by remember { mutableStateOf(VerdictFilter.ALL) }
     var autoRefresh by rememberSaveable { mutableStateOf(false) }
 
@@ -367,10 +369,21 @@ fun ObserveAndListsScreen(
         showAdLeakAppPicker = false
         observeMode = 1
         liveSearch = target
+        lastServerQuerySearch = target.lowercase(java.util.Locale.US)
         liveVerdict = VerdictFilter.ALL
         onSelectQueryLogVerdict(null, false)
+        onSearchQueryLog?.invoke(target, false)
         if (queryLogEnabled != false) onRefreshQueryLog()
         onConsumePendingQueryLogDomain()
+    }
+
+    LaunchedEffect(observeMode, liveSearch, queryLogEnabled) {
+        if (observeMode != 1 || queryLogEnabled == false || onSearchQueryLog == null) return@LaunchedEffect
+        val normalized = com.ccmra.adblockpro.data.normalizeQueryLogSearch(liveSearch)
+        if (normalized == lastServerQuerySearch) return@LaunchedEffect
+        if (normalized != null) delay(300L)
+        lastServerQuerySearch = normalized
+        onSearchQueryLog(normalized, true)
     }
 
     LaunchedEffect(lifecycleOwner, isActiveTab, observeMode, autoRefresh, selectedUid, queryLogEnabled) {

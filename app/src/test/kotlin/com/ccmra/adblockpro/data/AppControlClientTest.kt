@@ -438,6 +438,41 @@ class AppControlClientTest {
     }
 
     @Test
+    fun `querylog search param is normalized validated and passed to server`() {
+        val sampleBody = """{"oldest":"2026-12-16T12:00:00Z","data":[{"question":{"name":"ads.example.com","type":"A"},"reason":"FilteredBlackList","rule":"||ads.example.com^","client_uid":10504,"elapsedMs":"4","time":"2026-12-16T12:00:01Z"}]}"""
+        val server = TestServer { 200 to sampleBody }
+        try {
+            val client = AppControlClient(
+                myUidProvider = { 10123 },
+                handshakeRunner = { _, _ ->
+                    ShellResult(true, """{"port":${server.port},"token":"search-token"}""", "")
+                },
+            )
+
+            assertEquals("umeng.com", normalizeQueryLogSearch("  Umeng.COM "))
+            assertEquals(null, normalizeQueryLogSearch("微信"))
+            assertEquals(null, normalizeQueryLogSearch("ads&uid=1"))
+            assertEquals(null, normalizeQueryLogSearch("   "))
+
+            val hit = client.fetchQueryLog(uid = 10504, limit = 200, verdict = "blocked", search = "Umeng.com")
+            assertTrue(hit.ok)
+            val nonAscii = client.fetchQueryLog(uid = null, limit = 200, verdict = null, search = "微信")
+            assertTrue(nonAscii.ok)
+
+            assertEquals(
+                listOf(
+                    "/api/v1/querylog?uid=10504&limit=200&search=umeng.com&verdict=blocked",
+                    "/api/v1/querylog?limit=200",
+                ),
+                server.requests.map { it.path },
+            )
+            assertFalse(client.request("GET", "/api/v1/querylog?search=bad%20val").ok)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun `querylog verdict param is normalized validated and passed to server`() {
         val sampleBody = """{"oldest":"2026-12-16T12:00:00Z","data":[{"question":{"name":"ads.example.com","type":"A"},"reason":"FilteredBlackList","rule":"||ads.example.com^","client_uid":10504,"elapsedMs":"4","time":"2026-12-16T12:00:01Z"}]}"""
         val server = TestServer { 200 to sampleBody }
