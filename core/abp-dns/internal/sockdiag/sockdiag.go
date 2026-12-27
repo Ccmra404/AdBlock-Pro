@@ -120,25 +120,58 @@ func matchClientSocket(r SockDiagResult, protocol uint8, src, dst netip.AddrPort
 	return r.Dst.Addr().IsUnspecified() && r.Dst.Port() == 0
 }
 
+// writeSockDiagRequest encodes a netlink SOCK_DIAG_BY_FAMILY dump message
+// with the given sequence number into dst, which must be at least
+// nlmsgHdrLen+sockDiagReqLen bytes. Zero heap allocations on the hot path.
+func writeSockDiagRequest(dst []byte, protocol uint8, src netip.AddrPort, seq uint32) {
+	clear(dst[:nlmsgHdrLen+sockDiagReqLen])
+	binary.NativeEndian.PutUint32(dst[0:], nlmsgHdrLen+sockDiagReqLen)
+	binary.NativeEndian.PutUint16(dst[4:], sockDiagByFamily)
+	binary.NativeEndian.PutUint16(dst[6:], 0x301) // NLM_F_REQUEST|NLM_F_DUMP
+	binary.NativeEndian.PutUint32(dst[8:], seq)   // nlmsg_seq
+
+	req := dst[nlmsgHdrLen:]
+	family := uint8(afInet)
+	if src.Addr().Is6() {
+		family = afInet6
+	}
+	req[0] = family
+	req[1] = protocol
+	binary.NativeEndian.PutUint32(req[4:], sockDiagStates(protocol)) // idiag_states
+	binary.BigEndian.PutUint16(req[8:], src.Port())
+	if raw := src.Addr().AsSlice(); len(raw) > 0 {
+		copy(req[12:28], raw)
+	}
+	binary.NativeEndian.PutUint32(req[48:], ^uint32(0)) // idiag_cookie[0]: any
+	binary.NativeEndian.PutUint32(req[52:], ^uint32(0)) // idiag_cookie[1]: any
+}
+
 // sockDiagRequest wraps the request in a netlink dump message.
 func sockDiagRequest(protocol uint8, src netip.AddrPort) []byte {
-	req := buildSockDiagRequest(protocol, src)
-	msg := make([]byte, nlmsgHdrLen+len(req))
-	binary.NativeEndian.PutUint32(msg[0:], uint32(len(msg)))
-	binary.NativeEndian.PutUint16(msg[4:], sockDiagByFamily)
-	binary.NativeEndian.PutUint16(msg[6:], 0x301) // NLM_F_REQUEST|NLM_F_DUMP
-	binary.NativeEndian.PutUint32(msg[8:], 1)     // nlmsg_seq
-	copy(msg[nlmsgHdrLen:], req)
+	msg := make([]byte, nlmsgHdrLen+sockDiagReqLen)
+	writeSockDiagRequest(msg, protocol, src, 1)
 	return msg
 }
 
 // parseSockDiagResp parses a NETLINK_SOCK_DIAG dump chunk. done reports that
 // NLMSG_DONE was seen, so a multi-part dump can stop reading.
 func parseSockDiagResp(b []byte) (out []SockDiagResult, done bool, err error) {
+	return parseSockDiagRespSeq(b, 0)
+}
+
+// parseSockDiagRespSeq parses a NETLINK_SOCK_DIAG dump chunk and, when
+// expectedSeq != 0, rejects any netlink frame whose nlmsg_seq does not match
+// so pooled netlink sockets can never confuse replies across lookups.
+func parseSockDiagRespSeq(b []byte, expectedSeq uint32) (out []SockDiagResult, done bool, err error) {
 	for len(b) >= nlmsgHdrLen {
 		msgLen := int(binary.NativeEndian.Uint32(b[0:]))
 		if msgLen < nlmsgHdrLen || msgLen > len(b) {
 			return out, done, fmt.Errorf("sockdiag: bad netlink message length %d", msgLen)
+		}
+		if expectedSeq != 0 {
+			if seq := binary.NativeEndian.Uint32(b[8:]); seq != expectedSeq {
+				return out, done, fmt.Errorf("sockdiag: unexpected netlink seq %d, want %d", seq, expectedSeq)
+			}
 		}
 		typ := binary.NativeEndian.Uint16(b[4:])
 		body := b[nlmsgHdrLen:msgLen]

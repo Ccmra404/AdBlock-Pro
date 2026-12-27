@@ -2218,3 +2218,32 @@ func TestLoadBalancePenalizesServfailInsteadOfRewardingLatency(t *testing.T) {
 		t.Fatalf("unexpected SERVFAIL peer health: %+v", health)
 	}
 }
+
+func TestCacheConcurrentGetAndPut(t *testing.T) {
+	cache := NewCache(32, 60*time.Second)
+	q := dns.Question{Name: "hot.example.", Qtype: dns.TypeA, Qclass: dns.ClassINET}
+	req := query("hot.example", dns.TypeA)
+	cache.Put(q, answerA(req, "192.0.2.10", 30))
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				if id%2 == 0 {
+					msg, ok := cache.Get(q)
+					if !ok || msg == nil || len(msg.Answer) != 1 {
+						t.Errorf("cache miss or corrupt answer on hot key")
+						return
+					}
+					// Mutate returned copy to confirm no aliasing with cached entry.
+					msg.Answer[0].Header().Ttl = 9999
+				} else {
+					cache.Put(q, answerA(req, "192.0.2.10", 30))
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
