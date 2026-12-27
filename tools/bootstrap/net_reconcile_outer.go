@@ -166,6 +166,45 @@ func buildOuterSyncPlan(ipt, ip6t string, spec reconcileSpec) reconcilePlan {
 	return plan
 }
 
+func ipv6BlockRulesOnlyCmds(ip6t string, spec reconcileSpec) []reconcileCmd {
+	cmds := []reconcileCmd{
+		{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-N", reconcileBlockIPv6DNSChain}},
+		{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockIPv6DNSChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
+	}
+	for _, uid := range spec.ExcludeUIDs {
+		cmds = append(cmds, reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockIPv6DNSChain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
+	}
+	cmds = append(cmds,
+		reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockIPv6DNSChain, "-p", "udp", "--dport", "53", "-j", "REJECT", "--reject-with", "icmp6-port-unreachable"}},
+		reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockIPv6DNSChain, "-p", "tcp", "--dport", "53", "-j", "REJECT", "--reject-with", "tcp-reset"}},
+		reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-I", "OUTPUT", "-j", reconcileBlockIPv6DNSChain}},
+	)
+	return cmds
+}
+
+func ipv6RedirectRulesOnlyCmds(ip6t string, spec reconcileSpec) []reconcileCmd {
+	cmds := []reconcileCmd{
+		{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-N", reconcileRedirIPv6DNSChain}},
+		{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
+	}
+	for _, uid := range spec.ExcludeUIDs {
+		cmds = append(cmds, reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
+	}
+	for _, dst := range spec.IgnoreDest {
+		cmds = append(cmds, reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-d", dst, "-j", "RETURN"}})
+	}
+	for _, src := range spec.IgnoreSrc {
+		cmds = append(cmds, reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-s", src, "-j", "RETURN"}})
+	}
+	dest := "[::1]:" + strconv.Itoa(spec.RedirPort)
+	cmds = append(cmds,
+		reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dest}},
+		reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", dest}},
+		reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-I", "OUTPUT", "-j", reconcileRedirIPv6DNSChain}},
+	)
+	return cmds
+}
+
 func buildOuterReconcilePlan(spec reconcileSpec) (reconcilePlan, error) {
 	ipt := spec.IptablesBin
 	if ipt == "" {
@@ -239,43 +278,14 @@ func buildOuterReconcilePlan(spec reconcileSpec) (reconcilePlan, error) {
 		plan.Apply = append(plan.Apply, chainCleanupCmds(ip6t, "filter", reconcileBlockIPv6DNSChain)...)
 	case "ipv6-block":
 		plan.Apply = append(plan.Apply, chainCleanupCmds(ip6t, "filter", reconcileBlockIPv6DNSChain)...)
-		plan.Apply = append(plan.Apply,
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-N", reconcileBlockIPv6DNSChain}},
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockIPv6DNSChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
-		)
-		for _, uid := range spec.ExcludeUIDs {
-			plan.Apply = append(plan.Apply, reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockIPv6DNSChain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
-		}
-		plan.Apply = append(plan.Apply,
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockIPv6DNSChain, "-p", "udp", "--dport", "53", "-j", "REJECT", "--reject-with", "icmp6-port-unreachable"}},
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockIPv6DNSChain, "-p", "tcp", "--dport", "53", "-j", "REJECT", "--reject-with", "tcp-reset"}},
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "filter", "-I", "OUTPUT", "-j", reconcileBlockIPv6DNSChain}},
-		)
+		plan.Apply = append(plan.Apply, ipv6BlockRulesOnlyCmds(ip6t, spec)...)
 		plan.Rollback = chainCleanupCmds(ip6t, "filter", reconcileBlockIPv6DNSChain)
 
 	case "ipv6-redirect-off":
 		plan.Apply = append(plan.Apply, chainCleanupCmds(ip6t, "nat", reconcileRedirIPv6DNSChain)...)
 	case "ipv6-redirect":
 		plan.Apply = append(plan.Apply, chainCleanupCmds(ip6t, "nat", reconcileRedirIPv6DNSChain)...)
-		plan.Apply = append(plan.Apply,
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-N", reconcileRedirIPv6DNSChain}},
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
-		)
-		for _, uid := range spec.ExcludeUIDs {
-			plan.Apply = append(plan.Apply, reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
-		}
-		for _, dst := range spec.IgnoreDest {
-			plan.Apply = append(plan.Apply, reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-d", dst, "-j", "RETURN"}})
-		}
-		for _, src := range spec.IgnoreSrc {
-			plan.Apply = append(plan.Apply, reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-s", src, "-j", "RETURN"}})
-		}
-		dest := "[::1]:" + strconv.Itoa(spec.RedirPort)
-		plan.Apply = append(plan.Apply,
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dest}},
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirIPv6DNSChain, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", dest}},
-			reconcileCmd{Args: []string{ip6t, "-w", reconcileWaitSec, "-t", "nat", "-I", "OUTPUT", "-j", reconcileRedirIPv6DNSChain}},
-		)
+		plan.Apply = append(plan.Apply, ipv6RedirectRulesOnlyCmds(ip6t, spec)...)
 		plan.Rollback = chainCleanupCmds(ip6t, "nat", reconcileRedirIPv6DNSChain)
 
 	default:
