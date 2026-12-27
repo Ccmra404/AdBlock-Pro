@@ -1,66 +1,62 @@
 # AdBlock Pro 跨会话开发交接基线（脱敏同步版）
 
-> 更新时间：2026-12-26（UTC+8）
+> 更新时间：2026-12-27（UTC+8）
 > 仓库真源：`origin/main`（开始任何开发前请先阅读 [AGENTS.md](../AGENTS.md) 与 [CONTRIBUTING.md](../CONTRIBUTING.md)）
 > 说明：本文档为公开仓库可安全同步的脱敏交接基线，不包含本机路径、设备序列号、代理配置或私有服务器信息。
 
-## 1. 当前代码基线（封板待发状态）
+## 1. 当前代码基线（`v0.15.8` 候选封板就绪）
 
 | 项 | 状态 |
 |---|---|
-| `origin/main` | **`0157b2f`**（在稳定正式版 **`v0.15.6` (`0089f27`)** 之上已合入 **43 个 PR `#305`–`#347`**，全部 CI 全绿并 squash 合并） |
-| 正式版 / `module.prop` | **`v0.15.6` / `versionCode=71`**；伴侣 App **`v0.2.2` / `versionCode=4`**（尚未升版、未打新 Tag、未发新 Release） |
+| `origin/main` | **`879d283`**（在已发布的不可变稳定版 **`v0.15.7` / `versionCode=72` (`ad46f6a`)** 之上已合入 **19 个全绿 PR `#350`–`#368`**，含双路预封板审计与全仓热路径优化全部清零） |
+| 正式版 / `module.prop` | **`v0.15.7` / `versionCode=72`**；伴侣 App **`v0.2.3` / `versionCode=5`**（`v0.15.8` 尚未升版、未打新 Tag、未发新 Release） |
 | 当前开放 PR | 0 个（开发一律基于 `origin/main` 独立分支 / worktree 开 PR） |
 | 路线投票参考（2026-12，115 票） | 仅保留 WebUI 46（40%）、App 主体 + 轻量 WebUI 36（31%）、双轨并行 17（15%）、纯 App 16（14%）——保留 App 合计 60%，保留完整 WebUI 合计 55%，用户盘子稳定双轨 |
 
-## 2. `v0.15.6` 之后已合入的 43 个 PR（`#305`–`#347`）
+## 2. `v0.15.7` 之后已合入的 19 个 PR（`#350`–`#368`）
 
-### 2.1 `abp-dns` 数据面性能、韧性与防绕过突破
-- **分应用 UID 细粒度 DNS 规则引擎（`#345`）**：懒加载 `uidEngines map[uint32]*Engine`（未配置零内存开销），`MatchForUID` 同时覆盖直连查询与 CNAME / HTTPS / SVCB 别名链（优先级：`分应用 UID 规则 > 全局个人规则 > 订阅规则`），新增 `GET/POST /api/v1/filtering/app_rules|set_app_rules`、`check_host?uid=` 与 `"app_rules"` 能力位（共 15 项 `capabilities`）。
-- **上游选路、预取与弱网韧性组合拳**：
-  - EWMA 延迟感知选路（`load_balance` 差值 ≥15ms 优先快节点 + 1/16 周期探活 + `ResetNetwork()` 清零旧网延迟，`#341`）；
-  - 热点域名 TTL 临期主动预取（命中 ≥2 次且原 TTL ≥10s 在剩余 ≤10% TTL 时经有界 `refreshQ` 静默续期，`#347`）；
-  - `load_balance` 400ms Hedged Fast Failover 并发对冲 + 实时上游 EWMA 健康度 `upstream_health`（`#315`）；
-  - `SERVFAIL`/`REFUSED` 跨节点与 `fallback_dns` 自动故障切换，权威 `NXDOMAIN` 绝不重试（`#329`）；
-  - RFC 8767 断网缓存兜底（Serve-Stale）：关闭乐观缓存时过期条目仍优先查上游，上游失败或返回 `SERVFAIL`/`REFUSED` 时自动以 5s TTL 兜底并严格遵守 `ResetNetwork` 切网代际隔离（`#335`）；
-  - 缓存穿透并发去重 Singleflight（`#323`）+ DoT 空闲 TLS 连接池（4 连接/节点、25s TTL、切网隔离）& DoT/DoH 共享 TLS 会话票据复用（`#320`）；
-  - 前后台双保险切网复位：App `NetworkCallback` 调 `/api/v1/network-reset` + `service.sh` 5s 看门狗路由签名变化发 `SIGUSR1`（`#306`、`#319`）。
-- **订阅条件刷新与低内存保护**：
-  - HTTP `ETag` / `If-Modified-Since` 条件拉取，全 `304 Not Modified` 时走 `updateMetadataOnly` 跳过规则重编译与 2x 重载内存峰值（`#342`）；
-  - 逐订阅 `duplicate_rules` 去重数与每周命中 `filter_hits`（`#310`、`#311`、`#317`）；
-  - 智能 IPv6 兼容 `aaaa_policy = ipv4_preferred`（仅当存在 `A` 记录时抑制 `AAAA`，WebUI / App 三态同步，`#312`–`#314`）。
-- **被拦 SDK 耗电死循环重试预警（`#343`）**：60 秒滑窗（6×10s，上限 64 key，~2.5 KiB RAM，零 goroutine）检测 ≥100 次/60s 高频重试，经 `/control/stats` 透出 `retry_storms` 并在 App 首页提示耗电风险（零 `%`）。
+### 2.1 `abp-dns` 数据面协议合规、韧性与热路径加固
+- **并发引导解析 + Singleflight + RFC 8305 Happy Eyeballs（`#361`、`#367`）**：`internal/bootstrap` 升级并发 `A+AAAA` 查询（300ms 异族宽限防丢包 AAAA 卡死 3s）、同主机 Singleflight（带 `Flush()` 代际隔离）、多引导节点故障切换总预算切分（防黑洞主引导饿死备用节点），以及 RFC 8305 250ms 交错双栈建连（互斥锁防取消 FD 泄漏）。
+- **RFC 8484 DoH 合规与僵死连接自愈 + UDP 截断合规（`#362`）**：DoH 请求线格式固定 `ID=0` 并还原调用方 `origID`，经 `httptrace.GotConn` 识别僵死复用连接并透明重连 1 次（对齐 DoT）；UDP（直连 + TPROXY）按客户端 EDNS0 `UDPSize`（`[512, 4096]`，无 EDNS0 为 `512`）截断并置 `TC=1`（TCP 保持不截断）。
+- **订阅拉取瞬态抖动重试（`#363`、`#367`）**：`DownloadConditional` 遇瞬态传输失败或镜像 `429`/`502`/`503`/`504` 自动退避 `350ms` 重试 1 次；永久 `4xx`、`context.Canceled`、环回 SSRF 拦截（包装 `ErrInvalidURL`）与超限错误立即失败。
+- **包名绑定分应用规则 + 自适应重试风暴退避（`#355`、`#357`、`#367`）**：
+  - 新增 `app_rule_packages`（`uid -> <userId>:<packageName>`，16 项 `capabilities` 含 `"app_rule_packages"`，强校验多用户 `uid/100000`）与 `adblock-bootstrap app-rules-rebind`（开机 `tool.sh` 与备份恢复 `config-backup.sh` 按 `/data/system/packages.list` 自动迁移重装/换机漂移 UID、清理已卸载应用，超 4 MiB 或不可读时 fail-safe 不删规则）；
+  - 全局 `REDIRECT` 模式下对触发 ≥100 次/60s 重试风暴的被拦域名动态启用 `10s` `blocked_response_ttl` 退避（`PerAppMode` TPROXY 与分应用 UID 规则永不抬高 TTL，风暴消退自动回 `0`）。
+- **全仓热路径审计加固（`#368`）**：
+  - `upstream.go` 对快返回 `SERVFAIL`/`REFUSED` 上游改为惩罚记失败而非误记低延迟成功，修复 `load_balance` EWMA 倒挂；
+  - `server.go` TPROXY UDP 并发加 256 信号量护栏，防弱网重试风暴打爆内存；
+  - `querylog.go` 缓存当前 ISO 周时间边界，消除每查询 `ISOWeek()` + `fmt.Sprintf` 锁内分配。
 
-### 2.2 系统网络接管与防火墙 Go 收口
-- **`iptables-restore --noflush -w 4` 原子批量提交（`#344`）**：`adblock-bootstrap net-reconcile` 将连续 ≥3 条同表规则合并为单次内核事务（保留透明串行回退），Android 17 实测 `httpdns-on --ipv6-filter`（~60 条规则）从 **`421 ms` 降至 `54 ms`（提速 7.8 倍）**。
-- **TPROXY 排除应用热更新 + DoT 豁免（`#337`、`#338`）**：新增仅限 UDS 的 `POST /control/tproxy/exclude_uids` 差量原子更新内核 `ip rule pref 9000`（免重启/零丢缓存），`vpn-compat.sh refresh` 自动同步；`ADGUARD_BLOCK_DOT` 补齐排除应用 UID 豁免并去重 `diag-export.sh` 订阅计数。
-- **`net-reconcile` 外挂链收口与原子 JSON 修补（`#307`、`#308`）**：DoT 853、HTTPDNS、DoH 443、IPv6 四条链并入 Go 期望态与原子回滚；`tools/bootstrap` 落地 `config_patch.go` 替代脆弱 `awk`/`sed`。
-- **真机实测抓修 3 处底层 P1**：`#314`（`aaaa_policy` 透传）、`#324`（Android 17 BusyBox `awk` 严格 POSIX ERE）、`#328`（`customize.sh` 原子暂存替换 `curl`/`cacert.pem` 根治升级 `ETXTBSY`）。
-- **看门狗架构结论**：现行 `service.sh` BusyBox 看门狗常驻仅 **`424 kB PSS`**，不替换为常驻 Go 进程以避免内存倒退。
+### 2.2 防火墙全链原子无断档与 VPN/代理自愈
+- **全模式原子 `ip*tables-save` + `ip*tables-restore --noflush -w 4` 快路径（`#358`、`#360`、`#365`）**：
+  - `outer-sync`（DoT 853 / HTTPDNS / DoH 443）、`redirect`、`tproxy`、`off`、`ipv6-block*` 与 `ipv6-redirect*` 全部走并行 table dump + 单次内核原子提交（干净表跳过 restore、失败透明回退逐条/Shell），`tproxy` 改用单一原子 `ip route replace` 消除旧 `ip route del` 断档；
+  - Android 17 ARM64 实测：6 条外挂链重建 `210–239 ms → 16 ms`（13–15×）、摘链 `212 ms → 21 ms`（10×）、干净无操作 `9 ms`（23×）、`redirect` `36 ms`、`tproxy` `45 ms`，且实现零丢包窗口切换。
+- **并行 `vpn-probe` + 零额外开销接管漂移自愈（`#350`、`#364`、`#367`）**：
+  - `adblock-bootstrap proxy-conflict` 并行化并新增统一 `vpn-probe` 接入 `scripts/vpn-compat.sh`（5 秒看门狗探测从 `56–77 ms` 压至 `15–24 ms`）；
+  - `vpn-probe --report-takeover` 复用已抓回的 IPv4 `mangle`/`nat` 快照上报 `own_takeover`（双 IPv4 后端任一报错不误报 `absent`），在无代理且 `vpn-compat-state=none` 但本模块 IPv4 链被外部清空时自动 `apply_redirect heal` 恢复。
+- **防绕过与诊断补齐（`#354`、`#359`、`#364`、`#367`）**：`block_doh` 补齐国内 5G 双栈 DNSPod IPv6 与 Quad9 备用节点；`diag-export.sh --summary` 修正 `private_dns_mode`（`null` 回退读 `private_dns_default_mode`）与 `companion_app_installed`（区分 `no`/`unknown`），新增脱敏纯数字 `retry_storms_count` 与 `app_rules_uid_count`（平衡扫描 JSON 防正则 `}` 截断）。
 
-### 2.3 伴侣 App 旗舰排错体验、批量操作与去 `su` 收口
-- **分应用专属规则全链路 UI（`#346`）**：排误杀向导一键「仅此应用放行 / 撤销本应用放行」、实时查询详情一键「仅此应用放行 / 拦截」、个人名单页「分应用专属规则 (N)」管理卡片，并补齐回环不可用时（如 Debug/第三方签名包）透明回退 UDS `su` 通道。
-- **定时观察批量操作 + 域名来源 App 追踪（`#340`）**：定时观察多选新增「批量拦截 (N)」/「批量放行 (N)」；独立侧车存储 `DomainOriginStore`（`SharedPreferences`，不污染 `blacklist.txt`/`whitelist.txt`），个人名单展示可点击的 `来源：<应用>` 标签并支持按域名/应用名/包名搜索。
-- **排误杀 + 查漏拦 + 规则体检闭环**：
-  - 排误杀向导补齐一键「撤销放行」、一键「排除应用」、放行名单包名防误用弹窗拦截与实时查询流零 `su`「清空」（`#316`、`#321`、`#339`）；
-  - 新增「广告漏拦根因诊断（查漏拦）」4 类根因自动定性向导（`#333`）与规则页零 `su` 可折叠「规则体检」卡片（`#334`）；
-  - 「本周拦截排行」新增「按应用」页签与一键「查记录」联动，全程零 `%`（`#325`、`#326`）；
-  - 上游实时健康度 `upstream_health` 接入设置页、上游弹窗及脱敏诊断摘要（`#315`、`#318`、`#322`、`#324`）。
-- **热路径去 `su` 封顶停手**：回环 `/api/v1/*` 补齐 8 条只读/控制路由（15 项 `capabilities`），公告/目录/更新检查迁原生 HTTPS，高频双 `su` 合并与更新检测折叠，App 冷启动由 `185 ms` 压至 `112 ms`（`#305`、`#306`、`#311`、`#327`、`#330`–`#332`）；低频系统配置保留 `su`，不继续无体感去 `su` 重构。
+### 2.3 伴侣 App 与 WebUI 双端能力及预封板审计修复
+- **WebUI 零额外 Shell 遥测（`#352`、`#366`）**：复用既有状态 JSON 呈现总览/逐订阅 `duplicate_rules`、每周 `filter_hits` 与实时 `retry_storms` 预警（零 `%`），补齐空槽位 `:empty{display:none}`。
+- **伴侣 App 排错与分应用规则闭环（`#351`、`#353`、`#356`、`#359`、`#366`、`#368`）**：
+  - 实时查询流搜索框与「查记录」全链路接入服务端 `?search=`（300ms 防抖、英文/中文应用名保留本地过滤、保留旧核 `?verdict=` 400 回退）；
+  - 名单页新增「`+ 添加`」直接创建分应用专属规则弹窗（含域名合法性校验与包名防误填），首页重试风暴卡新增「仅此应用放行」，规则页「域名检查」接入 `check_host?uid=` 按应用模拟（失败不静默回退全局），保存规则按 `app_rule_packages` 能力位自动附带 `<userId>:<packageName>`；
+  - 预封板审计清零 6 项问题：`setAppScopedDomainRule` 新增 `loadAppRulesOrNull()` 写前实时重读（防冷启动覆盖旧规则）、排误杀/查漏拦向导自动清/还原隐藏服务端 `?search=`、`onInspectUidInQueryLog` 同步重置本地搜索/筛选，以及清理 3 处冗余 Kotlin 编译告警。
 
 ## 3. 最近一轮真机验收基线（Android 17 / KernelSU ARM64）
 
-- **全量整包回归（`#305`–`#335`，Run `51809656740`）**：`v0.15.6-dev.d113c31` `ksud module install` 返回 `INSTALL_RC=0`（零 `ETXTBSY`），签名 APK 覆盖 `Success`，冷启动 `112 ms`，`CRASH_LINES=0`。
-- **增量真机热调试实测（`#341`–`#347`）**：
-  - `abp-dns` 常驻 **`Pss: 8,468–10,140 kB / SwapPss: 0 kB`**，平均响应 **`0.081–0.23 ms`**，15 项 `capabilities` 全在线，`retry_storms=none`，`app_rules={}`；
-  - `adblock-bootstrap net-reconcile httpdns-on --ipv6-filter` 实测从 `421 ms` 降至 **`54 ms`（7.8× 提速）**；
-  - `diag-export.sh --summary` 返回 `redaction_status=pass`、`diag_third_party_proxy=none`、`tproxy_mode=tproxy`、`subscriptions_enabled=2 / total=3`、`duplicate_rules_count=21`、`upstream_health_summary` 聚合正常，`ip rule` `9000`/`11000` 完好，外网 `200 OK`；
-  - 伴侣 App 真机截屏验证名单页 `分应用专属规则 (1)` 渲染正常、`CRASH_LINES=0`，并实机抓修回环 403 时 UDS 回退路径（`#346`）。
+- **统一 CI 完整包软重启回归（`#350`–`#367`，Run `52077417283`）**：
+  - Release 签名伴侣 APK（`2,082,921 B`）+ 统一模块 ZIP（`11,324,530 B`，SHA-256 校验一致，`MOD_INSTALL_RC=0`）+ `ksud soft-reboot` → `MODULES_UPDATE=CLEARED`；
+  - `abp-dns` 常驻 **`Pss: 10,288 kB / SwapPss: 0 kB`**，平均查询 **`0.075 ms`**，16 项 `capabilities` 全在线，`rules=15,237 / duplicate_rules=26`，双上游 `77 ms / 143 ms`（0 失败）；
+  - `adblock-bootstrap vpn-probe --report-takeover --json` → `{"status":"absent","conflict":"none","netproxy":"not_installed","own_takeover":"present"}`（`24 ms`）；`app-rules-rebind` 对 429 个已装应用实测 `13 ms`；
+  - `diag-export.sh --summary` 返回 `DIAG_RC=0`、`redaction_status=pass`、`private_dns_mode=off`、`companion_app_installed=yes`（`0.2.3`）、`tproxy_mode=tproxy`、`retry_storms_count=0`、`app_rules_uid_count=0`；
+  - `ADGUARD_TPROXY_DNS` + `table 236` + `ip rule` / `ip -6 rule` `11000` 完整，`FALLBACK_SHELL=0`，外网 `HTTP/1.1 200 OK`；
+  - Release 伴侣 App 冷启动 **`174 ms`**，`CRASH_LINES=0`。
 
 ## 4. 下一阶段高感知优先项与产品红线
 
-1. **封板发版准备（仅在明确授权后执行）**：当前 `main` 已积累 43 个全绿 PR（建议升版 **`v0.16.0` / `versionCode=72`** + 伴侣 App **`v0.2.3` / `versionCode=5`**）；正式发版前需基于最终 CI 产物完成手机 + 平板 Release 装机验收、编写双口径更新日志，并严格遵守 `AGENTS.md` 不可变 Release 流程（未经授权不得改 `module.prop`、打 Tag 或触发 `release.yml`）。
-2. **发版后下一阶段路线**：官方轻量高精微修补规则层（<50 KB，消化高频国内 SDK 漏拦与误杀）→ `vpn-compat.sh` 状态机下沉 `adblock-bootstrap` → 原生 `nftables`（netlink + IP/UID set）后端与 Android 17+ `eBPF cgroup` 预研。
+1. **封板发版准备（仅在明确授权后执行）**：当前 `main` 已积累 19 个全绿 PR 且 `v0.15.7` 线上零公开 Bug，已具备发 **`v0.15.8` / `versionCode=73`** + 伴侣 App **`v0.2.4` / `versionCode=6`** 条件；正式发版前需完成手机 + 平板双机完整包升级复验、编写双口径更新日志，并严格遵守 `AGENTS.md` 不可变 Release 流程（显式 `-f channel=stable`，未经授权不得改 `module.prop`、打 Tag 或触发 `release.yml`）。
+2. **发版后中长期方向**：官方轻量高精微修补规则层（<50 KB，消化高频国内 SDK 漏拦与误杀）→ 持续按需打磨双端排错与国内订阅源可用性；原生 `nftables` 防火墙后端暂缓（主流 Android 17 真机仍多为 `iptables legacy` 无 `nft` 二进制）。
 3. **长期坚守红线**：
    - **零拦截率 `%`**：UI、通知栏与文档只展示计数，绝不展示拦截率百分比；
    - **纯 DNS 边界 + 双轨分层**：不做 HTTPS MitM、不内置代理内核、不卷 LSPosed Hook；WebUI 保持稳定基础控制面，复杂排错/体检/系统入口演进在伴侣 App；
