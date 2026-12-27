@@ -157,7 +157,8 @@ func loadInstalledAppIDs(path string) (map[string]uint32, error) {
 	defer f.Close()
 
 	pkgs := make(map[string]uint32, 256)
-	scanner := bufio.NewScanner(io.LimitReader(f, maxPackagesListBytes))
+	lr := &io.LimitedReader{R: f, N: maxPackagesListBytes + 1}
+	scanner := bufio.NewScanner(lr)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
 		if len(fields) < 2 {
@@ -172,6 +173,9 @@ func loadInstalledAppIDs(path string) (map[string]uint32, error) {
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
+	}
+	if lr.N == 0 {
+		return nil, fmt.Errorf("packages list exceeds %d bytes", maxPackagesListBytes)
 	}
 	return pkgs, nil
 }

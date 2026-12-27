@@ -947,11 +947,18 @@ func (s *Store) SetAppRulesWithPackage(uid uint32, pkg string, lines []string) e
 		return errors.New("config: app uid must be positive")
 	}
 	normalizedPkg := ""
-	if strings.TrimSpace(pkg) != "" {
+	if trimmedPkg := strings.TrimSpace(pkg); trimmedPkg != "" {
+		expectedUser := strconv.FormatUint(uint64(uid/100000), 10)
+		if !strings.Contains(trimmedPkg, ":") {
+			trimmedPkg = expectedUser + ":" + trimmedPkg
+		}
 		var ok bool
-		normalizedPkg, ok = NormalizeAppPackageKey(pkg)
+		normalizedPkg, ok = NormalizeAppPackageKey(trimmedPkg)
 		if !ok {
 			return fmt.Errorf("config: invalid app package binding %q", pkg)
+		}
+		if !strings.HasPrefix(normalizedPkg, expectedUser+":") {
+			return fmt.Errorf("config: app package user mismatch for uid %d (%q)", uid, pkg)
 		}
 	}
 	cleaned := make([]string, 0, len(lines))

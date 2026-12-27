@@ -211,9 +211,16 @@ func TestDownloadRejectsOversizedBody(t *testing.T) {
 }
 
 func TestDownloadTimeout(t *testing.T) {
+	block := make(chan struct{})
 	ts, _ := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
+		select {
+		case <-block:
+		case <-time.After(5 * time.Second):
+		}
 	}))
+	// LIFO cleanup closes block before newTLSServer's ts.Close runs, and
+	// prevents ServeHTTP from racing a spurious 200 OK on client timeout.
+	t.Cleanup(func() { close(block) })
 	client := ts.Client()
 	client.Timeout = 100 * time.Millisecond
 	f := New(Options{Client: client, AllowLoopback: true})

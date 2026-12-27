@@ -296,6 +296,22 @@ func TestOwnTakeoverDetectionAndReportFlag(t *testing.T) {
 			t.Fatalf("got %+v, want kind=none own_takeover empty", res)
 		}
 	})
+
+	t.Run("dual v4 backends do not falsely report absent when one backend errors", func(t *testing.T) {
+		dualV4 := []netfilterBackend{
+			{name: "iptables", path: "/bin/iptables-nft", family: "v4"},
+			{name: "iptables-legacy", path: "/bin/iptables-legacy", family: "v4"},
+		}
+		res := detectProxyConflictParallel(context.Background(), dualV4, func(_ context.Context, bin string, args ...string) ([]byte, error) {
+			if bin == "/bin/iptables-nft" && len(args) >= 4 && args[3] == "nat" {
+				return nil, errors.New("xtables lock timeout")
+			}
+			return []byte("-P OUTPUT ACCEPT\n-P PREROUTING ACCEPT\n"), nil
+		}, noNFT)
+		if res.Kind != conflictNone || res.OwnTakeover != "" {
+			t.Fatalf("got %+v, want kind=none own_takeover empty on partial v4 error", res)
+		}
+	})
 }
 
 type fakeExecFileInfo struct{ os.FileInfo }

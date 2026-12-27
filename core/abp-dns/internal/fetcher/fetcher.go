@@ -133,7 +133,7 @@ func newClient(servers []string, allowLoopback bool) *http.Client {
 			// download into a request against the local control API.
 			if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok && addr.IP.IsLoopback() {
 				_ = conn.Close()
-				return nil, errors.New("fetcher: subscription host resolved to a loopback address")
+				return nil, fmt.Errorf("%w: subscription host resolved to a loopback address", ErrInvalidURL)
 			}
 			return conn, nil
 		}
@@ -288,9 +288,8 @@ func isRetryableTransportErr(err error) bool {
 	if err == nil || errors.Is(err, ErrInvalidURL) || errors.Is(err, ErrTooLarge) || errors.Is(err, context.Canceled) {
 		return false
 	}
-	// Never retry SSRF/loopback refusal or redirect-limit errors.
-	msg := err.Error()
-	if strings.Contains(msg, "refusing to dial loopback") || strings.Contains(msg, "too many redirects") {
+	// Never retry redirect-limit errors (SSRF/loopback refusals wrap ErrInvalidURL).
+	if strings.Contains(err.Error(), "too many redirects") {
 		return false
 	}
 	return true

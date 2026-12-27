@@ -1106,12 +1106,29 @@ logs_found=0
           if (buf !~ /^[[:space:]]*\{.*\}[[:space:]]*$/) { print "unavailable"; exit }
           if (match(buf, /"app_rules"[[:space:]]*:[[:space:]]*\{/)) {
             rest = substr(buf, RSTART + RLENGTH)
-            # Stop at the closing brace of app_rules (values are string arrays, no nested objects).
-            sub(/\}.*$/, "", rest)
+            # Extract balanced object body while respecting JSON strings so regex
+            # rules containing "}" (e.g. /ad[0-9]{1,3}/) never truncate the count.
+            body = ""; in_str = 0; esc = 0; depth = 1; n = length(rest)
+            for (i = 1; i <= n; i++) {
+              ch = substr(rest, i, 1)
+              if (in_str) {
+                if (esc) { esc = 0 }
+                else if (ch == "\\") { esc = 1 }
+                else if (ch == "\"") { in_str = 0; body = body ch }
+                else if (depth == 1) { body = body ch }
+                continue
+              }
+              if (ch == "\"") { in_str = 1; body = body ch; continue }
+              if (ch == "{") { depth++; continue }
+              if (ch == "}") { depth--; if (depth == 0) break; continue }
+              if (ch == "[") { depth++; body = body ch; continue }
+              if (ch == "]") { depth--; body = body ch; continue }
+              if (depth == 1) body = body ch
+            }
             cnt = 0
-            while (match(rest, /"[0-9]+"[[:space:]]*:[[:space:]]*\[/)) {
+            while (match(body, /"[0-9]+"[[:space:]]*:[[:space:]]*\[/)) {
               cnt++
-              rest = substr(rest, RSTART + RLENGTH)
+              body = substr(body, RSTART + RLENGTH)
             }
             print cnt
           } else {

@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -184,7 +183,7 @@ func (r *Resolver) LookupHost(ctx context.Context, host string) ([]net.IP, error
 	r.mu.Unlock()
 
 	go func() {
-		lookupCtx, cancel := context.WithTimeout(context.Background(), r.lookupTimeout())
+		lookupCtx, cancel := context.WithTimeout(context.Background(), r.lookupTotalTimeout())
 		addrs, ttl, err := r.resolve(lookupCtx, host)
 		cancel()
 
@@ -291,13 +290,23 @@ func (r *Resolver) dialHappyEyeballs(
 	}
 	results := make(chan dialOutcome, len(candidates))
 	stagger := r.happyEyeballsStagger()
-	var won atomic.Bool
+	var (
+		mu      sync.Mutex
+		won     bool
+		aborted bool
+	)
 
 	launch := func(ip net.IP) {
 		go func(target string) {
 			conn, err := dialer.DialContext(dialCtx, network, target)
 			if err == nil && conn != nil {
-				if dialCtx.Err() != nil || !won.CompareAndSwap(false, true) {
+				mu.Lock()
+				take := !aborted && !won && dialCtx.Err() == nil
+				if take {
+					won = true
+				}
+				mu.Unlock()
+				if !take {
 					_ = conn.Close()
 					results <- dialOutcome{err: context.Canceled}
 					return
@@ -308,8 +317,20 @@ func (r *Resolver) dialHappyEyeballs(
 	}
 
 	drainWinnerOnAbort := func() {
-		won.Store(true)
+		mu.Lock()
+		aborted = true
+		hadWinner := won
+		mu.Unlock()
 		cancel()
+		if hadWinner {
+			for {
+				res := <-results
+				if res.conn != nil {
+					_ = res.conn.Close()
+					return
+				}
+			}
+		}
 		for {
 			select {
 			case res := <-results:
@@ -388,6 +409,20 @@ func (r *Resolver) lookupTimeout() time.Duration {
 		return DefaultTimeout
 	}
 	return r.timeout
+}
+
+// lookupTotalTimeout gives multi-server bootstrap failover room for fallback
+// servers when the primary bootstrap IP blackholes packets, capped at 2x per-server timeout.
+func (r *Resolver) lookupTotalTimeout() time.Duration {
+	per := r.lookupTimeout()
+	if r == nil || len(r.servers) <= 1 {
+		return per
+	}
+	total := per * time.Duration(len(r.servers))
+	if capDur := per * 2; total > capDur {
+		total = capDur
+	}
+	return total
 }
 
 // Flush drops every cached bootstrap answer. A network switch invalidates the
@@ -494,10 +529,22 @@ func (r *Resolver) query(ctx context.Context, name string, qtype uint16) (*dns.M
 	req := new(dns.Msg)
 	req.SetQuestion(name, qtype)
 	req.RecursionDesired = true
-	client := &dns.Client{Timeout: r.timeout, Dialer: &net.Dialer{Timeout: r.timeout, Control: socketmark.Control(r.mark)}}
+	perServer := r.lookupTimeout()
+	if n := len(r.servers); n > 1 {
+		if deadline, ok := ctx.Deadline(); ok {
+			if rem := time.Until(deadline); rem > 0 {
+				if share := rem / time.Duration(n); share < perServer && share > 0 {
+					perServer = share
+				}
+			}
+		}
+	}
+	client := &dns.Client{Timeout: perServer, Dialer: &net.Dialer{Timeout: perServer, Control: socketmark.Control(r.mark)}}
 	var lastErr error
 	for _, server := range r.servers {
-		resp, _, err := client.ExchangeContext(ctx, req, server)
+		attemptCtx, cancel := context.WithTimeout(ctx, perServer)
+		resp, _, err := client.ExchangeContext(attemptCtx, req, server)
+		cancel()
 		if err != nil {
 			lastErr = err
 			continue
