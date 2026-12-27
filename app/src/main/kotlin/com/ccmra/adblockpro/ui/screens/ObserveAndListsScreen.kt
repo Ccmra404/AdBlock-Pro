@@ -265,6 +265,11 @@ fun ObserveAndListsScreen(
     var excludeAppTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
     var packageGuardTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
     var detailQueryTarget by remember { mutableStateOf<QueryLogEntry?>(null) }
+    var showAddAppRuleModal by remember { mutableStateOf(false) }
+    var showAddAppRulePicker by remember { mutableStateOf(false) }
+    var addAppRuleTarget by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var addAppRuleDomain by remember { mutableStateOf("") }
+    var addAppRuleAllow by remember { mutableStateOf(true) }
 
     var selectedObservedDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedAiDomains by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -1387,8 +1392,8 @@ fun ObserveAndListsScreen(
             }
         }
 
-        // 3.5 Per-App Scoped DNS Override Rules (shown when present)
-        if (appRules.isNotEmpty()) {
+        // 3.5 Per-App Scoped DNS Override Rules (always accessible when core supports app_rules)
+        if ((supportsAppRules && onSetAppScopedRule != null) || appRules.isNotEmpty()) {
             item(key = "per_app_rules") {
                 val flatAppRules = remember(appRules, appsByUid) {
                     buildList {
@@ -1402,59 +1407,85 @@ fun ObserveAndListsScreen(
                         }
                     }
                 }
-                if (flatAppRules.isNotEmpty()) {
+                if (flatAppRules.isNotEmpty() || (supportsAppRules && onSetAppScopedRule != null)) {
                     DualCard(insidePadding = PaddingValues(14.dp)) {
-                        Text(
-                            text = "分应用专属规则 (${flatAppRules.size})",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.onCanvas,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "仅对对应应用生效，优先级高于全局订阅，不影响其他应用拦截。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.onCanvasSecondary,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "分应用专属规则 (${flatAppRules.size})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.onCanvas,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "仅对对应应用生效，优先级高于全局订阅，不影响其他应用拦截。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.onCanvasSecondary,
+                                )
+                            }
+                            if (supportsAppRules && onSetAppScopedRule != null) {
+                                FilterPillButton(
+                                    label = "+ 添加",
+                                    selected = true,
+                                    onClick = {
+                                        if (busyAction == null) showAddAppRuleModal = true
+                                    },
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
-                        flatAppRules.forEachIndexed { idx, (uid, label, entry) ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = entry.domain,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = tokens.onCanvas,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "$label · ${if (entry.allow) "仅此应用放行" else "仅此应用拦截"}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (entry.allow) tokens.green else tokens.red,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (onSetAppScopedRule != null) {
-                                    IconButton(
-                                        onClick = { onSetAppScopedRule(uid, label, entry.domain, null) },
-                                        enabled = busyAction == null,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "删除分应用规则",
-                                            tint = tokens.red,
-                                            modifier = Modifier.size(19.dp),
+                        if (flatAppRules.isEmpty()) {
+                            Text(
+                                text = "暂未配置分应用规则，可点右上角「+ 添加」或在排误杀/查询详情中一键设置。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        } else {
+                            flatAppRules.forEachIndexed { idx, (uid, label, entry) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.domain,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = tokens.onCanvas,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "$label · ${if (entry.allow) "仅此应用放行" else "仅此应用拦截"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (entry.allow) tokens.green else tokens.red,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
+                                    if (onSetAppScopedRule != null) {
+                                        IconButton(
+                                            onClick = { onSetAppScopedRule(uid, label, entry.domain, null) },
+                                            enabled = busyAction == null,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "删除分应用规则",
+                                                tint = tokens.red,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                    }
                                 }
+                                if (idx < flatAppRules.lastIndex) DualDivider()
                             }
-                            if (idx < flatAppRules.lastIndex) DualDivider()
                         }
                     }
                 }
@@ -1710,6 +1741,117 @@ fun ObserveAndListsScreen(
                 color = tokens.onCanvasSecondary,
             )
         }
+    }
+
+    if (showAddAppRuleModal && !showAddAppRulePicker) {
+        val normalizedTargetDomain = remember(addAppRuleDomain) {
+            AppDataParsers.normalizeDomain(addAppRuleDomain)
+        }
+        val matchedPkg = remember(normalizedTargetDomain, installedApps) {
+            if (normalizedTargetDomain.isBlank()) null
+            else installedApps.firstOrNull { it.packageName.equals(normalizedTargetDomain, ignoreCase = true) }
+        }
+        DualSheetModal(
+            title = "添加分应用专属规则",
+            subtitle = "仅对所选应用生效，优先级高于全局订阅与个人名单。",
+            onDismiss = { showAddAppRuleModal = false },
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showAddAppRulePicker = true },
+                shape = RoundedCornerShape(14.dp),
+                color = tokens.card,
+                border = BorderStroke(1.dp, tokens.cardBorder),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val picked = addAppRuleTarget
+                    if (picked != null) {
+                        AppIconAvatar(packageName = picked.packageName, label = picked.label, size = 28.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            tint = tokens.onCanvasSecondary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = picked?.label ?: "选择目标应用",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.onCanvas,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = picked?.let { "${it.packageName} · UID ${it.uid}" } ?: "点此选择要单独配置规则的应用",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.onCanvasSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = tokens.onCanvasSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            DualSegmentedTabs(
+                tabs = listOf("仅此应用放行", "仅此应用拦截"),
+                selectedIndex = if (addAppRuleAllow) 0 else 1,
+                onSelected = { addAppRuleAllow = (it == 0) },
+            )
+            Spacer(Modifier.height(10.dp))
+            DualTextField(
+                value = addAppRuleDomain,
+                onValueChange = { addAppRuleDomain = it },
+                placeholder = "输入域名，例如 api.example.com",
+            )
+            if (matchedPkg != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "提示：输入的是「${matchedPkg.label}」的应用包名，请填写要放行或拦截的域名（如需整个应用跳过过滤，请在排误杀向导中排除应用）。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.amber,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            DualPrimaryButton(
+                text = if (addAppRuleAllow) "保存为仅此应用放行" else "保存为仅此应用拦截",
+                enabled = busyAction == null && addAppRuleTarget != null && normalizedTargetDomain.isNotEmpty() && matchedPkg == null,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val target = addAppRuleTarget ?: return@DualPrimaryButton
+                    showAddAppRuleModal = false
+                    addAppRuleDomain = ""
+                    onSetAppScopedRule?.invoke(target.uid, target.label, normalizedTargetDomain, addAppRuleAllow)
+                },
+            )
+        }
+    }
+
+    if (showAddAppRulePicker) {
+        AppPickerDialog(
+            title = "选择要配置专属规则的应用",
+            apps = installedApps,
+            allowAllOption = false,
+            selectedPkg = addAppRuleTarget?.packageName,
+            onSelect = { app ->
+                showAddAppRulePicker = false
+                if (app != null) addAppRuleTarget = app
+            },
+            onDismiss = { showAddAppRulePicker = false },
+        )
     }
 
     if (showSharedDialog) {

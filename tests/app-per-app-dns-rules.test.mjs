@@ -18,6 +18,10 @@ const observe = readFileSync(
   new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/screens/ObserveAndListsScreen.kt', import.meta.url),
   'utf8',
 );
+const home = readFileSync(
+  new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/screens/HomeScreen.kt', import.meta.url),
+  'utf8',
+);
 
 test('AppControlClient and AppRepository wire zero-su loopback app_rules endpoints', () => {
   assert.match(controlClient, /"\/api\/v1\/filtering\/app_rules"/);
@@ -29,10 +33,17 @@ test('AppControlClient and AppRepository wire zero-su loopback app_rules endpoin
   assert.match(scopedRules, /fun removeDomainRule\(/);
 });
 
-test('ObserveAndListsScreen exposes per-app allow/block rules in wizard, detail modal, and list section', () => {
+test('ObserveAndListsScreen exposes per-app allow/block rules in wizard, detail modal, direct creator, and list section', () => {
   assert.match(observe, /hasCapability\("app_rules"\)/);
   assert.match(observe, /label = "仅此应用放行"/);
   assert.match(observe, /label = "撤销本应用放行"/);
   assert.match(observe, /label = "撤销本应用规则"/);
   assert.match(observe, /分应用专属规则/);
+  assert.match(observe, /title = "添加分应用专属规则"/);
+  assert.match(observe, /label = "\+ 添加"/);
+});
+
+test('HomeScreen retry-storm alert exposes 1-tap per-app allow action gated by app_rules capability', () => {
+  assert.match(home, /core\?\.hasCapability\("app_rules"\) == true && topStorm\.uid > 0 && onAllowDomainForApp != null/);
+  assert.match(home, /label = "仅此应用放行"/);
 });
