@@ -690,9 +690,16 @@ func (c *Client) exchangeEndpoint(ctx context.Context, ep *endpoint, req *dns.Ms
 		return nil, err
 	}
 	if resp != nil {
-		ep.recordSuccess(time.Since(start))
-		ep.markHealthy()
-		c.recordConnSuccess()
+		if isRetryableRcode(resp) {
+			// A fast SERVFAIL/REFUSED reply must penalize the peer instead of
+			// rewarding it with low EWMA latency in load_balance selection.
+			ep.recordFailure()
+			ep.markUnhealthy(c.currentTime())
+		} else {
+			ep.recordSuccess(time.Since(start))
+			ep.markHealthy()
+			c.recordConnSuccess()
+		}
 	}
 	return resp, nil
 }

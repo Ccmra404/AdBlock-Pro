@@ -143,9 +143,12 @@ type Log struct {
 	// fields made "0 == 0" look persisted after a failed reset.
 	dirty bool
 
-	savedTotal uint64
-	savedWeek  string
-	week       string
+	savedTotal    uint64
+	savedWeek     string
+	week          string
+	weekCachedFor string
+	weekStart     time.Time
+	weekEnd       time.Time
 
 	buf   []Entry
 	start int
@@ -462,7 +465,19 @@ func isoWeekNow() string {
 }
 
 func (l *Log) ensureCurrentWeekLocked() {
-	cur := isoWeekNow()
+	now := time.Now()
+	if l.week != "" && l.week == l.weekCachedFor && !now.Before(l.weekStart) && now.Before(l.weekEnd) {
+		return
+	}
+	y, w := now.ISOWeek()
+	cur := fmt.Sprintf("%04d-W%02d", y, w)
+	if start, ok := isoWeekStart(cur); ok {
+		l.weekCachedFor = cur
+		l.weekStart = start
+		l.weekEnd = start.AddDate(0, 0, 7)
+	} else {
+		l.weekCachedFor = ""
+	}
 	if l.week == "" {
 		l.week = cur
 		return
