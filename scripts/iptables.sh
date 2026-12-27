@@ -544,6 +544,34 @@ bootstrap_net_reconcile() {
   return "$rc"
 }
 
+bootstrap_outer_sync() {
+  local dot_state=$1 httpdns_state=$2 doh_state=$3 uid out rc
+  [ -x "$ABP_BOOTSTRAP_BIN" ] || return 1
+  set -- net-reconcile --mode outer-sync \
+    --dot "$dot_state" \
+    --httpdns "$httpdns_state" \
+    --doh "$doh_state" \
+    --adg-user "$adg_user" \
+    --adg-group "$adg_group" \
+    --iptables-bin iptables --ip6tables-bin ip6tables
+  for uid in $app_excluded_uids; do
+    set -- "$@" --exclude-uid "$uid"
+  done
+  if bootstrap_ipv6_filter_flag; then
+    set -- "$@" --ipv6-filter
+  fi
+  out=$("$ABP_BOOTSTRAP_BIN" "$@" 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    out=$(printf '%s' "$out" | "$BB" tr '\r\n' '  ' | "$BB" cut -c1-160)
+    case ${#out} in
+      0) log "net-reconcile outer-sync exited $rc; falling back to per-chain" "net-reconcile outer-sync 退出码 $rc，回退到逐链应用" ;;
+      *) log "net-reconcile outer-sync exited $rc ($out); falling back to per-chain" "net-reconcile outer-sync 退出码 $rc，回退到逐链应用" ;;
+    esac
+  fi
+  return "$rc"
+}
+
 disable_per_app_tproxy() {
   if command -v ip >/dev/null 2>&1; then
     # Remove the route first: once DNS leaves the proxy table, the mangle jump
@@ -993,28 +1021,38 @@ enable)
     log "IPv6 DNS left unchanged" "IPv6 DNS 保持系统原样"
   fi
 
-  # Optional extras below never tear down the working takeover: a failure only
-  # removes their own chain and is reported in the history log.
-  if [ "$block_dot_853" = on ] && ! vpn_proxy_active; then
-    enable_block_dot || {
-      log "DoT block unavailable; its rules were removed again" "853 阻断未生效，已尝试撤销相关规则"
-    }
-  else
-    disable_block_dot || log "Cannot remove the DoT block" "无法移除 853 阻断规则"
+  # Optional extras below never tear down the working takeover: try one batched
+  # outer-sync first, and fall back to per-chain helpers on any error so one
+  # failing chain never affects the others.
+  vpn_active=0
+  if [ "$block_dot_853" = on ] || [ "$block_httpdns" = on ] || [ "$block_doh" = on ]; then
+    vpn_proxy_active && vpn_active=1
   fi
-  if [ "$block_httpdns" = on ] && ! vpn_proxy_active; then
-    enable_block_httpdns || {
-      log "HTTPDNS fast fallback unavailable; its rules were removed again" "HTTPDNS 快速降级未生效，已尝试撤销相关规则"
-    }
-  else
-    disable_block_httpdns || log "Cannot remove the HTTPDNS fast fallback rules" "无法移除 HTTPDNS 快速降级规则"
-  fi
-  if [ "$block_doh" = on ] && ! vpn_proxy_active; then
-    enable_block_doh || {
-      log "DoH fast fallback unavailable; its rules were removed again" "公共 DoH 快速降级未生效，已尝试撤销相关规则"
-    }
-  else
-    disable_block_doh || log "Cannot remove the DoH fast fallback rules" "无法移除公共 DoH 快速降级规则"
+  want_dot=off; [ "$block_dot_853" = on ] && [ "$vpn_active" = 0 ] && want_dot=on
+  want_httpdns=off; [ "$block_httpdns" = on ] && [ "$vpn_active" = 0 ] && want_httpdns=on
+  want_doh=off; [ "$block_doh" = on ] && [ "$vpn_active" = 0 ] && want_doh=on
+  if ! bootstrap_outer_sync "$want_dot" "$want_httpdns" "$want_doh"; then
+    if [ "$want_dot" = on ]; then
+      enable_block_dot || {
+        log "DoT block unavailable; its rules were removed again" "853 阻断未生效，已尝试撤销相关规则"
+      }
+    else
+      disable_block_dot || log "Cannot remove the DoT block" "无法移除 853 阻断规则"
+    fi
+    if [ "$want_httpdns" = on ]; then
+      enable_block_httpdns || {
+        log "HTTPDNS fast fallback unavailable; its rules were removed again" "HTTPDNS 快速降级未生效，已尝试撤销相关规则"
+      }
+    else
+      disable_block_httpdns || log "Cannot remove the HTTPDNS fast fallback rules" "无法移除 HTTPDNS 快速降级规则"
+    fi
+    if [ "$want_doh" = on ]; then
+      enable_block_doh || {
+        log "DoH fast fallback unavailable; its rules were removed again" "公共 DoH 快速降级未生效，已尝试撤销相关规则"
+      }
+    else
+      disable_block_doh || log "Cannot remove the DoH fast fallback rules" "无法移除公共 DoH 快速降级规则"
+    fi
   fi
   disable_hotspot_dns || log "Cannot remove a legacy hotspot DNS redirect" "无法移除旧版热点 DNS 重定向"
   ;;
@@ -1032,9 +1070,11 @@ disable)
 
   del_block_ipv6_dns || disable_rc=1
   disable_ipv6_iptables || disable_rc=1
-  disable_block_dot || disable_rc=1
-  disable_block_httpdns || disable_rc=1
-  disable_block_doh || disable_rc=1
+  if ! bootstrap_outer_sync off off off; then
+    disable_block_dot || disable_rc=1
+    disable_block_httpdns || disable_rc=1
+    disable_block_doh || disable_rc=1
+  fi
   disable_hotspot_dns || disable_rc=1
   exit "$disable_rc"
   ;;

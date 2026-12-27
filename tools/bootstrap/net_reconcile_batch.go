@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"path"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,6 +45,210 @@ func resolveRestoreBin(iptBin string) string {
 		return mapped
 	}
 	return path.Join(dir, mapped)
+}
+
+func resolveSaveBin(iptBin string) string {
+	if iptBin == "" {
+		return ""
+	}
+	base := path.Base(iptBin)
+	var mapped string
+	switch base {
+	case "iptables":
+		mapped = "iptables-save"
+	case "ip6tables":
+		mapped = "ip6tables-save"
+	case "iptables-nft":
+		mapped = "iptables-nft-save"
+	case "ip6tables-nft":
+		mapped = "ip6tables-nft-save"
+	case "iptables-legacy":
+		mapped = "iptables-legacy-save"
+	case "ip6tables-legacy":
+		mapped = "ip6tables-legacy-save"
+	default:
+		return ""
+	}
+	dir := path.Dir(iptBin)
+	if dir == "." && !strings.ContainsRune(iptBin, '/') {
+		return mapped
+	}
+	return path.Join(dir, mapped)
+}
+
+type tableSaveRunner func(ctx context.Context, saveBin, table string) (string, error)
+
+func execTableSave(ctx context.Context, saveBin, table string) (string, error) {
+	if _, err := exec.LookPath(saveBin); err != nil {
+		return "", fmt.Errorf("%w: %s", exec.ErrNotFound, saveBin)
+	}
+	cctx, cancel := context.WithTimeout(ctx, reconcileCmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, saveBin, "-t", table)
+	cmd.WaitDelay = 250 * time.Millisecond
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if cctx.Err() != nil {
+			return "", cctx.Err()
+		}
+		return "", err
+	}
+	return string(out), nil
+}
+
+// inspectFilterTable parses `ip*tables-save -t filter` output to find which
+// target chains currently exist and how many unconditional OUTPUT jumps point
+// to each chain.
+func inspectFilterTable(saveOutput string, chains []string) (exists map[string]bool, jumps map[string]int) {
+	want := make(map[string]bool, len(chains))
+	for _, c := range chains {
+		want[c] = true
+	}
+	exists = make(map[string]bool, len(chains))
+	jumps = make(map[string]int, len(chains))
+	scanner := bufio.NewScanner(strings.NewReader(saveOutput))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, ":") {
+			fields := strings.Fields(line[1:])
+			if len(fields) > 0 && want[fields[0]] {
+				exists[fields[0]] = true
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "-A OUTPUT -j ") {
+			target := strings.TrimSpace(strings.TrimPrefix(line, "-A OUTPUT -j "))
+			if want[target] {
+				jumps[target]++
+			}
+		}
+	}
+	return exists, jumps
+}
+
+// tryAtomicOuterSync executes outer-sync in a single save + atomic restore per
+// IP family (running IPv4 and IPv6 in parallel), eliminating 18-24 sequential
+// iptables cleanup forks. Returns handled=false on any save/restore error so
+// callers transparently fall back to applyReconcilePlanWithBatch.
+func tryAtomicOuterSync(
+	ctx context.Context,
+	spec reconcileSpec,
+	saveTable tableSaveRunner,
+	runBatch restoreBatchRunner,
+) bool {
+	if spec.Mode != "outer-sync" || saveTable == nil || runBatch == nil {
+		return false
+	}
+	type familyJob struct {
+		bin       string
+		udpReject string
+		httpIPs   []string
+		dohIPs    []string
+	}
+	ipt := spec.IptablesBin
+	if ipt == "" {
+		ipt = "iptables"
+	}
+	jobs := []familyJob{{
+		bin:       ipt,
+		udpReject: "icmp-port-unreachable",
+		httpIPs:   defaultHTTPDNSIPv4,
+		dohIPs:    defaultDoHIPv4,
+	}}
+	if spec.IPv6Filter {
+		ip6t := spec.IP6tablesBin
+		if ip6t == "" {
+			ip6t = "ip6tables"
+		}
+		jobs = append(jobs, familyJob{
+			bin:       ip6t,
+			udpReject: "icmp6-port-unreachable",
+			httpIPs:   defaultHTTPDNSIPv6,
+			dohIPs:    defaultDoHIPv6,
+		})
+	}
+
+	type managed struct {
+		state string
+		chain string
+	}
+	managedItems := []managed{
+		{state: spec.OuterDoT, chain: reconcileBlockDoTChain},
+		{state: spec.OuterHTTPDNS, chain: reconcileBlockHTTPDNSChain},
+		{state: spec.OuterDoH, chain: reconcileBlockDoHChain},
+	}
+	var managedChains []string
+	for _, it := range managedItems {
+		if it.state != "" {
+			managedChains = append(managedChains, it.chain)
+		}
+	}
+	if len(managedChains) == 0 {
+		return true
+	}
+
+	results := make([]bool, len(jobs))
+	var wg sync.WaitGroup
+	for idx, job := range jobs {
+		wg.Add(1)
+		go func(i int, j familyJob) {
+			defer wg.Done()
+			saveBin := resolveSaveBin(j.bin)
+			restoreBin := resolveRestoreBin(j.bin)
+			if saveBin == "" || restoreBin == "" {
+				return
+			}
+			saved, err := saveTable(ctx, saveBin, "filter")
+			if err != nil {
+				return
+			}
+			exists, jumps := inspectFilterTable(saved, managedChains)
+			var lines []string
+			for _, it := range managedItems {
+				if it.state == "" {
+					continue
+				}
+				for k := 0; k < jumps[it.chain]; k++ {
+					lines = append(lines, "-D OUTPUT -j "+it.chain)
+				}
+				if exists[it.chain] {
+					lines = append(lines, "-F "+it.chain, "-X "+it.chain)
+				}
+			}
+			var enableCmds []reconcileCmd
+			if spec.OuterDoT == "on" {
+				enableCmds = append(enableCmds, dotRulesOnlyCmds(j.bin, j.udpReject, spec)...)
+			}
+			if spec.OuterHTTPDNS == "on" {
+				enableCmds = append(enableCmds, ipBlockRulesOnlyCmds(j.bin, reconcileBlockHTTPDNSChain, j.udpReject, j.httpIPs, true, spec)...)
+			}
+			if spec.OuterDoH == "on" {
+				enableCmds = append(enableCmds, ipBlockRulesOnlyCmds(j.bin, reconcileBlockDoHChain, j.udpReject, j.dohIPs, false, spec)...)
+			}
+			for _, cmd := range enableCmds {
+				_, _, ln, ok := parseRestoreLine(cmd)
+				if !ok {
+					return
+				}
+				lines = append(lines, ln)
+			}
+			if len(lines) == 0 {
+				results[i] = true
+				return
+			}
+			if err := runBatch(ctx, restoreBin, buildRestoreScript("filter", lines)); err != nil {
+				return
+			}
+			results[i] = true
+		}(idx, job)
+	}
+	wg.Wait()
+	for _, ok := range results {
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func tokenSafeForRestore(tok string) bool {

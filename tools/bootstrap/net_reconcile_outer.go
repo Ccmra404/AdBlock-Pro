@@ -55,12 +55,11 @@ func chainCleanupCmds(bin, table, chain string) []reconcileCmd {
 	}
 }
 
-func dotEnableCmds(bin, udpReject string, spec reconcileSpec) []reconcileCmd {
-	cmds := append([]reconcileCmd{}, chainCleanupCmds(bin, "filter", reconcileBlockDoTChain)...)
-	cmds = append(cmds,
-		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-N", reconcileBlockDoTChain}},
-		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockDoTChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
-	)
+func dotRulesOnlyCmds(bin, udpReject string, spec reconcileSpec) []reconcileCmd {
+	cmds := []reconcileCmd{
+		{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-N", reconcileBlockDoTChain}},
+		{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockDoTChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
+	}
 	for _, uid := range spec.ExcludeUIDs {
 		cmds = append(cmds, reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", reconcileBlockDoTChain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
 	}
@@ -72,12 +71,16 @@ func dotEnableCmds(bin, udpReject string, spec reconcileSpec) []reconcileCmd {
 	return cmds
 }
 
-func ipBlockEnableCmds(bin, chain, udpReject string, ips []string, blockTCP80 bool, spec reconcileSpec) []reconcileCmd {
-	cmds := append([]reconcileCmd{}, chainCleanupCmds(bin, "filter", chain)...)
-	cmds = append(cmds,
-		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-N", chain}},
-		reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", chain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
-	)
+func dotEnableCmds(bin, udpReject string, spec reconcileSpec) []reconcileCmd {
+	cmds := append([]reconcileCmd{}, chainCleanupCmds(bin, "filter", reconcileBlockDoTChain)...)
+	return append(cmds, dotRulesOnlyCmds(bin, udpReject, spec)...)
+}
+
+func ipBlockRulesOnlyCmds(bin, chain, udpReject string, ips []string, blockTCP80 bool, spec reconcileSpec) []reconcileCmd {
+	cmds := []reconcileCmd{
+		{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-N", chain}},
+		{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", chain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
+	}
 	for _, uid := range spec.ExcludeUIDs {
 		cmds = append(cmds, reconcileCmd{Args: []string{bin, "-w", reconcileWaitSec, "-t", "filter", "-A", chain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
 	}
@@ -94,6 +97,75 @@ func ipBlockEnableCmds(bin, chain, udpReject string, ips []string, blockTCP80 bo
 	return cmds
 }
 
+func ipBlockEnableCmds(bin, chain, udpReject string, ips []string, blockTCP80 bool, spec reconcileSpec) []reconcileCmd {
+	cmds := append([]reconcileCmd{}, chainCleanupCmds(bin, "filter", chain)...)
+	return append(cmds, ipBlockRulesOnlyCmds(bin, chain, udpReject, ips, blockTCP80, spec)...)
+}
+
+// buildOuterSyncPlan reconciles any combination of DoT/HTTPDNS/DoH chains in
+// one invocation. All cleanups are emitted first, followed by contiguous IPv4
+// filter rules and contiguous IPv6 filter rules so runReconcileBatch commits
+// each IP family in a single *-restore --noflush transaction.
+func buildOuterSyncPlan(ipt, ip6t string, spec reconcileSpec) reconcilePlan {
+	plan := reconcilePlan{Mode: spec.Mode}
+	type item struct {
+		state string
+		chain string
+	}
+	items := []item{
+		{state: spec.OuterDoT, chain: reconcileBlockDoTChain},
+		{state: spec.OuterHTTPDNS, chain: reconcileBlockHTTPDNSChain},
+		{state: spec.OuterDoH, chain: reconcileBlockDoHChain},
+	}
+
+	// Phase 1: clean up every managed chain (both on and off) before rebuilding.
+	for _, it := range items {
+		if it.state == "" {
+			continue
+		}
+		plan.Apply = append(plan.Apply, chainCleanupCmds(ipt, "filter", it.chain)...)
+		if spec.IPv6Filter {
+			plan.Apply = append(plan.Apply, chainCleanupCmds(ip6t, "filter", it.chain)...)
+		}
+	}
+
+	// Phase 2: contiguous IPv4 filter enable rules -> single iptables-restore batch.
+	if spec.OuterDoT == "on" {
+		plan.Apply = append(plan.Apply, dotRulesOnlyCmds(ipt, "icmp-port-unreachable", spec)...)
+	}
+	if spec.OuterHTTPDNS == "on" {
+		plan.Apply = append(plan.Apply, ipBlockRulesOnlyCmds(ipt, reconcileBlockHTTPDNSChain, "icmp-port-unreachable", defaultHTTPDNSIPv4, true, spec)...)
+	}
+	if spec.OuterDoH == "on" {
+		plan.Apply = append(plan.Apply, ipBlockRulesOnlyCmds(ipt, reconcileBlockDoHChain, "icmp-port-unreachable", defaultDoHIPv4, false, spec)...)
+	}
+
+	// Phase 3: contiguous IPv6 filter enable rules -> single ip6tables-restore batch.
+	if spec.IPv6Filter {
+		if spec.OuterDoT == "on" {
+			plan.Apply = append(plan.Apply, dotRulesOnlyCmds(ip6t, "icmp6-port-unreachable", spec)...)
+		}
+		if spec.OuterHTTPDNS == "on" {
+			plan.Apply = append(plan.Apply, ipBlockRulesOnlyCmds(ip6t, reconcileBlockHTTPDNSChain, "icmp6-port-unreachable", defaultHTTPDNSIPv6, true, spec)...)
+		}
+		if spec.OuterDoH == "on" {
+			plan.Apply = append(plan.Apply, ipBlockRulesOnlyCmds(ip6t, reconcileBlockDoHChain, "icmp6-port-unreachable", defaultDoHIPv6, false, spec)...)
+		}
+	}
+
+	// Rollback cleans every enabled chain cleanly.
+	for _, it := range items {
+		if it.state != "on" {
+			continue
+		}
+		if spec.IPv6Filter {
+			plan.Rollback = append(plan.Rollback, chainCleanupCmds(ip6t, "filter", it.chain)...)
+		}
+		plan.Rollback = append(plan.Rollback, chainCleanupCmds(ipt, "filter", it.chain)...)
+	}
+	return plan
+}
+
 func buildOuterReconcilePlan(spec reconcileSpec) (reconcilePlan, error) {
 	ipt := spec.IptablesBin
 	if ipt == "" {
@@ -106,6 +178,8 @@ func buildOuterReconcilePlan(spec reconcileSpec) (reconcilePlan, error) {
 	plan := reconcilePlan{Mode: spec.Mode}
 
 	switch spec.Mode {
+	case "outer-sync":
+		return buildOuterSyncPlan(ipt, ip6t, spec), nil
 	case "dot-off":
 		plan.Apply = append(plan.Apply, chainCleanupCmds(ipt, "filter", reconcileBlockDoTChain)...)
 		if spec.IPv6Filter {

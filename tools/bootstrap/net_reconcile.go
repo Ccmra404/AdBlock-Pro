@@ -40,6 +40,9 @@ type reconcileSpec struct {
 	TargetIPv4   []string
 	TargetIPv6   []string
 	IPv6Filter   bool
+	OuterDoT     string
+	OuterHTTPDNS string
+	OuterDoH     string
 	IptablesBin  string
 	IP6tablesBin string
 	IPBin        string
@@ -62,7 +65,7 @@ type reconcilePlan struct {
 
 type reconcileRunner func(ctx context.Context, args []string) error
 
-var errReconcileUsage = errors.New("usage: adblock-bootstrap net-reconcile --mode off|redirect|tproxy|dot-on|dot-off|httpdns-on|httpdns-off|doh-on|doh-off|ipv6-block|ipv6-block-off|ipv6-redirect|ipv6-redirect-off [--redir-port P] [--tproxy-port P] [--adg-user U] [--adg-group G] [--exclude-uid UID]... [--ignore-dest CIDR]... [--ignore-src CIDR]... [--target-ipv4 IP]... [--target-ipv6 IP]... [--ipv6-filter] [--iptables-bin PATH] [--ip6tables-bin PATH] [--ip-bin PATH] [--plan] [--json]")
+var errReconcileUsage = errors.New("usage: adblock-bootstrap net-reconcile --mode off|redirect|tproxy|outer-sync|dot-on|dot-off|httpdns-on|httpdns-off|doh-on|doh-off|ipv6-block|ipv6-block-off|ipv6-redirect|ipv6-redirect-off [--dot on|off] [--httpdns on|off] [--doh on|off] [--redir-port P] [--tproxy-port P] [--adg-user U] [--adg-group G] [--exclude-uid UID]... [--ignore-dest CIDR]... [--ignore-src CIDR]... [--target-ipv4 IP]... [--target-ipv6 IP]... [--ipv6-filter] [--iptables-bin PATH] [--ip6tables-bin PATH] [--ip-bin PATH] [--plan] [--json]")
 
 func defaultReconcileSpec() reconcileSpec {
 	return reconcileSpec{
@@ -173,6 +176,24 @@ func parseReconcileArgs(args []string) (reconcileSpec, error) {
 			spec.TargetIPv6 = append(spec.TargetIPv6, v)
 		case "--ipv6-filter":
 			spec.IPv6Filter = true
+		case "--dot":
+			v, err := needVal()
+			if err != nil {
+				return spec, err
+			}
+			spec.OuterDoT = v
+		case "--httpdns":
+			v, err := needVal()
+			if err != nil {
+				return spec, err
+			}
+			spec.OuterHTTPDNS = v
+		case "--doh":
+			v, err := needVal()
+			if err != nil {
+				return spec, err
+			}
+			spec.OuterDoH = v
 		case "--iptables-bin":
 			v, err := needVal()
 			if err != nil {
@@ -221,6 +242,7 @@ func parseReconcileArgs(args []string) (reconcileSpec, error) {
 func validateReconcileSpec(spec reconcileSpec) error {
 	switch spec.Mode {
 	case "off", "redirect", "tproxy",
+		"outer-sync",
 		"dot-on", "dot-off",
 		"httpdns-on", "httpdns-off",
 		"doh-on", "doh-off",
@@ -228,6 +250,25 @@ func validateReconcileSpec(spec reconcileSpec) error {
 		"ipv6-redirect", "ipv6-redirect-off":
 	default:
 		return fmt.Errorf("%w: unsupported mode %q", errReconcileUsage, spec.Mode)
+	}
+	if spec.Mode == "outer-sync" {
+		hasAny := false
+		for name, val := range map[string]string{
+			"--dot":     spec.OuterDoT,
+			"--httpdns": spec.OuterHTTPDNS,
+			"--doh":     spec.OuterDoH,
+		} {
+			switch val {
+			case "":
+			case "on", "off":
+				hasAny = true
+			default:
+				return fmt.Errorf("%w: invalid %s value %q", errReconcileUsage, name, val)
+			}
+		}
+		if !hasAny {
+			return fmt.Errorf("%w: outer-sync requires at least one of --dot, --httpdns, or --doh", errReconcileUsage)
+		}
 	}
 	if spec.RedirPort < 1 || spec.RedirPort > 65535 {
 		return fmt.Errorf("invalid redir port %d", spec.RedirPort)
@@ -484,8 +525,10 @@ func runNetReconcile(args []string, stdout io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reconcileTotalLimit)
 	defer cancel()
-	if err := applyReconcilePlanWithBatch(ctx, plan, execReconcileCmd, execRestoreBatch); err != nil {
-		return err
+	if !tryAtomicOuterSync(ctx, spec, execTableSave, execRestoreBatch) {
+		if err := applyReconcilePlanWithBatch(ctx, plan, execReconcileCmd, execRestoreBatch); err != nil {
+			return err
+		}
 	}
 	if spec.JSON {
 		enc, err := json.Marshal(map[string]any{"ok": true, "mode": spec.Mode})
