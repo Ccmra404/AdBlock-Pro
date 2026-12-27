@@ -364,3 +364,39 @@ func TestDownloadConditionalNotModifiedAndMissingCache(t *testing.T) {
 		t.Fatalf("cached body after v2 = %q err=%v", string(got), err)
 	}
 }
+
+func TestDownloadRetriesTransient5xxOnceAndSkips404(t *testing.T) {
+	var hits503, hits404 int
+	ts, f := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/flaky":
+			hits503++
+			if hits503 == 1 {
+				http.Error(w, "mirror busy", http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, "||recovered.example^\n")
+		case "/missing":
+			hits404++
+			http.Error(w, "not found", http.StatusNotFound)
+		}
+	}))
+	f.retryDelay = 10 * time.Millisecond
+
+	dest := filepath.Join(t.TempDir(), "flaky.txt")
+	n, err := f.Download(context.Background(), ts.URL+"/flaky", dest)
+	if err != nil {
+		t.Fatalf("transient 503 did not recover on retry: %v", err)
+	}
+	if hits503 != 2 || n == 0 {
+		t.Fatalf("hits503=%d n=%d, want 2/>0", hits503, n)
+	}
+
+	dest404 := filepath.Join(t.TempDir(), "missing.txt")
+	if _, err := f.Download(context.Background(), ts.URL+"/missing", dest404); err == nil {
+		t.Fatal("expected 404 download to fail")
+	}
+	if hits404 != 1 {
+		t.Fatalf("404 must not be retried: hits404=%d, want 1", hits404)
+	}
+}

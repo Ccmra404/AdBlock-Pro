@@ -44,9 +44,11 @@ const (
 	// Timeout bounds one complete download, headers and body included.
 	Timeout = 30 * time.Second
 
-	maxRedirects = 5
-	maxURLLength = 2048
-	userAgent    = "abp-dns/0.1 (subscription fetcher)"
+	maxRedirects        = 5
+	maxURLLength        = 2048
+	maxTransientRetries = 1
+	defaultRetryDelay   = 350 * time.Millisecond
+	userAgent           = "abp-dns/0.1 (subscription fetcher)"
 )
 
 // Errors returned by the fetcher. Callers use errors.Is to map them onto
@@ -80,6 +82,7 @@ type Fetcher struct {
 	client        *http.Client
 	maxSize       int64
 	allowLoopback bool
+	retryDelay    time.Duration
 }
 
 // New builds a fetcher from opts.
@@ -229,7 +232,8 @@ func (f *Fetcher) Download(ctx context.Context, rawURL, dest string) (int64, err
 // DownloadConditional fetches rawURL into dest while honoring HTTP ETag /
 // Last-Modified validators when dest already holds a non-empty cache file.
 // When the server answers 304 Not Modified, dest is left untouched and
-// DownloadResult.NotModified is true.
+// DownloadResult.NotModified is true. Transient transport errors and 429/502/
+// 503/504 mirror hiccups are retried once after a short backoff.
 func (f *Fetcher) DownloadConditional(ctx context.Context, rawURL, dest string, validators Validators) (DownloadResult, error) {
 	if err := f.ValidateURL(rawURL); err != nil {
 		return DownloadResult{}, err
@@ -241,15 +245,65 @@ func (f *Fetcher) DownloadConditional(ctx context.Context, rawURL, dest string, 
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 
+	etag := strings.TrimSpace(validators.ETag)
+	lastMod := strings.TrimSpace(validators.LastModified)
+	delay := f.retryDelay
+	if delay <= 0 {
+		delay = defaultRetryDelay
+	}
+
+	var lastErr error
+	for attempt := 0; attempt <= maxTransientRetries; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return DownloadResult{}, lastErr
+			}
+		}
+		res, retryable, err := f.downloadOnce(ctx, rawURL, dest, etag, lastMod)
+		if err == nil {
+			return res, nil
+		}
+		lastErr = err
+		if !retryable || ctx.Err() != nil {
+			return DownloadResult{}, err
+		}
+	}
+	return DownloadResult{}, lastErr
+}
+
+func isTransientStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+func isRetryableTransportErr(err error) bool {
+	if err == nil || errors.Is(err, ErrInvalidURL) || errors.Is(err, ErrTooLarge) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	// Never retry SSRF/loopback refusal or redirect-limit errors.
+	msg := err.Error()
+	if strings.Contains(msg, "refusing to dial loopback") || strings.Contains(msg, "too many redirects") {
+		return false
+	}
+	return true
+}
+
+func (f *Fetcher) downloadOnce(ctx context.Context, rawURL, dest, etag, lastMod string) (DownloadResult, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return DownloadResult{}, fmt.Errorf("fetcher: build request: %w", err)
+		return DownloadResult{}, false, fmt.Errorf("fetcher: build request: %w", err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/plain, */*")
 
-	etag := strings.TrimSpace(validators.ETag)
-	lastMod := strings.TrimSpace(validators.LastModified)
 	if (etag != "" || lastMod != "") && hasReusableCacheFile(dest) {
 		if etag != "" {
 			req.Header.Set("If-None-Match", etag)
@@ -261,7 +315,7 @@ func (f *Fetcher) DownloadConditional(ctx context.Context, rawURL, dest string, 
 
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return DownloadResult{}, fmt.Errorf("fetcher: download %s: %w", rawURL, err)
+		return DownloadResult{}, isRetryableTransportErr(err), fmt.Errorf("fetcher: download %s: %w", rawURL, err)
 	}
 	defer resp.Body.Close()
 
@@ -270,7 +324,7 @@ func (f *Fetcher) DownloadConditional(ctx context.Context, rawURL, dest string, 
 
 	if resp.StatusCode == http.StatusNotModified {
 		if !hasReusableCacheFile(dest) {
-			return DownloadResult{}, fmt.Errorf("fetcher: download %s: unexpected 304 without local cache", rawURL)
+			return DownloadResult{}, false, fmt.Errorf("fetcher: download %s: unexpected 304 without local cache", rawURL)
 		}
 		if respETag == "" {
 			respETag = etag
@@ -282,49 +336,49 @@ func (f *Fetcher) DownloadConditional(ctx context.Context, rawURL, dest string, 
 			NotModified:  true,
 			ETag:         respETag,
 			LastModified: respLastMod,
-		}, nil
+		}, false, nil
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return DownloadResult{}, fmt.Errorf("fetcher: download %s: unexpected status %s", rawURL, resp.Status)
+		return DownloadResult{}, isTransientStatus(resp.StatusCode), fmt.Errorf("fetcher: download %s: unexpected status %s", rawURL, resp.Status)
 	}
 	if resp.ContentLength > f.maxSize {
-		return DownloadResult{}, fmt.Errorf("%w: %s announced %d bytes (limit %d)", ErrTooLarge, rawURL, resp.ContentLength, f.maxSize)
+		return DownloadResult{}, false, fmt.Errorf("%w: %s announced %d bytes (limit %d)", ErrTooLarge, rawURL, resp.ContentLength, f.maxSize)
 	}
 
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return DownloadResult{}, fmt.Errorf("fetcher: create cache directory: %w", err)
+		return DownloadResult{}, false, fmt.Errorf("fetcher: create cache directory: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".abp-dns-fetch-*")
 	if err != nil {
-		return DownloadResult{}, fmt.Errorf("fetcher: create temporary file: %w", err)
+		return DownloadResult{}, false, fmt.Errorf("fetcher: create temporary file: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
-		return DownloadResult{}, fmt.Errorf("fetcher: chmod temporary file: %w", err)
+		return DownloadResult{}, false, fmt.Errorf("fetcher: chmod temporary file: %w", err)
 	}
 	n, err := io.Copy(tmp, io.LimitReader(resp.Body, f.maxSize+1))
 	if err != nil {
 		tmp.Close()
-		return DownloadResult{}, fmt.Errorf("fetcher: download %s: %w", rawURL, err)
+		return DownloadResult{}, isRetryableTransportErr(err), fmt.Errorf("fetcher: download %s: %w", rawURL, err)
 	}
 	if n > f.maxSize {
 		tmp.Close()
-		return DownloadResult{}, fmt.Errorf("%w: %s is larger than %d bytes", ErrTooLarge, rawURL, f.maxSize)
+		return DownloadResult{}, false, fmt.Errorf("%w: %s is larger than %d bytes", ErrTooLarge, rawURL, f.maxSize)
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return DownloadResult{}, fmt.Errorf("fetcher: sync temporary file: %w", err)
+		return DownloadResult{}, false, fmt.Errorf("fetcher: sync temporary file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return DownloadResult{}, fmt.Errorf("fetcher: close temporary file: %w", err)
+		return DownloadResult{}, false, fmt.Errorf("fetcher: close temporary file: %w", err)
 	}
 	if err := os.Rename(tmpName, dest); err != nil {
-		return DownloadResult{}, fmt.Errorf("fetcher: replace %s: %w", dest, err)
+		return DownloadResult{}, false, fmt.Errorf("fetcher: replace %s: %w", dest, err)
 	}
 	// Persist the rename itself; a crash right after this call must not lose
 	// the cache file. Failures here are not fatal for the download.
@@ -337,5 +391,5 @@ func (f *Fetcher) DownloadConditional(ctx context.Context, rawURL, dest string, 
 		NotModified:  false,
 		ETag:         respETag,
 		LastModified: respLastMod,
-	}, nil
+	}, false, nil
 }
