@@ -2647,14 +2647,21 @@ const domainListIndexes = new WeakMap();
 // never change classification, selection or personal rules; matching is on
 // whole domain suffixes so ordinary service domains are not swept in.
 const SDK_SIGNATURES = [
-  { name: '字节穿山甲/巨量', category: '广告', reason: '字节跳动穿山甲/巨量广告 SDK 常见域名', suffixes: ['pangolin-sdk-toutiao.com', 'pangolin-sdk-toutiao1.com', 'pangolin-sdk-toutiao-b.com', 'pglstatp-toutiao.com', 'pglstatp-toutiao-b.com'] },
+  { name: '字节穿山甲/巨量', category: '广告', reason: '字节跳动穿山甲/巨量广告 SDK 常见域名', suffixes: ['pangolin-sdk-toutiao.com', 'pangolin-sdk-toutiao1.com', 'pangolin-sdk-toutiao-b.com', 'pglstatp-toutiao.com', 'pglstatp-toutiao-b.com', 'csjplatform.com', 'pangolin-dsp-toutiao.com'] },
   { name: '字节跳动统计接口', category: '统计', reason: '字节系应用统计/火山引擎监测常见域名', suffixes: ['zijieapi.com', 'ctobsnssdk.com', 'mssdk.volces.com'] },
   { name: '腾讯广点通', category: '广告', reason: '腾讯广点通广告投放/素材/监测常见域名', suffixes: ['gdt.qq.com', 'ugdtimg.com', 'gdtimg.com', 'sdk.e.qq.com'] },
+  { name: '腾讯灯塔/统计', category: '统计', reason: '腾讯灯塔/Bugly/MDT 统计与监测常见域名', suffixes: ['beacon.qq.com', 'btrace.qq.com', 'h.trace.qq.com', 'oth.eve.mdt.qq.com', 'oth.str.mdt.qq.com', 'bugly.qq.com'] },
   { name: '友盟统计', category: '统计', reason: '友盟移动统计/分析 SDK 常见域名', suffixes: ['umeng.com', 'umengcloud.com'] },
-  { name: '快手联盟', category: '广告', reason: '快手广告联盟投放/素材/点击监测常见域名', suffixes: ['ad.kuaishou.com', 'adserver.kuaishou.com', 'e.kuaishou.com', 'union.kuaishou.com', 'adx.kuaishou.com', 'adukwai.com'] },
+  { name: '快手联盟', category: '广告', reason: '快手广告联盟投放/素材/点击监测常见域名', suffixes: ['ad.kuaishou.com', 'adserver.kuaishou.com', 'e.kuaishou.com', 'union.kuaishou.com', 'adx.kuaishou.com', 'adukwai.com', 'gdfp.gifshow.com'] },
   { name: '百度联盟/移动广告', category: '广告', reason: '百度广告联盟/移动广告 SDK 常见域名', suffixes: ['cpro.baidu.com', 'pos.baidu.com', 'cbjs.baidu.com', 'mobads.baidu.com', 'mobads-logs.baidu.com', 'eclick.baidu.com'] },
   { name: '百度统计', category: '统计', reason: '百度统计/分析常见域名', suffixes: ['hm.baidu.com'] },
   { name: '阿里广告/统计', category: '广告', reason: '阿里妈妈/TanX 广告投放及移动统计常见域名', suffixes: ['tanx.com', 'alimama.com', 'mmstat.com'] },
+  { name: '京东广告/埋点', category: '广告', reason: '京东广告投放与移动埋点常见域名', suffixes: ['x.jd.com', 'janapi.jd.com', 'mars.jd.com', 'uranus.jd.com'] },
+  { name: '小米广告 SDK', category: '广告', reason: '小米系统与生态广告 SDK 常见域名', suffixes: ['ad.xiaomi.com', 'ad.mi.com', 'adapi.xiaomi.com'] },
+  { name: '华为鲸鸿动能', category: '广告', reason: '华为鲸鸿动能/PPS 广告 SDK 常见域名', suffixes: ['ads.hicloud.com', 'pps.hicloud.com', 'adx-drcn.op.dbankcloud.cn'] },
+  { name: 'OPPO/一加/真我广告', category: '广告', reason: '欢太/OPPO/一加/真我广告 SDK 常见域名', suffixes: ['ads.oppomobile.com', 'adsfs.heytapimage.com', 'bdapi-ads.realmemobile.com'] },
+  { name: 'vivo 广告 SDK', category: '广告', reason: 'vivo 商业化广告 SDK 常见域名', suffixes: ['adreq.vivo.com.cn', 'adlog.vivo.com.cn', 'stsdk.vivo.com.cn', 'vcardsdk.vivo.com.cn'] },
+  { name: 'Mintegral 汇量广告', category: '广告', reason: 'Mintegral 聚合广告 SDK 常见域名', suffixes: ['rayjump.com', 'mbridge.com', 'mintegral.com'] },
   { name: 'TopOn 聚合广告', category: '广告', reason: 'TopOn 聚合广告 SDK 常见域名', suffixes: ['anythinktech.com'] },
   { name: 'Sigmob 聚合广告', category: '广告', reason: 'Sigmob 聚合广告 SDK 常见域名', suffixes: ['sigmob.cn'] },
   { name: '倍孜广告 SDK', category: '广告', reason: '倍孜移动广告 SDK 常见域名', suffixes: ['beizi.biz'] },

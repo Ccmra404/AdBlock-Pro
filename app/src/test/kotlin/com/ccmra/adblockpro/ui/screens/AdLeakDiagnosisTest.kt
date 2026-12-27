@@ -141,4 +141,25 @@ class AdLeakDiagnosisTest {
         assertEquals(AdLeakCategory.SAME_ORIGIN_OR_CACHE, report.causes[0].category)
         assertFalse(report.causes[0].detail.contains("%"))
     }
+
+    @Test
+    fun `excludes servfail, sni and aaaa_policy entries from ad leak candidates`() {
+        val entries = listOf(
+            entry("sdk.sigmob.cn").copy(status = "SERVFAIL"),
+            entry("ad.gdt.qq.com").copy(source = "sni"),
+            entry("api.pangolin-sdk-toutiao.com").copy(upstream = "aaaa_policy"),
+            entry("api.normal-app.com"),
+        )
+        val report = diagnoseAdLeaks(
+            module = healthyModule(),
+            core = null,
+            hasIpv6Dns = false,
+            entries = entries,
+            selectedApp = null,
+            personalBlacklist = emptySet(),
+        )
+
+        assertTrue(report.leakedSdkDomains.isEmpty())
+        assertFalse(report.causes.any { it.category == AdLeakCategory.RULE_GAP })
+    }
 }

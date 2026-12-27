@@ -437,12 +437,30 @@ class AppDataParsersTest {
         assertEquals("Sigmob 聚合广告", AppDataParsers.matchSdkHint("sdk.sigmob.cn"))
         assertEquals("倍孜广告 SDK", AppDataParsers.matchSdkHint("api.beizi.biz"))
         assertEquals("快手联盟", AppDataParsers.matchSdkHint("p1.adukwai.com"))
+        assertEquals("快手联盟", AppDataParsers.matchSdkHint("gdfp.gifshow.com"))
+        assertEquals("字节穿山甲/巨量", AppDataParsers.matchSdkHint("api.csjplatform.com"))
+        assertEquals("腾讯灯塔/统计", AppDataParsers.matchSdkHint("android.bugly.qq.com"))
+        assertEquals("小米广告 SDK", AppDataParsers.matchSdkHint("sdkconfig.ad.xiaomi.com"))
+        assertEquals("华为鲸鸿动能", AppDataParsers.matchSdkHint("pps.hicloud.com"))
+        assertEquals("OPPO/一加/真我广告", AppDataParsers.matchSdkHint("adx.ads.oppomobile.com"))
+        assertEquals("vivo 广告 SDK", AppDataParsers.matchSdkHint("adreq.vivo.com.cn"))
+        assertEquals("Mintegral 汇量广告", AppDataParsers.matchSdkHint("net.rayjump.com"))
+        assertEquals("京东广告/埋点", AppDataParsers.matchSdkHint("mars.jd.com"))
+        assertEquals(null, AppDataParsers.matchSdkHint("grs.hicloud.com"))
+        assertEquals(null, AppDataParsers.matchSdkHint("account.xiaomi.com"))
         assertEquals(null, AppDataParsers.matchSdkHint("api.github.com"))
     }
 
     @Test
     fun selectsAndFormatsSuspectUnblockedDomains() {
-        fun entry(domain: String, blocked: Boolean = false, reason: String = "NotFilteredNotFound") =
+        fun entry(
+            domain: String,
+            blocked: Boolean = false,
+            reason: String = "NotFilteredNotFound",
+            source: String = "dns",
+            status: String = "NOERROR",
+            upstream: String = "",
+        ) =
             QueryLogEntry(
                 domain = domain,
                 qtype = "A",
@@ -453,7 +471,9 @@ class AppDataParsersTest {
                 clientUid = 10123,
                 elapsedMs = "2",
                 time = "",
-                source = "dns",
+                source = source,
+                status = status,
+                upstream = upstream,
             )
         val entries = listOf(
             entry("SDK.Sigmob.CN."),
@@ -465,6 +485,9 @@ class AppDataParsersTest {
             entry("allow2.sigmob.cn", blocked = false, reason = "filteredwhitelist"),
             entry("rw.sigmob.cn", blocked = false, reason = "Rewrite"),
             entry("rw2.sigmob.cn", blocked = false, reason = "RewriteRule"),
+            entry("sni.sigmob.cn", source = "sni"),
+            entry("servfail.sigmob.cn", status = "SERVFAIL"),
+            entry("aaaa.sigmob.cn", upstream = "aaaa_policy"),
             entry("api.github.com"),
         )
         val picked = AppDataParsers.selectSuspectUnblockedDomains(entries, limit = 10)
