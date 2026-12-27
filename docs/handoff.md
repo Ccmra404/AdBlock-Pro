@@ -8,12 +8,12 @@
 
 | 项 | 状态 |
 |---|---|
-| `origin/main` | **`879d283`**（在已发布的不可变稳定版 **`v0.15.7` / `versionCode=72` (`ad46f6a`)** 之上已合入 **19 个全绿 PR `#350`–`#368`**，含双路预封板审计与全仓热路径优化全部清零） |
+| `origin/main` | **`deda25b`**（在已发布的不可变稳定版 **`v0.15.7` / `versionCode=72` (`ad46f6a`)** 之上已合入 **23 个全绿 PR `#350`–`#372`**，含双路预封板审计、全仓热路径池化/零拷贝优化与三端国内 SDK 指纹强一致） |
 | 正式版 / `module.prop` | **`v0.15.7` / `versionCode=72`**；伴侣 App **`v0.2.3` / `versionCode=5`**（`v0.15.8` 尚未升版、未打新 Tag、未发新 Release） |
 | 当前开放 PR | 0 个（开发一律基于 `origin/main` 独立分支 / worktree 开 PR） |
 | 路线投票参考（2026-12，115 票） | 仅保留 WebUI 46（40%）、App 主体 + 轻量 WebUI 36（31%）、双轨并行 17（15%）、纯 App 16（14%）——保留 App 合计 60%，保留完整 WebUI 合计 55%，用户盘子稳定双轨 |
 
-## 2. `v0.15.7` 之后已合入的 19 个 PR（`#350`–`#368`）
+## 2. `v0.15.7` 之后已合入的 23 个 PR（`#350`–`#372`）
 
 ### 2.1 `abp-dns` 数据面协议合规、韧性与热路径加固
 - **并发引导解析 + Singleflight + RFC 8305 Happy Eyeballs（`#361`、`#367`）**：`internal/bootstrap` 升级并发 `A+AAAA` 查询（300ms 异族宽限防丢包 AAAA 卡死 3s）、同主机 Singleflight（带 `Flush()` 代际隔离）、多引导节点故障切换总预算切分（防黑洞主引导饿死备用节点），以及 RFC 8305 250ms 交错双栈建连（互斥锁防取消 FD 泄漏）。
@@ -22,10 +22,11 @@
 - **包名绑定分应用规则 + 自适应重试风暴退避（`#355`、`#357`、`#367`）**：
   - 新增 `app_rule_packages`（`uid -> <userId>:<packageName>`，16 项 `capabilities` 含 `"app_rule_packages"`，强校验多用户 `uid/100000`）与 `adblock-bootstrap app-rules-rebind`（开机 `tool.sh` 与备份恢复 `config-backup.sh` 按 `/data/system/packages.list` 自动迁移重装/换机漂移 UID、清理已卸载应用，超 4 MiB 或不可读时 fail-safe 不删规则）；
   - 全局 `REDIRECT` 模式下对触发 ≥100 次/60s 重试风暴的被拦域名动态启用 `10s` `blocked_response_ttl` 退避（`PerAppMode` TPROXY 与分应用 UID 规则永不抬高 TTL，风暴消退自动回 `0`）。
-- **全仓热路径审计加固（`#368`）**：
-  - `upstream.go` 对快返回 `SERVFAIL`/`REFUSED` 上游改为惩罚记失败而非误记低延迟成功，修复 `load_balance` EWMA 倒挂；
+- **全仓热路径审计加固（`#368`、`#370`、`#371`）**：
+  - `upstream.go` 对快返回 `SERVFAIL`/`REFUSED` 上游改为惩罚记失败而非误记低延迟成功（修复 `load_balance` EWMA 倒挂）；`exchangeTLS` 强制校验响应 DNS ID 不匹配报错；`exchangeCoalesced` 无并发等待者跳过 `resp.Copy()`；`exchangeDoH` 原地清零报文头 ID（省去每次 DoH 请求深拷贝）并排空非 200 响应体；`cache.go` 命中深拷贝移出全局锁；
+  - `internal/sockdiag` 有界池化复用最多 8 个 `AF_NETLINK` socket + 32 KiB 读缓冲 + 72 B 请求缓冲（加 `SO_RCVTIMEO=2s`、`EINTR` 重试与 `nlmsg_seq` 校验，仅 `NLMSG_DONE` 干净收尾后归还，异常即关 FD），Android 17 内核真机实测通过；
   - `server.go` TPROXY UDP 并发加 256 信号量护栏，防弱网重试风暴打爆内存；
-  - `querylog.go` 缓存当前 ISO 周时间边界，消除每查询 `ISOWeek()` + `fmt.Sprintf` 锁内分配。
+  - `querylog.go` / `sdkcounts.go` 缓存当前 ISO 周时间边界，并改用零分配 `matchesDomainSuffix`（单测确认 `0 allocs`，每条放行查询消除 ~38 次堆分配）。
 
 ### 2.2 防火墙全链原子无断档与 VPN/代理自愈
 - **全模式原子 `ip*tables-save` + `ip*tables-restore --noflush -w 4` 快路径（`#358`、`#360`、`#365`）**：
@@ -41,7 +42,8 @@
 - **伴侣 App 排错与分应用规则闭环（`#351`、`#353`、`#356`、`#359`、`#366`、`#368`）**：
   - 实时查询流搜索框与「查记录」全链路接入服务端 `?search=`（300ms 防抖、英文/中文应用名保留本地过滤、保留旧核 `?verdict=` 400 回退）；
   - 名单页新增「`+ 添加`」直接创建分应用专属规则弹窗（含域名合法性校验与包名防误填），首页重试风暴卡新增「仅此应用放行」，规则页「域名检查」接入 `check_host?uid=` 按应用模拟（失败不静默回退全局），保存规则按 `app_rule_packages` 能力位自动附带 `<userId>:<packageName>`；
-  - 预封板审计清零 6 项问题：`setAppScopedDomainRule` 新增 `loadAppRulesOrNull()` 写前实时重读（防冷启动覆盖旧规则）、排误杀/查漏拦向导自动清/还原隐藏服务端 `?search=`、`onInspectUidInQueryLog` 同步重置本地搜索/筛选，以及清理 3 处冗余 Kotlin 编译告警。
+  - 预封板审计清零 6 项问题：`setAppScopedDomainRule` 新增 `loadAppRulesOrNull()` 写前实时重读（防冷启动覆盖旧规则）、排误杀/查漏拦向导自动清/还原隐藏服务端 `?search=`、`onInspectUidInQueryLog` 同步重置本地搜索/筛选，以及清理 3 处冗余 Kotlin 编译告警；
+  - **国内广告/统计 SDK 指纹三端强一致 + 漏拦精准对齐（`#372`）**：扩展至 26 类 / 75 个精确域名后缀（新增腾讯灯塔/Bugly、小米/华为/OPPO/vivo 广告、Mintegral、京东广告及穿山甲/快手补全），新增永久三端一致性单测防漂移；App `AdLeakDiagnosis` 与 `selectSuspectUnblockedDomains` 对齐 Go 引擎剔除 `SERVFAIL` / `sni` / `aaaa_policy`。
 
 ## 3. 最近一轮真机验收基线（Android 17 / KernelSU ARM64）
 
@@ -55,7 +57,7 @@
 
 ## 4. 下一阶段高感知优先项与产品红线
 
-1. **封板发版准备（仅在明确授权后执行）**：当前 `main` 已积累 19 个全绿 PR 且 `v0.15.7` 线上零公开 Bug，已具备发 **`v0.15.8` / `versionCode=73`** + 伴侣 App **`v0.2.4` / `versionCode=6`** 条件；正式发版前需完成手机 + 平板双机完整包升级复验、编写双口径更新日志，并严格遵守 `AGENTS.md` 不可变 Release 流程（显式 `-f channel=stable`，未经授权不得改 `module.prop`、打 Tag 或触发 `release.yml`）。
+1. **封板发版准备（仅在明确授权后执行）**：当前 `main` 已积累 23 个全绿 PR 且 `v0.15.7` 线上零公开 Bug，已进入真机日常浸泡阶段，具备发 **`v0.15.8` / `versionCode=73`** + 伴侣 App **`v0.2.4` / `versionCode=6`** 条件；正式发版前需完成真机浸泡与双机完整包升级复验、编写双口径更新日志，并严格遵守 `AGENTS.md` 不可变 Release 流程（显式 `-f channel=stable`，未经授权不得改 `module.prop`、打 Tag 或触发 `release.yml`）。
 2. **发版后中长期方向**：官方轻量高精微修补规则层（<50 KB，消化高频国内 SDK 漏拦与误杀）→ 持续按需打磨双端排错与国内订阅源可用性；原生 `nftables` 防火墙后端暂缓（主流 Android 17 真机仍多为 `iptables legacy` 无 `nft` 二进制）。
 3. **长期坚守红线**：
    - **零拦截率 `%`**：UI、通知栏与文档只展示计数，绝不展示拦截率百分比；
