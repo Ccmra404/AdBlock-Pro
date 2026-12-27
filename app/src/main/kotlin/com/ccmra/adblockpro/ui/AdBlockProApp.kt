@@ -220,6 +220,7 @@ fun AdBlockProApp(
     var pendingQueryLogToken by remember { mutableIntStateOf(0) }
     var selectedUid by rememberSaveable { mutableStateOf<Int?>(null) }
     var queryLogVerdict by remember { mutableStateOf<String?>(null) }
+    var queryLogSearch by remember { mutableStateOf<String?>(null) }
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var observationRunning by remember { mutableStateOf(false) }
     var observationStatus by remember { mutableStateOf("") }
@@ -402,13 +403,17 @@ fun AdBlockProApp(
         }
     }
 
-    fun refreshQueryLog(uid: Int? = selectedUid, verdict: String? = queryLogVerdict) {
+    fun refreshQueryLog(
+        uid: Int? = selectedUid,
+        verdict: String? = queryLogVerdict,
+        search: String? = queryLogSearch,
+    ) {
         queryLogJob.value?.cancel()
         queryLogJob.value = scope.launch {
             queryLoading = true
             try {
                 queryLogEnabled = repository.loadQueryLogEnabled()
-                queryLogResult = repository.loadQueryLog(uid = uid, limit = 200, verdict = verdict)
+                queryLogResult = repository.loadQueryLog(uid = uid, limit = 200, verdict = verdict, search = search)
             } finally {
                 queryLoading = false
             }
@@ -621,13 +626,16 @@ fun AdBlockProApp(
                             pendingQueryLogToken++
                             currentTab = MainTab.LISTS
                             queryLogVerdict = null
+                            queryLogSearch = domain
+                            refreshQueryLog(null, null, domain)
                         },
                         onInspectUidInQueryLog = { uid ->
                             selectedUid = uid
                             pendingQueryLogDomain = null
                             queryLogVerdict = "blocked"
+                            queryLogSearch = null
                             currentTab = MainTab.LISTS
-                            refreshQueryLog(uid, "blocked")
+                            refreshQueryLog(uid, "blocked", null)
                         },
                         onEnsureInstalledApps = {
                             if (installedApps.isEmpty()) {
@@ -843,7 +851,11 @@ fun AdBlockProApp(
                         onRefreshQueryLog = { refreshQueryLog(selectedUid) },
                         onSelectQueryLogVerdict = { verdict, refresh ->
                             queryLogVerdict = verdict
-                            if (refresh) refreshQueryLog(selectedUid, verdict)
+                            if (refresh) refreshQueryLog(selectedUid, verdict, queryLogSearch)
+                        },
+                        onSearchQueryLog = { search, refresh ->
+                            queryLogSearch = search
+                            if (refresh) refreshQueryLog(selectedUid, queryLogVerdict, search)
                         },
                         onToggleQueryLogEnabled = { enabled ->
                             if (busyAction != null) return@ObserveAndListsScreen

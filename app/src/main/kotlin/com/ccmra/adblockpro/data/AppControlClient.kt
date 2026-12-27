@@ -112,16 +112,21 @@ class AppControlClient(
         uid: Int? = null,
         limit: Int = 200,
         verdict: String? = null,
+        search: String? = null,
     ): QueryLogResult {
         val normalizedVerdict = verdict
             ?.trim()
             ?.lowercase(Locale.US)
             ?.takeUnless { it.isEmpty() || it == "all" }
+        val normalizedSearch = normalizeQueryLogSearch(search)
         val baseQuery = buildString {
             if (uid != null) {
                 append("uid=").append(uid).append('&')
             }
             append("limit=").append(limit)
+            if (normalizedSearch != null) {
+                append("&search=").append(normalizedSearch)
+            }
         }
         val query = if (normalizedVerdict != null) {
             "$baseQuery&verdict=$normalizedVerdict"
@@ -489,15 +494,22 @@ internal fun normalizeQueryLogVerdict(verdict: String?): String? {
     return trimmed.takeIf { it in ALLOWED_QUERYLOG_VERDICTS }
 }
 
+internal fun normalizeQueryLogSearch(search: String?): String? {
+    val trimmed = search?.trim()?.lowercase(Locale.US)
+    if (trimmed.isNullOrEmpty()) return null
+    return trimmed.takeIf { QUERYLOG_SEARCH_PATTERN.matches(it) }
+}
+
 private val QUERYLOG_UID_PATTERN = Regex("^[1-9][0-9]{0,8}$")
 private val QUERYLOG_LIMIT_PATTERN = Regex("^[1-9][0-9]{0,3}$")
+private val QUERYLOG_SEARCH_PATTERN = Regex("^[a-zA-Z0-9._-]{1,128}$")
 
 private fun isAllowedQueryLogPath(path: String): Boolean {
     if (path == "/api/v1/querylog") return true
     if (!path.startsWith("/api/v1/querylog?")) return false
     val query = path.substring("/api/v1/querylog?".length)
     if (query.isEmpty()) return false
-    val seen = HashSet<String>(4)
+    val seen = HashSet<String>(5)
     for (part in query.split('&')) {
         val eq = part.indexOf('=')
         if (eq <= 0) return false
@@ -508,6 +520,7 @@ private fun isAllowedQueryLogPath(path: String): Boolean {
             "uid" -> QUERYLOG_UID_PATTERN.matches(value)
             "limit" -> QUERYLOG_LIMIT_PATTERN.matches(value)
             "verdict" -> value in ALLOWED_QUERYLOG_VERDICTS
+            "search" -> QUERYLOG_SEARCH_PATTERN.matches(value)
             else -> false
         }
         if (!valid) return false

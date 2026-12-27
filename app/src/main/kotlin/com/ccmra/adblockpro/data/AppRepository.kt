@@ -261,14 +261,17 @@ class AppRepository(
         uid: Int? = null,
         limit: Int = 200,
         verdict: String? = null,
+        search: String? = null,
     ): QueryLogResult = withContext(io) {
-        val res = appControl.fetchQueryLog(uid = uid, limit = limit, verdict = verdict)
+        val res = appControl.fetchQueryLog(uid = uid, limit = limit, verdict = verdict, search = search)
         if (res.ok) return@withContext res
         if (res.transportUnavailable) {
             val safeVerdict = normalizeQueryLogVerdict(verdict)
+            val safeSearch = normalizeQueryLogSearch(search)
             val baseQuery = buildString {
                 if (uid != null) append("uid=").append(uid).append('&')
                 append("limit=").append(limit)
+                if (safeSearch != null) append("&search=").append(safeSearch)
             }
             val query = if (safeVerdict != null) "$baseQuery&verdict=$safeVerdict" else baseQuery
             var fallback = Shell.run("$CURL $CURL_ARGS '$API/querylog?$query'", 3_000L, maxOutput = 262_144)

@@ -107,8 +107,10 @@ test('AppControlClient and AppRepository pass optional verdict and fall back onc
 
   const repoLoadQueryLog = slice(appRepo, 'suspend fun loadQueryLog(', 'suspend fun setFiltering(');
   assert.match(repoLoadQueryLog, /verdict: String\? = null/);
-  assert.match(repoLoadQueryLog, /appControl\.fetchQueryLog\(uid = uid, limit = limit, verdict = verdict\)/);
+  assert.match(repoLoadQueryLog, /search: String\? = null/);
+  assert.match(repoLoadQueryLog, /appControl\.fetchQueryLog\(uid = uid, limit = limit, verdict = verdict, search = search\)/);
   assert.match(repoLoadQueryLog, /val safeVerdict = normalizeQueryLogVerdict\(verdict\)/);
+  assert.match(repoLoadQueryLog, /val safeSearch = normalizeQueryLogSearch\(search\)/);
   assert.match(repoLoadQueryLog, /if \(!fallback\.ok && safeVerdict != null && fallback\.error\.contains\("400"\)\)/);
 
   assert.match(controlClientTest, /falls back once without verdict on 400 from older core/);
@@ -117,9 +119,11 @@ test('AppControlClient and AppRepository pass optional verdict and fall back onc
 
 test('ObserveAndListsScreen and AdBlockProApp wire server-side verdict filtering and wizard clear-cache action', () => {
   assert.match(adBlockApp, /var queryLogVerdict by remember \{ mutableStateOf<String\?>\(null\) \}/);
-  assert.match(adBlockApp, /fun refreshQueryLog\(uid: Int\? = selectedUid, verdict: String\? = queryLogVerdict\)/);
-  assert.match(adBlockApp, /repository\.loadQueryLog\(uid = uid, limit = 200, verdict = verdict\)/);
+  assert.match(adBlockApp, /var queryLogSearch by remember \{ mutableStateOf<String\?>\(null\) \}/);
+  assert.match(adBlockApp, /fun refreshQueryLog\(\s*uid: Int\? = selectedUid,\s*verdict: String\? = queryLogVerdict,\s*search: String\? = queryLogSearch,?\s*\)/);
+  assert.match(adBlockApp, /repository\.loadQueryLog\(uid = uid, limit = 200, verdict = verdict, search = search\)/);
   assert.match(adBlockApp, /onSelectQueryLogVerdict = \{ verdict, refresh ->/);
+  assert.match(adBlockApp, /onSearchQueryLog = \{ search, refresh ->/);
 
   const verdictEnum = slice(observeScreen, 'private enum class VerdictFilter(', 'private enum class ObservationFilter(');
   assert.match(verdictEnum, /ALL\("全部", null\)/);
