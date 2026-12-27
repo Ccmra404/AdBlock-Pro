@@ -26,8 +26,8 @@ HTTPDNS_IPV6_LIST='2400:3200::1 2400:3200:baba::1 2402:4e00:: 2402:4e00:1:: 2400
 # Well-known public DoH endpoints (Alibaba, Tencent DNSPod, Cloudflare, Google, Quad9).
 # Only TCP/UDP 443 are rejected (never port 80 or 53, never abp-dns itself) so apps
 # fall back to local DNS without disrupting abp-dns's own DoH upstreams.
-DOH_IPV4_LIST='223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9'
-DOH_IPV6_LIST='2400:3200::1 2400:3200:baba::1 2606:4700:4700::1111 2606:4700:4700::1001 2001:4860:4860::8888 2001:4860:4860::8844 2620:fe::fe'
+DOH_IPV4_LIST='223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112'
+DOH_IPV6_LIST='2400:3200::1 2400:3200:baba::1 2402:4e00:: 2402:4e00:1:: 2606:4700:4700::1111 2606:4700:4700::1001 2001:4860:4860::8888 2001:4860:4860::8844 2620:fe::fe 2620:fe::9'
 # Removed before release; retained only so an earlier test build is cleaned up.
 HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 # Per-app TPROXY is an experimental opt-in; any missing kernel/tool piece
