@@ -98,8 +98,8 @@ class AppRepository(
         null
     }
 
-    /** Zero-su read of per-app UID-scoped DNS rules (`GET /api/v1/filtering/app_rules`), with UDS fallback. */
-    suspend fun loadAppRules(): Map<Int, List<String>> = withContext(io) {
+    /** Zero-su read of per-app UID-scoped DNS rules (`GET /api/v1/filtering/app_rules`), with UDS fallback. Returns null on transport failure. */
+    suspend fun loadAppRulesOrNull(): Map<Int, List<String>>? = withContext(io) {
         val resp = appControl.request("GET", "/api/v1/filtering/app_rules")
         if (resp.ok && resp.body.trimStart().startsWith("{")) {
             return@withContext AppScopedRules.parseAppRulesResponse(resp.body)
@@ -110,12 +110,17 @@ class AppRepository(
                 return@withContext AppScopedRules.parseAppRulesResponse(fallback.stdout)
             }
         }
-        emptyMap()
+        null
     }
+
+    /** Zero-su read of per-app UID-scoped DNS rules (`GET /api/v1/filtering/app_rules`), with UDS fallback. */
+    suspend fun loadAppRules(): Map<Int, List<String>> = loadAppRulesOrNull().orEmpty()
 
     /**
      * Updates one per-app UID-scoped DNS override via loopback `POST /api/v1/filtering/set_app_rules`
      * (zero `su`, with UDS fallback when loopback session is unavailable).
+     * Always performs a fresh read-modify-write so a cold-start or stale UI map can never wipe
+     * previously saved rules for the same UID.
      * `allow = true` -> per-app allow, `allow = false` -> per-app block, `allow = null` -> remove.
      */
     suspend fun setAppScopedDomainRule(
@@ -130,7 +135,12 @@ class AppRepository(
         if (uid <= 0 || normalized.isEmpty()) {
             return@withContext ActionResult(false, "应用 UID 或域名无效") to null
         }
-        val existing = currentRules[uid].orEmpty()
+        if (allow != null && !AppDataParsers.isValidDomain(normalized)) {
+            return@withContext ActionResult(false, "域名格式无效，请输入完整域名（例如 api.example.com）") to null
+        }
+        val latestRules = loadAppRulesOrNull()
+            ?: return@withContext ActionResult(false, "无法读取当前分应用规则，为防覆盖已取消保存") to null
+        val existing = latestRules[uid].orEmpty()
         val nextForUid = when (allow) {
             null -> AppScopedRules.removeDomainRule(existing, normalized)
             else -> AppScopedRules.upsertDomainRule(existing, normalized, allow)
@@ -152,7 +162,7 @@ class AppRepository(
             val detail = resp.error.ifBlank { "更新分应用规则失败（HTTP ${resp.statusCode}）" }
             return@withContext ActionResult(false, AppDataParsers.friendlyError(detail)) to null
         }
-        val updated = LinkedHashMap<Int, List<String>>(currentRules)
+        val updated = LinkedHashMap<Int, List<String>>(latestRules)
         if (nextForUid.isEmpty()) {
             updated.remove(uid)
         } else {
@@ -523,6 +533,14 @@ class AppRepository(
             if (uds.ok && uds.stdout.isNotBlank()) {
                 return@withContext AppDataParsers.parseDomainCheck(domain, uds.stdout)
             }
+            // Never fall through to global `--check-domain` when the user explicitly
+            // asked to simulate a specific app UID.
+            return@withContext DomainCheckResult(
+                domain,
+                false,
+                "检查失败",
+                AppDataParsers.friendlyError(uds.error.ifBlank { loopback.error }),
+            )
         }
         val res = Shell.run("sh $BINDHOSTS_SCRIPT --check-domain ${RootShell.quote(domain)}", 16_000L)
         if (!res.ok) {

@@ -464,7 +464,7 @@ input,textarea,select,.field{-webkit-user-select:text;user-select:text}
 
 /* 5-tab UX polish */
 .settings-stack :is(#trusted-wifi-panel,#dns-settings-panel,#ai-settings-panel,#app-filter-panel,#dns-policy-panel,#backup-panel):empty{display:none}
-#vpn-compat-warn-host:empty{display:none}
+#vpn-compat-warn-host:empty,[data-retry-storm-slot]:empty{display:none}
 .dns-policy-page{display:grid;gap:.5rem;margin-top:var(--space-3)}
 .dns-policy-page>.section-title{margin-bottom:0}
 .dns-policy-page .dns-policy-fields{margin-top:.25rem}
