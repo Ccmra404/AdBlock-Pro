@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -324,6 +325,36 @@ func tryAtomicReconcile(
 		}()
 		wg.Wait()
 		return natOK && mangleOK && routesOK
+	case "tproxy":
+		if runCmd == nil {
+			return false
+		}
+		port := strconv.Itoa(spec.TProxyPort)
+		mangleEnable := []reconcileCmd{
+			{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-N", reconcileTProxyChain}},
+			{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-A", reconcileTProxyChain, "-i", "lo", "-p", "udp", "--dport", "53", "-j", "TPROXY", "--on-ip", "127.0.0.1", "--on-port", port, "--tproxy-mark", reconcileTProxyMark}},
+			{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-A", reconcileTProxyChain, "-i", "lo", "-p", "tcp", "--dport", "53", "-j", "TPROXY", "--on-ip", "127.0.0.1", "--on-port", port, "--tproxy-mark", reconcileTProxyMark}},
+			{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-I", "PREROUTING", "-j", reconcileTProxyChain}},
+		}
+		var mangleOK, natOK bool
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			mangleOK = atomicReconcileTable(ctx, ipt, "mangle", "PREROUTING", []string{reconcileTProxyChain}, mangleEnable, saveTable, runBatch)
+		}()
+		go func() {
+			defer wg.Done()
+			natOK = atomicReconcileTable(ctx, ipt, "nat", "OUTPUT", []string{reconcileRedirectChain}, nil, saveTable, runBatch)
+		}()
+		wg.Wait()
+		if !mangleOK || !natOK {
+			return false
+		}
+		// Install/refresh table 236 only after mangle TPROXY is live so queries
+		// never hit a local-lo route without PREROUTING TPROXY rules.
+		routeCmd := reconcileCmd{Args: []string{ipBin, "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "src", "127.0.0.1", "table", reconcileTProxyTable}}
+		return runReconcileCmd(ctx, routeCmd, runCmd) == nil
 	default:
 		return false
 	}

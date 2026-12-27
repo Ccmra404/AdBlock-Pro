@@ -331,3 +331,70 @@ func TestTryAtomicReconcileRedirectOffAndIPv6(t *testing.T) {
 		t.Fatalf("clean off ok=%v restores=%d, want true/0", ok, offRestores)
 	}
 }
+
+func TestTryAtomicReconcileTProxy(t *testing.T) {
+	spec := reconcileSpec{
+		Mode:       "tproxy",
+		TProxyPort: 5592,
+		AdgUser:    "root",
+		AdgGroup:   "net_raw",
+	}
+
+	var restoreBins []string
+	var restoreScripts []string
+	var routeCmds [][]string
+	ok := tryAtomicReconcile(
+		context.Background(),
+		spec,
+		func(_ context.Context, _ string, table string) (string, error) {
+			if table == "mangle" {
+				return "*mangle\n:PREROUTING ACCEPT [0:0]\n:ADGUARD_TPROXY_DNS - [0:0]\n-A PREROUTING -j ADGUARD_TPROXY_DNS\nCOMMIT\n", nil
+			}
+			return "*nat\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n", nil
+		},
+		func(_ context.Context, bin string, script string) error {
+			restoreBins = append(restoreBins, bin)
+			restoreScripts = append(restoreScripts, script)
+			return nil
+		},
+		func(_ context.Context, args []string) error {
+			routeCmds = append(routeCmds, append([]string(nil), args...))
+			return nil
+		},
+	)
+	if !ok {
+		t.Fatal("tryAtomicReconcile(tproxy) returned false, want true")
+	}
+	if len(restoreBins) != 1 || restoreBins[0] != "iptables-restore" {
+		t.Fatalf("restoreBins = %v, want single iptables-restore for mangle (clean nat skipped)", restoreBins)
+	}
+	sc := restoreScripts[0]
+	for _, want := range []string{
+		"*mangle\n",
+		"-D PREROUTING -j ADGUARD_TPROXY_DNS\n",
+		":ADGUARD_TPROXY_DNS - [0:0]\n",
+		"--on-port 5592 --tproxy-mark 0x10000000/0x10000000",
+		"-I PREROUTING -j ADGUARD_TPROXY_DNS\n",
+		"COMMIT\n",
+	} {
+		if !strings.Contains(sc, want) {
+			t.Fatalf("mangle restore script missing %q:\n%s", want, sc)
+		}
+	}
+	if len(routeCmds) != 1 || strings.Join(routeCmds[0], " ") != "ip route replace local 0.0.0.0/0 dev lo src 127.0.0.1 table 236" {
+		t.Fatalf("routeCmds = %v, want single atomic ip route replace", routeCmds)
+	}
+
+	// Route replace error must trigger fallback to plan + rollback.
+	if ok := tryAtomicReconcile(
+		context.Background(),
+		spec,
+		func(_ context.Context, _ string, table string) (string, error) {
+			return "*" + table + "\nCOMMIT\n", nil
+		},
+		func(_ context.Context, _ string, _ string) error { return nil },
+		func(_ context.Context, _ []string) error { return errors.New("rtnetlink error") },
+	); ok {
+		t.Fatal("expected false when ip route replace fails")
+	}
+}
