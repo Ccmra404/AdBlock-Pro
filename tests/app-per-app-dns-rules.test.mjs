@@ -30,8 +30,11 @@ const adBlockApp = readFileSync(
 test('AppControlClient and AppRepository wire zero-su loopback app_rules endpoints', () => {
   assert.match(controlClient, /"\/api\/v1\/filtering\/app_rules"/);
   assert.match(controlClient, /"\/api\/v1\/filtering\/set_app_rules"/);
+  assert.match(repo, /suspend fun loadAppRulesOrNull\(\)/);
   assert.match(repo, /suspend fun loadAppRules\(\)/);
   assert.match(repo, /suspend fun setAppScopedDomainRule\(/);
+  assert.match(repo, /val latestRules = loadAppRulesOrNull\(\)/);
+  assert.match(repo, /AppDataParsers\.isValidDomain\(normalized\)/);
   assert.match(scopedRules, /fun parseAppRulesResponse\(/);
   assert.match(scopedRules, /fun upsertDomainRule\(/);
   assert.match(scopedRules, /fun removeDomainRule\(/);

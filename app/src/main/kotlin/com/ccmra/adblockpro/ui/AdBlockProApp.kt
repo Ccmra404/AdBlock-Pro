@@ -640,6 +640,7 @@ fun AdBlockProApp(
                         onInspectUidInQueryLog = { uid ->
                             selectedUid = uid
                             pendingQueryLogDomain = null
+                            pendingQueryLogToken++
                             queryLogVerdict = "blocked"
                             queryLogSearch = null
                             currentTab = MainTab.LISTS

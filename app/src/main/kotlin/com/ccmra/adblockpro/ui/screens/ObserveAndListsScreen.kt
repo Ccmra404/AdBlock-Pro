@@ -328,9 +328,10 @@ fun ObserveAndListsScreen(
         if (showFalsePositiveModal) {
             showFalsePositiveModal = false
             val restored = liveVerdict.apiValue
+            onSearchQueryLog?.invoke(lastServerQuerySearch, false)
             onSelectQueryLogVerdict(
                 restored,
-                shouldRefresh && queryLogEnabled != false && restored != "blocked",
+                shouldRefresh && queryLogEnabled != false && (restored != "blocked" || lastServerQuerySearch != null),
             )
         }
     }
@@ -339,9 +340,10 @@ fun ObserveAndListsScreen(
         if (showAdLeakModal) {
             showAdLeakModal = false
             val restored = liveVerdict.apiValue
+            onSearchQueryLog?.invoke(lastServerQuerySearch, false)
             onSelectQueryLogVerdict(
                 restored,
-                shouldRefresh && queryLogEnabled != false && restored != null,
+                shouldRefresh && queryLogEnabled != false && (restored != null || lastServerQuerySearch != null),
             )
         }
     }
@@ -351,6 +353,8 @@ fun ObserveAndListsScreen(
             detailQueryTarget = null
             showFalsePositiveAppPicker = false
             dismissFalsePositiveWizard(false)
+            showAdLeakAppPicker = false
+            dismissAdLeakWizard(false)
         }
     }
 
@@ -361,25 +365,42 @@ fun ObserveAndListsScreen(
         }
     }
 
+    var handledPendingQueryLogToken by remember { mutableIntStateOf(0) }
     LaunchedEffect(pendingQueryLogToken, pendingQueryLogDomain) {
-        val target = pendingQueryLogDomain?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        if (pendingQueryLogToken == 0 || pendingQueryLogToken == handledPendingQueryLogToken) return@LaunchedEffect
+        handledPendingQueryLogToken = pendingQueryLogToken
+        val target = pendingQueryLogDomain?.trim()?.takeIf { it.isNotEmpty() }
         showFalsePositiveModal = false
         showFalsePositiveAppPicker = false
         showAdLeakModal = false
         showAdLeakAppPicker = false
         observeMode = 1
-        liveSearch = target
-        lastServerQuerySearch = com.ccmra.adblockpro.data.normalizeQueryLogSearch(target)
-        liveVerdict = VerdictFilter.ALL
-        onSelectQueryLogVerdict(null, false)
-        onSearchQueryLog?.invoke(target, false)
-        if (queryLogEnabled != false) onRefreshQueryLog()
-        onConsumePendingQueryLogDomain()
+        if (target != null) {
+            liveSearch = target
+            lastServerQuerySearch = com.ccmra.adblockpro.data.normalizeQueryLogSearch(target)
+            liveVerdict = VerdictFilter.ALL
+            onSelectQueryLogVerdict(null, false)
+            onSearchQueryLog?.invoke(target, false)
+            if (queryLogEnabled != false) onRefreshQueryLog()
+            onConsumePendingQueryLogDomain()
+        } else {
+            liveSearch = ""
+            lastServerQuerySearch = null
+            liveVerdict = VerdictFilter.BLOCKED
+            onSelectQueryLogVerdict("blocked", false)
+            onSearchQueryLog?.invoke(null, false)
+            if (queryLogEnabled != false) onRefreshQueryLog()
+        }
     }
 
-    LaunchedEffect(observeMode, liveSearch, queryLogEnabled) {
+    LaunchedEffect(observeMode, liveSearch, queryLogEnabled, installedApps) {
         if (observeMode != 1 || queryLogEnabled == false || onSearchQueryLog == null) return@LaunchedEffect
-        val normalized = com.ccmra.adblockpro.data.normalizeQueryLogSearch(liveSearch)
+        val raw = com.ccmra.adblockpro.data.normalizeQueryLogSearch(liveSearch)
+        // ASCII app names (e.g. "Chrome", "Telegram") do not exist in abp-dns
+        // querylog fields; keep server unfiltered so client-side app-label filter works.
+        val matchesAppLabel = raw != null && !raw.contains('.') &&
+            installedApps.any { it.label.contains(raw, ignoreCase = true) }
+        val normalized = if (matchesAppLabel) null else raw
         if (normalized == lastServerQuerySearch) return@LaunchedEffect
         if (normalized != null) delay(300L)
         lastServerQuerySearch = normalized
@@ -1156,10 +1177,12 @@ fun ObserveAndListsScreen(
                         onOpenAppPicker = { showLiveAppPicker = true },
                         onOpenFalsePositiveWizard = {
                             showFalsePositiveModal = true
+                            onSearchQueryLog?.invoke(null, false)
                             onSelectQueryLogVerdict("blocked", queryLogEnabled != false)
                         },
                         onOpenAdLeakWizard = {
                             showAdLeakModal = true
+                            onSearchQueryLog?.invoke(null, false)
                             onSelectQueryLogVerdict(null, queryLogEnabled != false)
                         },
                         onRefresh = onRefreshQueryLog,
@@ -1760,6 +1783,9 @@ fun ObserveAndListsScreen(
         val normalizedTargetDomain = remember(addAppRuleDomain) {
             AppDataParsers.normalizeDomain(addAppRuleDomain)
         }
+        val targetDomainValid = remember(normalizedTargetDomain) {
+            AppDataParsers.isValidDomain(normalizedTargetDomain)
+        }
         val matchedPkg = remember(normalizedTargetDomain, installedApps) {
             if (normalizedTargetDomain.isBlank()) null
             else installedApps.firstOrNull { it.packageName.equals(normalizedTargetDomain, ignoreCase = true) }
@@ -1837,11 +1863,18 @@ fun ObserveAndListsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.amber,
                 )
+            } else if (normalizedTargetDomain.isNotEmpty() && !targetDomainValid) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "请输入完整域名（不含协议或规则符号），例如 api.example.com。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.amber,
+                )
             }
             Spacer(Modifier.height(12.dp))
             DualPrimaryButton(
                 text = if (addAppRuleAllow) "保存为仅此应用放行" else "保存为仅此应用拦截",
-                enabled = busyAction == null && addAppRuleTarget != null && normalizedTargetDomain.isNotEmpty() && matchedPkg == null,
+                enabled = busyAction == null && addAppRuleTarget != null && targetDomainValid && matchedPkg == null,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     val target = addAppRuleTarget ?: return@DualPrimaryButton

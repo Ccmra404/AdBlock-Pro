@@ -133,7 +133,7 @@ test('ObserveAndListsScreen and AdBlockProApp wire server-side verdict filtering
   assert.match(verdictEnum, /REWRITTEN\("已重写", "rewritten"\)/);
 
   assert.match(observeScreen, /onVerdictChange = \{ next ->\s*\n\s*liveVerdict = next\s*\n\s*onSelectQueryLogVerdict\(next\.apiValue, queryLogEnabled != false\)/);
-  assert.match(observeScreen, /onOpenFalsePositiveWizard = \{\s*\n\s*showFalsePositiveModal = true\s*\n\s*onSelectQueryLogVerdict\("blocked", queryLogEnabled != false\)/);
+  assert.match(observeScreen, /onOpenFalsePositiveWizard = \{\s*\n\s*showFalsePositiveModal = true\s*\n\s*onSearchQueryLog\?\.invoke\(null, false\)\s*\n\s*onSelectQueryLogVerdict\("blocked", queryLogEnabled != false\)/);
   assert.match(observeScreen, /val restored = liveVerdict\.apiValue/);
 
   const modal = slice(observeScreen, 'private fun FalsePositiveTroubleshootModal(');
