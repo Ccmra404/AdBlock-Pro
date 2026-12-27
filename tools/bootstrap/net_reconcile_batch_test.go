@@ -253,3 +253,81 @@ func TestTryAtomicOuterSyncUsesSingleSaveAndRestoreAndSkipsCleanNoop(t *testing.
 		t.Fatalf("clean all-off got ok=%v restoreCalls=%d, want ok=true restoreCalls=0", ok, restoreCalls)
 	}
 }
+
+func TestTryAtomicReconcileRedirectOffAndIPv6(t *testing.T) {
+	// 1. redirect replaces existing ADGUARD_REDIRECT_DNS atomically in 1 nat restore and skips clean mangle.
+	spec, err := parseReconcileArgs([]string{"--mode", "redirect", "--redir-port", "5591", "--exclude-uid", "10201"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	restores := map[string]string{}
+	fakeSave := func(_ context.Context, saveBin, table string) (string, error) {
+		if saveBin == "iptables-save" && table == "nat" {
+			return "*nat\n:ADGUARD_REDIRECT_DNS - [0:0]\n-A OUTPUT -j ADGUARD_REDIRECT_DNS\nCOMMIT\n", nil
+		}
+		return "*" + table + "\nCOMMIT\n", nil
+	}
+	fakeRestore := func(_ context.Context, restoreBin, script string) error {
+		mu.Lock()
+		restores[restoreBin+":"+strings.SplitN(script, "\n", 2)[0]] = script
+		mu.Unlock()
+		return nil
+	}
+	fakeRun := func(_ context.Context, _ []string) error { return nil }
+
+	if ok := tryAtomicReconcile(context.Background(), spec, fakeSave, fakeRestore, fakeRun); !ok {
+		t.Fatal("tryAtomicReconcile redirect returned false")
+	}
+	if len(restores) != 1 {
+		t.Fatalf("expected exactly 1 restore (nat only, clean mangle skipped), got %d: %+v", len(restores), restores)
+	}
+	natScript := restores["iptables-restore:*nat"]
+	for _, want := range []string{
+		"-D OUTPUT -j ADGUARD_REDIRECT_DNS\n-F ADGUARD_REDIRECT_DNS\n-X ADGUARD_REDIRECT_DNS",
+		":ADGUARD_REDIRECT_DNS - [0:0]",
+		"-A ADGUARD_REDIRECT_DNS -m owner --uid-owner 10201 -j RETURN",
+		"-I OUTPUT -j ADGUARD_REDIRECT_DNS",
+	} {
+		if !strings.Contains(natScript, want) {
+			t.Errorf("nat script missing %q:\n%s", want, natScript)
+		}
+	}
+
+	// 2. ipv6-block replaces ADGUARD_BLOCK_DNS atomically in 1 ip6tables-restore.
+	specV6, err := parseReconcileArgs([]string{"--mode", "ipv6-block"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v6Restores := 0
+	if ok := tryAtomicReconcile(
+		context.Background(),
+		specV6,
+		func(_ context.Context, _, _ string) (string, error) {
+			return "*filter\n:ADGUARD_BLOCK_DNS - [0:0]\n-A OUTPUT -j ADGUARD_BLOCK_DNS\nCOMMIT\n", nil
+		},
+		func(_ context.Context, bin, script string) error {
+			v6Restores++
+			if bin != "ip6tables-restore" || !strings.Contains(script, "-X ADGUARD_BLOCK_DNS\n:ADGUARD_BLOCK_DNS - [0:0]") {
+				t.Errorf("unexpected v6 restore (%s):\n%s", bin, script)
+			}
+			return nil
+		},
+		fakeRun,
+	); !ok || v6Restores != 1 {
+		t.Fatalf("ipv6-block ok=%v restores=%d", ok, v6Restores)
+	}
+
+	// 3. off on clean device skips both nat and mangle restores (0 calls).
+	specOff, _ := parseReconcileArgs([]string{"--mode", "off"})
+	offRestores := 0
+	if ok := tryAtomicReconcile(
+		context.Background(),
+		specOff,
+		func(_ context.Context, _, table string) (string, error) { return "*" + table + "\nCOMMIT\n", nil },
+		func(_ context.Context, _, _ string) error { offRestores++; return nil },
+		fakeRun,
+	); !ok || offRestores != 0 {
+		t.Fatalf("clean off ok=%v restores=%d, want true/0", ok, offRestores)
+	}
+}

@@ -96,16 +96,17 @@ func execTableSave(ctx context.Context, saveBin, table string) (string, error) {
 	return string(out), nil
 }
 
-// inspectFilterTable parses `ip*tables-save -t filter` output to find which
-// target chains currently exist and how many unconditional OUTPUT jumps point
-// to each chain.
-func inspectFilterTable(saveOutput string, chains []string) (exists map[string]bool, jumps map[string]int) {
+// inspectTableChains parses `ip*tables-save -t <table>` output to find which
+// target chains currently exist and how many unconditional jumps from builtin
+// (e.g. OUTPUT or PREROUTING) point to each chain.
+func inspectTableChains(saveOutput, builtin string, chains []string) (exists map[string]bool, jumps map[string]int) {
 	want := make(map[string]bool, len(chains))
 	for _, c := range chains {
 		want[c] = true
 	}
 	exists = make(map[string]bool, len(chains))
 	jumps = make(map[string]int, len(chains))
+	jumpPrefix := "-A " + builtin + " -j "
 	scanner := bufio.NewScanner(strings.NewReader(saveOutput))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -116,14 +117,61 @@ func inspectFilterTable(saveOutput string, chains []string) (exists map[string]b
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "-A OUTPUT -j ") {
-			target := strings.TrimSpace(strings.TrimPrefix(line, "-A OUTPUT -j "))
+		if strings.HasPrefix(line, jumpPrefix) {
+			target := strings.TrimSpace(strings.TrimPrefix(line, jumpPrefix))
 			if want[target] {
 				jumps[target]++
 			}
 		}
 	}
 	return exists, jumps
+}
+
+// atomicReconcileTable inspects (iptBin, table) via `*-save -t <table>`, emits
+// exact -D/-F/-X cleanups only for managedChains that currently exist, appends
+// enableCmds, and commits everything in ONE atomic `*-restore --noflush -w 4`
+// transaction (or 0 restore calls on a clean no-op).
+func atomicReconcileTable(
+	ctx context.Context,
+	iptBin, table, builtin string,
+	managedChains []string,
+	enableCmds []reconcileCmd,
+	saveTable tableSaveRunner,
+	runBatch restoreBatchRunner,
+) bool {
+	if saveTable == nil || runBatch == nil {
+		return false
+	}
+	saveBin := resolveSaveBin(iptBin)
+	restoreBin := resolveRestoreBin(iptBin)
+	if saveBin == "" || restoreBin == "" {
+		return false
+	}
+	saved, err := saveTable(ctx, saveBin, table)
+	if err != nil {
+		return false
+	}
+	exists, jumps := inspectTableChains(saved, builtin, managedChains)
+	var lines []string
+	for _, chain := range managedChains {
+		for k := 0; k < jumps[chain]; k++ {
+			lines = append(lines, "-D "+builtin+" -j "+chain)
+		}
+		if exists[chain] {
+			lines = append(lines, "-F "+chain, "-X "+chain)
+		}
+	}
+	for _, cmd := range enableCmds {
+		_, _, ln, ok := parseRestoreLine(cmd)
+		if !ok {
+			return false
+		}
+		lines = append(lines, ln)
+	}
+	if len(lines) == 0 {
+		return true
+	}
+	return runBatch(ctx, restoreBin, buildRestoreScript(table, lines)) == nil
 }
 
 // tryAtomicOuterSync executes outer-sync in a single save + atomic restore per
@@ -168,20 +216,15 @@ func tryAtomicOuterSync(
 		})
 	}
 
-	type managed struct {
-		state string
-		chain string
-	}
-	managedItems := []managed{
-		{state: spec.OuterDoT, chain: reconcileBlockDoTChain},
-		{state: spec.OuterHTTPDNS, chain: reconcileBlockHTTPDNSChain},
-		{state: spec.OuterDoH, chain: reconcileBlockDoHChain},
-	}
 	var managedChains []string
-	for _, it := range managedItems {
-		if it.state != "" {
-			managedChains = append(managedChains, it.chain)
-		}
+	if spec.OuterDoT != "" {
+		managedChains = append(managedChains, reconcileBlockDoTChain)
+	}
+	if spec.OuterHTTPDNS != "" {
+		managedChains = append(managedChains, reconcileBlockHTTPDNSChain)
+	}
+	if spec.OuterDoH != "" {
+		managedChains = append(managedChains, reconcileBlockDoHChain)
 	}
 	if len(managedChains) == 0 {
 		return true
@@ -193,28 +236,6 @@ func tryAtomicOuterSync(
 		wg.Add(1)
 		go func(i int, j familyJob) {
 			defer wg.Done()
-			saveBin := resolveSaveBin(j.bin)
-			restoreBin := resolveRestoreBin(j.bin)
-			if saveBin == "" || restoreBin == "" {
-				return
-			}
-			saved, err := saveTable(ctx, saveBin, "filter")
-			if err != nil {
-				return
-			}
-			exists, jumps := inspectFilterTable(saved, managedChains)
-			var lines []string
-			for _, it := range managedItems {
-				if it.state == "" {
-					continue
-				}
-				for k := 0; k < jumps[it.chain]; k++ {
-					lines = append(lines, "-D OUTPUT -j "+it.chain)
-				}
-				if exists[it.chain] {
-					lines = append(lines, "-F "+it.chain, "-X "+it.chain)
-				}
-			}
 			var enableCmds []reconcileCmd
 			if spec.OuterDoT == "on" {
 				enableCmds = append(enableCmds, dotRulesOnlyCmds(j.bin, j.udpReject, spec)...)
@@ -225,21 +246,7 @@ func tryAtomicOuterSync(
 			if spec.OuterDoH == "on" {
 				enableCmds = append(enableCmds, ipBlockRulesOnlyCmds(j.bin, reconcileBlockDoHChain, j.udpReject, j.dohIPs, false, spec)...)
 			}
-			for _, cmd := range enableCmds {
-				_, _, ln, ok := parseRestoreLine(cmd)
-				if !ok {
-					return
-				}
-				lines = append(lines, ln)
-			}
-			if len(lines) == 0 {
-				results[i] = true
-				return
-			}
-			if err := runBatch(ctx, restoreBin, buildRestoreScript("filter", lines)); err != nil {
-				return
-			}
-			results[i] = true
+			results[i] = atomicReconcileTable(ctx, j.bin, "filter", "OUTPUT", managedChains, enableCmds, saveTable, runBatch)
 		}(idx, job)
 	}
 	wg.Wait()
@@ -249,6 +256,77 @@ func tryAtomicOuterSync(
 		}
 	}
 	return true
+}
+
+// tryAtomicReconcile accelerates main and IPv6 net-reconcile modes using atomic
+// `*-save` + `*-restore --noflush` transactions (zero packet-drop window on
+// rebuilds and 0 restore calls on clean no-ops). Returns false on any error so
+// runNetReconcile transparently falls back to applyReconcilePlanWithBatch.
+func tryAtomicReconcile(
+	ctx context.Context,
+	spec reconcileSpec,
+	saveTable tableSaveRunner,
+	runBatch restoreBatchRunner,
+	runCmd reconcileRunner,
+) bool {
+	if saveTable == nil || runBatch == nil {
+		return false
+	}
+	ipt := spec.IptablesBin
+	if ipt == "" {
+		ipt = "iptables"
+	}
+	ip6t := spec.IP6tablesBin
+	if ip6t == "" {
+		ip6t = "ip6tables"
+	}
+	ipBin := spec.IPBin
+	if ipBin == "" {
+		ipBin = "ip"
+	}
+
+	switch spec.Mode {
+	case "outer-sync":
+		return tryAtomicOuterSync(ctx, spec, saveTable, runBatch)
+	case "ipv6-block":
+		return atomicReconcileTable(ctx, ip6t, "filter", "OUTPUT", []string{reconcileBlockIPv6DNSChain}, ipv6BlockRulesOnlyCmds(ip6t, spec), saveTable, runBatch)
+	case "ipv6-block-off":
+		return atomicReconcileTable(ctx, ip6t, "filter", "OUTPUT", []string{reconcileBlockIPv6DNSChain}, nil, saveTable, runBatch)
+	case "ipv6-redirect":
+		return atomicReconcileTable(ctx, ip6t, "nat", "OUTPUT", []string{reconcileRedirIPv6DNSChain}, ipv6RedirectRulesOnlyCmds(ip6t, spec), saveTable, runBatch)
+	case "ipv6-redirect-off":
+		return atomicReconcileTable(ctx, ip6t, "nat", "OUTPUT", []string{reconcileRedirIPv6DNSChain}, nil, saveTable, runBatch)
+	case "redirect", "off":
+		if runCmd == nil {
+			return false
+		}
+		var natEnable []reconcileCmd
+		if spec.Mode == "redirect" {
+			natEnable = redirectRulesOnlyCmds(ipt, spec)
+		}
+		var natOK, mangleOK, routesOK bool
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			natOK = atomicReconcileTable(ctx, ipt, "nat", "OUTPUT", []string{reconcileRedirectChain}, natEnable, saveTable, runBatch)
+		}()
+		go func() {
+			defer wg.Done()
+			routesOK = true
+			for _, cmd := range tproxyRouteCleanupCmds(ipBin) {
+				if err := runReconcileCmd(ctx, cmd, runCmd); err != nil && errors.Is(err, exec.ErrNotFound) {
+					routesOK = false
+					return
+				}
+			}
+			mangleOK = atomicReconcileTable(ctx, ipt, "mangle", "PREROUTING", []string{reconcileTProxyChain}, nil, saveTable, runBatch)
+		}()
+		wg.Wait()
+		return natOK && mangleOK && routesOK
+	default:
+		return false
+	}
 }
 
 func tokenSafeForRestore(tok string) bool {

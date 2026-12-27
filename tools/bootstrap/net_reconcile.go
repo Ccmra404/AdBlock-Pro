@@ -358,14 +358,44 @@ func redirectCleanupCmds(ipt string) []reconcileCmd {
 	}
 }
 
-func tproxyCleanupCmds(ipt, ipBin string) []reconcileCmd {
+func redirectRulesOnlyCmds(ipt string, spec reconcileSpec) []reconcileCmd {
+	cmds := []reconcileCmd{
+		{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-N", reconcileRedirectChain}},
+		{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
+	}
+	for _, uid := range spec.ExcludeUIDs {
+		cmds = append(cmds, reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
+	}
+	for _, dst := range spec.IgnoreDest {
+		cmds = append(cmds, reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-d", dst, "-j", "RETURN"}})
+	}
+	for _, src := range spec.IgnoreSrc {
+		cmds = append(cmds, reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-s", src, "-j", "RETURN"}})
+	}
+	port := strconv.Itoa(spec.RedirPort)
+	cmds = append(cmds,
+		reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", port}},
+		reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", port}},
+		reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-I", "OUTPUT", "-j", reconcileRedirectChain}},
+	)
+	return cmds
+}
+
+func tproxyRouteCleanupCmds(ipBin string) []reconcileCmd {
 	return []reconcileCmd{
 		{Args: []string{ipBin, "route", "del", "local", "0.0.0.0/0", "dev", "lo", "src", "127.0.0.1", "table", reconcileTProxyTable}, IgnoreError: true},
 		{Args: []string{ipBin, "route", "del", "local", "0.0.0.0/0", "dev", "lo", "table", reconcileTProxyTable}, IgnoreError: true},
-		{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-D", "PREROUTING", "-j", reconcileTProxyChain}, IgnoreError: true, RepeatWhileOK: true},
-		{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-F", reconcileTProxyChain}, IgnoreError: true},
-		{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-X", reconcileTProxyChain}, IgnoreError: true},
 	}
+}
+
+func tproxyCleanupCmds(ipt, ipBin string) []reconcileCmd {
+	cmds := tproxyRouteCleanupCmds(ipBin)
+	cmds = append(cmds,
+		reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-D", "PREROUTING", "-j", reconcileTProxyChain}, IgnoreError: true, RepeatWhileOK: true},
+		reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-F", reconcileTProxyChain}, IgnoreError: true},
+		reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "mangle", "-X", reconcileTProxyChain}, IgnoreError: true},
+	)
+	return cmds
 }
 
 // buildReconcilePlan builds the deterministic IPv4-only command plan for the
@@ -391,25 +421,7 @@ func buildReconcilePlan(spec reconcileSpec) (reconcilePlan, error) {
 	case "redirect":
 		plan.Apply = append(plan.Apply, tproxyCleanupCmds(ipt, ipBin)...)
 		plan.Apply = append(plan.Apply, redirectCleanupCmds(ipt)...)
-		plan.Apply = append(plan.Apply,
-			reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-N", reconcileRedirectChain}},
-			reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-m", "owner", "--uid-owner", spec.AdgUser, "--gid-owner", spec.AdgGroup, "-j", "RETURN"}},
-		)
-		for _, uid := range spec.ExcludeUIDs {
-			plan.Apply = append(plan.Apply, reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-m", "owner", "--uid-owner", uid, "-j", "RETURN"}})
-		}
-		for _, dst := range spec.IgnoreDest {
-			plan.Apply = append(plan.Apply, reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-d", dst, "-j", "RETURN"}})
-		}
-		for _, src := range spec.IgnoreSrc {
-			plan.Apply = append(plan.Apply, reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-s", src, "-j", "RETURN"}})
-		}
-		port := strconv.Itoa(spec.RedirPort)
-		plan.Apply = append(plan.Apply,
-			reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", port}},
-			reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-A", reconcileRedirectChain, "-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", port}},
-			reconcileCmd{Args: []string{ipt, "-w", reconcileWaitSec, "-t", "nat", "-I", "OUTPUT", "-j", reconcileRedirectChain}},
-		)
+		plan.Apply = append(plan.Apply, redirectRulesOnlyCmds(ipt, spec)...)
 		plan.Rollback = redirectCleanupCmds(ipt)
 	case "tproxy":
 		plan.Apply = append(plan.Apply, tproxyCleanupCmds(ipt, ipBin)...)
@@ -525,7 +537,7 @@ func runNetReconcile(args []string, stdout io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reconcileTotalLimit)
 	defer cancel()
-	if !tryAtomicOuterSync(ctx, spec, execTableSave, execRestoreBatch) {
+	if !tryAtomicReconcile(ctx, spec, execTableSave, execRestoreBatch, execReconcileCmd) {
 		if err := applyReconcilePlanWithBatch(ctx, plan, execReconcileCmd, execRestoreBatch); err != nil {
 			return err
 		}
