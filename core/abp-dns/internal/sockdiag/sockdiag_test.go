@@ -243,3 +243,46 @@ func TestMatchTCPPeerIPv6(t *testing.T) {
 		t.Fatalf("ipv6 peer uid = %d, %v; want 10124, true", uid, ok)
 	}
 }
+
+func TestWriteSockDiagRequestSeqAndZeroAllocs(t *testing.T) {
+	src := netip.MustParseAddrPort("192.0.2.10:40000")
+	var buf [nlmsgHdrLen + sockDiagReqLen]byte
+	// Poison buffer to verify writeSockDiagRequest clears stale bytes.
+	for i := range buf {
+		buf[i] = 0xAA
+	}
+	writeSockDiagRequest(buf[:], ipProtoUDP, src, 42)
+	if seq := binary.NativeEndian.Uint32(buf[8:]); seq != 42 {
+		t.Fatalf("nlmsg_seq = %d, want 42", seq)
+	}
+	want := sockDiagRequest(ipProtoUDP, src)
+	binary.NativeEndian.PutUint32(want[8:], 42)
+	if string(buf[:]) != string(want) {
+		t.Fatalf("writeSockDiagRequest output diverged from sockDiagRequest")
+	}
+
+	allocs := testing.AllocsPerRun(100, func() {
+		writeSockDiagRequest(buf[:], ipProtoUDP, src, 7)
+	})
+	if allocs != 0 {
+		t.Fatalf("writeSockDiagRequest allocs = %v, want 0", allocs)
+	}
+}
+
+func TestParseSockDiagRespSeqMismatch(t *testing.T) {
+	src := netip.MustParseAddrPort("192.168.1.7:40123")
+	dst := netip.MustParseAddrPort("223.5.5.5:53")
+	frame := nlmsg(sockDiagByFamily, diagMsg(src, dst, 10123, 0))
+	doneFrame := nlmsg(nlmsgDone, nil)
+	binary.NativeEndian.PutUint32(frame[8:], 9)
+	binary.NativeEndian.PutUint32(doneFrame[8:], 9)
+	dump := append(frame, doneFrame...)
+
+	got, done, err := parseSockDiagRespSeq(dump, 9)
+	if err != nil || !done || len(got) != 1 {
+		t.Fatalf("matching seq: got=%d done=%v err=%v", len(got), done, err)
+	}
+	if _, _, err := parseSockDiagRespSeq(dump, 10); err == nil || !strings.Contains(err.Error(), "unexpected netlink seq") {
+		t.Fatalf("mismatched seq err = %v, want unexpected netlink seq", err)
+	}
+}

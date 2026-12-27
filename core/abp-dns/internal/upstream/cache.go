@@ -143,9 +143,10 @@ func (c *Cache) lookupWithPrefetch(q dns.Question, grace time.Duration) (*dns.Ms
 				shouldPrefetch = true
 			}
 		}
-		msg := entry.msg.Copy()
+		cachedMsg := entry.msg
 		age := uint32(now.Sub(entry.stored) / time.Second)
 		c.mu.Unlock()
+		msg := cachedMsg.Copy()
 		ageMessage(msg, age)
 		return msg, false, shouldPrefetch, true
 	}
@@ -159,8 +160,9 @@ func (c *Cache) lookupWithPrefetch(q dns.Question, grace time.Duration) (*dns.Ms
 			return nil, false, false, false
 		}
 		c.order.MoveToFront(el)
-		msg := entry.msg.Copy()
+		cachedMsg := entry.msg
 		c.mu.Unlock()
+		msg := cachedMsg.Copy()
 		setTTLs(msg, staleTTL)
 		return msg, true, false, true
 	}

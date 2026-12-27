@@ -742,7 +742,7 @@ func (l *Log) isIgnored(qname string) bool {
 		return false
 	}
 	for _, domain := range l.ignored {
-		if name == domain || strings.HasSuffix(name, "."+domain) {
+		if matchesDomainSuffix(name, domain) {
 			return true
 		}
 	}

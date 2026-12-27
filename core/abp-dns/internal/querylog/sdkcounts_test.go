@@ -45,3 +45,20 @@ func TestUnblockedSDKCountsExclusionsAndReset(t *testing.T) {
 		t.Fatalf("expected nil after ResetStats, got %v", after)
 	}
 }
+
+func TestMatchSDKCategoryZeroAllocs(t *testing.T) {
+	if got := matchSDKCategory("fakeumeng.com"); got != "" {
+		t.Fatalf("fakeumeng.com matched %q, want empty", got)
+	}
+	if got := matchSDKCategory("a.umeng.com"); got != "umeng" {
+		t.Fatalf("a.umeng.com matched %q, want umeng", got)
+	}
+	for _, domain := range []string{"api.github.com", "a.umeng.com", "sdk.sigmob.cn"} {
+		allocs := testing.AllocsPerRun(100, func() {
+			_ = matchSDKCategory(domain)
+		})
+		if allocs != 0 {
+			t.Fatalf("matchSDKCategory(%q) allocs = %v, want 0", domain, allocs)
+		}
+	}
+}

@@ -30,13 +30,20 @@ var sdkCategorySignatures = []struct {
 	{"adjust", []string{"adjust.com"}},
 }
 
+func matchesDomainSuffix(name, suffix string) bool {
+	if name == suffix {
+		return true
+	}
+	return len(name) > len(suffix) && name[len(name)-len(suffix)-1] == '.' && strings.HasSuffix(name, suffix)
+}
+
 func matchSDKCategory(normalizedDomain string) string {
 	if normalizedDomain == "" {
 		return ""
 	}
 	for _, cat := range sdkCategorySignatures {
 		for _, suffix := range cat.suffixes {
-			if normalizedDomain == suffix || strings.HasSuffix(normalizedDomain, "."+suffix) {
+			if matchesDomainSuffix(normalizedDomain, suffix) {
 				return cat.key
 			}
 		}

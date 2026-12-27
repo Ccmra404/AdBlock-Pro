@@ -11,33 +11,107 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Lookup sends one INET_DIAG dump and returns the sockets whose local address
-// is src. It talks to the kernel only; no DNS or network traffic is involved.
-func Lookup(protocol uint8, src netip.AddrPort) ([]SockDiagResult, error) {
+const (
+	netlinkPoolSize = 8
+	netlinkRecvBuf  = 32 * 1024
+	netlinkRecvSec  = 2
+)
+
+type netlinkConn struct {
+	fd  int
+	seq uint32
+	req [nlmsgHdrLen + sockDiagReqLen]byte
+	buf []byte
+}
+
+// netlinkPool reuses bound NETLINK_SOCK_DIAG sockets and their 32 KiB receive
+// buffers across TPROXY queries. A conn is only returned after NLMSG_DONE is
+// observed cleanly; any error closes the fd immediately to avoid stale frames.
+var netlinkPool = make(chan *netlinkConn, netlinkPoolSize)
+
+func acquireNetlinkConn() (*netlinkConn, error) {
+	select {
+	case c := <-netlinkPool:
+		return c, nil
+	default:
+	}
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, unix.NETLINK_SOCK_DIAG)
 	if err != nil {
 		return nil, fmt.Errorf("sockdiag: netlink socket: %w", err)
 	}
-	defer unix.Close(fd)
+	tv := unix.Timeval{Sec: netlinkRecvSec}
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("sockdiag: set netlink timeout: %w", err)
+	}
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		_ = unix.Close(fd)
 		return nil, fmt.Errorf("sockdiag: bind netlink: %w", err)
 	}
-	if err := unix.Sendto(fd, sockDiagRequest(protocol, src), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
-		return nil, fmt.Errorf("sockdiag: send sock_diag: %w", err)
+	return &netlinkConn{
+		fd:  fd,
+		buf: make([]byte, netlinkRecvBuf),
+	}, nil
+}
+
+func releaseNetlinkConn(c *netlinkConn, healthy bool) {
+	if c == nil {
+		return
+	}
+	if healthy {
+		select {
+		case netlinkPool <- c:
+			return
+		default:
+		}
+	}
+	_ = unix.Close(c.fd)
+}
+
+// Lookup sends one INET_DIAG dump and returns the sockets whose local address
+// is src. It talks to the kernel only; no DNS or network traffic is involved.
+func Lookup(protocol uint8, src netip.AddrPort) ([]SockDiagResult, error) {
+	conn, err := acquireNetlinkConn()
+	if err != nil {
+		return nil, err
+	}
+	healthy := false
+	defer func() {
+		releaseNetlinkConn(conn, healthy)
+	}()
+
+	conn.seq++
+	if conn.seq == 0 {
+		conn.seq = 1
+	}
+	writeSockDiagRequest(conn.req[:], protocol, src, conn.seq)
+	dst := &unix.SockaddrNetlink{Family: unix.AF_NETLINK}
+	for {
+		if err := unix.Sendto(conn.fd, conn.req[:], 0, dst); err != nil {
+			if errors.Is(err, unix.EINTR) {
+				continue
+			}
+			return nil, fmt.Errorf("sockdiag: send sock_diag: %w", err)
+		}
+		break
 	}
 	var out []SockDiagResult
-	buf := make([]byte, 32*1024)
 	for {
-		n, _, err := unix.Recvfrom(fd, buf, 0)
+		n, _, err := unix.Recvfrom(conn.fd, conn.buf, 0)
 		if err != nil {
+			// SO_RCVTIMEO disables SA_RESTART on Linux; retry on Go SIGURG EINTR.
+			if errors.Is(err, unix.EINTR) {
+				continue
+			}
 			return out, fmt.Errorf("sockdiag: read sock_diag: %w", err)
 		}
-		entries, done, perr := parseSockDiagResp(buf[:n])
+		entries, done, perr := parseSockDiagRespSeq(conn.buf[:n], conn.seq)
 		out = append(out, entries...)
 		if perr != nil {
 			return out, perr
 		}
 		if done {
+			healthy = true
 			return out, nil
 		}
 	}
