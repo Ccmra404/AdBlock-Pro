@@ -35,12 +35,28 @@ test('diag-export --summary aggregates upstream_health and duplicate_rules witho
       { server: 'tls://[2400:3200::1]:853', avg_ms: 410, successes: 2, failures: 5, penalized: true },
     ],
   });
-  const statsJson = JSON.stringify({ unblocked_sdk_counts: { umeng: 12 } });
+  const statsJson = JSON.stringify({
+    unblocked_sdk_counts: { umeng: 12 },
+    retry_storms: [
+      { uid: 10201, domain: 'secret-storm.private.example', count: 240, window_seconds: 60 },
+      { uid: 10202, domain: 'another-storm.private.example', count: 120, window_seconds: 60 },
+    ],
+  });
+  const appRulesJson = JSON.stringify({
+    app_rules: {
+      '10201': ['@@||private-app-allow.example^'],
+      '10202': ['||private-app-block.example^', '@@||second.example^'],
+    },
+    app_rule_packages: {
+      '10201': '0:com.private.secretapp',
+    },
+  });
   const mockCurl = path.join(bin, 'curl');
   writeFileSync(mockCurl, `#!/bin/sh
 case "$*" in
   *"/control/stats"*) printf '%s' '${statsJson}' ;;
   *"/api/v1/status"*) printf '%s' '${statusJson}' ;;
+  *"/api/v1/filtering/app_rules"*) printf '%s' '${appRulesJson}' ;;
   *) exit 22 ;;
 esac
 `);
@@ -60,6 +76,19 @@ esac
       assert.ok(!r.stdout.includes('nextdns'));
       assert.ok(!r.stdout.includes('topsecret999'));
       assert.ok(!r.stdout.includes('2400:3200'));
+      const rsMatch = diagSource.match(/rs_parsed=\$\(printf '%s' "\$sdk_raw" \| "\$BB" awk '([\s\S]*?)' 2>\/dev\/null\)/);
+      assert.ok(rsMatch, 'retry_storms_count awk extractor not found');
+      const rsRes = spawnSync('awk', [rsMatch[1]], { input: statsJson, encoding: 'utf8' });
+      assert.equal(rsRes.status, 0, rsRes.stderr);
+      assert.equal(rsRes.stdout.trim(), '2');
+      assert.ok(!rsRes.stdout.includes('secret-storm'));
+      const arMatch = diagSource.match(/ar_parsed=\$\(printf '%s' "\$ar_raw" \| "\$BB" awk '([\s\S]*?)' 2>\/dev\/null\)/);
+      assert.ok(arMatch, 'app_rules_uid_count awk extractor not found');
+      const arRes = spawnSync('awk', [arMatch[1]], { input: appRulesJson, encoding: 'utf8' });
+      assert.equal(arRes.status, 0, arRes.stderr);
+      assert.equal(arRes.stdout.trim(), '2');
+      assert.ok(!arRes.stdout.includes('private-app-allow'));
+      assert.ok(!arRes.stdout.includes('com.private.secretapp'));
       resolve();
     });
     server.listen(sockPath, () => {
@@ -85,6 +114,8 @@ esac
       try {
         assert.equal(res.status, 0, res.stderr);
         assert.ok(res.stdout.includes('duplicate_rules_count=21'), res.stdout);
+        assert.ok(res.stdout.includes('retry_storms_count=2'), res.stdout);
+        assert.ok(res.stdout.includes('app_rules_uid_count=2'), res.stdout);
         assert.ok(
           res.stdout.includes('upstream_health_summary=total:2,penalized:1,min_ms:18,max_ms:410,failures:5'),
           res.stdout,
@@ -92,6 +123,9 @@ esac
         assert.ok(!res.stdout.includes('nextdns'), 'private DoH host leaked');
         assert.ok(!res.stdout.includes('topsecret999'), 'private DoH token leaked');
         assert.ok(!res.stdout.includes('2400:3200'), 'IPv6 upstream address leaked');
+        assert.ok(!res.stdout.includes('secret-storm'), 'retry storm domain leaked');
+        assert.ok(!res.stdout.includes('private-app-allow'), 'app rule domain leaked');
+        assert.ok(!res.stdout.includes('com.private.secretapp'), 'app rule package leaked');
         resolve();
       } catch (err) {
         reject(err);

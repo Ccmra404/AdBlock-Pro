@@ -146,7 +146,7 @@ test('App shell avoids landscape phone misclassification and hardens rail, top b
 });
 
 test('rapid double-taps are locked synchronously and notice history gating/updates are safe', () => {
-  const domainCheck = block(app, 'onCheckDomain = { domain ->', 'onQuickBlockDomain = {');
+  const domainCheck = block(app, 'onCheckDomain = { domain, uid ->', 'onEnsureInstalledApps = {');
   assert.match(domainCheck, /if \(domainCheckLoading\) return@RulesScreen\s+domainCheckLoading = true\s+scope\.launch \{/);
 
   const queryToggle = block(app, 'onToggleQueryLogEnabled = { enabled ->', 'onAddPersonalDomain = {');

@@ -666,6 +666,7 @@ fun AdBlockProApp(
                         updateProgressLog = updateProgressLog,
                         domainCheckResult = domainCheckResult,
                         domainCheckLoading = domainCheckLoading,
+                        installedApps = installedApps,
                         busyAction = busyAction,
                         onOpenCatalog = ::openCatalogSequential,
                         onRefreshCatalog = { loadCatalog(forceRefresh = true, silent = false) },
@@ -699,15 +700,20 @@ fun AdBlockProApp(
                                 refreshRules()
                             }
                         },
-                        onCheckDomain = { domain ->
+                        onCheckDomain = { domain, uid ->
                             if (domainCheckLoading) return@RulesScreen
                             domainCheckLoading = true
                             scope.launch {
                                 try {
-                                    domainCheckResult = repository.checkDomain(domain)
+                                    domainCheckResult = repository.checkDomain(domain, uid)
                                 } finally {
                                     domainCheckLoading = false
                                 }
+                            }
+                        },
+                        onEnsureInstalledApps = {
+                            if (installedApps.isEmpty()) {
+                                scope.launch { installedApps = repository.loadInstalledApps(context) }
                             }
                         },
                         onQuickBlockDomain = { domain ->

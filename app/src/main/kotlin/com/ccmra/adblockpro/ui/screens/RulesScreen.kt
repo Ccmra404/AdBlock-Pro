@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.ccmra.adblockpro.data.ActiveSubscription
 import com.ccmra.adblockpro.data.CatalogItem
 import com.ccmra.adblockpro.data.DomainCheckResult
+import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.RuleCatalog
 import com.ccmra.adblockpro.data.RuleHistoryEntry
 import com.ccmra.adblockpro.data.RuleSourcesSnapshot
@@ -108,6 +109,7 @@ fun RulesScreen(
     updateProgressLog: String,
     domainCheckResult: DomainCheckResult?,
     domainCheckLoading: Boolean,
+    installedApps: List<InstalledAppInfo> = emptyList(),
     busyAction: String?,
     onOpenCatalog: () -> Unit,
     onRefreshCatalog: () -> Unit,
@@ -117,7 +119,8 @@ fun RulesScreen(
     onEditSubscriptionUrl: (oldUrl: String, newUrl: String) -> Unit,
     onRemoveSubscription: (ActiveSubscription) -> Unit,
     onUpdateRules: () -> Unit,
-    onCheckDomain: (String) -> Unit,
+    onCheckDomain: (String, Int?) -> Unit,
+    onEnsureInstalledApps: () -> Unit = {},
     onQuickBlockDomain: (String) -> Unit,
     onQuickAllowDomain: (String) -> Unit,
     onRollbackHistory: (RuleHistoryEntry) -> Unit,
@@ -153,6 +156,9 @@ fun RulesScreen(
 
     var customName by rememberSaveable { mutableStateOf("") }
     var customUrl by rememberSaveable { mutableStateOf("") }
+    var checkTargetApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var showCheckAppPicker by remember { mutableStateOf(false) }
+    val supportsAppRules = snapshot?.core?.hasCapability("app_rules") == true
     var customListType by rememberSaveable { mutableStateOf("block") }
     var checkInput by rememberSaveable { mutableStateOf("") }
 
@@ -582,8 +588,33 @@ fun RulesScreen(
                         DualPrimaryButton(
                             text = if (domainCheckLoading) "检查中" else "检查",
                             enabled = checkInput.isNotBlank() && !domainCheckLoading && busyAction == null,
-                            onClick = { onCheckDomain(checkInput) },
+                            onClick = { onCheckDomain(checkInput, if (supportsAppRules) checkTargetApp?.uid else null) },
                         )
+                    }
+                    if (supportsAppRules) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "模拟应用",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onCanvasSecondary,
+                            )
+                            FilterPillButton(
+                                label = checkTargetApp?.label ?: "全局（全部应用）",
+                                selected = checkTargetApp != null,
+                                onClick = {
+                                    onEnsureInstalledApps()
+                                    showCheckAppPicker = true
+                                },
+                            )
+                            if (checkTargetApp != null) {
+                                TextButton(onClick = { checkTargetApp = null }) { Text("清除") }
+                            }
+                        }
                     }
                     domainCheckResult?.let { res ->
                         Spacer(Modifier.height(12.dp))
@@ -789,6 +820,20 @@ fun RulesScreen(
             )
             Spacer(Modifier.height(10.dp))
         }
+    }
+
+    if (showCheckAppPicker) {
+        AppPickerDialog(
+            title = "选择要模拟检查的应用",
+            apps = installedApps,
+            allowAllOption = true,
+            selectedPkg = checkTargetApp?.packageName,
+            onSelect = { picked ->
+                checkTargetApp = picked
+                showCheckAppPicker = false
+            },
+            onDismiss = { showCheckAppPicker = false },
+        )
     }
 
     renameTarget?.let { sub ->
