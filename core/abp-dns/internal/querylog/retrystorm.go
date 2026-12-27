@@ -142,6 +142,34 @@ func (l *Log) recordBlockedBurstLocked(now time.Time, uid int, domain string) {
 	l.storms[key] = entry
 }
 
+// IsRetryStorm reports whether (uid, domain) has reached RetryStormThreshold
+// blocked queries inside the active sliding window at time now.
+func (l *Log) IsRetryStorm(now time.Time, uid int, domain string) bool {
+	if l == nil || domain == "" {
+		return false
+	}
+	if uid < 0 {
+		uid = 0
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	b := bucketOf(now)
+	l.mu.RLock()
+	if len(l.storms) == 0 {
+		l.mu.RUnlock()
+		return false
+	}
+	entry, ok := l.storms[stormKey{uid: uid, domain: domain}]
+	if !ok {
+		l.mu.RUnlock()
+		return false
+	}
+	hit := entry.total(b) >= RetryStormThreshold
+	l.mu.RUnlock()
+	return hit
+}
+
 // RetryStorms returns active blocked-domain retry bursts at time now (or
 // time.Now() when now is zero) whose count meets RetryStormThreshold, ordered
 // by descending count and capped at limit.

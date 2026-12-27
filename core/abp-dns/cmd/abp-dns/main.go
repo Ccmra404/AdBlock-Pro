@@ -346,6 +346,10 @@ func run(args []string) error {
 		Engine:         store.Engine(),
 		BlockMode:      bm,
 		AAAAPolicy:     aaaaPolicy,
+		StormBlockTTL:  10,
+		IsRetryStorm: func(uid uint32, domain string) bool {
+			return qlog.IsRetryStorm(time.Now(), int(uid), domain)
+		},
 		PerAppMode:     perAppMode,
 		ClientUID:      clientUIDLookup(perAppMode),
 		OnQuery: func(ev server.QueryEvent) {

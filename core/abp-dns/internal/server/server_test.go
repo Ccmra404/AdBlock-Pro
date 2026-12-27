@@ -1142,3 +1142,76 @@ func TestAAAAPolicyIPv4Preferred(t *testing.T) {
 		t.Fatalf("ipv4only.arpa AAAA = %+v, want upstream NAT64 answer", respNAT64)
 	}
 }
+
+func TestBlockedResponseStormTTLBackoff(t *testing.T) {
+	eng := rules.New()
+	eng.AddRule("10007", false, "||storm.ad.example^")
+	eng.LoadUIDLines(10201, "app:10201", []string{"||app-only.example^"})
+
+	stormActive := false
+	srv, err := New(Config{
+		ListenUDP:     "127.0.0.1:0",
+		Engine:        eng,
+		BlockMode:     BlockModeIP,
+		BlockTTL:      0,
+		StormBlockTTL: 10,
+		IsRetryStorm: func(_ uint32, domain string) bool {
+			return stormActive && (domain == "storm.ad.example" || domain == "app-only.example")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := new(dns.Msg)
+	req.SetQuestion("storm.ad.example.", dns.TypeA)
+
+	// 1. Normal blocked query keeps TTL=0.
+	resp := srv.handle(req, nil, nil)
+	if resp == nil || len(resp.Answer) != 1 || resp.Answer[0].Header().Ttl != 0 {
+		t.Fatalf("normal blocked TTL = %+v, want 0", resp)
+	}
+
+	// 2. Active retry storm in global REDIRECT mode boosts TTL to StormBlockTTL (10s).
+	stormActive = true
+	resp = srv.handle(req, nil, nil)
+	if resp == nil || len(resp.Answer) != 1 || resp.Answer[0].Header().Ttl != 10 {
+		t.Fatalf("storm blocked TTL = %+v, want 10", resp)
+	}
+
+	// 3. Per-app UID rule block NEVER boosts TTL into shared netd cache.
+	srvWithUID, err := New(Config{
+		ListenUDP:     "127.0.0.1:0",
+		Engine:        eng,
+		BlockMode:     BlockModeIP,
+		StormBlockTTL: 10,
+		ClientUID:     func(_, _ net.Addr) (uint32, bool) { return 10201, true },
+		IsRetryStorm:  func(_ uint32, _ string) bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqApp := new(dns.Msg)
+	reqApp.SetQuestion("app-only.example.", dns.TypeA)
+	respApp := srvWithUID.handle(reqApp, nil, nil)
+	if respApp == nil || len(respApp.Answer) != 1 || respApp.Answer[0].Header().Ttl != 0 {
+		t.Fatalf("per-app rule blocked TTL = %+v, want 0", respApp)
+	}
+
+	// 4. PerAppMode (TPROXY) ALWAYS forces TTL=0 even during a retry storm.
+	srvPerApp, err := New(Config{
+		ListenUDP:     "127.0.0.1:0",
+		Engine:        eng,
+		BlockMode:     BlockModeIP,
+		PerAppMode:    true,
+		StormBlockTTL: 10,
+		IsRetryStorm:  func(_ uint32, _ string) bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	respPerApp := srvPerApp.handle(req, nil, nil)
+	if respPerApp == nil || len(respPerApp.Answer) != 1 || respPerApp.Answer[0].Header().Ttl != 0 {
+		t.Fatalf("PerAppMode blocked TTL = %+v, want 0", respPerApp)
+	}
+}
