@@ -154,6 +154,13 @@ type Config struct {
 	// Android netd shared cache: a block cached under a shared resolver would
 	// leak into excluded apps and would survive a paused filter.
 	BlockTTL uint32
+	// StormBlockTTL is an optional bounded TTL used for blocked A/AAAA answers
+	// only when IsRetryStorm reports an active blocked-domain retry storm and
+	// PerAppMode is false (and the match did not come from a per-app rule).
+	StormBlockTTL uint32
+	// IsRetryStorm optionally reports whether (uid, domain) is currently in a
+	// blocked DNS retry storm.
+	IsRetryStorm func(uid uint32, domain string) bool
 	// PerAppMode marks the server as intercepting only selected applications.
 	// It forces block TTL 0 even when BlockTTL asks for a longer cache.
 	PerAppMode bool
@@ -676,7 +683,7 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 		resp.Authoritative = true
 	case match.Verdict == rules.VerdictBlock:
 		event.Blocked = true
-		resp = s.blockedResponse(req, q)
+		resp = s.blockedResponseWithContext(req, q, name, clientUID, isAppRuleListID(match.ListID))
 	case rewrite.Matched:
 		event.Blocked = false
 		event.Rule = rewrite.Rule
@@ -711,7 +718,7 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 						event.Verdict = cnameRes.Verdict
 						event.Rule = cnameRes.Rule
 						event.ListID = cnameRes.ListID
-						resp = s.blockedResponse(req, q)
+						resp = s.blockedResponseWithContext(req, q, name, clientUID, isAppRuleListID(cnameRes.ListID))
 						break
 					}
 				}
@@ -744,7 +751,7 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 				event.Verdict = cnameRes.Verdict
 				event.Rule = cnameRes.Rule
 				event.ListID = cnameRes.ListID
-				resp = s.blockedResponse(req, q)
+				resp = s.blockedResponseWithContext(req, q, name, clientUID, isAppRuleListID(cnameRes.ListID))
 			} else {
 				resp = upstreamResp
 			}
@@ -820,7 +827,15 @@ func (s *Server) rewriteResponse(req *dns.Msg, q dns.Question, rw rules.RewriteR
 	return m
 }
 
+func isAppRuleListID(listID string) bool {
+	return strings.HasPrefix(listID, "app:")
+}
+
 func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
+	return s.blockedResponseWithContext(req, q, "", 0, false)
+}
+
+func (s *Server) blockedResponseWithContext(req *dns.Msg, q dns.Question, domain string, clientUID uint32, fromAppRule bool) *dns.Msg {
 	m := new(dns.Msg)
 	m.SetReply(req)
 	m.Authoritative = true
@@ -838,6 +853,9 @@ func (s *Server) blockedResponse(req *dns.Msg, q dns.Question) *dns.Msg {
 		// cached block would leak into excluded apps and outlive a paused
 		// filter, so it always stays 0 there.
 		ttl = s.cfg.BlockTTL
+		if !fromAppRule && s.cfg.StormBlockTTL > ttl && s.cfg.IsRetryStorm != nil && s.cfg.IsRetryStorm(clientUID, domain) {
+			ttl = s.cfg.StormBlockTTL
+		}
 	}
 	switch q.Qtype {
 	case dns.TypeA:

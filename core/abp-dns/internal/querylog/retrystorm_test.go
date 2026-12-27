@@ -69,3 +69,25 @@ func TestRetryStormBoundedKeysAndReset(t *testing.T) {
 		t.Fatalf("ResetStats did not clear retry storms: %+v", got)
 	}
 }
+
+func TestIsRetryStormThresholdAndExpiry(t *testing.T) {
+	l := New(32)
+	base := time.Unix(1700001000, 0).UTC()
+
+	for i := 0; i < int(RetryStormThreshold)-1; i++ {
+		l.Add(Entry{Time: base, QName: "burst.ad.example", Verdict: VerdictBlocked})
+	}
+	if l.IsRetryStorm(base, 0, "burst.ad.example") {
+		t.Fatal("IsRetryStorm must stay false below threshold")
+	}
+	l.Add(Entry{Time: base, QName: "burst.ad.example", Verdict: VerdictBlocked})
+	if !l.IsRetryStorm(base, 0, "burst.ad.example") {
+		t.Fatal("IsRetryStorm must be true once threshold is reached")
+	}
+	if l.IsRetryStorm(base, 10201, "burst.ad.example") {
+		t.Fatal("IsRetryStorm must scope by UID")
+	}
+	if l.IsRetryStorm(base.Add(65*time.Second), 0, "burst.ad.example") {
+		t.Fatal("IsRetryStorm must return false after sliding window expires")
+	}
+}
