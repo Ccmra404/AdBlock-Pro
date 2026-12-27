@@ -471,6 +471,9 @@ start_adguardhome() {
       log "Per-app TPROXY is unavailable; using DNS REDIRECT" \
         "内核不支持分应用 TPROXY，已回退到 DNS REDIRECT"
     fi
+    if [ -x "$BIN_DIR/adblock-bootstrap" ] && [ -f "$AGH_DIR/abp-dns.json" ]; then
+      "$BIN_DIR/adblock-bootstrap" app-rules-rebind --config "$AGH_DIR/abp-dns.json" >/dev/null 2>&1 || :
+    fi
     set -- "$BIN_DIR/abp-dns" -config "$AGH_DIR/abp-dns.json" -auth-file "$AGH_DIR/admin.auth" \
       -control-unix "$AGH_DIR/run/abp-dns.sock"
     if app_control_enabled; then

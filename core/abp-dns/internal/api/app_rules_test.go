@@ -104,3 +104,63 @@ func TestAppRulesCRUDAndCheckHostUID(t *testing.T) {
 		t.Fatalf("bad uid status = %d, want 400", st)
 	}
 }
+
+func TestAppRulesPackageBinding(t *testing.T) {
+	env := newTestEnv(t, nil)
+
+	// Bare package name normalizes to user 0 ("0:com.example.app").
+	if st, raw := env.json(http.MethodPost, "/control/filtering/set_app_rules", map[string]any{
+		"uid":     10256,
+		"package": "com.example.app",
+		"rules":   []string{"@@||cdn.example^"},
+	}); st != http.StatusOK {
+		t.Fatalf("set_app_rules with package = %d (%s)", st, raw)
+	}
+
+	// Updating rules without package preserves the existing binding.
+	if st, raw := env.json(http.MethodPost, "/control/filtering/set_app_rules", map[string]any{
+		"uid":   10256,
+		"rules": []string{"@@||cdn.example^", "||ads.example^"},
+	}); st != http.StatusOK {
+		t.Fatalf("update without package = %d (%s)", st, raw)
+	}
+
+	st, raw := env.json(http.MethodGet, "/api/v1/filtering/app_rules", nil)
+	if st != http.StatusOK {
+		t.Fatalf("get app_rules = %d (%s)", st, raw)
+	}
+	var listed struct {
+		AppRules        map[string][]string `json:"app_rules"`
+		AppRulePackages map[string]string   `json:"app_rule_packages"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed.AppRulePackages["10256"]; got != "0:com.example.app" {
+		t.Fatalf("app_rule_packages[10256] = %q, want 0:com.example.app", got)
+	}
+
+	// Invalid package binding is rejected with 400.
+	if st, _ := env.json(http.MethodPost, "/control/filtering/set_app_rules", map[string]any{
+		"uid":     10256,
+		"package": "not a valid pkg",
+		"rules":   []string{"@@||cdn.example^"},
+	}); st != http.StatusBadRequest {
+		t.Fatalf("invalid package status = %d, want 400", st)
+	}
+
+	// Clearing rules deletes both app_rules and app_rule_packages.
+	if st, raw := env.json(http.MethodPost, "/control/filtering/set_app_rules", map[string]any{
+		"uid":   10256,
+		"rules": []string{},
+	}); st != http.StatusOK {
+		t.Fatalf("clear rules = %d (%s)", st, raw)
+	}
+	st, raw = env.json(http.MethodGet, "/api/v1/filtering/app_rules", nil)
+	listed.AppRules = nil
+	listed.AppRulePackages = nil
+	_ = json.Unmarshal(raw, &listed)
+	if len(listed.AppRules) != 0 || len(listed.AppRulePackages) != 0 {
+		t.Fatalf("expected empty maps after clear, got rules=%+v pkgs=%+v", listed.AppRules, listed.AppRulePackages)
+	}
+}

@@ -273,6 +273,9 @@ restore() {
     done
     clear_state || return 1
     cp -R "$stage/import/module-state/". "$STATE/" || return 1
+    if [ -x "$BOOTSTRAP" ] && [ -f "$AGH/abp-dns.json" ]; then
+      "$BOOTSTRAP" app-rules-rebind --config "$AGH/abp-dns.json" >/dev/null 2>&1 || :
+    fi
   }
   start_for_restore() {
     local status current

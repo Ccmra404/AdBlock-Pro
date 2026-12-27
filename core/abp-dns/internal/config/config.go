@@ -149,6 +149,7 @@ type Config struct {
 	RewriteFilters   []FilterList        `json:"rewrite_filters"`
 	UserRules        []string            `json:"user_rules"`
 	AppRules         map[string][]string `json:"app_rules,omitempty"`
+	AppRulePackages  map[string]string   `json:"app_rule_packages,omitempty"`
 	QueryLog         QueryLog            `json:"querylog"`
 	ControlListen    string       `json:"control_listen"`
 	CacheDir         string       `json:"cache_dir"`
@@ -275,6 +276,12 @@ func (c Config) Clone() Config {
 		out.AppRules = make(map[string][]string, len(c.AppRules))
 		for k, v := range c.AppRules {
 			out.AppRules[k] = cloneStrings(v)
+		}
+	}
+	if len(c.AppRulePackages) > 0 {
+		out.AppRulePackages = make(map[string]string, len(c.AppRulePackages))
+		for k, v := range c.AppRulePackages {
+			out.AppRulePackages[k] = v
 		}
 	}
 	out.QueryLog.Ignored = cloneStrings(c.QueryLog.Ignored)
@@ -867,11 +874,85 @@ func (s *Store) SetUserRules(lines []string) error {
 
 const maxTrackedAppRuleUIDs = 64
 
+// NormalizeAppPackageKey validates and normalizes an Android app binding key
+// to "<userId>:<packageName>" (matching scripts/app-filter.sh). A bare package
+// name defaults to user 0.
+func NormalizeAppPackageKey(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 265 {
+		return "", false
+	}
+	userStr := "0"
+	pkg := s
+	if idx := strings.IndexByte(s, ':'); idx >= 0 {
+		userStr = s[:idx]
+		pkg = s[idx+1:]
+		if userStr == "" || len(userStr) > 5 {
+			return "", false
+		}
+		if len(userStr) > 1 && userStr[0] == '0' {
+			return "", false
+		}
+		u, err := strconv.Atoi(userStr)
+		if err != nil || u < 0 || u > 21473 {
+			return "", false
+		}
+	}
+	if len(userStr)+1+len(pkg) > 265 {
+		return "", false
+	}
+	if !isValidAndroidPackageName(pkg) {
+		return "", false
+	}
+	return userStr + ":" + pkg, true
+}
+
+func isValidAndroidPackageName(pkg string) bool {
+	if pkg == "" || !strings.Contains(pkg, ".") {
+		return false
+	}
+	parts := strings.Split(pkg, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if len(part) == 0 {
+			return false
+		}
+		first := part[0]
+		if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
+			return false
+		}
+		for i := 1; i < len(part); i++ {
+			ch := part[i]
+			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // SetAppRules replaces the per-app DNS override rule lines for one Android UID.
 // An empty slice deletes the UID's override entry cleanly.
 func (s *Store) SetAppRules(uid uint32, lines []string) error {
+	return s.SetAppRulesWithPackage(uid, "", lines)
+}
+
+// SetAppRulesWithPackage replaces the per-app DNS override rule lines for one
+// Android UID and optionally binds the UID to a "<userId>:<packageName>" key so
+// boot/restore rebinding can follow the app across reinstalls and ROM restores.
+func (s *Store) SetAppRulesWithPackage(uid uint32, pkg string, lines []string) error {
 	if uid == 0 {
 		return errors.New("config: app uid must be positive")
+	}
+	normalizedPkg := ""
+	if strings.TrimSpace(pkg) != "" {
+		var ok bool
+		normalizedPkg, ok = NormalizeAppPackageKey(pkg)
+		if !ok {
+			return fmt.Errorf("config: invalid app package binding %q", pkg)
+		}
 	}
 	cleaned := make([]string, 0, len(lines))
 	for _, raw := range lines {
@@ -887,6 +968,10 @@ func (s *Store) SetAppRules(uid uint32, lines []string) error {
 			if len(c.AppRules) == 0 {
 				c.AppRules = nil
 			}
+			delete(c.AppRulePackages, key)
+			if len(c.AppRulePackages) == 0 {
+				c.AppRulePackages = nil
+			}
 			return nil
 		}
 		if c.AppRules == nil {
@@ -896,6 +981,12 @@ func (s *Store) SetAppRules(uid uint32, lines []string) error {
 			return fmt.Errorf("config: at most %d apps can carry per-app rules", maxTrackedAppRuleUIDs)
 		}
 		c.AppRules[key] = cleaned
+		if normalizedPkg != "" {
+			if c.AppRulePackages == nil {
+				c.AppRulePackages = make(map[string]string)
+			}
+			c.AppRulePackages[key] = normalizedPkg
+		}
 		return nil
 	})
 }
