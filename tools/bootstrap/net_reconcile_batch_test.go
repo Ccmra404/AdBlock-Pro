@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -122,5 +123,133 @@ func TestApplyReconcilePlanWithBatchFallsBackSequentiallyOnRestoreFailure(t *tes
 	}
 	if seqApply < 5 {
 		t.Fatalf("expected sequential fallback to execute all create/append/insert rules, got %d", seqApply)
+	}
+}
+
+func TestOuterSyncBatchesAllThreeChainsPerFamilyInSingleRestore(t *testing.T) {
+	spec, err := parseReconcileArgs([]string{
+		"--mode", "outer-sync",
+		"--dot", "on",
+		"--httpdns", "on",
+		"--doh", "on",
+		"--exclude-uid", "10201",
+		"--ipv6-filter",
+	})
+	if err != nil {
+		t.Fatalf("parseReconcileArgs: %v", err)
+	}
+	plan, err := buildReconcilePlan(spec)
+	if err != nil {
+		t.Fatalf("buildReconcilePlan: %v", err)
+	}
+
+	type batchCall struct {
+		bin    string
+		script string
+	}
+	var batches []batchCall
+	var seqCalls [][]string
+	runSeq := func(_ context.Context, args []string) error {
+		seqCalls = append(seqCalls, append([]string(nil), args...))
+		for _, a := range args {
+			if a == "-D" {
+				return errors.New("no matching rule")
+			}
+		}
+		return nil
+	}
+	runBatch := func(_ context.Context, bin, script string) error {
+		batches = append(batches, batchCall{bin: bin, script: script})
+		return nil
+	}
+
+	if err := applyReconcilePlanWithBatch(context.Background(), plan, runSeq, runBatch); err != nil {
+		t.Fatalf("applyReconcilePlanWithBatch: %v", err)
+	}
+	// All 3 IPv4 chains fuse into 1 iptables-restore, and all 3 IPv6 chains fuse into 1 ip6tables-restore.
+	if len(batches) != 2 {
+		t.Fatalf("got %d restore batches, want 2 (1 IPv4 + 1 IPv6)", len(batches))
+	}
+	if batches[0].bin != "iptables-restore" || batches[1].bin != "ip6tables-restore" {
+		t.Fatalf("batch bins = [%s, %s], want [iptables-restore, ip6tables-restore]", batches[0].bin, batches[1].bin)
+	}
+	for _, wantChain := range []string{":ADGUARD_BLOCK_DOT - [0:0]", ":ADGUARD_BLOCK_HTTPDNS - [0:0]", ":ADGUARD_BLOCK_DOH - [0:0]"} {
+		if !strings.Contains(batches[0].script, wantChain) {
+			t.Errorf("IPv4 batch missing %s", wantChain)
+		}
+		if !strings.Contains(batches[1].script, wantChain) {
+			t.Errorf("IPv6 batch missing %s", wantChain)
+		}
+	}
+	// Cleanup commands: 3 chains * 2 families * 3 commands (-D/-F/-X) = 18 sequential calls.
+	if len(seqCalls) != 18 {
+		t.Fatalf("got %d sequential cleanup calls, want 18", len(seqCalls))
+	}
+}
+
+func TestTryAtomicOuterSyncUsesSingleSaveAndRestoreAndSkipsCleanNoop(t *testing.T) {
+	spec, err := parseReconcileArgs([]string{
+		"--mode", "outer-sync",
+		"--dot", "on",
+		"--httpdns", "on",
+		"--doh", "off",
+		"--ipv6-filter",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fakeSave := func(_ context.Context, saveBin, table string) (string, error) {
+		if table != "filter" {
+			t.Fatalf("unexpected table %q", table)
+		}
+		return "*filter\n:ADGUARD_BLOCK_DOT - [0:0]\n:ADGUARD_BLOCK_DOH - [0:0]\n-A OUTPUT -j ADGUARD_BLOCK_DOT\n-A OUTPUT -j ADGUARD_BLOCK_DOH\nCOMMIT\n", nil
+	}
+	var mu sync.Mutex
+	batches := map[string]string{}
+	fakeRestore := func(_ context.Context, restoreBin, script string) error {
+		mu.Lock()
+		batches[restoreBin] = script
+		mu.Unlock()
+		return nil
+	}
+
+	if ok := tryAtomicOuterSync(context.Background(), spec, fakeSave, fakeRestore); !ok {
+		t.Fatal("tryAtomicOuterSync returned false, want true")
+	}
+	if len(batches) != 2 {
+		t.Fatalf("got %d restore batches, want 2", len(batches))
+	}
+	for _, bin := range []string{"iptables-restore", "ip6tables-restore"} {
+		script := batches[bin]
+		for _, want := range []string{
+			"-D OUTPUT -j ADGUARD_BLOCK_DOT\n-F ADGUARD_BLOCK_DOT\n-X ADGUARD_BLOCK_DOT",
+			"-D OUTPUT -j ADGUARD_BLOCK_DOH\n-F ADGUARD_BLOCK_DOH\n-X ADGUARD_BLOCK_DOH",
+			":ADGUARD_BLOCK_DOT - [0:0]",
+			":ADGUARD_BLOCK_HTTPDNS - [0:0]",
+		} {
+			if !strings.Contains(script, want) {
+				t.Errorf("%s missing %q:\n%s", bin, want, script)
+			}
+		}
+		if strings.Contains(script, ":ADGUARD_BLOCK_DOH - [0:0]") {
+			t.Errorf("%s should not recreate disabled ADGUARD_BLOCK_DOH:\n%s", bin, script)
+		}
+	}
+
+	// All-off when no chains exist skips iptables-restore completely (0 calls).
+	specOff, err := parseReconcileArgs([]string{"--mode", "outer-sync", "--dot", "off", "--httpdns", "off", "--doh", "off", "--ipv6-filter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreCalls := 0
+	ok := tryAtomicOuterSync(
+		context.Background(),
+		specOff,
+		func(_ context.Context, _, _ string) (string, error) { return "*filter\nCOMMIT\n", nil },
+		func(_ context.Context, _, _ string) error { restoreCalls++; return nil },
+	)
+	if !ok || restoreCalls != 0 {
+		t.Fatalf("clean all-off got ok=%v restoreCalls=%d, want ok=true restoreCalls=0", ok, restoreCalls)
 	}
 }
