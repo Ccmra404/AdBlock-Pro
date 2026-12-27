@@ -34,5 +34,21 @@ class AppScopedRulesTest {
     fun buildsValidJsonPayload() {
         val payload = AppScopedRules.buildSetPayload(10201, listOf("@@||a.example^", "||b.example^"))
         assertEquals("""{"uid":10201,"rules":["@@||a.example^","||b.example^"]}""", payload)
+
+        val bound = AppScopedRules.buildSetPayload(10201, listOf("@@||a.example^"), "0:com.example.app")
+        assertEquals("""{"uid":10201,"package":"0:com.example.app","rules":["@@||a.example^"]}""", bound)
+
+        // Clearing rules omits package field cleanly
+        val cleared = AppScopedRules.buildSetPayload(10201, emptyList(), "0:com.example.app")
+        assertEquals("""{"uid":10201,"rules":[]}""", cleared)
+    }
+
+    @Test
+    fun formatsPackageBindingForPrimaryAndWorkProfileUsers() {
+        assertEquals("0:com.coolapk.market", AppScopedRules.formatPackageBinding(10256, "com.coolapk.market"))
+        assertEquals("10:com.example.work", AppScopedRules.formatPackageBinding(1_010_256, " com.example.work "))
+        assertNull(AppScopedRules.formatPackageBinding(0, "com.example.app"))
+        assertNull(AppScopedRules.formatPackageBinding(10256, "not a package"))
+        assertNull(AppScopedRules.formatPackageBinding(10256, null))
     }
 }

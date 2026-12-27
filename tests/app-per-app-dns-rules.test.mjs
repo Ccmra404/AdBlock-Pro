@@ -22,6 +22,10 @@ const home = readFileSync(
   new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/screens/HomeScreen.kt', import.meta.url),
   'utf8',
 );
+const adBlockApp = readFileSync(
+  new URL('../app/src/main/kotlin/com/ccmra/adblockpro/ui/AdBlockProApp.kt', import.meta.url),
+  'utf8',
+);
 
 test('AppControlClient and AppRepository wire zero-su loopback app_rules endpoints', () => {
   assert.match(controlClient, /"\/api\/v1\/filtering\/app_rules"/);
@@ -31,6 +35,8 @@ test('AppControlClient and AppRepository wire zero-su loopback app_rules endpoin
   assert.match(scopedRules, /fun parseAppRulesResponse\(/);
   assert.match(scopedRules, /fun upsertDomainRule\(/);
   assert.match(scopedRules, /fun removeDomainRule\(/);
+  assert.match(scopedRules, /fun formatPackageBinding\(/);
+  assert.match(adBlockApp, /hasCapability\("app_rule_packages"\)/);
 });
 
 test('ObserveAndListsScreen exposes per-app allow/block rules in wizard, detail modal, direct creator, and list section', () => {

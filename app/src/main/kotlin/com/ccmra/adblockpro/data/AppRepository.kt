@@ -124,6 +124,7 @@ class AppRepository(
         domain: String,
         allow: Boolean?,
         currentRules: Map<Int, List<String>>,
+        packageBinding: String? = null,
     ): Pair<ActionResult, Map<Int, List<String>>?> = withContext(io) {
         val normalized = AppDataParsers.normalizeDomain(domain)
         if (uid <= 0 || normalized.isEmpty()) {
@@ -134,7 +135,7 @@ class AppRepository(
             null -> AppScopedRules.removeDomainRule(existing, normalized)
             else -> AppScopedRules.upsertDomainRule(existing, normalized, allow)
         }
-        val payload = AppScopedRules.buildSetPayload(uid, nextForUid)
+        val payload = AppScopedRules.buildSetPayload(uid, nextForUid, packageBinding)
         val resp = appControl.request("POST", "/api/v1/filtering/set_app_rules", payload)
         val ok = if (resp.ok) {
             true
