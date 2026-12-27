@@ -484,8 +484,45 @@ proxy_conflict() {
   fi
 }
 
+# Unified Go detector for the 5-second watchdog hot path: inspects /sys/class/net
+# tunnels, parallel netfilter proxy conflicts, and NetProxy status in one process.
+# Falls back to the shell pipeline when adblock-bootstrap is absent or older.
+probe_bootstrap_vpn() {
+  local bin="$AGH_DIR/bin/adblock-bootstrap" out
+  [ -x "$bin" ] || return 1
+  out=$("$bin" vpn-probe --sys-class-net "$SYS_CLASS_NET" --netproxy-ctl "$NETPROXY_DIR/netproxyctl" 2>/dev/null) || return 1
+  case "$out" in
+    'active|vpn|'*)
+      pause_reason=vpn
+      detected_tunnel_name=${out#active|vpn|}
+      return 0 ;;
+    'active|vpn')
+      pause_reason=vpn
+      detected_tunnel_name=''
+      return 0 ;;
+    'active|netproxy_tun'|'active|netproxy_ebpf')
+      pause_reason=${out#active|}
+      detected_tunnel_name=''
+      return 0 ;;
+    absent)
+      detected_tunnel_name=''
+      return 10 ;;
+    unknown)
+      detected_tunnel_name=''
+      return 11 ;;
+    *) return 1 ;;
+  esac
+}
+
 detect_proxy() {
-  local tunnel np_status helper_out cmds
+  local tunnel np_status helper_out cmds vp_rc
+  probe_bootstrap_vpn
+  vp_rc=$?
+  case "$vp_rc" in
+    0) return 0 ;;
+    10) return 1 ;;
+    11) return 2 ;;
+  esac
   detect_tunnel; tunnel=$?
   [ "$tunnel" != 0 ] || { pause_reason=vpn; return 0; }
   if helper_out=$(probe_bootstrap_proxy_conflict); then
