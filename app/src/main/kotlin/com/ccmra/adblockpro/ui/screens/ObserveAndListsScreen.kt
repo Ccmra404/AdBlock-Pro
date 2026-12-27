@@ -2896,7 +2896,7 @@ private object AppIconCache {
 }
 
 @Composable
-private fun AppPickerDialog(
+internal fun AppPickerDialog(
     title: String,
     apps: List<InstalledAppInfo>,
     allowAllOption: Boolean,

@@ -28,7 +28,7 @@ test('AppControlClient whitelists check_host, filtering/status, querylog_config,
 test('AppRepository tries loopback /api/v1 before Shell fallback for querylog_config and check_host (including 404 compat)', () => {
   assert.match(repo, /appControl\.request\("POST", "\/api\/v1\/querylog_config", body\)/);
   assert.match(repo, /appControl\.request\("GET", "\/api\/v1\/querylog_config"\)/);
-  assert.match(repo, /appControl\.request\("GET", "\/api\/v1\/filtering\/check_host\?name=\$domain"\)/);
+  assert.match(repo, /appControl\.request\("GET", "\/api\/v1\/filtering\/check_host\?name=\$domain\$uidQuery"\)/);
   assert.match(repo, /!loopback\.transportUnavailable && loopback\.statusCode != 404/);
 });
 

@@ -502,17 +502,27 @@ class AppRepository(
         else ActionResult(false, AppDataParsers.friendlyError(res.error))
     }
 
-    suspend fun checkDomain(rawDomain: String): DomainCheckResult = withContext(io) {
+    suspend fun checkDomain(rawDomain: String, uid: Int? = null): DomainCheckResult = withContext(io) {
         val domain = AppDataParsers.normalizeDomain(rawDomain)
         if (!AppDataParsers.isValidDomain(domain)) {
             return@withContext DomainCheckResult(domain, false, "域名格式无效", "请输入完整域名，例如 ads.example.com")
         }
-        val loopback = appControl.request("GET", "/api/v1/filtering/check_host?name=$domain")
+        val uidQuery = if (uid != null && uid > 0) "&uid=$uid" else ""
+        val loopback = appControl.request("GET", "/api/v1/filtering/check_host?name=$domain$uidQuery")
         if (loopback.ok) {
             return@withContext AppDataParsers.parseDomainCheck(domain, loopback.body)
         }
         if (!loopback.transportUnavailable && loopback.statusCode != 404) {
             return@withContext DomainCheckResult(domain, false, "检查失败", AppDataParsers.friendlyError(loopback.error))
+        }
+        if (uidQuery.isNotEmpty()) {
+            val uds = Shell.run(
+                "$CURL $CURL_ARGS ${RootShell.quote("$API/filtering/check_host?name=$domain$uidQuery")}",
+                4_000L,
+            )
+            if (uds.ok && uds.stdout.isNotBlank()) {
+                return@withContext AppDataParsers.parseDomainCheck(domain, uds.stdout)
+            }
         }
         val res = Shell.run("sh $BINDHOSTS_SCRIPT --check-domain ${RootShell.quote(domain)}", 16_000L)
         if (!res.ok) {

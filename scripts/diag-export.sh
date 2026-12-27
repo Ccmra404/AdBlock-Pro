@@ -1061,6 +1061,58 @@ logs_found=0
     fi
   fi
   printf 'unblocked_sdk_counts=%s\n' "$sdk_counts"
+  # Privacy-safe integer counts only (never domains, UIDs, or package names).
+  retry_storms_count=unavailable
+  if [ -n "${sdk_raw:-}" ]; then
+    rs_parsed=$(printf '%s' "$sdk_raw" | "$BB" awk '
+      BEGIN { buf = "" }
+      { buf = buf $0 }
+      END {
+        if (buf !~ /^[[:space:]]*\{.*\}[[:space:]]*$/) { print "unavailable"; exit }
+        if (match(buf, /"retry_storms"[[:space:]]*:[[:space:]]*\[[^]]*\]/)) {
+          arr = substr(buf, RSTART, RLENGTH)
+          cnt = 0
+          rest = arr
+          while (match(rest, /\{[^}]*\}/)) {
+            cnt++
+            rest = substr(rest, RSTART + RLENGTH)
+          }
+          print cnt
+        } else {
+          print 0
+        }
+      }
+    ' 2>/dev/null)
+    case "$rs_parsed" in ''|*[!0-9]*) ;; *) retry_storms_count=$rs_parsed ;; esac
+  fi
+  printf 'retry_storms_count=%s\n' "$retry_storms_count"
+  app_rules_uid_count=unavailable
+  if [ -S "$sdk_sock" ] && [ -n "$sdk_curl" ]; then
+    if ar_raw=$("$BB" timeout 3 "$sdk_curl" --unix-socket "$sdk_sock" --noproxy '*' --silent --fail --connect-timeout 1 --max-time 2 http://localhost/api/v1/filtering/app_rules 2>/dev/null) && [ -n "$ar_raw" ]; then
+      ar_parsed=$(printf '%s' "$ar_raw" | "$BB" awk '
+        BEGIN { buf = "" }
+        { buf = buf $0 }
+        END {
+          if (buf !~ /^[[:space:]]*\{.*\}[[:space:]]*$/) { print "unavailable"; exit }
+          if (match(buf, /"app_rules"[[:space:]]*:[[:space:]]*\{/)) {
+            rest = substr(buf, RSTART + RLENGTH)
+            # Stop at the closing brace of app_rules (values are string arrays, no nested objects).
+            sub(/\}.*$/, "", rest)
+            cnt = 0
+            while (match(rest, /"[0-9]+"[[:space:]]*:[[:space:]]*\[/)) {
+              cnt++
+              rest = substr(rest, RSTART + RLENGTH)
+            }
+            print cnt
+          } else {
+            print 0
+          }
+        }
+      ' 2>/dev/null)
+      case "$ar_parsed" in ''|*[!0-9]*) ;; *) app_rules_uid_count=$ar_parsed ;; esac
+    fi
+  fi
+  printf 'app_rules_uid_count=%s\n' "$app_rules_uid_count"
   # Privacy-safe aggregate upstream health & deduplicated rule counts from
   # /api/v1/status over local UDS (counts & ms only; never server URLs or IPs).
   upstream_health_summary=unavailable
