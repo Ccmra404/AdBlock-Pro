@@ -27,7 +27,8 @@ var (
 		"ip6tables-nft",
 	}
 	ownMangleChains = map[string]bool{
-		"ADGUARD_TPROXY_DNS": true,
+		"ADGUARD_TPROXY_DNS":   true,
+		"ADGUARD_TPROXY_PROBE": true,
 	}
 	ownNatChains = map[string]bool{
 		"ADGUARD_REDIRECT_DNS":  true,
@@ -73,10 +74,11 @@ type netfilterBackend struct {
 }
 
 type proxyConflictResult struct {
-	Kind    string `json:"kind"`
-	Backend string `json:"backend,omitempty"`
-	Family  string `json:"family,omitempty"`
-	Chain   string `json:"chain,omitempty"`
+	Kind        string `json:"kind"`
+	Backend     string `json:"backend,omitempty"`
+	Family      string `json:"family,omitempty"`
+	Chain       string `json:"chain,omitempty"`
+	OwnTakeover string `json:"own_takeover,omitempty"`
 }
 
 func probeProxyConflict() proxyConflictResult {
@@ -136,6 +138,9 @@ func detectProxyConflictParallel(
 	wg.Wait()
 
 	base := proxyConflictResult{Kind: conflictNone}
+	v4MangleOK := false
+	v4NatOK := false
+	ownPresent := false
 	if len(backends) > 0 {
 		seenOK := false
 		for i, b := range backends {
@@ -146,7 +151,14 @@ func detectProxyConflictParallel(
 				continue
 			}
 			seenOK = true
-			if chain, ok := findReachableRule(string(mangleRes[i].out), ownMangleChains, nil, isTProxyRule); ok {
+			dump := string(mangleRes[i].out)
+			if b.family == "v4" {
+				v4MangleOK = true
+				if !ownPresent && hasBuiltinChainJump(dump, "PREROUTING", "ADGUARD_TPROXY_DNS") {
+					ownPresent = true
+				}
+			}
+			if chain, ok := findReachableRule(dump, ownMangleChains, nil, isTProxyRule); ok {
 				return proxyConflictResult{
 					Kind:    conflictTProxy,
 					Backend: b.name,
@@ -163,7 +175,14 @@ func detectProxyConflictParallel(
 				continue
 			}
 			seenOK = true
-			if chain, ok := findReachableRule(string(natRes[i].out), ownNatChains, ignoredNatChains, isNatDNSHijackRule); ok {
+			dump := string(natRes[i].out)
+			if b.family == "v4" {
+				v4NatOK = true
+				if !ownPresent && hasBuiltinChainJump(dump, "OUTPUT", "ADGUARD_REDIRECT_DNS") {
+					ownPresent = true
+				}
+			}
+			if chain, ok := findReachableRule(dump, ownNatChains, ignoredNatChains, isNatDNSHijackRule); ok {
 				return proxyConflictResult{
 					Kind:    conflictNatDNS,
 					Backend: b.name,
@@ -174,6 +193,10 @@ func detectProxyConflictParallel(
 		}
 		if ctx.Err() != nil || !seenOK {
 			base = proxyConflictResult{Kind: conflictUnknown}
+		} else if ownPresent {
+			base.OwnTakeover = "present"
+		} else if v4MangleOK && v4NatOK {
+			base.OwnTakeover = "absent"
 		}
 	}
 
@@ -317,6 +340,20 @@ func detectProxyConflictWithLookPath(
 		return res
 	}
 	return base
+}
+
+func hasBuiltinChainJump(tableDump, builtin, target string) bool {
+	for _, rawLine := range strings.Split(tableDump, "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
+		if !strings.HasPrefix(line, "-A ") {
+			continue
+		}
+		tokens := tokenizeIptablesRule(line)
+		if len(tokens) >= 3 && tokens[0] == "-A" && tokens[1] == builtin && jumpTarget(tokens[2:]) == target {
+			return true
+		}
+	}
+	return false
 }
 
 func findReachableRule(

@@ -861,7 +861,13 @@ logs_found=0
   fi
   printf 'watchdog_running=%s\n' "$watchdog_running"
   companion=unknown
-  if command -v pm >/dev/null 2>&1 && [ -n "$(pm path com.ccmra.adblockpro 2>/dev/null)" ]; then companion=yes; fi
+  if command -v pm >/dev/null 2>&1; then
+    if [ -n "$(pm path com.ccmra.adblockpro 2>/dev/null)" ]; then
+      companion=yes
+    elif pm list packages com.ccmra.adblockpro >/dev/null 2>&1; then
+      companion=no
+    fi
+  fi
   companion_version=$(dumpsys package com.ccmra.adblockpro 2>/dev/null |
     "$BB" awk -F= '/versionName=/ { print $2; exit }')
   case "$companion_version" in ''|*[!A-Za-z0-9._-]*) companion_version=unknown ;; esac
@@ -920,8 +926,12 @@ logs_found=0
     "$BB" awk '$4 == "0A" && $2 ~ /:0BB8$/ { found = 1 } END { exit !found }' "$PROC_ROOT/net/tcp" 2>/dev/null && http_listener=yes
   fi
   printf 'http_control_listener=%s\n' "$http_listener"
-  private_dns=$(settings get global private_dns_mode 2>/dev/null)
-  case "$private_dns" in hostname) private_dns=custom_set ;; off|opportunistic) ;; *) private_dns=unknown ;; esac
+  private_dns=$("$BB" timeout 2 settings get global private_dns_mode 2>/dev/null)
+  if [ "$private_dns" = null ]; then
+    private_dns=$("$BB" timeout 2 settings get global private_dns_default_mode 2>/dev/null)
+    [ "$private_dns" != null ] || private_dns=system_default
+  fi
+  case "$private_dns" in hostname) private_dns=custom_set ;; off|opportunistic|system_default) ;; *) private_dns=unknown ;; esac
   printf 'private_dns_mode=%s\n' "$private_dns"
   if command -v iptables >/dev/null 2>&1; then
     nat_rules=$(iptables -t nat -S 2>/dev/null | "$BB" grep -c 'ADGUARD_')

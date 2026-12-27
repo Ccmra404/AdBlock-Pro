@@ -489,8 +489,10 @@ proxy_conflict() {
 # Falls back to the shell pipeline when adblock-bootstrap is absent or older.
 probe_bootstrap_vpn() {
   local bin="$AGH_DIR/bin/adblock-bootstrap" out
+  bootstrap_takeover_absent=0
   [ -x "$bin" ] || return 1
-  out=$("$bin" vpn-probe --sys-class-net "$SYS_CLASS_NET" --netproxy-ctl "$NETPROXY_DIR/netproxyctl" 2>/dev/null) || return 1
+  out=$("$bin" vpn-probe --sys-class-net "$SYS_CLASS_NET" --netproxy-ctl "$NETPROXY_DIR/netproxyctl" --report-takeover 2>/dev/null) ||
+    out=$("$bin" vpn-probe --sys-class-net "$SYS_CLASS_NET" --netproxy-ctl "$NETPROXY_DIR/netproxyctl" 2>/dev/null) || return 1
   case "$out" in
     'active|vpn|'*)
       pause_reason=vpn
@@ -504,6 +506,10 @@ probe_bootstrap_vpn() {
       pause_reason=${out#active|}
       detected_tunnel_name=''
       return 0 ;;
+    'absent|takeover_absent')
+      detected_tunnel_name=''
+      bootstrap_takeover_absent=1
+      return 10 ;;
     absent)
       detected_tunnel_name=''
       return 10 ;;
@@ -787,6 +793,7 @@ clear_pause() {
     auto:wifi|auto:resume_wait|wifi:wifi|wifi:resume_wait) log_transition '可信 Wi-Fi 已离开，已按用户偏好恢复 DNS 重定向。' ;;
   esac
   case "$reason:$previous" in
+    heal:*) log_transition '检测到本模块 DNS 接管规则丢失，已自动恢复 DNS 重定向。' ;;
     auto:vpn|auto:netproxy_*|auto:unknown|auto:resume_wait|auto:error) log_transition '代理状态已连续稳定，已按用户偏好恢复 DNS 重定向。' ;;
     manual:vpn|manual:netproxy_*|manual:unknown|manual:resume_wait|manual:error) log_transition '已按用户设置关闭 VPN 自动旁路，并按 DNS 接管偏好应用规则。' ;;
     takeover-off:vpn|takeover-off:netproxy_*|takeover-off:unknown|takeover-off:resume_wait|takeover-off:error) log_transition '已按用户设置关闭 DNS 接管；自动恢复状态已清除。' ;;
@@ -1021,7 +1028,13 @@ watch() {
         fi
         ;;
       *)
-        [ "$wifi_result" != 3 ] || apply_redirect wifi
+        if [ "$wifi_result" = 3 ]; then
+          apply_redirect wifi
+        elif [ "${bootstrap_takeover_absent:-0}" = 1 ]; then
+          if load_dns_settings && [ "${enable_iptables:-true}" = true ]; then
+            apply_redirect heal || true
+          fi
+        fi
         ;;
       esac
       ;;
