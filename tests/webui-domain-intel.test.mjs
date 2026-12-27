@@ -224,3 +224,31 @@ test('reverse AI flow keeps consent and privacy, defaults unchecked, and adds to
   assert.equal(h.state.aiBusy, false);
   assert.equal(h.pending.length, 0);
 });
+
+test('SDK signature suffix sets stay in 100% parity across WebUI, Kotlin App, and Go core', () => {
+  const goSrc = readFileSync(new URL('../core/abp-dns/internal/querylog/sdkcounts.go', import.meta.url), 'utf8');
+  const ktSrc = readFileSync(new URL('../app/src/main/kotlin/com/ccmra/adblockpro/data/AppDataParsers.kt', import.meta.url), 'utf8');
+  const jsBlock = source.match(/const SDK_SIGNATURES = \[[\s\S]*?\n\];/)?.[0] || '';
+  const goBlock = goSrc.match(/var sdkCategorySignatures = \[\]struct \{[\s\S]*?\n\}\{[\s\S]*?\n\}/)?.[0] || '';
+  const ktBlock = ktSrc.match(/private val SDK_SIGNATURES:[\s\S]*?\n    \)/)?.[0] || '';
+  assert.ok(jsBlock && goBlock && ktBlock, 'expected SDK signature tables in JS, Go, and Kotlin');
+
+  const extractDomains = (block, re) => {
+    const out = new Set();
+    for (const m of block.matchAll(re)) {
+      const inner = m[1];
+      for (const s of inner.matchAll(/['"]([a-z0-9.-]+\.[a-z]{2,})['"]/g)) {
+        out.add(s[1]);
+      }
+    }
+    return Array.from(out).sort();
+  };
+
+  const jsDomains = extractDomains(jsBlock, /suffixes:\s*\[([^\]]+)\]/g);
+  const goDomains = extractDomains(goBlock, /\[\]string\{([^}]+)\}/g);
+  const ktDomains = extractDomains(ktBlock, /listOf\(([^)]+)\)/g);
+
+  assert.ok(jsDomains.length >= 50, `expected expanded SDK suffix set, got ${jsDomains.length}`);
+  assert.deepEqual(goDomains, jsDomains, 'Go sdkCategorySignatures drifted from WebUI SDK_SIGNATURES');
+  assert.deepEqual(ktDomains, jsDomains, 'Kotlin AppDataParsers.SDK_SIGNATURES drifted from WebUI SDK_SIGNATURES');
+});

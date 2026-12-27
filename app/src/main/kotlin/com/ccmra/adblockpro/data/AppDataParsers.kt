@@ -23,14 +23,21 @@ object AppDataParsers {
     private val OBSERVE_PAGE_SEP = Regex("\\r?\\n__ABP_PAGE__\\r?\\n")
 
     private val SDK_SIGNATURES: List<Pair<String, List<String>>> = listOf(
-        "字节穿山甲/巨量" to listOf("pangolin-sdk-toutiao.com", "pangolin-sdk-toutiao1.com", "pangolin-sdk-toutiao-b.com", "pglstatp-toutiao.com", "pglstatp-toutiao-b.com"),
+        "字节穿山甲/巨量" to listOf("pangolin-sdk-toutiao.com", "pangolin-sdk-toutiao1.com", "pangolin-sdk-toutiao-b.com", "pglstatp-toutiao.com", "pglstatp-toutiao-b.com", "csjplatform.com", "pangolin-dsp-toutiao.com"),
         "字节跳动统计" to listOf("zijieapi.com", "ctobsnssdk.com", "mssdk.volces.com"),
         "腾讯广点通" to listOf("gdt.qq.com", "ugdtimg.com", "gdtimg.com", "sdk.e.qq.com"),
+        "腾讯灯塔/统计" to listOf("beacon.qq.com", "btrace.qq.com", "h.trace.qq.com", "oth.eve.mdt.qq.com", "oth.str.mdt.qq.com", "bugly.qq.com"),
         "友盟统计" to listOf("umeng.com", "umengcloud.com"),
-        "快手联盟" to listOf("ad.kuaishou.com", "adserver.kuaishou.com", "e.kuaishou.com", "union.kuaishou.com", "adx.kuaishou.com", "adukwai.com"),
+        "快手联盟" to listOf("ad.kuaishou.com", "adserver.kuaishou.com", "e.kuaishou.com", "union.kuaishou.com", "adx.kuaishou.com", "adukwai.com", "gdfp.gifshow.com"),
         "百度联盟" to listOf("cpro.baidu.com", "pos.baidu.com", "cbjs.baidu.com", "mobads.baidu.com", "mobads-logs.baidu.com", "eclick.baidu.com"),
         "百度统计" to listOf("hm.baidu.com"),
         "阿里广告/统计" to listOf("tanx.com", "alimama.com", "mmstat.com"),
+        "京东广告/埋点" to listOf("x.jd.com", "janapi.jd.com", "mars.jd.com", "uranus.jd.com"),
+        "小米广告 SDK" to listOf("ad.xiaomi.com", "ad.mi.com", "adapi.xiaomi.com"),
+        "华为鲸鸿动能" to listOf("ads.hicloud.com", "pps.hicloud.com", "adx-drcn.op.dbankcloud.cn"),
+        "OPPO/一加/真我广告" to listOf("ads.oppomobile.com", "adsfs.heytapimage.com", "bdapi-ads.realmemobile.com"),
+        "vivo 广告 SDK" to listOf("adreq.vivo.com.cn", "adlog.vivo.com.cn", "stsdk.vivo.com.cn", "vcardsdk.vivo.com.cn"),
+        "Mintegral 汇量广告" to listOf("rayjump.com", "mbridge.com", "mintegral.com"),
         "TopOn 聚合广告" to listOf("anythinktech.com"),
         "Sigmob 聚合广告" to listOf("sigmob.cn"),
         "倍孜广告 SDK" to listOf("beizi.biz"),
@@ -84,6 +91,19 @@ object AppDataParsers {
         val count: Int,
     )
 
+    /**
+     * Mirrors Go `isCountableUnblockedSDK`: excludes blocked, whitelisted,
+     * rewritten, SNI, AAAA-policy synthetic NODATA, and upstream SERVFAIL
+     * responses so connectivity errors never masquerade as ad-filter leaks.
+     */
+    fun isCountableAdLeakEntry(entry: QueryLogEntry): Boolean {
+        if (entry.blocked || entry.whitelisted || entry.rewritten) return false
+        if (entry.source.equals("sni", ignoreCase = true)) return false
+        if (entry.upstream.equals("aaaa_policy", ignoreCase = true)) return false
+        if (entry.status.equals("SERVFAIL", ignoreCase = true)) return false
+        return true
+    }
+
     fun selectSuspectUnblockedDomains(
         entries: List<QueryLogEntry>,
         limit: Int = 10,
@@ -91,7 +111,7 @@ object AppDataParsers {
         if (limit <= 0) return emptyList()
         val counts = LinkedHashMap<String, Pair<String, Int>>()
         for (entry in entries) {
-            if (entry.blocked || entry.whitelisted || entry.rewritten) continue
+            if (!isCountableAdLeakEntry(entry)) continue
             val domain = normalizeDomain(entry.domain)
             if (domain.isEmpty() || domain.any { it <= ' ' } || !domain.contains('.')) continue
             val hint = matchSdkHint(domain) ?: continue

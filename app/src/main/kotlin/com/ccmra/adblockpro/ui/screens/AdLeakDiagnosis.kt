@@ -147,7 +147,7 @@ fun diagnoseAdLeaks(
             continue
         }
         allowedCount++
-        if (entry.whitelisted || entry.rewritten) continue
+        if (!AppDataParsers.isCountableAdLeakEntry(entry)) continue
         val domain = AppDataParsers.normalizeDomain(entry.domain)
         if (domain.isEmpty()) continue
         val hint = sdkMatcher(domain)?.takeIf { it.isNotBlank() } ?: continue

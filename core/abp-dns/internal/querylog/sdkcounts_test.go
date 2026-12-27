@@ -53,6 +53,22 @@ func TestMatchSDKCategoryZeroAllocs(t *testing.T) {
 	if got := matchSDKCategory("a.umeng.com"); got != "umeng" {
 		t.Fatalf("a.umeng.com matched %q, want umeng", got)
 	}
+	for tc, want := range map[string]string{
+		"api.csjplatform.com":     "csj",
+		"android.bugly.qq.com":    "tencent_track",
+		"sdkconfig.ad.xiaomi.com": "xiaomi_ads",
+		"adx.ads.oppomobile.com":  "oppo_ads",
+		"adreq.vivo.com.cn":       "vivo_ads",
+		"pps.hicloud.com":         "huawei_ads",
+		"net.rayjump.com":         "mintegral",
+		"mars.jd.com":             "jd_ads",
+		"grs.hicloud.com":         "",
+		"account.xiaomi.com":      "",
+	} {
+		if got := matchSDKCategory(tc); got != want {
+			t.Fatalf("matchSDKCategory(%q) = %q, want %q", tc, got, want)
+		}
+	}
 	for _, domain := range []string{"api.github.com", "a.umeng.com", "sdk.sigmob.cn"} {
 		allocs := testing.AllocsPerRun(100, func() {
 			_ = matchSDKCategory(domain)

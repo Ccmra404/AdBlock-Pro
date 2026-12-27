@@ -9,14 +9,21 @@ var sdkCategorySignatures = []struct {
 	key      string
 	suffixes []string
 }{
-	{"csj", []string{"pangolin-sdk-toutiao.com", "pangolin-sdk-toutiao1.com", "pangolin-sdk-toutiao-b.com", "pglstatp-toutiao.com", "pglstatp-toutiao-b.com"}},
+	{"csj", []string{"pangolin-sdk-toutiao.com", "pangolin-sdk-toutiao1.com", "pangolin-sdk-toutiao-b.com", "pglstatp-toutiao.com", "pglstatp-toutiao-b.com", "csjplatform.com", "pangolin-dsp-toutiao.com"}},
 	{"bytedance_track", []string{"zijieapi.com", "ctobsnssdk.com", "mssdk.volces.com"}},
 	{"gdt", []string{"gdt.qq.com", "ugdtimg.com", "gdtimg.com", "sdk.e.qq.com"}},
+	{"tencent_track", []string{"beacon.qq.com", "btrace.qq.com", "h.trace.qq.com", "oth.eve.mdt.qq.com", "oth.str.mdt.qq.com", "bugly.qq.com"}},
 	{"umeng", []string{"umeng.com", "umengcloud.com"}},
-	{"kuaishou", []string{"ad.kuaishou.com", "adserver.kuaishou.com", "e.kuaishou.com", "union.kuaishou.com", "adx.kuaishou.com", "adukwai.com"}},
+	{"kuaishou", []string{"ad.kuaishou.com", "adserver.kuaishou.com", "e.kuaishou.com", "union.kuaishou.com", "adx.kuaishou.com", "adukwai.com", "gdfp.gifshow.com"}},
 	{"baidu_ads", []string{"cpro.baidu.com", "pos.baidu.com", "cbjs.baidu.com", "mobads.baidu.com", "mobads-logs.baidu.com", "eclick.baidu.com"}},
 	{"baidu_track", []string{"hm.baidu.com"}},
 	{"ali_ads", []string{"tanx.com", "alimama.com", "mmstat.com"}},
+	{"jd_ads", []string{"x.jd.com", "janapi.jd.com", "mars.jd.com", "uranus.jd.com"}},
+	{"xiaomi_ads", []string{"ad.xiaomi.com", "ad.mi.com", "adapi.xiaomi.com"}},
+	{"huawei_ads", []string{"ads.hicloud.com", "pps.hicloud.com", "adx-drcn.op.dbankcloud.cn"}},
+	{"oppo_ads", []string{"ads.oppomobile.com", "adsfs.heytapimage.com", "bdapi-ads.realmemobile.com"}},
+	{"vivo_ads", []string{"adreq.vivo.com.cn", "adlog.vivo.com.cn", "stsdk.vivo.com.cn", "vcardsdk.vivo.com.cn"}},
+	{"mintegral", []string{"rayjump.com", "mbridge.com", "mintegral.com"}},
 	{"topon", []string{"anythinktech.com"}},
 	{"sigmob", []string{"sigmob.cn"}},
 	{"beizi", []string{"beizi.biz"}},
