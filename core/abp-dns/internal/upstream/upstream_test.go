@@ -2247,3 +2247,79 @@ func TestCacheConcurrentGetAndPut(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDoTRejectsMismatchedResponseID(t *testing.T) {
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		resp := answerA(req, "192.0.2.55", 60)
+		resp.Id = req.Id ^ 0xFFFF
+		return resp
+	}}
+	addr, pool := startTLS(t, h)
+	c, err := New(Config{
+		Servers:   []string{"tls://" + addr},
+		Timeout:   time.Second,
+		TLSConfig: &tls.Config{RootCAs: pool, ServerName: "127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	q := query("dot-bad-id.example", dns.TypeA)
+	q.Id = 0x1234
+	if resp, err := c.Exchange(context.Background(), q); err == nil {
+		t.Fatalf("expected error on mismatched DoT DNS ID, got resp id=%#x", resp.Id)
+	}
+}
+
+func TestExchangeCoalescedConcurrentFollowersPreserveDistinctIDs(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	h := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return answerA(req, "192.0.2.77", 60)
+	}}
+	addr := startUDP(t, h)
+	c, err := New(Config{Servers: []string{addr}, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	const n = 6
+	results := make([]*dns.Msg, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			if idx > 0 {
+				<-started
+			}
+			q := query("coalesce-fastpath.example", dns.TypeA)
+			q.Id = uint16(0x2000 + idx)
+			results[idx], errs[idx] = c.Exchange(context.Background(), q)
+		}(i)
+	}
+	<-started
+	time.Sleep(30 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("upstream calls = %d, want 1", got)
+	}
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Fatalf("caller %d err = %v", i, errs[i])
+		}
+		if results[i].Id != uint16(0x2000+i) {
+			t.Fatalf("caller %d id = %#x, want %#x", i, results[i].Id, uint16(0x2000+i))
+		}
+	}
+}
