@@ -2090,3 +2090,87 @@ func TestCacheProactivePrefetchForHotDomains(t *testing.T) {
 		t.Fatal("cache was not refreshed to 192.0.2.82 by proactive prefetch")
 	}
 }
+
+func TestDoHRFC8484ZeroIDAndStalePooledConnRetry(t *testing.T) {
+	var sawZeroID atomic.Bool
+	var hits atomic.Int64
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		req := new(dns.Msg)
+		if err := req.Unpack(body); err != nil {
+			http.Error(w, "bad dns", http.StatusBadRequest)
+			return
+		}
+		if req.Id == 0 {
+			sawZeroID.Store(true)
+		}
+		if n == 2 {
+			// Simulate mobile NAT silently killing a pooled keep-alive socket mid-request.
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
+		out, err := answerA(req, "192.0.2.91", 60).Pack()
+		if err != nil {
+			http.Error(w, "pack", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(out)
+	}))
+	defer srv.Close()
+
+	// Disable HTTP/2 so the Hijack simulates an HTTP/1.1 pooled keep-alive EOF deterministically.
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	hc := &http.Client{Transport: tr, Timeout: 2 * time.Second}
+
+	c, err := New(Config{
+		Servers:    []string{srv.URL + "/dns-query"},
+		HTTPClient: hc,
+		Timeout:    2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	q1 := query("doh-id.example", dns.TypeA)
+	q1.Id = 0x4242
+	resp1, err := c.Exchange(ctx, q1)
+	if err != nil {
+		t.Fatalf("first DoH Exchange: %v", err)
+	}
+	if resp1.Id != 0x4242 {
+		t.Fatalf("resp1.Id = %#x, want 0x4242", resp1.Id)
+	}
+	if !sawZeroID.Load() {
+		t.Fatal("DoH wire request did not use RFC 8484 ID=0")
+	}
+
+	// Second query reuses the pooled connection, hits abrupt close on hit #2,
+	// transparently redials on hit #3, and succeeds without error!
+	q2 := query("doh-retry.example", dns.TypeA)
+	q2.Id = 0x5151
+	resp2, err := c.Exchange(ctx, q2)
+	if err != nil {
+		t.Fatalf("stale pooled DoH conn did not transparently retry: %v", err)
+	}
+	if resp2.Id != 0x5151 || firstA(t, resp2) != "192.0.2.91" {
+		t.Fatalf("unexpected retry response: id=%#x ip=%s", resp2.Id, firstA(t, resp2))
+	}
+	if got := hits.Load(); got != 3 {
+		t.Fatalf("hits = %d, want 3 (1 prime + 1 stale EOF + 1 fresh retry)", got)
+	}
+}

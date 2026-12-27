@@ -453,6 +453,7 @@ func (s *Server) handleTPROXYUDP(conn *tproxy.UDPConn, packet []byte, src, dst n
 	if resp == nil {
 		return
 	}
+	truncateUDPResponse(req, resp)
 	out, err := resp.Pack()
 	if err != nil {
 		s.reportError(fmt.Errorf("server: pack tproxy response: %w", err))
@@ -611,12 +612,34 @@ func (s *Server) reportError(err error) {
 	}
 }
 
+// truncateUDPResponse enforces the client's UDP payload budget (512 bytes for
+// classic DNS, or the client's EDNS0 UDPSize clamped to [512, 4096]) and sets
+// TC=1 when records are trimmed so clients cleanly retry over TCP.
+func truncateUDPResponse(req, resp *dns.Msg) {
+	if req == nil || resp == nil {
+		return
+	}
+	maxSize := 512
+	if opt := req.IsEdns0(); opt != nil {
+		if sz := int(opt.UDPSize()); sz > maxSize {
+			if sz > 4096 {
+				sz = 4096
+			}
+			maxSize = sz
+		}
+	}
+	resp.Truncate(maxSize)
+}
+
 // ServeDNS implements dns.Handler.
 func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	if req == nil || len(req.Question) == 0 {
 		return
 	}
 	if resp := s.handle(req, w.RemoteAddr(), w.LocalAddr()); resp != nil {
+		if local := w.LocalAddr(); local != nil && strings.HasPrefix(local.Network(), "udp") {
+			truncateUDPResponse(req, resp)
+		}
 		_ = w.WriteMsg(resp)
 	}
 }

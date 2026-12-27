@@ -1215,3 +1215,39 @@ func TestBlockedResponseStormTTLBackoff(t *testing.T) {
 		t.Fatalf("PerAppMode blocked TTL = %+v, want 0", respPerApp)
 	}
 }
+
+func TestTruncateUDPResponseHonorsClassic512AndEDNS0(t *testing.T) {
+	makeLargeResp := func(req *dns.Msg) *dns.Msg {
+		resp := new(dns.Msg)
+		resp.SetReply(req)
+		for i := 0; i < 20; i++ {
+			resp.Answer = append(resp.Answer, &dns.TXT{
+				Hdr: dns.RR_Header{Name: req.Question[0].Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60},
+				Txt: []string{strings.Repeat("a", 60)},
+			})
+		}
+		return resp
+	}
+
+	// 1. Classic UDP client without EDNS0: truncated to <= 512 bytes with TC=1.
+	reqPlain := new(dns.Msg)
+	reqPlain.SetQuestion("big-txt.example.", dns.TypeTXT)
+	respPlain := makeLargeResp(reqPlain)
+	truncateUDPResponse(reqPlain, respPlain)
+	if !respPlain.Truncated {
+		t.Fatal("expected classic 512-byte UDP response to set TC=1")
+	}
+	if packed, err := respPlain.Pack(); err != nil || len(packed) > 512 {
+		t.Fatalf("packed classic UDP len = %d (err=%v), want <= 512", len(packed), err)
+	}
+
+	// 2. EDNS0 client advertising 2048 bytes: fits without truncation.
+	reqEDNS := new(dns.Msg)
+	reqEDNS.SetQuestion("big-txt.example.", dns.TypeTXT)
+	reqEDNS.SetEdns0(2048, false)
+	respEDNS := makeLargeResp(reqEDNS)
+	truncateUDPResponse(reqEDNS, respEDNS)
+	if respEDNS.Truncated {
+		t.Fatal("expected 2048-byte EDNS0 UDP response to fit without truncation")
+	}
+}
