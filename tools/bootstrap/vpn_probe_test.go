@@ -240,6 +240,64 @@ func TestRunVPNProbeJSONAndUsage(t *testing.T) {
 	}
 }
 
+func TestOwnTakeoverDetectionAndReportFlag(t *testing.T) {
+	v4 := []netfilterBackend{{name: "iptables", path: "/bin/iptables", family: "v4"}}
+	noNFT := func(string) (string, error) { return "", errors.New("no nft") }
+
+	t.Run("v4 redirect jump marks own_takeover present", func(t *testing.T) {
+		res := detectProxyConflictParallel(context.Background(), v4, func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) >= 4 && args[3] == "nat" {
+				return []byte("-P OUTPUT ACCEPT\n-A OUTPUT -j ADGUARD_REDIRECT_DNS\n"), nil
+			}
+			return []byte("-P PREROUTING ACCEPT\n"), nil
+		}, noNFT)
+		if res.Kind != conflictNone || res.OwnTakeover != "present" {
+			t.Fatalf("got %+v, want kind=none own_takeover=present", res)
+		}
+	})
+
+	t.Run("v4 tproxy jump marks own_takeover present", func(t *testing.T) {
+		res := detectProxyConflictParallel(context.Background(), v4, func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) >= 4 && args[3] == "mangle" {
+				return []byte("-P PREROUTING ACCEPT\n-A PREROUTING -j ADGUARD_TPROXY_DNS\n"), nil
+			}
+			return []byte("-P OUTPUT ACCEPT\n"), nil
+		}, noNFT)
+		if res.Kind != conflictNone || res.OwnTakeover != "present" {
+			t.Fatalf("got %+v, want kind=none own_takeover=present", res)
+		}
+	})
+
+	t.Run("both v4 tables readable without own jump marks own_takeover absent", func(t *testing.T) {
+		res := detectProxyConflictParallel(context.Background(), v4, func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+			return []byte("-P OUTPUT ACCEPT\n-P PREROUTING ACCEPT\n"), nil
+		}, noNFT)
+		if res.Kind != conflictNone || res.OwnTakeover != "absent" {
+			t.Fatalf("got %+v, want kind=none own_takeover=absent", res)
+		}
+		lineDefault := formatVPNProbeLineWithSpec(vpnProbeResult{Status: "absent", OwnTakeover: res.OwnTakeover}, vpnProbeSpec{})
+		if lineDefault != "absent" {
+			t.Fatalf("default line = %q, want absent", lineDefault)
+		}
+		lineReport := formatVPNProbeLineWithSpec(vpnProbeResult{Status: "absent", OwnTakeover: res.OwnTakeover}, vpnProbeSpec{ReportTakeover: true})
+		if lineReport != "absent|takeover_absent" {
+			t.Fatalf("report line = %q, want absent|takeover_absent", lineReport)
+		}
+	})
+
+	t.Run("unreadable v4 table leaves own_takeover empty", func(t *testing.T) {
+		res := detectProxyConflictParallel(context.Background(), v4, func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) >= 4 && args[3] == "mangle" {
+				return nil, errors.New("mangle unavailable")
+			}
+			return []byte("-P OUTPUT ACCEPT\n"), nil
+		}, noNFT)
+		if res.Kind != conflictNone || res.OwnTakeover != "" {
+			t.Fatalf("got %+v, want kind=none own_takeover empty", res)
+		}
+	})
+}
+
 type fakeExecFileInfo struct{ os.FileInfo }
 
 func (fakeExecFileInfo) IsDir() bool      { return false }

@@ -19,20 +19,22 @@ const (
 	defaultNetProxyCtl = "/data/adb/modules/netproxy/netproxyctl"
 )
 
-var errVPNProbeUsage = errors.New("usage: adblock-bootstrap vpn-probe [--sys-class-net DIR] [--netproxy-ctl PATH] [--json]")
+var errVPNProbeUsage = errors.New("usage: adblock-bootstrap vpn-probe [--sys-class-net DIR] [--netproxy-ctl PATH] [--report-takeover] [--json]")
 
 type vpnProbeSpec struct {
-	SysClassNet string
-	NetProxyCtl string
-	JSON        bool
+	SysClassNet    string
+	NetProxyCtl    string
+	ReportTakeover bool
+	JSON           bool
 }
 
 type vpnProbeResult struct {
-	Status   string `json:"status"` // "active" | "absent" | "unknown"
-	Reason   string `json:"reason,omitempty"`
-	Tunnel   string `json:"tunnel,omitempty"`
-	Conflict string `json:"conflict,omitempty"`
-	NetProxy string `json:"netproxy,omitempty"`
+	Status      string `json:"status"` // "active" | "absent" | "unknown"
+	Reason      string `json:"reason,omitempty"`
+	Tunnel      string `json:"tunnel,omitempty"`
+	Conflict    string `json:"conflict,omitempty"`
+	NetProxy    string `json:"netproxy,omitempty"`
+	OwnTakeover string `json:"own_takeover,omitempty"`
 }
 
 type vpnProbeDeps struct {
@@ -85,6 +87,8 @@ func parseVPNProbeArgs(args []string) (vpnProbeSpec, error) {
 				return spec, err
 			}
 			spec.NetProxyCtl = v
+		case "--report-takeover":
+			spec.ReportTakeover = true
 		case "--json":
 			spec.JSON = true
 		default:
@@ -110,8 +114,16 @@ func runVPNProbe(args []string, out io.Writer) error {
 		_, err = fmt.Fprintln(out, string(enc))
 		return err
 	}
-	_, err = fmt.Fprintln(out, formatVPNProbeLine(res))
+	_, err = fmt.Fprintln(out, formatVPNProbeLineWithSpec(res, spec))
 	return err
+}
+
+func formatVPNProbeLineWithSpec(res vpnProbeResult, spec vpnProbeSpec) string {
+	line := formatVPNProbeLine(res)
+	if spec.ReportTakeover && line == "absent" && res.OwnTakeover == "absent" {
+		return "absent|takeover_absent"
+	}
+	return line
 }
 
 func formatVPNProbeLine(res vpnProbeResult) string {
@@ -139,9 +151,11 @@ func probeVPN(ctx context.Context, spec vpnProbeSpec, deps vpnProbeDeps) vpnProb
 	}
 
 	var conflictKind string
+	var ownTakeover string
 	if deps.proxyConflict != nil {
 		conflict := deps.proxyConflict()
 		conflictKind = conflict.Kind
+		ownTakeover = conflict.OwnTakeover
 		if conflict.Kind == conflictTProxy || conflict.Kind == conflictNatDNS {
 			return vpnProbeResult{
 				Status:   "active",
@@ -184,9 +198,10 @@ func probeVPN(ctx context.Context, spec vpnProbeSpec, deps vpnProbeDeps) vpnProb
 		}
 	default:
 		return vpnProbeResult{
-			Status:   tunnelStatus,
-			Conflict: conflictKind,
-			NetProxy: npStatus,
+			Status:      tunnelStatus,
+			Conflict:    conflictKind,
+			NetProxy:    npStatus,
+			OwnTakeover: ownTakeover,
 		}
 	}
 }
