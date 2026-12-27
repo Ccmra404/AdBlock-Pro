@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -136,5 +137,153 @@ func TestDialContextReportsResolutionFailure(t *testing.T) {
 		t.Fatal("expected a resolution error")
 	} else if !strings.Contains(err.Error(), "missing.example") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestLookupHostSingleflightCoalescesConcurrentQueries(t *testing.T) {
+	queries := new(atomic.Int64)
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		queries.Add(1)
+		time.Sleep(40 * time.Millisecond)
+		resp := new(dns.Msg)
+		resp.SetReply(req)
+		if len(req.Question) > 0 && req.Question[0].Qtype == dns.TypeA {
+			resp.Answer = append(resp.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: req.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+				A:   net.ParseIP("192.0.2.55").To4(),
+			})
+		}
+		_ = w.WriteMsg(resp)
+	})
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &dns.Server{PacketConn: pc, Net: "udp", Handler: handler}
+	go func() { _ = srv.ActivateAndServe() }()
+	t.Cleanup(func() { _ = srv.Shutdown() })
+
+	r := New([]string{pc.LocalAddr().String()}, 2*time.Second)
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ips, err := r.LookupHost(context.Background(), "doh.concurrent.example")
+			if err != nil {
+				errs <- err
+				return
+			}
+			if len(ips) != 1 || ips[0].String() != "192.0.2.55" {
+				errs <- context.DeadlineExceeded
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent LookupHost failed: %v", err)
+	}
+	if got := queries.Load(); got != 2 {
+		t.Fatalf("singleflight queries = %d, want 2 (1 A + 1 AAAA)", got)
+	}
+}
+
+func TestResolveDoesNotStallOnDroppedAAAA(t *testing.T) {
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		if len(req.Question) == 0 {
+			return
+		}
+		if req.Question[0].Qtype == dns.TypeAAAA {
+			// Simulate blackholed AAAA response (never replies).
+			return
+		}
+		resp := new(dns.Msg)
+		resp.SetReply(req)
+		resp.Answer = append(resp.Answer, &dns.A{
+			Hdr: dns.RR_Header{Name: req.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.ParseIP("192.0.2.77").To4(),
+		})
+		_ = w.WriteMsg(resp)
+	})
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &dns.Server{PacketConn: pc, Net: "udp", Handler: handler}
+	go func() { _ = srv.ActivateAndServe() }()
+	t.Cleanup(func() { _ = srv.Shutdown() })
+
+	r := New([]string{pc.LocalAddr().String()}, 2*time.Second)
+	start := time.Now()
+	ips, err := r.LookupHost(context.Background(), "v4fast.example")
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("LookupHost: %v", err)
+	}
+	if len(ips) != 1 || ips[0].String() != "192.0.2.77" {
+		t.Fatalf("ips = %v, want [192.0.2.77]", ips)
+	}
+	if elapsed > 900*time.Millisecond {
+		t.Fatalf("resolve stalled %v waiting for dropped AAAA (want <= maxSiblingGrace)", elapsed)
+	}
+}
+
+func TestInterleaveAddrsAlternatesV4AndV6(t *testing.T) {
+	in := []net.IP{
+		net.ParseIP("192.0.2.1"),
+		net.ParseIP("192.0.2.2"),
+		net.ParseIP("2001:db8::1"),
+		net.ParseIP("2001:db8::2"),
+	}
+	got := interleaveAddrs(in, 6)
+	want := []string{"192.0.2.1", "2001:db8::1", "192.0.2.2", "2001:db8::2"}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d (%v)", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i].String() != want[i] {
+			t.Fatalf("got[%d] = %s, want %s", i, got[i], want[i])
+		}
+	}
+}
+
+func TestDialHappyEyeballsFallsOverFastOnStalledPrimaryIP(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+
+	// Seed cache with RFC 5737 blackhole IP first, reachable loopback second.
+	r := New(nil, 2*time.Second)
+	r.staggerDelay = 40 * time.Millisecond
+	r.mu.Lock()
+	r.cache["eyeballs.example"] = cacheEntry{
+		addrs:   []net.IP{net.ParseIP("192.0.2.1"), net.ParseIP("127.0.0.1")},
+		expires: time.Now().Add(time.Minute),
+	}
+	r.mu.Unlock()
+
+	start := time.Now()
+	conn, err := r.DialContext(context.Background(), "tcp", net.JoinHostPort("eyeballs.example", port))
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("DialContext failed: %v", err)
+	}
+	_ = conn.Close()
+	if elapsed > 800*time.Millisecond {
+		t.Fatalf("Happy Eyeballs failover took %v, expected fast staggered connect", elapsed)
 	}
 }
