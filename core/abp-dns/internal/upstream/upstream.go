@@ -146,9 +146,10 @@ type Client struct {
 }
 
 type inflightCall struct {
-	done chan struct{}
-	resp *dns.Msg
-	err  error
+	done    chan struct{}
+	waiters int
+	resp    *dns.Msg
+	err     error
 }
 
 // ErrClosed is returned after Close.
@@ -384,6 +385,7 @@ func (c *Client) exchangeCoalesced(ctx context.Context, req *dns.Msg) (*dns.Msg,
 	for {
 		c.inflightMu.Lock()
 		if call, ok := c.inflight[key]; ok {
+			call.waiters++
 			c.inflightMu.Unlock()
 			select {
 			case <-call.done:
@@ -423,15 +425,16 @@ func (c *Client) exchangeCoalesced(ctx context.Context, req *dns.Msg) (*dns.Msg,
 				}
 			}
 		}
-		// Store a detached copy for followers so the leader returning resp
-		// directly cannot race with follower Copy() reads.
-		if err == nil && resp != nil {
+		// Remove from map first so no new followers can attach, then only pay
+		// for a detached Copy() when at least one follower is actually waiting.
+		c.inflightMu.Lock()
+		hasWaiters := call.waiters > 0
+		delete(c.inflight, key)
+		c.inflightMu.Unlock()
+		if hasWaiters && err == nil && resp != nil {
 			call.resp = resp.Copy()
 		}
 		call.err = err
-		c.inflightMu.Lock()
-		delete(c.inflight, key)
-		c.inflightMu.Unlock()
 		close(call.done)
 
 		if err != nil {
@@ -1482,26 +1485,24 @@ func (e *endpoint) exchangeTLS(ctx context.Context, req *dns.Msg) (*dns.Msg, err
 		_ = conn.Close()
 		return nil, err
 	}
-	if resp != nil && resp.Id == req.Id {
-		e.putTLSConn(conn, gen)
-	} else {
+	if resp == nil || resp.Id != req.Id {
 		_ = conn.Close()
+		return nil, fmt.Errorf("upstream: mismatched DNS ID from %s", e.addr)
 	}
+	e.putTLSConn(conn, gen)
 	return resp, nil
 }
 
 func (e *endpoint) exchangeDoH(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
-	// RFC 8484 Section 4.1: DoH requests SHOULD use DNS ID 0.
-	wireReq := req
 	origID := req.Id
-	if origID != 0 {
-		copied := req.Copy()
-		copied.Id = 0
-		wireReq = copied
-	}
-	payload, err := wireReq.Pack()
+	payload, err := req.Pack()
 	if err != nil {
 		return nil, fmt.Errorf("upstream: pack DoH request: %w", err)
+	}
+	// RFC 8484 Section 4.1: DoH requests SHOULD use DNS ID 0. Patch the packed
+	// wire header in place to avoid deep-copying req on every DoH query.
+	if len(payload) >= 2 {
+		payload[0], payload[1] = 0, 0
 	}
 
 	var httpResp *http.Response
@@ -1535,6 +1536,7 @@ func (e *endpoint) exchangeDoH(ctx context.Context, req *dns.Msg) (*dns.Msg, err
 	}
 	defer httpResp.Body.Close()
 	if httpResp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(httpResp.Body, 4096))
 		return nil, fmt.Errorf("upstream: DoH status %d", httpResp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(httpResp.Body, 64*1024))
