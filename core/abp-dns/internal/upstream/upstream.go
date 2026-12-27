@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"sort"
 	"strings"
@@ -1483,19 +1484,46 @@ func (e *endpoint) exchangeTLS(ctx context.Context, req *dns.Msg) (*dns.Msg, err
 }
 
 func (e *endpoint) exchangeDoH(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
-	payload, err := req.Pack()
+	// RFC 8484 Section 4.1: DoH requests SHOULD use DNS ID 0.
+	wireReq := req
+	origID := req.Id
+	if origID != 0 {
+		copied := req.Copy()
+		copied.Id = 0
+		wireReq = copied
+	}
+	payload, err := wireReq.Pack()
 	if err != nil {
 		return nil, fmt.Errorf("upstream: pack DoH request: %w", err)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, e.url, bytes.NewReader(payload))
-	if err != nil {
-		return nil, fmt.Errorf("upstream: build DoH request: %w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/dns-message")
-	httpReq.Header.Set("Accept", "application/dns-message")
 
-	httpResp, err := e.http.Do(httpReq)
-	if err != nil {
+	var httpResp *http.Response
+	for attempt := 0; attempt < 2; attempt++ {
+		var reused atomic.Bool
+		traceCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				if info.Reused {
+					reused.Store(true)
+				}
+			},
+		})
+		httpReq, err := http.NewRequestWithContext(traceCtx, http.MethodPost, e.url, bytes.NewReader(payload))
+		if err != nil {
+			return nil, fmt.Errorf("upstream: build DoH request: %w", err)
+		}
+		httpReq.Header.Set("Content-Type", "application/dns-message")
+		httpReq.Header.Set("Accept", "application/dns-message")
+
+		httpResp, err = e.http.Do(httpReq)
+		if err == nil {
+			break
+		}
+		// Go's net/http does not auto-retry POST on a dead idle pooled socket
+		// (common after mobile NAT timeout). Redial once on a fresh socket.
+		if attempt == 0 && reused.Load() && ctx.Err() == nil {
+			e.http.CloseIdleConnections()
+			continue
+		}
 		return nil, fmt.Errorf("upstream: DoH request: %w", err)
 	}
 	defer httpResp.Body.Close()
@@ -1510,6 +1538,7 @@ func (e *endpoint) exchangeDoH(ctx context.Context, req *dns.Msg) (*dns.Msg, err
 	if err := resp.Unpack(body); err != nil {
 		return nil, fmt.Errorf("upstream: unpack DoH response: %w", err)
 	}
+	resp.Id = origID
 	return resp, nil
 }
 
