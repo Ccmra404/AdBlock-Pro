@@ -598,6 +598,23 @@ fun AdBlockProApp(
                                 repository.addPersonalDomain(isBlock = false, rawDomain = domain, applyNow = true)
                             }
                         },
+                        onAllowDomainForApp = { uid, appLabel, domain ->
+                            if (busyAction != null) return@HomeScreen
+                            busyAction = "app_rule"
+                            scope.launch {
+                                val (res, updated) = try {
+                                    repository.setAppScopedDomainRule(uid, appLabel, domain, true, appRules)
+                                } finally {
+                                    busyAction = null
+                                }
+                                if (updated != null) appRules = updated
+                                showMessage(
+                                    if (res.ok) "已对「$appLabel」放行 $domain"
+                                    else res.message,
+                                )
+                                if (res.ok) refreshOverview()
+                            }
+                        },
                         onInspectDomainInQueryLog = { domain ->
                             selectedUid = null
                             pendingQueryLogDomain = domain

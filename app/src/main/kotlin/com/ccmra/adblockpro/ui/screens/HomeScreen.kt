@@ -109,6 +109,7 @@ fun HomeScreen(
     onEnableIpv6Smart: () -> Unit = {},
     onInstallBundledCompanion: () -> Unit = {},
     onQuickAllowDomain: (String) -> Unit = {},
+    onAllowDomainForApp: ((Int, String, String) -> Unit)? = null,
     onInspectDomainInQueryLog: (String) -> Unit = {},
     onInspectUidInQueryLog: (Int) -> Unit = {},
     onEnsureInstalledApps: () -> Unit = {},
@@ -512,6 +513,17 @@ fun HomeScreen(
                                 selected = true,
                                 onClick = { onInspectDomainInQueryLog(topStorm.domain) },
                             )
+                            if (core?.hasCapability("app_rules") == true && topStorm.uid > 0 && onAllowDomainForApp != null) {
+                                FilterPillButton(
+                                    label = "仅此应用放行",
+                                    selected = false,
+                                    onClick = {
+                                        if (busyAction == null) {
+                                            onAllowDomainForApp(topStorm.uid, subject, topStorm.domain)
+                                        }
+                                    },
+                                )
+                            }
                             FilterPillButton(
                                 label = "调响应模式",
                                 selected = false,
