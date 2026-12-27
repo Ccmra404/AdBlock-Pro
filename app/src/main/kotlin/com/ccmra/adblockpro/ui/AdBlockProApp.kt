@@ -606,9 +606,17 @@ fun AdBlockProApp(
                         onAllowDomainForApp = { uid, appLabel, domain ->
                             if (busyAction != null) return@HomeScreen
                             busyAction = "app_rule"
+                            val pkgBinding = if (snapshot?.core?.hasCapability("app_rule_packages") == true) {
+                                com.ccmra.adblockpro.data.AppScopedRules.formatPackageBinding(
+                                    uid,
+                                    installedApps.firstOrNull { it.uid == uid }?.packageName,
+                                )
+                            } else {
+                                null
+                            }
                             scope.launch {
                                 val (res, updated) = try {
-                                    repository.setAppScopedDomainRule(uid, appLabel, domain, true, appRules)
+                                    repository.setAppScopedDomainRule(uid, appLabel, domain, true, appRules, pkgBinding)
                                 } finally {
                                     busyAction = null
                                 }
@@ -896,9 +904,17 @@ fun AdBlockProApp(
                         onSetAppScopedRule = { uid, appLabel, domain, allow ->
                             if (busyAction != null) return@ObserveAndListsScreen
                             busyAction = "app_rule"
+                            val pkgBinding = if (snapshot?.core?.hasCapability("app_rule_packages") == true) {
+                                com.ccmra.adblockpro.data.AppScopedRules.formatPackageBinding(
+                                    uid,
+                                    installedApps.firstOrNull { it.uid == uid }?.packageName,
+                                )
+                            } else {
+                                null
+                            }
                             scope.launch {
                                 val (res, updated) = try {
-                                    repository.setAppScopedDomainRule(uid, appLabel, domain, allow, appRules)
+                                    repository.setAppScopedDomainRule(uid, appLabel, domain, allow, appRules, pkgBinding)
                                 } finally {
                                     busyAction = null
                                 }

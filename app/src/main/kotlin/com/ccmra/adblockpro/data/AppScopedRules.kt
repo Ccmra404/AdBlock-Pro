@@ -106,26 +106,52 @@ object AppScopedRules {
         }
     }
 
-    fun buildSetPayload(uid: Int, rules: List<String>): String {
+    private val PACKAGE_NAME_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
+
+    /**
+     * Formats `<userId>:<packageName>` (matching `abp-dns` and `app-filter.sh`)
+     * for automatic UID rebinding across app reinstalls and backup restores.
+     */
+    fun formatPackageBinding(uid: Int, packageName: String?): String? {
+        if (uid <= 0) return null
+        val pkg = packageName?.trim().orEmpty()
+        if (pkg.isEmpty() || pkg.length > 255 || !PACKAGE_NAME_PATTERN.matches(pkg)) return null
+        val userId = uid / 100_000
+        if (userId < 0 || userId > 21_473) return null
+        return "$userId:$pkg"
+    }
+
+    fun buildSetPayload(uid: Int, rules: List<String>, packageBinding: String? = null): String {
         val sb = StringBuilder(64 + rules.size * 24)
-        sb.append("{\"uid\":").append(uid).append(",\"rules\":[")
+        sb.append("{\"uid\":").append(uid)
+        val pkg = packageBinding?.trim()?.takeIf { it.isNotEmpty() && rules.isNotEmpty() }
+        if (pkg != null) {
+            sb.append(",\"package\":\"")
+            appendJsonEscaped(sb, pkg)
+            sb.append('"')
+        }
+        sb.append(",\"rules\":[")
         rules.forEachIndexed { idx, rule ->
             if (idx > 0) sb.append(',')
             sb.append('"')
-            for (ch in rule) {
-                when (ch) {
-                    '"' -> sb.append("\\\"")
-                    '\\' -> sb.append("\\\\")
-                    '\n' -> sb.append("\\n")
-                    '\r' -> sb.append("\\r")
-                    '\t' -> sb.append("\\t")
-                    else -> sb.append(ch)
-                }
-            }
+            appendJsonEscaped(sb, rule)
             sb.append('"')
         }
         sb.append("]}")
         return sb.toString()
+    }
+
+    private fun appendJsonEscaped(sb: StringBuilder, text: String) {
+        for (ch in text) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> sb.append(ch)
+            }
+        }
     }
 
     private fun parseJsonStringArray(src: String, start: Int, end: Int): List<String> {
