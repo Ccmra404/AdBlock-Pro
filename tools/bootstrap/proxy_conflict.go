@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -82,7 +83,106 @@ func probeProxyConflict() proxyConflictResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	backends := discoverNetfilterBackends(exec.LookPath, filepath.EvalSymlinks)
-	return detectProxyConflict(ctx, backends, runNetfilterCommand, exec.LookPath)
+	return detectProxyConflictParallel(ctx, backends, runNetfilterCommand, exec.LookPath)
+}
+
+// detectProxyConflictParallel runs the independent mangle/nat/nft table dumps
+// concurrently so the 5-second watchdog probe avoids paying 4+ sequential
+// netfilter fork latencies, while preserving the exact deterministic priority
+// order of detectProxyConflictWithLookPath (mangle TPROXY > nat DNS > nft).
+func detectProxyConflictParallel(
+	ctx context.Context,
+	backends []netfilterBackend,
+	run func(context.Context, string, ...string) ([]byte, error),
+	lookPath func(string) (string, error),
+) proxyConflictResult {
+	type dumpResult struct {
+		out []byte
+		err error
+	}
+	mangleRes := make([]dumpResult, len(backends))
+	natRes := make([]dumpResult, len(backends))
+
+	var nftPath string
+	if lookPath != nil && ctx.Err() == nil {
+		if p, err := lookPath("nft"); err == nil && p != "" {
+			nftPath = p
+		}
+	}
+	var nftRes dumpResult
+
+	var wg sync.WaitGroup
+	for i, b := range backends {
+		wg.Add(2)
+		go func(idx int, bin string) {
+			defer wg.Done()
+			out, err := run(ctx, bin, "-w", "1", "-t", "mangle", "-S")
+			mangleRes[idx] = dumpResult{out: out, err: err}
+		}(i, b.path)
+		go func(idx int, bin string) {
+			defer wg.Done()
+			out, err := run(ctx, bin, "-w", "1", "-t", "nat", "-S")
+			natRes[idx] = dumpResult{out: out, err: err}
+		}(i, b.path)
+	}
+	if nftPath != "" {
+		wg.Add(1)
+		go func(bin string) {
+			defer wg.Done()
+			out, err := run(ctx, bin, "list", "ruleset")
+			nftRes = dumpResult{out: out, err: err}
+		}(nftPath)
+	}
+	wg.Wait()
+
+	base := proxyConflictResult{Kind: conflictNone}
+	if len(backends) > 0 {
+		seenOK := false
+		for i, b := range backends {
+			if mangleRes[i].err != nil {
+				if ctx.Err() != nil {
+					return proxyConflictResult{Kind: conflictUnknown}
+				}
+				continue
+			}
+			seenOK = true
+			if chain, ok := findReachableRule(string(mangleRes[i].out), ownMangleChains, nil, isTProxyRule); ok {
+				return proxyConflictResult{
+					Kind:    conflictTProxy,
+					Backend: b.name,
+					Family:  b.family,
+					Chain:   chain,
+				}
+			}
+		}
+		for i, b := range backends {
+			if natRes[i].err != nil {
+				if ctx.Err() != nil {
+					return proxyConflictResult{Kind: conflictUnknown}
+				}
+				continue
+			}
+			seenOK = true
+			if chain, ok := findReachableRule(string(natRes[i].out), ownNatChains, ignoredNatChains, isNatDNSHijackRule); ok {
+				return proxyConflictResult{
+					Kind:    conflictNatDNS,
+					Backend: b.name,
+					Family:  b.family,
+					Chain:   chain,
+				}
+			}
+		}
+		if ctx.Err() != nil || !seenOK {
+			base = proxyConflictResult{Kind: conflictUnknown}
+		}
+	}
+
+	if nftPath != "" && nftRes.err == nil && ctx.Err() == nil {
+		if res := parseNFTRuleset(string(nftRes.out)); res.Kind != conflictNone {
+			return res
+		}
+	}
+	return base
 }
 
 func runNetfilterCommand(ctx context.Context, bin string, args ...string) ([]byte, error) {
