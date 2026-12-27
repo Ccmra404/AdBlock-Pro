@@ -721,6 +721,16 @@ function privateDnsBanner(s = state.status) {
     : '系统私人 DNS 处于自动模式，部分应用会改用加密解析，绕过本模块。';
   return `<div class="notice warn private-dns" role="alert">${icon('info')}<span><b>系统私人 DNS 已开启。</b>${esc(detail)}关闭后过滤才能覆盖全部应用。<button class="btn btn-plain" data-action="disable-private-dns" ${state.busy ? 'disabled' : ''}>一键关闭系统私人 DNS</button></span></div>`;
 }
+function retryStormBanner(s = state.status) {
+  const storms = Array.isArray(s?.dns_stats_json?.retry_storms) ? s.dns_stats_json.retry_storms : [];
+  const top = storms.find(item => item && typeof item.domain === 'string' && item.domain && Number(item.count) > 0);
+  if (!top) return '';
+  const uid = Number(top.uid);
+  const subject = Number.isSafeInteger(uid) && uid > 0 ? `UID ${uid}` : '某应用';
+  const windowSec = Number.isFinite(Number(top.window_seconds)) && Number(top.window_seconds) > 0 ? Number(top.window_seconds) : 60;
+  const extra = storms.length > 1 ? `（另有 ${storms.length - 1} 项）` : '';
+  return `<div class="notice warn retry-storm-banner" role="alert">${icon('info')}<span><b>检测到高频重试（可能增加耗电）。</b>${esc(subject)} 近 ${windowSec} 秒重复请求被拦域名 <code>${esc(top.domain)}</code> 共 ${fmt(Number(top.count))} 次${esc(extra)}。可到「设置 → 拦截与缓存策略」切换响应模式（如 NXDOMAIN）或查看日志。</span></div>`;
+}
 
 // ------------------------------------------------------------ notices ----
 // The channel itself lives in the module (scripts/notice.sh, fetched through
@@ -1023,6 +1033,7 @@ function homePage() {
   return `${heading('总览')}
     <div class="stack">
       ${privateDnsBanner(s)}
+      <div data-retry-storm-slot>${retryStormBanner(s)}</div>
       <section class="panel hero" data-tone="${tone}" aria-labelledby="overview-status">
         <span class="hero-symbol" data-kind="${kind}" aria-hidden="true">${heroCrest(kind)}</span>
         <div class="hero-top">
@@ -1159,6 +1170,8 @@ function buildUnifiedSubscriptions() {
       const enabled = filter.enabled === true;
       const pendingRemove = Boolean(sourceUrl && pendingRemoveSet.has(sourceUrl));
       const rulesCount = filter.rules_count != null && Number.isFinite(Number(filter.rules_count)) ? Number(filter.rules_count) : null;
+      const duplicateRules = filter.duplicate_rules != null && Number.isFinite(Number(filter.duplicate_rules)) && Number(filter.duplicate_rules) > 0 ? Number(filter.duplicate_rules) : 0;
+      const filterId = filter.id != null && Number.isSafeInteger(Number(filter.id)) ? String(Number(filter.id)) : '';
       const loadStatus = typeof filter.status === 'string' ? filter.status : '';
       const lastUpdated = typeof filter.last_updated === 'string' && filter.last_updated.trim() ? filter.last_updated.trim() : '';
       knownUrls.add(url);
@@ -1168,6 +1181,7 @@ function buildUnifiedSubscriptions() {
       }
       items.push({
         key: `agh:${filter.list}:${url}`,
+        id: filterId,
         url,
         sourceUrl,
         rawAddress,
@@ -1178,6 +1192,7 @@ function buildUnifiedSubscriptions() {
         list: filter.list,
         name: filter.name || sourceMeta?.label || url,
         rulesCount,
+        duplicateRules,
         loadStatus,
         lastUpdated,
         origin: isLocalMirror ? 'module' : 'external',
@@ -1260,6 +1275,7 @@ function externalSubscriptionsSignature() {
     Boolean(state.status),
     state.status?.module_source_map || '',
     state.status?.dns_filter_json || null,
+    state.status?.dns_stats_json?.filter_hits || null,
     state.sources || [],
     state.pendingSourceAdds || [],
     state.pendingSourceReplaces || [],
@@ -1275,6 +1291,9 @@ function externalSubscriptionsSignature() {
 function externalSubscriptionsMarkup() {
   const sig = externalSubscriptionsSignature();
   const { listReadable, items } = buildUnifiedSubscriptions();
+  const filterHitsMap = state.status?.dns_stats_json?.filter_hits && typeof state.status.dns_stats_json.filter_hits === 'object'
+    ? state.status.dns_stats_json.filter_hits
+    : null;
   const heading = `<div class="sub-list-head"><h2 class="section-title group-title">我的订阅</h2><span class="list-count" data-sub-count>${items.length} 项</span></div>`;
   const sourceWarning = state.sourceError ? `<p class="notice warn">模块来源状态读取失败：${esc(state.sourceError)}；部分待更新或映射状态可能未完整显示。</p>` : '';
   if (!listReadable && !items.length) {
@@ -1290,6 +1309,9 @@ function externalSubscriptionsMarkup() {
     const loadNote = subscriptionLoadNote(item);
     if (loadNote) metaParts.push(loadNote);
     else if (item.rulesCount !== null) metaParts.push(`${fmt(item.rulesCount)} ${item.list === 'rewrite' ? '条映射' : '条规则'}`);
+    if (item.enabled && item.duplicateRules > 0) metaParts.push(`已去重 ${fmt(item.duplicateRules)} 条`);
+    const weeklyHits = item.enabled && item.id && filterHitsMap && Number.isFinite(Number(filterHitsMap[item.id])) ? Number(filterHitsMap[item.id]) : null;
+    if (weeklyHits !== null && weeklyHits > 0) metaParts.push(`本周命中 ${fmt(weeklyHits)} 次`);
     const updatedText = formatSubscriptionTime(item.lastUpdated);
     if (updatedText) metaParts.push(`更新于 ${updatedText}`);
     else if (item.status === 'pending_remove') metaParts.push(item.registered ? 'AdBlockPro DNS 尚未移除，待完成删除' : 'AdBlockPro DNS 已移除，待完成模块目录清理');
@@ -1508,14 +1530,31 @@ function rulesUpdateClock(seconds) {
   const date = new Date(value * 1000);
   return `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
+function totalDuplicateRuleCount(status = state.status) {
+  const f = status?.dns_filter_json;
+  if (!f || typeof f !== 'object') return 0;
+  let sum = 0;
+  for (const key of ['filters', 'whitelist_filters', 'rewrite_filters']) {
+    const list = Array.isArray(f[key]) ? f[key] : [];
+    for (const item of list) {
+      if (item && item.enabled === true && Number.isFinite(Number(item.duplicate_rules)) && Number(item.duplicate_rules) > 0) {
+        sum += Number(item.duplicate_rules);
+      }
+    }
+  }
+  return sum;
+}
 function subscriptionHeaderSubtitle(status = state.status) {
   const clock = rulesUpdateClock(status?.last_update);
-  return clock ? `更新于 ${clock}` : '点击全部更新拉取最新规则';
+  const base = clock ? `更新于 ${clock}` : '点击全部更新拉取最新规则';
+  const dup = totalDuplicateRuleCount(status);
+  return dup > 0 ? `${base} · 已自动去重 ${fmt(dup)} 条` : base;
 }
 function syncRulesSummaryMetrics() {
   const items = buildUnifiedSubscriptions().items;
   const enabled = items.filter(item => item.enabled).length;
   setText('[data-rules-pill]', `已启用 ${enabled} / ${items.length}`);
+  setText('[data-rules-subtitle]', subscriptionHeaderSubtitle());
 }
 function rulesPage() {
   const autoUpdateText = state.status?.auto_update !== 'off' ? '已开启' : '已关闭';
@@ -3017,6 +3056,11 @@ function syncStatusView() {
     const symbol = $('.hero-symbol');
     if (symbol) {
       if (symbol.dataset.kind !== kind) { symbol.innerHTML = heroCrest(kind); symbol.dataset.kind = kind; }
+    }
+    const stormSlot = $('[data-retry-storm-slot]');
+    if (stormSlot) {
+      const stormHtml = retryStormBanner(s);
+      if (stormSlot.innerHTML !== stormHtml) stormSlot.innerHTML = stormHtml;
     }
     const badge = $('[data-hero-badge]');
     const badgeLabel = heroBadgeLabel(tone);
