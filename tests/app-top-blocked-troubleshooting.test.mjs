@@ -53,10 +53,11 @@ test('ObserveAndListsScreen consumes pending domain once and switches to live qu
 
   const start = observeScreen.indexOf('LaunchedEffect(pendingQueryLogToken, pendingQueryLogDomain)');
   assert.ok(start > 0, 'pending query log LaunchedEffect must exist');
-  const effect = observeScreen.slice(start, start + 600);
+  const effect = observeScreen.slice(start, start + 900);
   assert.match(effect, /observeMode = 1/);
   assert.match(effect, /liveSearch = target/);
   assert.match(effect, /liveVerdict = VerdictFilter\.ALL/);
+  assert.match(effect, /onSearchQueryLog\?\.invoke\(target, false\)/);
   assert.match(effect, /if \(queryLogEnabled != false\) onRefreshQueryLog\(\)/);
   assert.match(effect, /onConsumePendingQueryLogDomain\(\)/);
 

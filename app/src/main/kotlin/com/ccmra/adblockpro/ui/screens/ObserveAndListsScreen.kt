@@ -369,7 +369,7 @@ fun ObserveAndListsScreen(
         showAdLeakAppPicker = false
         observeMode = 1
         liveSearch = target
-        lastServerQuerySearch = target.lowercase(java.util.Locale.US)
+        lastServerQuerySearch = com.ccmra.adblockpro.data.normalizeQueryLogSearch(target)
         liveVerdict = VerdictFilter.ALL
         onSelectQueryLogVerdict(null, false)
         onSearchQueryLog?.invoke(target, false)
