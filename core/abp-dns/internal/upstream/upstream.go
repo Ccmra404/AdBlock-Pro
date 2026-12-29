@@ -1091,6 +1091,22 @@ func (c *Client) CacheLen() int {
 	return c.cache.Len()
 }
 
+// SaveCache persists a bounded warm-cache snapshot when caching is enabled.
+func (c *Client) SaveCache(path string) error {
+	if c == nil || c.cache == nil || c.closed.Load() {
+		return nil
+	}
+	return c.cache.SaveToFile(path)
+}
+
+// LoadCache restores unexpired entries from a previous warm-cache snapshot.
+func (c *Client) LoadCache(path string) int {
+	if c == nil || c.cache == nil || c.closed.Load() {
+		return 0
+	}
+	return c.cache.LoadFromFile(path)
+}
+
 // Close releases resources and waits for background optimistic refreshes to
 // finish or be cancelled. The client must not be used afterwards.
 func (c *Client) Close() error {

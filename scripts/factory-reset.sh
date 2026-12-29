@@ -227,6 +227,7 @@ reset_defaults() {
     fail_after_stop 'Cannot mark the default personal filter as installed.'
 
   echo '[进度] 启动默认 DNS 服务…'
+  rm -f "$AGH/warm-cache.bin"
   "$BB" sh "$TOOL" start || fail_after_stop 'Fresh DNS configuration did not start; previous settings were restored.'
   stopped=0
   rm -rf "$stage"

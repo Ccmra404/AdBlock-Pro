@@ -282,6 +282,10 @@ func run(args []string) error {
 	}
 	var clientPtr atomic.Pointer[upstream.Client]
 	clientPtr.Store(client)
+	cacheSnapshotPath := filepath.Join(filepath.Dir(*configPath), "warm-cache.bin")
+	if n := client.LoadCache(cacheSnapshotPath); n > 0 {
+		log.Printf("dns cache: restored %d warm entries from snapshot", n)
+	}
 
 	qlog := querylog.New(cfg.QueryLog.Size)
 	qlog.Configure(querylog.Settings{
@@ -308,6 +312,9 @@ func run(args []string) error {
 			case <-ticker.C:
 				if err := qlog.SaveStats(statsPath); err != nil {
 					logStatsSaveError(err)
+				}
+				if cur := clientPtr.Load(); cur != nil {
+					_ = cur.SaveCache(cacheSnapshotPath)
 				}
 			}
 		}
@@ -399,12 +406,14 @@ func run(args []string) error {
 		if c := clientPtr.Load(); c != nil {
 			c.ClearCache()
 		}
+		_ = os.Remove(cacheSnapshotPath)
 		return count, nil
 	}
 	networkReset := func() {
 		if c := clientPtr.Load(); c != nil {
 			c.ResetNetwork()
 		}
+		_ = os.Remove(cacheSnapshotPath)
 	}
 
 	listen := *controlAddr
@@ -485,6 +494,7 @@ func run(args []string) error {
 			}
 			old := clientPtr.Swap(next)
 			srv.SetUpstream(next)
+			_ = os.Remove(cacheSnapshotPath)
 			if old != nil {
 				old.ClearCache()
 				time.AfterFunc(30*time.Second, func() { _ = old.Close() })
@@ -501,6 +511,7 @@ func run(args []string) error {
 			if c := clientPtr.Load(); c != nil {
 				c.ClearCache()
 			}
+			_ = os.Remove(cacheSnapshotPath)
 		},
 		UpstreamHealth: func() []upstream.EndpointHealth {
 			if c := clientPtr.Load(); c != nil {
@@ -622,7 +633,10 @@ func run(args []string) error {
 	dnsCtx, cancelDNS := context.WithTimeout(context.Background(), 2*time.Second)
 	dnsErr := srv.Shutdown(dnsCtx)
 	cancelDNS()
-	client.Close()
+	if cur := clientPtr.Load(); cur != nil {
+		_ = cur.SaveCache(cacheSnapshotPath)
+		_ = cur.Close()
+	}
 	// Remove the rules before the fail-open TUN disappears, so a partially
 	// removed rule set can never point at a device that no longer exists.
 	if *tproxyListen != "" {
