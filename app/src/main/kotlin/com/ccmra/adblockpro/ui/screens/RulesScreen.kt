@@ -1102,12 +1102,13 @@ private fun RuleHealthCard(
                                     color = tokens.onCanvasSecondary,
                                 )
                             }
-                            if (item.canDisable) {
+                            val disableTarget = item.subscription
+                            if (item.canDisable && disableTarget != null) {
                                 FilterPillButton(
                                     label = "停用",
                                     selected = false,
                                     enabled = enabled,
-                                    onClick = { onDisable(item.subscription) },
+                                    onClick = { onDisable(disableTarget) },
                                 )
                             }
                         }
