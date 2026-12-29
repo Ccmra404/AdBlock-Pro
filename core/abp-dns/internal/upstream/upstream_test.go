@@ -2323,3 +2323,84 @@ func TestExchangeCoalescedConcurrentFollowersPreserveDistinctIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestDoHResetNetworkRotatesActiveHTTP2Client(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var reqCount atomic.Int32
+
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read", http.StatusBadRequest)
+			return
+		}
+		var req dns.Msg
+		if err := req.Unpack(raw); err != nil {
+			http.Error(w, "unpack", http.StatusBadRequest)
+			return
+		}
+		n := reqCount.Add(1)
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		resp := answerA(&req, "192.0.2.88", 60)
+		wire, _ := resp.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(wire)
+	}))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+
+	c, err := New(Config{
+		Servers:   []string{ts.URL + "/dns-query"},
+		Timeout:   2 * time.Second,
+		TLSConfig: &tls.Config{InsecureSkipVerify: true},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	ep := c.servers[0]
+	before := ep.httpClient.Load()
+	tr, ok := before.Transport.(*http.Transport)
+	if !ok || tr.HTTP2 == nil || tr.HTTP2.SendPingTimeout <= 0 || tr.HTTP2.PingTimeout <= 0 {
+		t.Fatalf("expected DoH transport with HTTP2 ping timeouts configured, got %+v", before.Transport)
+	}
+
+	// Keep one HTTP/2 stream actively in flight while ResetNetwork runs:
+	// CloseIdleConnections alone would keep the old HTTP/2 ClientConn in the pool,
+	// whereas rotating swaps in a fresh http.Client immediately.
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Exchange(context.Background(), query("inflight-h2.example", dns.TypeA))
+		done <- err
+	}()
+	<-started
+
+	c.ResetNetwork()
+	after := ep.httpClient.Load()
+	if after == before {
+		t.Fatal("ResetNetwork did not rotate DoH http.Client away from active HTTP/2 transport")
+	}
+
+	// A new query must succeed immediately on the rotated client while the old
+	// in-flight stream is still blocked on the retired transport.
+	resp, err := c.Exchange(context.Background(), query("fresh-after-reset.example", dns.TypeA))
+	if err != nil {
+		close(release)
+		t.Fatalf("Exchange after ResetNetwork: %v", err)
+	}
+	if got := firstA(t, resp); got != "192.0.2.88" {
+		close(release)
+		t.Fatalf("A = %s, want 192.0.2.88", got)
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("in-flight query on retired transport failed: %v", err)
+	}
+}

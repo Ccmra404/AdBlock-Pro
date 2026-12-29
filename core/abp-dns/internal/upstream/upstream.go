@@ -1106,10 +1106,10 @@ func (c *Client) Close() error {
 		}
 		c.bgWG.Wait()
 		for _, ep := range c.servers {
-			ep.resetConnections()
+			ep.closeConnections()
 		}
 		for _, ep := range c.fallbacks {
-			ep.resetConnections()
+			ep.closeConnections()
 		}
 		c.ClearCache()
 	})
@@ -1136,9 +1136,10 @@ type endpoint struct {
 	addr    string
 	url     string
 	timeout time.Duration
-	udp     *dns.Client
-	stream  *dns.Client
-	http    *http.Client
+	udp           *dns.Client
+	stream        *dns.Client
+	httpClient    atomic.Pointer[http.Client]
+	newHTTPClient func() *http.Client
 	// dialer is the marked dialer of the endpoint (Control is nil when the
 	// SO_MARK option is disabled).
 	dialer *net.Dialer
@@ -1271,19 +1272,18 @@ func newEndpoint(raw string, cfg Config, timeout time.Duration) (*endpoint, erro
 		if u.Path == "" || u.Path == "/" {
 			u.Path = "/dns-query"
 		}
-		hc := cfg.HTTPClient
-		if hc == nil {
-			transport := &http.Transport{
-				TLSClientConfig:     cloneTLSConfig(cfg.TLSConfig),
-				ForceAttemptHTTP2:   true,
-				MaxIdleConnsPerHost: 4,
-				IdleConnTimeout:     60 * time.Second,
-				TLSHandshakeTimeout: timeout,
-				DialContext:         cfg.dialContext(timeout),
+		ep := &endpoint{raw: raw, kind: endpointHTTPS, url: u.String(), timeout: timeout, dialer: dialer}
+		if cfg.HTTPClient != nil {
+			ep.httpClient.Store(cfg.HTTPClient)
+		} else {
+			baseTLS := cloneTLSConfig(cfg.TLSConfig)
+			dialCtx := cfg.dialContext(timeout)
+			ep.newHTTPClient = func() *http.Client {
+				return buildDoHClient(baseTLS, timeout, dialCtx)
 			}
-			hc = &http.Client{Transport: transport, Timeout: timeout}
+			ep.httpClient.Store(ep.newHTTPClient())
 		}
-		return &endpoint{raw: raw, kind: endpointHTTPS, url: u.String(), timeout: timeout, http: hc, dialer: dialer}, nil
+		return ep, nil
 
 	case strings.HasPrefix(lower, "tls://"):
 		addr := ensurePort(raw[len("tls://"):], "853")
@@ -1336,18 +1336,76 @@ func newUDPEndpoint(raw, addr string, timeout time.Duration, dialer *net.Dialer)
 	}
 }
 
+func buildDoHClient(tlsCfg *tls.Config, timeout time.Duration, dialCtx func(context.Context, string, string) (net.Conn, error)) *http.Client {
+	transport := &http.Transport{
+		TLSClientConfig:     cloneTLSConfig(tlsCfg),
+		ForceAttemptHTTP2:   true,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     30 * time.Second,
+		TLSHandshakeTimeout: timeout,
+		DialContext:         dialCtx,
+		HTTP2: &http.HTTP2Config{
+			// Health-check idle HTTP/2 sockets before mobile NAT silently drops
+			// them, and close stale sockets cleanly within 30s to avoid Doze wakeups.
+			SendPingTimeout:  15 * time.Second,
+			PingTimeout:      3 * time.Second,
+			WriteByteTimeout: timeout,
+		},
+	}
+	return &http.Client{Transport: transport, Timeout: timeout}
+}
+
+// rotateHTTPClient atomically replaces the DoH http.Client with a fresh
+// transport when rotating past a dead/switched network. Unlike
+// CloseIdleConnections alone, rotating guarantees new queries and retries
+// never multiplex back onto a zombie HTTP/2 socket that still has in-flight
+// streams from other goroutines.
+func (e *endpoint) rotateHTTPClient(failed *http.Client) {
+	if e == nil {
+		return
+	}
+	cur := e.httpClient.Load()
+	if cur == nil {
+		return
+	}
+	if failed != nil && cur != failed {
+		return
+	}
+	if e.newHTTPClient == nil {
+		cur.CloseIdleConnections()
+		return
+	}
+	next := e.newHTTPClient()
+	if e.httpClient.CompareAndSwap(cur, next) {
+		cur.CloseIdleConnections()
+	} else {
+		next.CloseIdleConnections()
+	}
+}
+
+// closeConnections releases idle pools during shutdown without allocating new transports.
+func (e *endpoint) closeConnections() {
+	if e == nil {
+		return
+	}
+	if cur := e.httpClient.Load(); cur != nil {
+		cur.CloseIdleConnections()
+	}
+	e.dropTLSConns()
+}
+
 // resetConnections drops idle keep-alive connections held by the endpoint
-// (both DoH HTTP transport pools and pooled DoT TLS sockets) so the next
-// exchange dials through the current network instead of a dead one.
+// (rotating DoH HTTP transport pools and closing pooled DoT TLS sockets) so
+// the next exchange dials through the current network instead of a dead one.
 func (e *endpoint) resetConnections() {
 	if e == nil {
 		return
 	}
-	if e.http != nil {
-		// http.Client.CloseIdleConnections closes the idle connections of the
-		// client's transport, including a caller-supplied one.
-		e.http.CloseIdleConnections()
-	}
+	e.rotateHTTPClient(nil)
+	e.dropTLSConns()
+}
+
+func (e *endpoint) dropTLSConns() {
 	e.tlsPoolMu.Lock()
 	e.tlsGen++
 	stale := e.tlsPool
@@ -1522,14 +1580,19 @@ func (e *endpoint) exchangeDoH(ctx context.Context, req *dns.Msg) (*dns.Msg, err
 		httpReq.Header.Set("Content-Type", "application/dns-message")
 		httpReq.Header.Set("Accept", "application/dns-message")
 
-		httpResp, err = e.http.Do(httpReq)
+		hc := e.httpClient.Load()
+		if hc == nil {
+			return nil, errors.New("upstream: nil DoH client")
+		}
+		httpResp, err = hc.Do(httpReq)
 		if err == nil {
 			break
 		}
 		// Go's net/http does not auto-retry POST on a dead idle pooled socket
-		// (common after mobile NAT timeout). Redial once on a fresh socket.
+		// (common after mobile NAT timeout), and CloseIdleConnections alone will
+		// not evict a zombie HTTP/2 socket with sibling in-flight streams.
 		if attempt == 0 && reused.Load() && ctx.Err() == nil {
-			e.http.CloseIdleConnections()
+			e.rotateHTTPClient(hc)
 			continue
 		}
 		return nil, fmt.Errorf("upstream: DoH request: %w", err)
