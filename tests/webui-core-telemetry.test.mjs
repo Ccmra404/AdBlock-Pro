@@ -14,3 +14,13 @@ test('WebUI surfaces duplicate_rules, filter_hits, and retry_storms from existin
   assert.match(appJs, /本周命中 \$\{fmt\(weeklyHits\)\} 次/);
   assert.doesNotMatch(appJs.slice(appJs.indexOf('function retryStormBanner('), appJs.indexOf('function retryStormBanner(') + 900), /%|拦截率/);
 });
+
+test('WebUI warns when 5+ block subscriptions or broken caches are active without extra shell calls or %', () => {
+  const start = appJs.indexOf('function subscriptionHealthWarningMarkup(');
+  assert.ok(start >= 0, 'expected subscriptionHealthWarningMarkup helper');
+  const snippet = appJs.slice(start, start + 1100);
+  assert.match(snippet, /enabledBlocks\.length >= 5/);
+  assert.match(snippet, /data-sub-health-warn/);
+  assert.match(snippet, /cache_missing|parse_error/);
+  assert.doesNotMatch(snippet, /%|拦截率/);
+});

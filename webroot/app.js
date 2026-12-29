@@ -1288,6 +1288,20 @@ function externalSubscriptionsSignature() {
     state.subscriptionEditKey || '',
   ]));
 }
+function subscriptionHealthWarningMarkup(items) {
+  const enabledBlocks = items.filter(item => item.enabled && item.list !== 'allow' && item.list !== 'rewrite' && item.status !== 'pending_remove');
+  const brokenCount = items.filter(item => item.enabled && (item.loadStatus === 'cache_missing' || item.loadStatus === 'parse_error')).length;
+  const notices = [];
+  if (brokenCount > 0) {
+    notices.push(`检测到 ${brokenCount} 个订阅缓存缺失或解析失败，建议点击「全部更新」修复。`);
+  }
+  if (enabledBlocks.length >= 5) {
+    const dupSum = enabledBlocks.reduce((acc, item) => acc + (Number(item.duplicateRules) > 0 ? Number(item.duplicateRules) : 0), 0);
+    const dupNote = dupSum > 0 ? `（跨订阅已去重 ${fmt(dupSum)} 条）` : '';
+    notices.push(`当前已启用 ${enabledBlocks.length} 个拦截订阅${dupNote}，过多规则叠加会显著增加内存与常用应用误杀风险，建议精简至 2–3 个主力订阅。`);
+  }
+  return notices.length ? `<p class="notice warn" data-sub-health-warn>${esc(notices.join(' '))}</p>` : '';
+}
 function externalSubscriptionsMarkup() {
   const sig = externalSubscriptionsSignature();
   const { listReadable, items } = buildUnifiedSubscriptions();
@@ -1296,6 +1310,7 @@ function externalSubscriptionsMarkup() {
     : null;
   const heading = `<div class="sub-list-head"><h2 class="section-title group-title">我的订阅</h2><span class="list-count" data-sub-count>${items.length} 项</span></div>`;
   const sourceWarning = state.sourceError ? `<p class="notice warn">模块来源状态读取失败：${esc(state.sourceError)}；部分待更新或映射状态可能未完整显示。</p>` : '';
+  const healthWarning = subscriptionHealthWarningMarkup(items);
   if (!listReadable && !items.length) {
     return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}${sourceWarning}<div class="empty-state">${state.status ? '暂时无法读取完整订阅状态；为避免显示错误数据，请检查 DNS 核心和管理接口。' : '尚未读取 AdBlockPro DNS 订阅。'}</div></section>`;
   }
@@ -1336,7 +1351,7 @@ function externalSubscriptionsMarkup() {
     </div>`;
   }).join('');
   const content = rows || '<div class="empty-state">暂无已添加的规则订阅，可点击上方「添加」从推荐规则或自定义 HTTPS 链接加入。</div>';
-  return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}${sourceWarning}${!listReadable ? '<p class="notice warn">AdBlockPro DNS 接口暂不可读，当前仅展示待应用的模块订阅。</p>' : ''}<div class="source-list m3-group">${content}</div><p class="field-help">长按订阅或点击「管理」可查看详情、改名、修改链接、复制原始地址或删除。个人名单与共享抓包规则在「名单」页单独管理。</p></section>`;
+  return `<section id="external-subscriptions" data-sub-sig="${esc(sig)}">${heading}${sourceWarning}${healthWarning}${!listReadable ? '<p class="notice warn">AdBlockPro DNS 接口暂不可读，当前仅展示待应用的模块订阅。</p>' : ''}<div class="source-list m3-group">${content}</div><p class="field-help">长按订阅或点击「管理」可查看详情、改名、修改链接、复制原始地址或删除。个人名单与共享抓包规则在「名单」页单独管理。</p></section>`;
 }
 function subscriptionAddMarkup() {
   if (!state.subscriptionAddMode) return '';

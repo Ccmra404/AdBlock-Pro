@@ -6,25 +6,27 @@ import java.util.Locale
 
 enum class RuleHealthKind {
     BROKEN,
+    EXCESS_SUBSCRIPTIONS,
     HIGH_OVERLAP,
     ZERO_HIT,
 }
 
 data class RuleHealthFinding(
-    val subscription: ActiveSubscription,
+    val subscription: ActiveSubscription?,
     val kind: RuleHealthKind,
     val title: String,
     val detail: String,
     val canDisable: Boolean,
 )
 
+private const val EXCESS_BLOCK_SUBSCRIPTIONS_MIN = 5
 private const val HIGH_OVERLAP_MIN_DUPLICATES = 500
 private const val ZERO_HIT_MIN_WEEKLY_TOTAL = 50L
 
 /**
  * Inspects active subscriptions using already-loaded duplicate counts and weekly
- * hit counts (zero extra `su`, zero `%` metrics) to surface broken, heavily
- * overlapping, or weekly zero-hit blocklists.
+ * hit counts (zero extra `su`, zero `%` metrics) to surface broken, excessive,
+ * heavily overlapping, or weekly zero-hit blocklists.
  */
 fun auditRuleHealth(
     subscriptions: List<ActiveSubscription>,
@@ -34,6 +36,19 @@ fun auditRuleHealth(
     val fmt = NumberFormat.getIntegerInstance(Locale.CHINA)
     val totalWeeklyHits = filterHits.values.sum()
     val findings = ArrayList<RuleHealthFinding>()
+
+    val enabledBlockSubs = subscriptions.filter { it.enabled && it.listType == "block" }
+    if (enabledBlockSubs.size >= EXCESS_BLOCK_SUBSCRIPTIONS_MIN) {
+        val totalDuplicates = enabledBlockSubs.sumOf { it.duplicateRules.coerceAtLeast(0) }
+        val dupNote = if (totalDuplicates > 0) "（跨订阅已去重 ${fmt.format(totalDuplicates)} 条）" else ""
+        findings += RuleHealthFinding(
+            subscription = null,
+            kind = RuleHealthKind.EXCESS_SUBSCRIPTIONS,
+            title = "已启用 ${enabledBlockSubs.size} 个拦截订阅，误杀与内存风险偏高",
+            detail = "建议保留 2–3 个主力规则并停用其余重叠订阅${dupNote}，避免常用应用图片或功能被叠加误伤",
+            canDisable = false,
+        )
+    }
 
     for (sub in subscriptions) {
         if (!sub.enabled) continue

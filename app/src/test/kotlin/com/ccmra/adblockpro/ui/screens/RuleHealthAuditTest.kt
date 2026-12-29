@@ -44,18 +44,37 @@ class RuleHealthAuditTest {
 
         assertEquals(3, findings.size)
         assertEquals(RuleHealthKind.BROKEN, findings[0].kind)
-        assertEquals(4L, findings[0].subscription.id)
+        assertEquals(4L, findings[0].subscription?.id)
         assertFalse(findings[0].canDisable)
 
         assertEquals(RuleHealthKind.HIGH_OVERLAP, findings[1].kind)
-        assertEquals(2L, findings[1].subscription.id)
+        assertEquals(2L, findings[1].subscription?.id)
         assertTrue(findings[1].canDisable)
 
         assertEquals(RuleHealthKind.ZERO_HIT, findings[2].kind)
-        assertEquals(3L, findings[2].subscription.id)
+        assertEquals(3L, findings[2].subscription?.id)
         assertTrue(findings[2].canDisable)
 
         assertTrue(findings.none { it.title.contains("%") || it.detail.contains("%") })
+    }
+
+    @Test
+    fun `warns when five or more block subscriptions are enabled simultaneously`() {
+        val subs = (1L..5L).map { id ->
+            sub(id, "规则 $id", rulesCount = 4000, duplicateRules = 200)
+        } + listOf(
+            sub(6L, "放行规则", listType = "allow", rulesCount = 500),
+            sub(7L, "已停用规则", enabled = false, rulesCount = 5000),
+        )
+        val findings = auditRuleHealth(subs, emptyMap())
+
+        assertEquals(1, findings.size)
+        assertEquals(RuleHealthKind.EXCESS_SUBSCRIPTIONS, findings[0].kind)
+        assertEquals(null, findings[0].subscription)
+        assertFalse(findings[0].canDisable)
+        assertTrue(findings[0].title.contains("5 个拦截订阅"))
+        assertTrue(findings[0].detail.contains("1,000"))
+        assertFalse(findings[0].title.contains("%") || findings[0].detail.contains("%"))
     }
 
     @Test
