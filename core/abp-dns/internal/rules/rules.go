@@ -4,9 +4,9 @@
 // Supported input:
 //   - hosts lines ("0.0.0.0 domain", "127.0.0.1 domain ...")
 //   - plain domains ("example.com", matches the domain and its subdomains)
-//   - AdBlock domain anchors ("||example.com^", "||ads*.example.com^")
-//   - exceptions ("@@||example.com^")
-//   - "$important", "$dnstype=A|AAAA|~HTTPS" and "$denyallow=a.com|b.com" modifiers
+//   - AdBlock domain anchors ("||example.com^", "|exact.com^", "||ads*.example.com^")
+//   - exceptions ("@@||example.com^", "@@||example.com^$dnsrewrite")
+//   - "$important", "$badfilter", "$dnsrewrite=...", "$dnstype=..." and "$denyallow=..." modifiers
 //   - simple "*" wildcards
 //
 // Comments ("!", "#"), cosmetic rules ("##"), regex rules ("/.../") and
@@ -66,17 +66,21 @@ type Result struct {
 	ListID string
 	// Matched is the normalized pattern that the query matched.
 	Matched string
+	prio    int
 }
 
-// RewriteResult is returned by Engine.MatchRewrite for exact domain -> IP
-// hosts mappings.
+// RewriteResult is returned by Engine.MatchRewrite / MatchRewriteForUID for
+// AdGuard $dnsrewrite rules and exact domain -> IP hosts mappings.
 type RewriteResult struct {
 	Matched bool
+	Rcode   int
+	NoData  bool
 	Rule    string
 	ListID  string
 	Domain  string
 	IPv4    []net.IP
 	IPv6    []net.IP
+	prio    int
 }
 
 type rewriteEntry struct {
@@ -479,17 +483,20 @@ func (b *bucket) match(e *Engine, name string, qtype uint16) (Result, bool) {
 // Engine is a concurrency-safe rule set. It is safe for concurrent Match
 // calls and for loads that happen while queries are being matched.
 type Engine struct {
-	mu           sync.RWMutex
-	buckets      [numPriorities]bucket
-	rewrites     map[string]*rewriteEntry
-	uidEngines   map[uint32]*Engine
-	listIDs      []string
-	listMap      map[string]uint16
-	arena        stringArena
-	rules        int
-	rewriteRules int
-	uidRules     int
-	duplicates   int
+	mu             sync.RWMutex
+	buckets        [numPriorities]bucket
+	badFilters     map[string][]badFilterSpec
+	dnsRewrites    [numPriorities][]dnsRewriteRule
+	hasDNSRewrites bool
+	rewrites       map[string]*rewriteEntry
+	uidEngines     map[uint32]*Engine
+	listIDs        []string
+	listMap        map[string]uint16
+	arena          stringArena
+	rules          int
+	rewriteRules   int
+	uidRules       int
+	duplicates     int
 }
 
 // New returns an empty engine.
@@ -619,6 +626,9 @@ func (e *Engine) Clear() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.buckets = [numPriorities]bucket{}
+	e.badFilters = nil
+	e.dnsRewrites = [numPriorities][]dnsRewriteRule{}
+	e.hasDNSRewrites = false
 	e.rewrites = nil
 	e.uidEngines = nil
 	e.listIDs = nil
@@ -787,37 +797,10 @@ func (e *Engine) AddRewriteLine(listID, line string) bool {
 	return e.addRewriteLineLocked(listIdx, line) > 0
 }
 
-// MatchRewrite looks up an exact domain -> IP rewrite mapping.
+// MatchRewrite looks up an AdGuard $dnsrewrite rule or exact domain -> IP hosts
+// rewrite mapping across all query types.
 func (e *Engine) MatchRewrite(domain string) RewriteResult {
-	if e == nil {
-		return RewriteResult{}
-	}
-	name := normalizeQueryName(domain)
-	if name == "" {
-		return RewriteResult{}
-	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	ent, ok := e.rewrites[name]
-	if !ok || (len(ent.ipv4) == 0 && len(ent.ipv6) == 0) {
-		return RewriteResult{}
-	}
-	var listID string
-	if int(ent.listIdx) < len(e.listIDs) {
-		listID = e.listIDs[ent.listIdx]
-	}
-	v4 := make([]net.IP, len(ent.ipv4))
-	copy(v4, ent.ipv4)
-	v6 := make([]net.IP, len(ent.ipv6))
-	copy(v6, ent.ipv6)
-	return RewriteResult{
-		Matched: true,
-		Rule:    ent.rule,
-		ListID:  listID,
-		Domain:  name,
-		IPv4:    v4,
-		IPv6:    v6,
-	}
+	return e.MatchRewriteForUID(0, domain, 0)
 }
 
 func (e *Engine) addRewriteLineLocked(listIdx uint16, line string) int {
@@ -930,6 +913,7 @@ func (e *Engine) MatchForUID(uid uint32, domain string, qtype uint16) Result {
 	}
 	if sub != nil {
 		if res := sub.matchNormalized(name, qtype); res.Verdict != VerdictNone {
+			res.prio += 10
 			e.mu.RUnlock()
 			return res
 		}
@@ -949,6 +933,7 @@ func (e *Engine) matchNormalized(name string, qtype uint16) Result {
 func (e *Engine) matchNormalizedLocked(name string, qtype uint16) Result {
 	for p := numPriorities - 1; p >= 0; p-- {
 		if res, hit := e.buckets[p].match(e, name, qtype); hit {
+			res.prio = p + 1
 			return res
 		}
 	}
@@ -982,6 +967,9 @@ func computePriority(personal, allow, important bool) priority {
 }
 
 func (e *Engine) insertRuleLocked(listIdx uint16, personal bool, raw, pattern string, kind matchKind, allow, important bool, tf typeFilter, denyAllow []string) bool {
+	if e.isBadFilteredLocked(personal, pattern, kind, allow, important, tf, denyAllow, false, dnsRewriteSpec{}) {
+		return false
+	}
 	prio := computePriority(personal, allow, important)
 	b := &e.buckets[prio-1]
 	rk := classifyRaw(raw, pattern)
@@ -1067,17 +1055,31 @@ func (e *Engine) addLineLocked(listIdx uint16, personal bool, line string) bool 
 	if pattern == "" {
 		return false
 	}
-	important := false
-	var tf typeFilter
-	var denyAllow []string
+	var pm parsedModifiers
 	if hasModifiers {
 		var ok bool
-		tf, denyAllow, ok = parseModifiers(mods, &important)
+		pm, ok = parseModifiers(mods, allow)
 		if !ok {
 			return false
 		}
 	}
-	return e.insertRuleLocked(listIdx, personal, raw, pattern, kind, allow, important, tf, denyAllow)
+	if pm.badFilter {
+		return e.addBadFilterLocked(badFilterSpec{
+			pattern:    pattern,
+			kind:       kind,
+			allow:      allow,
+			important:  pm.important,
+			personal:   personal,
+			tf:         pm.tf,
+			denyAllow:  pm.denyAllow,
+			hasRewrite: pm.hasRewrite,
+			rewrite:    pm.rewrite,
+		})
+	}
+	if pm.hasRewrite {
+		return e.insertDNSRewriteLocked(listIdx, personal, raw, pattern, kind, allow, pm.important, pm.tf, pm.denyAllow, pm.rewrite)
+	}
+	return e.insertRuleLocked(listIdx, personal, raw, pattern, kind, allow, pm.important, pm.tf, pm.denyAllow)
 }
 
 func (e *Engine) addHostsLineLocked(listIdx uint16, personal bool, raw, line, mods string, hasModifiers bool) bool {
@@ -1089,13 +1091,11 @@ func (e *Engine) addHostsLineLocked(listIdx uint16, personal bool, raw, line, mo
 	if ip == nil || !isBlockIP(ip) {
 		return false
 	}
-	important := false
-	var tf typeFilter
-	var denyAllow []string
+	var pm parsedModifiers
 	if hasModifiers {
 		var ok bool
-		tf, denyAllow, ok = parseModifiers(mods, &important)
-		if !ok {
+		pm, ok = parseModifiers(mods, false)
+		if !ok || pm.hasRewrite {
 			return false
 		}
 	}
@@ -1115,7 +1115,21 @@ func (e *Engine) addHostsLineLocked(listIdx uint16, personal bool, raw, line, mo
 		if strings.Contains(pattern, "*") {
 			kind = matchWildcard
 		}
-		if e.insertRuleLocked(listIdx, personal, raw, pattern, kind, false, important, tf, denyAllow) {
+		if pm.badFilter {
+			if e.addBadFilterLocked(badFilterSpec{
+				pattern:   pattern,
+				kind:      kind,
+				allow:     false,
+				important: pm.important,
+				personal:  personal,
+				tf:        pm.tf,
+				denyAllow: pm.denyAllow,
+			}) {
+				added = true
+			}
+			continue
+		}
+		if e.insertRuleLocked(listIdx, personal, raw, pattern, kind, false, pm.important, pm.tf, pm.denyAllow) {
 			added = true
 		}
 	}
@@ -1129,6 +1143,7 @@ func parsePattern(token string) (string, matchKind) {
 	if token == "" {
 		return "", matchExact
 	}
+	exactOnly := false
 	if strings.HasPrefix(token, "||") {
 		token = strings.TrimPrefix(token, "||")
 		token = strings.TrimSuffix(token, "^")
@@ -1136,8 +1151,14 @@ func parsePattern(token string) (string, matchKind) {
 			return "", matchExact
 		}
 	} else if strings.HasPrefix(token, "|") {
-		// URL anchored rules (|http://...) are unsupported.
-		return "", matchExact
+		// Single-pipe domain anchor ("|exact.domain^") matches the exact domain
+		// only; URL-anchored rules ("|https://...") remain unsupported.
+		token = strings.TrimPrefix(token, "|")
+		token = strings.TrimSuffix(token, "^")
+		if token == "" || strings.ContainsAny(token, "/\\:") {
+			return "", matchExact
+		}
+		exactOnly = true
 	} else if strings.Contains(token, "://") {
 		return "", matchExact
 	} else {
@@ -1154,25 +1175,27 @@ func parsePattern(token string) (string, matchKind) {
 	if strings.Contains(pattern, "*") {
 		return pattern, matchWildcard
 	}
+	if exactOnly {
+		return pattern, matchExact
+	}
 	// "||domain^" and plain domains match the domain and its subdomains.
 	return pattern, matchSuffix
 }
 
 // parseModifiers parses the part after "$". It reports ok = false for an
 // empty modifier list, for modifiers abp-dns does not implement, and for any
-// invalid $dnstype= or $denyallow= value. The AdGuard DNS spec also defines
-// modifiers such as $client which abp-dns does not implement yet; per that
-// syntax an unsupported modifier skips the entire rule rather than widening
-// its scope, so a page-scoped exception like
-// "@@.doubleclick.net^$domain=mcstatic.com" must never become a global allow.
-func parseModifiers(mods string, important *bool) (typeFilter, []string, bool) {
+// invalid $dnsrewrite=, $dnstype= or $denyallow= value. Per AdGuard DNS syntax
+// an unsupported modifier skips the entire rule rather than widening its scope,
+// so a page-scoped exception like "@@.doubleclick.net^$domain=mcstatic.com"
+// must never become a global allow.
+func parseModifiers(mods string, allow bool) (parsedModifiers, bool) {
 	if mods == "" {
-		return typeFilter{}, nil, false
+		return parsedModifiers{}, false
 	}
+	var pm parsedModifiers
 	var incMask, excMask uint16
 	var incExtra, excExtra []uint16
 	var hasInc, hasExc bool
-	var denyAllow []string
 
 	rest := mods
 	for {
@@ -1181,16 +1204,34 @@ func parseModifiers(mods string, important *bool) (typeFilter, []string, bool) {
 		mod, rest, more = strings.Cut(rest, ",")
 		mod = strings.TrimSpace(mod)
 		if mod == "" {
-			return typeFilter{}, nil, false
+			return parsedModifiers{}, false
 		}
 		lower := strings.ToLower(mod)
 		switch {
 		case lower == "important":
-			*important = true
+			pm.important = true
+		case lower == "badfilter":
+			pm.badFilter = true
+		case lower == "dnsrewrite":
+			if !allow || pm.hasRewrite {
+				return parsedModifiers{}, false
+			}
+			pm.hasRewrite = true
+			pm.rewrite = dnsRewriteSpec{disableOnly: true}
+		case strings.HasPrefix(lower, "dnsrewrite="):
+			if allow || pm.hasRewrite {
+				return parsedModifiers{}, false
+			}
+			spec, ok := parseDNSRewriteValue(mod[len("dnsrewrite="):])
+			if !ok {
+				return parsedModifiers{}, false
+			}
+			pm.hasRewrite = true
+			pm.rewrite = spec
 		case strings.HasPrefix(lower, "dnstype="):
 			spec := mod[len("dnstype="):]
 			if spec == "" {
-				return typeFilter{}, nil, false
+				return parsedModifiers{}, false
 			}
 			for {
 				var part string
@@ -1198,7 +1239,7 @@ func parseModifiers(mods string, important *bool) (typeFilter, []string, bool) {
 				part, spec, moreSpec = strings.Cut(spec, "|")
 				part = strings.TrimSpace(part)
 				if part == "" {
-					return typeFilter{}, nil, false
+					return parsedModifiers{}, false
 				}
 				neg := strings.HasPrefix(part, "~")
 				if neg {
@@ -1208,7 +1249,7 @@ func parseModifiers(mods string, important *bool) (typeFilter, []string, bool) {
 				if !ok {
 					// An unknown DNS type would otherwise leave the type
 					// filter empty and match every query type.
-					return typeFilter{}, nil, false
+					return parsedModifiers{}, false
 				}
 				bit := qtypeBit(rrtype)
 				if neg {
@@ -1233,12 +1274,12 @@ func parseModifiers(mods string, important *bool) (typeFilter, []string, bool) {
 		case strings.HasPrefix(lower, "denyallow="):
 			// Reject duplicate $denyallow= modifiers fail-closed so parsing
 			// never diverges from AdGuard DNS strict modifier handling.
-			if len(denyAllow) > 0 {
-				return typeFilter{}, nil, false
+			if len(pm.denyAllow) > 0 {
+				return parsedModifiers{}, false
 			}
 			spec := mod[len("denyallow="):]
 			if spec == "" {
-				return typeFilter{}, nil, false
+				return parsedModifiers{}, false
 			}
 			for {
 				var part string
@@ -1246,30 +1287,29 @@ func parseModifiers(mods string, important *bool) (typeFilter, []string, bool) {
 				part, spec, moreSpec = strings.Cut(spec, "|")
 				d, ok := parseDenyAllowDomain(part)
 				if !ok {
-					return typeFilter{}, nil, false
+					return parsedModifiers{}, false
 				}
-				denyAllow = append(denyAllow, d)
+				pm.denyAllow = append(pm.denyAllow, d)
 				if !moreSpec {
 					break
 				}
 			}
 		default:
-			return typeFilter{}, nil, false
+			return parsedModifiers{}, false
 		}
 		if !more {
 			break
 		}
 	}
 	if hasInc && hasExc {
-		return typeFilter{}, nil, false
+		return parsedModifiers{}, false
 	}
 	if hasExc {
-		return typeFilter{neg: true, mask: excMask, extra: excExtra}, denyAllow, true
+		pm.tf = typeFilter{neg: true, mask: excMask, extra: excExtra}
+	} else if hasInc {
+		pm.tf = typeFilter{neg: false, mask: incMask, extra: incExtra}
 	}
-	if hasInc {
-		return typeFilter{neg: false, mask: incMask, extra: incExtra}, denyAllow, true
-	}
-	return typeFilter{}, denyAllow, true
+	return pm, true
 }
 
 func appendUniqueUint16(s []uint16, v uint16) []uint16 {

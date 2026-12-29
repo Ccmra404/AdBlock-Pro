@@ -1251,3 +1251,62 @@ func TestTruncateUDPResponseHonorsClassic512AndEDNS0(t *testing.T) {
 		t.Fatal("expected 2048-byte EDNS0 UDP response to fit without truncation")
 	}
 }
+
+func TestAdGuardDNSRewriteAndBadFilterEndToEnd(t *testing.T) {
+	eng := rules.New()
+	if _, err := eng.LoadList("1001", false, strings.NewReader(strings.Join([]string{
+		"||overblock.example^",
+		"||lan.example^",
+		"||lan.example^$dnsrewrite=192.0.2.9",
+		"||dead.example^$dnsrewrite=NXDOMAIN",
+		"||deny.example^$dnsrewrite=REFUSED",
+		"||empty.example^$dnsrewrite=NOERROR",
+		"||overblock.example^$badfilter",
+	}, "\n"))); err != nil {
+		t.Fatal(err)
+	}
+
+	upstreamAddr := startMockUpstream(t, allA("93.184.216.34"))
+	srv, err := New(Config{
+		ListenUDP: "127.0.0.1:0",
+		Engine:    eng,
+		Upstream:  newUpstream(t, upstreamAddr),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	query := func(qname string, qtype uint16) *dns.Msg {
+		t.Helper()
+		req := new(dns.Msg)
+		req.SetQuestion(qname, qtype)
+		resp := srv.handle(req, nil, nil)
+		if resp == nil {
+			t.Fatalf("nil response for %s", qname)
+		}
+		return resp
+	}
+
+	// 1. $badfilter evicted ||overblock.example^, so query reaches upstream cleanly.
+	rUp := query("sub.overblock.example.", dns.TypeA)
+	if rUp.Rcode != dns.RcodeSuccess || len(rUp.Answer) != 1 || rUp.Answer[0].(*dns.A).A.String() != "93.184.216.34" {
+		t.Fatalf("badfiltered query response = %+v", rUp)
+	}
+
+	// 2. $dnsrewrite=192.0.2.9 overrides equal-band subscription block on subdomains.
+	rRW := query("nas.lan.example.", dns.TypeA)
+	if rRW.Rcode != dns.RcodeSuccess || !rRW.Authoritative || len(rRW.Answer) != 1 || rRW.Answer[0].(*dns.A).A.String() != "192.0.2.9" {
+		t.Fatalf("$dnsrewrite A response = %+v", rRW)
+	}
+
+	// 3. RCODE & NODATA $dnsrewrite apply across query types (including TXT).
+	if rNX := query("a.dead.example.", dns.TypeTXT); rNX.Rcode != dns.RcodeNameError || !rNX.Authoritative {
+		t.Fatalf("$dnsrewrite=NXDOMAIN response = %+v", rNX)
+	}
+	if rRF := query("a.deny.example.", dns.TypeA); rRF.Rcode != dns.RcodeRefused || !rRF.Authoritative {
+		t.Fatalf("$dnsrewrite=REFUSED response = %+v", rRF)
+	}
+	if rND := query("a.empty.example.", dns.TypeA); rND.Rcode != dns.RcodeSuccess || !rND.Authoritative || len(rND.Answer) != 0 {
+		t.Fatalf("$dnsrewrite=NOERROR response = %+v", rND)
+	}
+}

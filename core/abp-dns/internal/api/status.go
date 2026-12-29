@@ -30,6 +30,8 @@ var apiCapabilities = []string{
 	"retry_storms",
 	"app_rules",
 	"app_rule_packages",
+	"badfilter",
+	"dnsrewrite",
 }
 
 func currentCapabilities() []string {
