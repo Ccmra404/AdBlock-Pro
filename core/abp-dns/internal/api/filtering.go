@@ -470,27 +470,46 @@ func checkHostReason(match rules.Result) (reason string, filterID int64) {
 	return reason, filterID
 }
 
+func formatRewriteOutcome(rw rules.RewriteResult) (id int64, ips []string) {
+	if parsed, err := strconv.ParseInt(rw.ListID, 10, 64); err == nil && parsed > 0 {
+		id = parsed
+	}
+	if rw.Rcode != dns.RcodeSuccess {
+		if label := dns.RcodeToString[rw.Rcode]; label != "" {
+			return id, []string{label}
+		}
+		return id, nil
+	}
+	if rw.NoData {
+		return id, []string{"NODATA"}
+	}
+	ips = make([]string, 0, len(rw.IPv4)+len(rw.IPv6))
+	for _, ip := range rw.IPv4 {
+		ips = append(ips, ip.String())
+	}
+	for _, ip := range rw.IPv6 {
+		ips = append(ips, ip.String())
+	}
+	return id, ips
+}
+
 func checkHostOutcome(engine *rules.Engine, uid uint32, name string, qtype uint16) (reason string, rule string, filterID int64, ipAddrs []string) {
 	match := engine.MatchForUID(uid, name, qtype)
+	isRWType := qtype == dns.TypeA || qtype == dns.TypeAAAA || qtype == dns.TypeHTTPS || qtype == dns.TypeSVCB
+	rw := engine.MatchRewriteForUID(uid, name, qtype)
+	rwApplicable := rw.Matched && (rw.Rcode != dns.RcodeSuccess || rw.NoData || isRWType)
+
+	if rwApplicable && rw.OverridesBlock(match) {
+		id, ips := formatRewriteOutcome(rw)
+		return "Rewrite", rw.Rule, id, ips
+	}
 	if match.Verdict == rules.VerdictBlock {
 		r, id := checkHostReason(match)
 		return r, match.Rule, id, nil
 	}
-	if qtype == dns.TypeA || qtype == dns.TypeAAAA || qtype == dns.TypeHTTPS || qtype == dns.TypeSVCB {
-		if rw := engine.MatchRewrite(name); rw.Matched {
-			var id int64
-			if parsed, err := strconv.ParseInt(rw.ListID, 10, 64); err == nil && parsed > 0 {
-				id = parsed
-			}
-			ips := make([]string, 0, len(rw.IPv4)+len(rw.IPv6))
-			for _, ip := range rw.IPv4 {
-				ips = append(ips, ip.String())
-			}
-			for _, ip := range rw.IPv6 {
-				ips = append(ips, ip.String())
-			}
-			return "Rewrite", rw.Rule, id, ips
-		}
+	if rwApplicable {
+		id, ips := formatRewriteOutcome(rw)
+		return "Rewrite", rw.Rule, id, ips
 	}
 	r, id := checkHostReason(match)
 	return r, match.Rule, id, nil

@@ -700,8 +700,9 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 	var rewrite rules.RewriteResult
 	if engine != nil && !nat64Probe && !canary {
 		match = engine.MatchForUID(clientUID, name, q.Qtype)
-		if match.Verdict != rules.VerdictBlock && isRewriteQType(q.Qtype) {
-			rewrite = engine.MatchRewrite(name)
+		rw := engine.MatchRewriteForUID(clientUID, name, q.Qtype)
+		if rw.Matched && (rw.Rcode != dns.RcodeSuccess || rw.NoData || isRewriteQType(q.Qtype)) {
+			rewrite = rw
 		}
 	}
 	event.Verdict = match.Verdict
@@ -717,6 +718,12 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 		resp = new(dns.Msg)
 		resp.SetRcode(req, dns.RcodeNameError)
 		resp.Authoritative = true
+	case rewrite.Matched && rewrite.OverridesBlock(match):
+		event.Blocked = false
+		event.Rule = rewrite.Rule
+		event.ListID = rewrite.ListID
+		event.Upstream = "rewrite"
+		resp = s.rewriteResponse(req, q, rewrite)
 	case match.Verdict == rules.VerdictBlock:
 		event.Blocked = true
 		resp = s.blockedResponseWithContext(req, q, name, clientUID, isAppRuleListID(match.ListID))
@@ -831,8 +838,16 @@ func isRewriteQType(qtype uint16) bool {
 
 func (s *Server) rewriteResponse(req *dns.Msg, q dns.Question, rw rules.RewriteResult) *dns.Msg {
 	m := new(dns.Msg)
+	if rw.Rcode != dns.RcodeSuccess {
+		m.SetRcode(req, rw.Rcode)
+		m.Authoritative = true
+		return m
+	}
 	m.SetReply(req)
 	m.Authoritative = true
+	if rw.NoData {
+		return m
+	}
 	ttl := defaultRewriteTTL
 	if s.cfg.PerAppMode {
 		ttl = 0

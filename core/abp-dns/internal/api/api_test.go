@@ -1842,3 +1842,51 @@ func TestQueryLogVerdictFilter(t *testing.T) {
 		assertErrorJSON(t, raw)
 	}
 }
+
+func TestCheckHostAdGuardDNSRewriteAndBadFilter(t *testing.T) {
+	env := newTestEnv(t, nil)
+
+	var st statusResponse
+	env.mustJSON(http.MethodGet, "/api/v1/status", nil, &st)
+	capSet := make(map[string]bool, len(st.Capabilities))
+	for _, c := range st.Capabilities {
+		capSet[c] = true
+	}
+	if !capSet["badfilter"] || !capSet["dnsrewrite"] {
+		t.Fatalf("capabilities missing badfilter/dnsrewrite: %v", st.Capabilities)
+	}
+
+	if err := env.store.SetUserRules([]string{
+		"||overblock.example^",
+		"||overblock.example^$badfilter",
+		"||lan.example^$dnsrewrite=192.0.2.55",
+		"||dead.example^$dnsrewrite=NXDOMAIN",
+		"||empty.example^$dnsrewrite=NOERROR",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var bfGot checkHostResponse
+	env.mustJSON(http.MethodGet, "/control/filtering/check_host?name=sub.overblock.example", nil, &bfGot)
+	if bfGot.Reason != "NotFilteredNotFound" {
+		t.Fatalf("$badfilter check_host = %+v, want NotFilteredNotFound", bfGot)
+	}
+
+	var rwGot checkHostResponse
+	env.mustJSON(http.MethodGet, "/control/filtering/check_host?name=nas.lan.example", nil, &rwGot)
+	if rwGot.Reason != "Rewrite" || len(rwGot.IPAddrs) != 1 || rwGot.IPAddrs[0] != "192.0.2.55" {
+		t.Fatalf("$dnsrewrite IP check_host = %+v", rwGot)
+	}
+
+	var nxGot checkHostResponse
+	env.mustJSON(http.MethodGet, "/control/filtering/check_host?name=a.dead.example&qtype=TXT", nil, &nxGot)
+	if nxGot.Reason != "Rewrite" || len(nxGot.IPAddrs) != 1 || nxGot.IPAddrs[0] != "NXDOMAIN" {
+		t.Fatalf("$dnsrewrite NXDOMAIN check_host = %+v", nxGot)
+	}
+
+	var ndGot checkHostResponse
+	env.mustJSON(http.MethodGet, "/control/filtering/check_host?name=a.empty.example", nil, &ndGot)
+	if ndGot.Reason != "Rewrite" || len(ndGot.IPAddrs) != 1 || ndGot.IPAddrs[0] != "NODATA" {
+		t.Fatalf("$dnsrewrite NODATA check_host = %+v", ndGot)
+	}
+}
