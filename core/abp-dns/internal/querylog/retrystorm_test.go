@@ -52,7 +52,7 @@ func TestRetryStormBoundedKeysAndReset(t *testing.T) {
 	l := New(32)
 	base := time.Unix(1_700_000_000, 0)
 	// Insert > maxTrackedStormKeys distinct noisy domains plus one hot domain.
-	for i := 0; i < 120; i++ {
+	for i := 0; i < int(RetryStormThreshold)+20; i++ {
 		l.Add(Entry{Time: base, QName: "hot.ad.example", ClientUID: 10300, Verdict: VerdictBlocked})
 	}
 	for i := 0; i < maxTrackedStormKeys+20; i++ {
@@ -74,15 +74,18 @@ func TestIsRetryStormThresholdAndExpiry(t *testing.T) {
 	l := New(32)
 	base := time.Unix(1700001000, 0).UTC()
 
-	for i := 0; i < int(RetryStormThreshold)-1; i++ {
+	for i := 0; i < int(RetryStormBackoffThreshold)-1; i++ {
 		l.Add(Entry{Time: base, QName: "burst.ad.example", Verdict: VerdictBlocked})
 	}
 	if l.IsRetryStorm(base, 0, "burst.ad.example") {
-		t.Fatal("IsRetryStorm must stay false below threshold")
+		t.Fatal("IsRetryStorm must stay false below backoff threshold")
 	}
 	l.Add(Entry{Time: base, QName: "burst.ad.example", Verdict: VerdictBlocked})
 	if !l.IsRetryStorm(base, 0, "burst.ad.example") {
-		t.Fatal("IsRetryStorm must be true once threshold is reached")
+		t.Fatal("IsRetryStorm must be true once backoff threshold is reached")
+	}
+	if got := l.RetryStorms(base, 5); len(got) != 0 {
+		t.Fatalf("UI RetryStorms must stay quiet below alert threshold (%d), got %+v", RetryStormThreshold, got)
 	}
 	if l.IsRetryStorm(base, 10201, "burst.ad.example") {
 		t.Fatal("IsRetryStorm must scope by UID")
