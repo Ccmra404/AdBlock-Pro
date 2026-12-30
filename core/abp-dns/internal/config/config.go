@@ -1455,7 +1455,7 @@ func loadList(c *Config, engine *rules.Engine, list *FilterList, kind string) {
 	case ListRewrite:
 		stats, err = engine.LoadRewriteList(listID, f)
 	default:
-		stats, err = engine.LoadList(listID, false, f)
+		stats, err = engine.LoadList(listID, isPersonalFilterURL(list.URL), f)
 	}
 	if err != nil {
 		list.RulesCount = 0
@@ -1467,6 +1467,11 @@ func loadList(c *Config, engine *rules.Engine, list *FilterList, kind string) {
 	list.RulesCount = stats.Added
 	list.DuplicateRules = stats.Duplicates
 	list.Status = FilterStatusOK
+}
+
+func isPersonalFilterURL(rawURL string) bool {
+	u := strings.TrimSpace(filepath.ToSlash(rawURL))
+	return strings.HasPrefix(u, "/") && strings.HasSuffix(u, "/adblock-pro-user-rules.txt")
 }
 
 // loadAllowList loads a whitelist subscription. Whitelist lists contain the

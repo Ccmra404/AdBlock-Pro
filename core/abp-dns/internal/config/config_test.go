@@ -1203,3 +1203,53 @@ func TestStoreRefreshRemoteSkipsEngineRebuildOn304(t *testing.T) {
 		t.Fatalf("stored ETag = %q, want %q", got, `"v2"`)
 	}
 }
+
+func TestPersonalFilterFileUsesPersonalPriorityBand(t *testing.T) {
+	if !isPersonalFilterURL("/data/adb/adblockpro/bin/userfilters/adblock-pro-user-rules.txt") {
+		t.Fatal("expected local adblock-pro-user-rules.txt to be classified as personal")
+	}
+	if isPersonalFilterURL("https://evil.example/adblock-pro-user-rules.txt") {
+		t.Fatal("remote URL must never be classified as personal")
+	}
+	if isPersonalFilterURL("/data/adb/adblockpro/bin/userfilters/adblock-pro-shared-app-rules.txt") {
+		t.Fatal("shared filter must never be classified as personal")
+	}
+
+	path, cfg := testConfig(t)
+	personalFile := filepath.Join(filepath.Dir(path), "bin", "userfilters", "adblock-pro-user-rules.txt")
+	if !strings.HasPrefix(personalFile, "/") {
+		t.Skip("local filter URLs use POSIX absolute paths")
+	}
+	sharedFile := filepath.Join(filepath.Dir(path), "bin", "userfilters", "adblock-pro-shared-app-rules.txt")
+	writeFile(t, filepath.Join(cfg.CacheDir, "filter-1001.txt"), "||imp-ad.example^$important\n")
+	writeFile(t, sharedFile, "@@||rescued.example^\n||user-blocked.example^$badfilter\n")
+	writeFile(t, personalFile, "@@||imp-ad.example^\n||rescued.example^\n||user-blocked.example^\n")
+
+	cfg.Filters = []FilterList{
+		{ID: 1001, Name: "ThirdParty", URL: "https://example.test/sub.txt", Enabled: true},
+		{ID: 1002, Name: "Shared", URL: sharedFile, Enabled: true},
+		{ID: 1003, Name: "Personal", URL: personalFile, Enabled: true},
+	}
+	cfg.WhitelistFilters = nil
+	cfg.RewriteFilters = nil
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := store.Engine()
+	// 1. Personal allow overrides subscription $important block.
+	if got := eng.Match("imp-ad.example", dns.TypeA); got.Verdict != rules.VerdictAllow {
+		t.Fatalf("personal allow lost to subscription $important: %+v", got)
+	}
+	// 2. Personal block overrides shared/subscription @@ allow.
+	if got := eng.Match("rescued.example", dns.TypeA); got.Verdict != rules.VerdictBlock {
+		t.Fatalf("personal block lost to shared allow: %+v", got)
+	}
+	// 3. Shared/subscription $badfilter never neutralizes personal block.
+	if got := eng.Match("user-blocked.example", dns.TypeA); got.Verdict != rules.VerdictBlock {
+		t.Fatalf("shared $badfilter neutralized personal block: %+v", got)
+	}
+}

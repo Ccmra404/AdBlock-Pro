@@ -5,8 +5,29 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rootFixture, shellPath } from './shell-fixture.mjs';
 
+function parseExpectedSharedEntries(text) {
+  const out = new Set();
+  for (const raw of text.split(/\r?\n/)) {
+    const row = raw.trim().toLowerCase();
+    if (!row) continue;
+    const m = row.match(/^#\s*@(allow|badfilter|badfilter-hosts)\s+(\S+)$/);
+    if (m) {
+      if (m[1] === 'allow') out.add(`@@||${m[2]}^`);
+      else if (m[1] === 'badfilter') out.add(`||${m[2]}^$badfilter`);
+      else out.add(`0.0.0.0 ${m[2]}$badfilter`);
+      continue;
+    }
+    if (row.startsWith('#')) continue;
+    out.add(row.startsWith('||') && row.endsWith('^') ? row.slice(2, -1) : row);
+  }
+  return [...out].sort();
+}
+function compileSharedEntry(entry) {
+  return /^(@@\|\||\|\||0\.0\.0\.0 )/.test(entry) ? entry : `||${entry}^`;
+}
+
 const bundle = readFileSync(new URL('../rules/shared-app-domains.txt', import.meta.url), 'utf8');
-const bundledDomains = bundle.split(/\r?\n/).filter(row => row && !row.startsWith('#')).sort();
+const bundledEntries = parseExpectedSharedEntries(bundle);
 const nextRevision = Number(bundle.match(/^# revision: (\d+)$/m)[1]) + 1;
 
 for (const [name, black, white, input] of [
@@ -55,11 +76,52 @@ test('offline shared bank is installed independently and idempotently on existin
   const f=fixture(t), before=f.privateSnapshot();
   assert.equal(f.run('init').status,0);
   const snapshot=readFileSync(f.file,'utf8');
-  assert.deepEqual(readFileSync(f.filter,'utf8').trim().split('\n'), bundledDomains.map(domain => '||' + domain + '^'));
+  assert.deepEqual(readFileSync(f.filter,'utf8').trim().split('\n'), bundledEntries.map(compileSharedEntry));
   assert.equal(f.run('init').status,0);
   assert.equal(readFileSync(f.file,'utf8'),snapshot);
   assert.deepEqual(f.privateSnapshot(),before);
-  assert.deepEqual(f.run('show').stdout.split('\n').filter(x=>x.startsWith('domain\t')).map(row => row.slice(7)), bundledDomains);
+  assert.deepEqual(f.run('show').stdout.split('\n').filter(x=>x.startsWith('domain\t')).map(row => row.slice(7)), bundledEntries);
+});
+
+test('shared v2 micro-patch directives compile allow and badfilter rules while rejecting unsafe modifiers', t=>{
+  const f=fixture(t); assert.equal(f.run('init').status,0);
+  writeFileSync(f.remote,[
+    `# revision: ${nextRevision}`,
+    '# @allow wximg.wxs.qq.com',
+    '# @badfilter wxs.qq.com',
+    '# @badfilter-hosts dns.weixin.qq.com.cn',
+    '@@||direct-allow.example.com^',
+    '||direct-bad.example.com^$badfilter',
+    '0.0.0.0 direct-hosts.example.com$badfilter',
+    '||wrapped-block.example.com^',
+    'plain-ad.example.com',
+  ].join('\n')+'\n');
+  const ok=f.run('sync'); assert.equal(ok.status,0,ok.stderr+ok.stdout);
+  const compiled=readFileSync(f.filter,'utf8').trim().split('\n');
+  assert.deepEqual(compiled,[
+    '0.0.0.0 direct-hosts.example.com$badfilter',
+    '0.0.0.0 dns.weixin.qq.com.cn$badfilter',
+    '@@||direct-allow.example.com^',
+    '@@||wximg.wxs.qq.com^',
+    '||plain-ad.example.com^',
+    '||wrapped-block.example.com^',
+    '||direct-bad.example.com^$badfilter',
+    '||wxs.qq.com^$badfilter',
+  ]);
+  const snapshotAfterSync=readFileSync(f.file,'utf8');
+  assert.equal(f.run('init').status,0);
+  assert.equal(readFileSync(f.file,'utf8'),snapshotAfterSync);
+
+  for (const unsafe of [
+    `# revision: ${nextRevision+1}\n# @dnsrewrite evil.example 1.2.3.4\nad.example.com\n`,
+    `# revision: ${nextRevision+1}\n||evil.example^$dnsrewrite=1.2.3.4\n`,
+    `# revision: ${nextRevision+1}\n# @allow bad..example\n`,
+    `# revision: ${nextRevision+1}\n# @allow extra tokens here\n`,
+  ]) {
+    writeFileSync(f.remote,unsafe);
+    assert.notEqual(f.run('sync').status,0);
+    assert.equal(readFileSync(f.file,'utf8'),snapshotAfterSync);
+  }
 });
 
 test('shared sync validates downloaded data and retains newer cached versions across reinstall', t=>{

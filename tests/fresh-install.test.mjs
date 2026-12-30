@@ -150,7 +150,13 @@ for (const family of ['KernelSU', 'Magisk', 'APatch']) {
     assert.equal(rules.length, defaults.length);
     assert.deepEqual(defaults, []);
     const shared = readFileSync(path.join(f.runtime, 'bin/userfilters/adblock-pro-shared-app-rules.txt'), 'utf8');
-    const expectedShared = readFileSync(new URL('../rules/shared-app-domains.txt', import.meta.url), 'utf8').split(/\r?\n/).filter(row => row && !row.startsWith('#')).map(domain => '||' + domain + '^').sort();
+    const expectedShared = readFileSync(new URL('../rules/shared-app-domains.txt', import.meta.url), 'utf8').split(/\r?\n/).flatMap(raw => {
+      const row = raw.trim().toLowerCase();
+      if (!row) return [];
+      const m = row.match(/^#\s*@(allow|badfilter|badfilter-hosts)\s+(\S+)$/);
+      if (m) return [m[1] === 'allow' ? `@@||${m[2]}^` : m[1] === 'badfilter' ? `||${m[2]}^$badfilter` : `0.0.0.0 ${m[2]}$badfilter`];
+      return row.startsWith('#') ? [] : [`||${row}^`];
+    }).sort();
     assert.deepEqual(shared.trim().split('\n').sort(), expectedShared);
     assert.match(shared, /\|\|adsmind\.ugdtimg\.com\^/);
     assert.deepEqual(rules, [...new Set(defaults.map(domain => '||' + domain + '^'))].sort());
