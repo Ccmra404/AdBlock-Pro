@@ -589,10 +589,31 @@ object AppDataParsers {
     fun parseSharedRules(raw: String): List<String> = raw.lineSequence()
         .map { it.trimEnd('\r') }
         .filter { it.startsWith("domain\t") }
-        .map { normalizeDomain(it.substring("domain\t".length)) }
-        .filter { isValidDomain(it) }
+        .mapNotNull { normalizeSharedRuleEntry(it.substring("domain\t".length)) }
         .distinct()
         .toList()
+
+    private fun normalizeSharedRuleEntry(rawEntry: String): String? {
+        val line = rawEntry.trim().lowercase()
+        return when {
+            line.startsWith("@@||") && line.endsWith("^") -> {
+                val d = normalizeDomain(line.removePrefix("@@||").removeSuffix("^"))
+                if (isValidDomain(d)) "@@||$d^" else null
+            }
+            line.startsWith("||") && line.endsWith("^\$badfilter") -> {
+                val d = normalizeDomain(line.removePrefix("||").removeSuffix("^\$badfilter"))
+                if (isValidDomain(d)) "||$d^\$badfilter" else null
+            }
+            line.startsWith("0.0.0.0 ") && line.endsWith("\$badfilter") -> {
+                val d = normalizeDomain(line.removePrefix("0.0.0.0 ").removeSuffix("\$badfilter"))
+                if (isValidDomain(d)) "0.0.0.0 $d\$badfilter" else null
+            }
+            else -> {
+                val d = normalizeDomain(line)
+                if (isValidDomain(d)) d else null
+            }
+        }
+    }
 
     /** Parses `webui-config.sh check-update` output (`<curVer>\t<curCode>\n{...update.json}`). */
     fun parseUpdateCheck(raw: String): UpdateCheckResult {

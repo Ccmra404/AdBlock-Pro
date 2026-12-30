@@ -1627,13 +1627,18 @@ function personalRulesPage() {
   return `${heading('个人规则')}<input id="personal-rules-file" type="file" accept=".txt,.json,text/plain,application/json" hidden>
     <div class="stack">${observationMarkup}<section class="personal-summary"><div class="personal-summary-head"><h2 class="section-title group-title">名单概览</h2><div class="btn-row personal-actions" role="group" aria-label="名单操作">${retryApply}<button class="btn" data-action="personal-rules-export">导出</button></div></div><div class="personal-counts"><div><strong>${fmt(blocked.length)}</strong><span>拦截域名</span></div><div><strong>${fmt(allowed.length)}</strong><span>放行域名</span></div></div><p id="personal-apply-status" class="field-help${state.personalApplyError ? ' notice warn' : ''}" role="status">${esc(state.personalApplyMessage || '修改后自动应用。失败时点“重试应用”。')}</p><p class="field-help">导出位置为 Download/AdBlock Pro。</p></section>${listTabsMarkup()}<div id="list-tab-panel" class="list-tab-panel" role="tabpanel">${ruleList(activeTab)}</div><div class="m3-group"><details class="m3-row group-disclosure paste-import"${state.personalImportOpen ? ' open' : ''}><summary class="action-row">${icon('download')}<span class="action-text"><strong>导入规则</strong><small>兼容 AdAway / bindhosts</small></span>${icon('chevron')}</summary><div class="disclosure-body"><div class="stack"><p class="field-help">粘贴 Hosts、AdAway 或 bindhosts 多行文本，或选择本机文件；支持 0.0.0.0、127.0.0.1、纯域名、||domain^ 和 @@||domain^。注释、localhost 等无效主机和重复项会被跳过。</p><div class="btn-row"><button class="btn" type="button" data-action="personal-rules-import">选择文件导入</button></div><label class="field-label">导入到<select id="personal-import-target" class="field"><option value="block">拦截黑名单</option><option value="allow">放行白名单</option></select></label><textarea id="personal-import-text" class="field" rows="6" spellcheck="false" autocapitalize="none" placeholder="0.0.0.0 ads.example.com&#10;||tracker.example^&#10;@@||ok.example^"></textarea><div class="btn-row"><button class="btn btn-primary" data-action="personal-import-paste">导入规则</button></div><p id="personal-import-status" class="field-help${state.personalImportError ? ' notice warn' : ''}" role="status">${esc(state.personalImportMessage || '导入后会合并到个人名单并自动应用。')}</p></div></div></details></div><div class="m3-group">${actionRow('globe', '共享抓包规则库', '查看与同步', 'data-action="shared-open"')}</div></div>`;
 }
+function sharedRuleSubtitle(entry) {
+  if (entry.startsWith('@@||')) return '官方误杀放行';
+  if (entry.endsWith('$badfilter')) return '官方废止误杀规则';
+  return '';
+}
 function sharedResultsMarkup() {
   const query = state.sharedSearch.trim().toLowerCase();
   const matches = query ? state.sharedRules.filter(x => x.includes(query)) : state.sharedRules;
   const pageCount = Math.max(1, Math.ceil(matches.length / LIST_PAGE_SIZE));
   state.sharedPage = Math.min(state.sharedPage, pageCount - 1);
   const start = state.sharedPage * LIST_PAGE_SIZE;
-  const rows = matches.slice(start, start + LIST_PAGE_SIZE).map(domain => row('globe', domain, '', '')).join('');
+  const rows = matches.slice(start, start + LIST_PAGE_SIZE).map(entry => row('globe', entry, sharedRuleSubtitle(entry), '')).join('');
   return `<div class="rows m3-group">${rows || `<div class="empty-state">${state.sharedLoaded ? '没有符合条件的域名' : '正在读取共享规则…'}</div>`}</div>${paginationNav('shared-page', state.sharedPage, pageCount, `${state.sharedPage + 1} / ${pageCount} 页 · ${matches.length} 条`, '共享规则分页')}`;
 }
 function renderSharedResults() {
@@ -4065,6 +4070,23 @@ async function saveExportFile(kind, content, fallbackName, mime) {
 }
 
 let sharedPending = null;
+function normalizeSharedRuleEntry(raw) {
+  const v = String(raw || '').trim().toLowerCase();
+  if (v.startsWith('@@||') && v.endsWith('^')) {
+    const d = v.slice(4, -1);
+    return validObservedDomain(d) ? `@@||${d}^` : '';
+  }
+  if (v.startsWith('||') && v.endsWith('^$badfilter')) {
+    const d = v.slice(2, -11);
+    return validObservedDomain(d) ? `||${d}^$badfilter` : '';
+  }
+  if (v.startsWith('0.0.0.0 ') && v.endsWith('$badfilter')) {
+    const d = v.slice(8, -10);
+    return validObservedDomain(d) ? `0.0.0.0 ${d}$badfilter` : '';
+  }
+  return validObservedDomain(v) ? v : '';
+}
+
 async function loadSharedRules(force = false) {
   if (!force && state.sharedLoaded) return;
   if (sharedPending) return sharedPending;
@@ -4073,7 +4095,7 @@ async function loadSharedRules(force = false) {
       const result = await exec(`${JOB} config shared-rules`);
       if (Number(result.errno)) throw new Error(textOf(result) || '无法读取共享规则');
       const lines = String(result.stdout || '').split(/\r?\n/);
-      state.sharedRules = [...new Set(lines.filter(x => x.startsWith('domain\t')).map(x => x.slice(7)).filter(validObservedDomain))];
+      state.sharedRules = [...new Set(lines.filter(x => x.startsWith('domain\t')).map(x => normalizeSharedRuleEntry(x.slice(7))).filter(Boolean))];
       state.sharedRevision = lines.find(x => x.startsWith('revision='))?.slice(9) || '';
       state.sharedUpdatedAt = Number(lines.find(x => x.startsWith('updated_at='))?.slice(11)) || 0;
       state.sharedLoaded = true; state.sharedError = '';

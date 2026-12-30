@@ -22,17 +22,51 @@ normalize_shared() {
       for(i=1;i<=n;i++) if(length(a[i])>63 || a[i] !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) return 0
       return 1
     }
+    function store_entry(line, d) {
+      if (substr(line,1,4)=="@@||" && substr(line,length(line),1)=="^") {
+        d=substr(line,5,length(line)-5)
+        if(!valid(d)) { bad=1; return }
+        entries["@@||" d "^"]=1
+      } else if (substr(line,1,2)=="||" && length(line)>13 && substr(line,length(line)-10)=="^$badfilter") {
+        d=substr(line,3,length(line)-13)
+        if(!valid(d)) { bad=1; return }
+        entries["||" d "^$badfilter"]=1
+      } else if (substr(line,1,8)=="0.0.0.0 " && length(line)>18 && substr(line,length(line)-9)=="$badfilter") {
+        d=substr(line,9,length(line)-18)
+        if(!valid(d)) { bad=1; return }
+        entries["0.0.0.0 " d "$badfilter"]=1
+      } else if (substr(line,1,2)=="||" && substr(line,length(line),1)=="^") {
+        d=substr(line,3,length(line)-3)
+        if(!valid(d)) { bad=1; return }
+        entries[d]=1
+      } else {
+        if(!valid(line)) { bad=1; return }
+        entries[line]=1
+      }
+      if(++rows>5000) bad=1
+    }
     { sub(/\r$/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
     /^# revision: [0-9]+$/ { if(++revisions>1 || length($3)>12) bad=1; revision=$3; next }
+    /^#[[:space:]]*@/ {
+      line=tolower($0)
+      sub(/^#[[:space:]]*@/, "", line)
+      n=split(line, parts, /[[:space:]]+/)
+      if (n!=2) { bad=1; next }
+      if (parts[1]=="allow") store_entry("@@||" parts[2] "^")
+      else if (parts[1]=="badfilter") store_entry("||" parts[2] "^$badfilter")
+      else if (parts[1]=="badfilter-hosts") store_entry("0.0.0.0 " parts[2] "$badfilter")
+      else bad=1
+      next
+    }
     /^#/ || /^$/ { next }
-    { d=tolower($0); if(!valid(d)) bad=1; else domains[d]=1; if(++rows>5000) bad=1 }
+    { store_entry(tolower($0)) }
     END {
       if(bad || !revision || rows<1) exit 1
       print "# revision: " revision
-      for(d in domains) print d
+      for(e in entries) print e
     }
   ' "$1" > "$work/normalized" || return 1
-  "$BB" sort -u "$work/normalized" > "$2"
+  LC_ALL=C "$BB" sort -u "$work/normalized" > "$2"
 }
 revision() { "$BB" awk '/^# revision:/ { print $3; exit }' "$1"; }
 # Revisions are capped at 12 decimal digits; awk can compare them exactly and
@@ -41,7 +75,10 @@ revision_is_at_least() {
   "$BB" awk -v candidate="$1" -v baseline="$2" 'BEGIN { exit !(candidate + 0 >= baseline + 0) }'
 }
 commit_shared() {
-  "$BB" awk '!/^#/ && NF { print "||" $0 "^" }' "$1" > "$work/filter" || return 1
+  "$BB" awk '!/^#/ && NF {
+    if ($0 ~ /^(@@\|\||\|\||0\.0\.0\.0 )/) print $0
+    else print "||" $0 "^"
+  }' "$1" > "$work/filter" || return 1
   if [ -f "$SHARED" ] && "$BB" cmp -s "$1" "$SHARED"; then
     if [ -f "$FILTER" ] && "$BB" cmp -s "$work/filter" "$FILTER"; then return 0; fi
     mv "$work/filter" "$FILTER"; return

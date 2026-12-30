@@ -353,8 +353,23 @@ class AppDataParsersTest {
 
     @Test
     fun parsesSharedRulesAndUpdateCheckAndRuleSourcesPendingReplace() {
-        val sharedRaw = "revision=20261217\nupdated_at=1797500000\ndomain\tads.example.com\ndomain\tbad line\ndomain\ttracker.test.cn\n"
-        assertEquals(listOf("ads.example.com", "tracker.test.cn"), AppDataParsers.parseSharedRules(sharedRaw))
+        val sharedRaw = "revision=2026122901\nupdated_at=1797500000\n" +
+            "domain\t@@||wximg.wxs.qq.com^\n" +
+            "domain\tads.example.com\n" +
+            "domain\tbad line\n" +
+            "domain\ttracker.test.cn\n" +
+            "domain\t||wxs.qq.com^\$badfilter\n" +
+            "domain\t0.0.0.0 dns.weixin.qq.com.cn\$badfilter\n"
+        assertEquals(
+            listOf(
+                "@@||wximg.wxs.qq.com^",
+                "ads.example.com",
+                "tracker.test.cn",
+                "||wxs.qq.com^\$badfilter",
+                "0.0.0.0 dns.weixin.qq.com.cn\$badfilter",
+            ),
+            AppDataParsers.parseSharedRules(sharedRaw),
+        )
 
         val updateNew = AppDataParsers.parseUpdateCheck(
             "v0.15.2\t67\n{\"version\":\"v0.15.3\",\"versionCode\":68,\"zipUrl\":\"https://github.com/Ccmra404/AdBlock-Pro/releases/download/v0.15.3/AdBlock-Pro.zip\",\"changelog\":\"https://github.com/Ccmra404/AdBlock-Pro/releases/tag/v0.15.3\"}",

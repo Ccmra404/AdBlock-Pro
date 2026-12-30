@@ -1,14 +1,24 @@
-# AdBlock Pro maintainer-reviewed app ad domains
-# revision: 2026102201
-# Public domain list. Update the revision when reviewing a changed snapshot.
+# AdBlock Pro maintainer-reviewed app ad domains & micro-patches
+# revision: 2026122901
+# Public domain list. Plain domains sync on all versions; "# @allow" / "# @badfilter"
+# directives apply on v0.15.9+ while remaining comment-safe for older clients.
+# @badfilter wxs.qq.com
+# @allow apd-pcdnwxlogin.teg.tencent-cloud.net
+# @allow dns.weixin.qq.com.cn
+# @allow wximg.wxs.qq.com
 ad-open2.fancydsp.com
+ad.zijieapi.com
 ads.app.qc-up.com
+ads3-normal-lq.zijieapi.com
+ads5-normal-lq.zijieapi.com
 adsmind.ugdtimg.com
 adx-bj.anythinktech.com
+adx.adwangmai.com
 api-access.pangolin-sdk-toutiao.com
 api-access.pangolin-sdk-toutiao1.com
 api-nxs-v4.mentamob.com
 api-v3.mentamob.com
+api.htp.hubcloud.com.cn
 api.yunxish.com
 bid-adx2.vlion.cn
 bid.buluken.com
@@ -25,18 +35,24 @@ lf3-sf-be-tos-sign.pglstatp-toutiao.com
 lf6-sf-be-tos-sign.pglstatp-toutiao.com
 lf9-sf-be-tos-sign.pglstatp-toutiao.com
 log-api.pangolin-sdk-toutiao-b.com
+mi.gdt.qq.com
 mpcfg.fancydsp.com
 open.e.kuaishou.com
 pgdt.ugdtimg.com
 rdelivery.qq.com
+res1.hubcloud.com.cn
 sdk.adx.adwangmai.com
+sdk.beizi.biz
 sdk.e.qq.com
 sdkg.fancyapi.com
 sf3-fe-tos.pglstatp-toutiao.com
 sf6-fe-tos.pglstatp-toutiao.com
+t.gdt.qq.com
 t2.fancyapi.com
 td-nexus.advlion.com
+v2.gdt.qq.com
 v26-be-pack.pglstatp-toutiao.com
 vt.bidex.cn
+win.gdt.qq.com
 youku-dsp.youku.com
 yumao.puata.info
