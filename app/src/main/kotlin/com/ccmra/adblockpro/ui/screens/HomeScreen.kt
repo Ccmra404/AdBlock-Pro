@@ -40,6 +40,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,6 +127,10 @@ fun HomeScreen(
     val stackMetricTiles = configuration.screenWidthDp < 340 || configuration.fontScale >= 1.25f
     val sideBySideSections = isWide && configuration.screenWidthDp >= 720
     var showTopBlockedModal by remember { mutableStateOf(false) }
+    var dismissedStormKeys by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val visibleRetryStorms = remember(retryStorms, dismissedStormKeys) {
+        retryStorms.filter { "${it.uid}:${it.domain}" !in dismissedStormKeys }
+    }
     val core = snapshot?.core
     val module = snapshot?.module
     val canToggleFilter = busyAction == null && (core != null || module != null)
@@ -448,14 +453,16 @@ fun HomeScreen(
             }
         }
 
-        if (retryStorms.isNotEmpty()) {
+        if (visibleRetryStorms.isNotEmpty()) {
             item(key = "retry_storm_alert") {
-                val topStorm = retryStorms.first()
+                val topStorm = visibleRetryStorms.first()
                 val stormApp = remember(installedApps, topStorm.uid) {
                     if (topStorm.uid > 0) installedApps.firstOrNull { it.uid == topStorm.uid } else null
                 }
+                val stormSdkHint = remember(topStorm.domain) { AppDataParsers.matchSdkHint(topStorm.domain) }
+                val stormKey = "${topStorm.uid}:${topStorm.domain}"
                 val subject = stormApp?.label ?: if (topStorm.uid > 0) "UID ${topStorm.uid}" else "某应用"
-                val extraCount = retryStorms.size - 1
+                val extraCount = visibleRetryStorms.size - 1
                 DualCard(
                     containerColor = tokens.amberContainer,
                     borderColor = tokens.amber.copy(alpha = 0.28f),
@@ -489,6 +496,11 @@ fun HomeScreen(
                                         append(topStorm.windowSeconds)
                                         append(" 秒重复请求被拦域名 ")
                                         append(topStorm.domain)
+                                        if (!stormSdkHint.isNullOrBlank()) {
+                                            append("（")
+                                            append(stormSdkHint)
+                                            append("）")
+                                        }
                                         append(" 共 ")
                                         append(numberFmt.format(topStorm.count))
                                         append(" 次")
@@ -497,7 +509,13 @@ fun HomeScreen(
                                             append(extraCount)
                                             append(" 项）")
                                         }
-                                        append("。可到设置切换拦截响应模式（如 NXDOMAIN）或排查日志。")
+                                        append(
+                                            if (!stormSdkHint.isNullOrBlank()) {
+                                                "。属常见广告/统计 SDK 被拦后重试，通常无需放行；若感觉耗电可在设置切换响应模式（如 NXDOMAIN）。"
+                                            } else {
+                                                "。可到设置切换拦截响应模式（如 NXDOMAIN）或排查日志。"
+                                            },
+                                        )
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tokens.onAmberContainer.copy(alpha = 0.88f),
@@ -513,7 +531,7 @@ fun HomeScreen(
                                 selected = true,
                                 onClick = { onInspectDomainInQueryLog(topStorm.domain) },
                             )
-                            if (core?.hasCapability("app_rules") == true && topStorm.uid > 0 && onAllowDomainForApp != null) {
+                            if (stormSdkHint == null && core?.hasCapability("app_rules") == true && topStorm.uid > 0 && onAllowDomainForApp != null) {
                                 FilterPillButton(
                                     label = "仅此应用放行",
                                     selected = false,
@@ -528,6 +546,15 @@ fun HomeScreen(
                                 label = "调响应模式",
                                 selected = false,
                                 onClick = { onNavigateTab(MainTab.SETTINGS) },
+                            )
+                            FilterPillButton(
+                                label = "暂不提醒",
+                                selected = false,
+                                onClick = {
+                                    if (stormKey !in dismissedStormKeys) {
+                                        dismissedStormKeys = dismissedStormKeys + stormKey
+                                    }
+                                },
                             )
                         }
                     }

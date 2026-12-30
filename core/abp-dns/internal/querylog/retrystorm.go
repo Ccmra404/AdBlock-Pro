@@ -11,9 +11,14 @@ const (
 	retryStormBucketSecs = 10
 	// RetryStormWindowSeconds is the sliding observation window exposed to clients.
 	RetryStormWindowSeconds = retryStormBuckets * retryStormBucketSecs
+	// RetryStormBackoffThreshold is the silent threshold where IsRetryStorm
+	// engages bounded StormBlockTTL backoff to cool noisy SDK retries early.
+	RetryStormBackoffThreshold uint64 = 100
 	// RetryStormThreshold is the minimum blocked queries for the same (uid, domain)
-	// within RetryStormWindowSeconds before it is flagged as a retry storm.
-	RetryStormThreshold uint64 = 100
+	// within RetryStormWindowSeconds before surfacing a user-facing battery alert.
+	// Dual-stack Android lookups emit 2-3 queries (A/AAAA/HTTPS) per attempt, so
+	// 240/60s (~4 qps) avoids false alarms on normal ad SDK retries.
+	RetryStormThreshold uint64 = 240
 	// maxTrackedStormKeys bounds memory (~2.5 KiB total) even under adversarial query churn.
 	maxTrackedStormKeys = 64
 )
@@ -142,8 +147,8 @@ func (l *Log) recordBlockedBurstLocked(now time.Time, uid int, domain string) {
 	l.storms[key] = entry
 }
 
-// IsRetryStorm reports whether (uid, domain) has reached RetryStormThreshold
-// blocked queries inside the active sliding window at time now.
+// IsRetryStorm reports whether (uid, domain) has reached
+// RetryStormBackoffThreshold blocked queries inside the active sliding window.
 func (l *Log) IsRetryStorm(now time.Time, uid int, domain string) bool {
 	if l == nil || domain == "" {
 		return false
@@ -165,7 +170,7 @@ func (l *Log) IsRetryStorm(now time.Time, uid int, domain string) bool {
 		l.mu.RUnlock()
 		return false
 	}
-	hit := entry.total(b) >= RetryStormThreshold
+	hit := entry.total(b) >= RetryStormBackoffThreshold
 	l.mu.RUnlock()
 	return hit
 }

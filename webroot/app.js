@@ -26,7 +26,7 @@ const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedi
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
 const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', customSourceKind: 'block', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, listTab: 'blacklist', busy: false, job: null, jobStalled: false, observation: null, observationOpen: true, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
-Object.assign(state, { observationSearch: '', observationFilter: 'all' });
+Object.assign(state, { observationSearch: '', observationFilter: 'all', dismissedStormKeys: new Set() });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiMode: 'analyze', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 const parsePositiveInt = value => {
   const text = String(value ?? '').trim();
@@ -722,14 +722,20 @@ function privateDnsBanner(s = state.status) {
   return `<div class="notice warn private-dns" role="alert">${icon('info')}<span><b>系统私人 DNS 已开启。</b>${esc(detail)}关闭后过滤才能覆盖全部应用。<button class="btn btn-plain" data-action="disable-private-dns" ${state.busy ? 'disabled' : ''}>一键关闭系统私人 DNS</button></span></div>`;
 }
 function retryStormBanner(s = state.status) {
-  const storms = Array.isArray(s?.dns_stats_json?.retry_storms) ? s.dns_stats_json.retry_storms : [];
-  const top = storms.find(item => item && typeof item.domain === 'string' && item.domain && Number(item.count) > 0);
+  const raw = Array.isArray(s?.dns_stats_json?.retry_storms) ? s.dns_stats_json.retry_storms : [];
+  const storms = raw.filter(item => {
+    if (!item || typeof item.domain !== 'string' || !item.domain || !(Number(item.count) > 0)) return false;
+    const uid = Number.isSafeInteger(Number(item.uid)) && Number(item.uid) > 0 ? Number(item.uid) : 0;
+    return !state.dismissedStormKeys.has(`${uid}:${item.domain}`);
+  });
+  const top = storms[0];
   if (!top) return '';
-  const uid = Number(top.uid);
-  const subject = Number.isSafeInteger(uid) && uid > 0 ? `UID ${uid}` : '某应用';
+  const uid = Number.isSafeInteger(Number(top.uid)) && Number(top.uid) > 0 ? Number(top.uid) : 0;
+  const stormKey = `${uid}:${top.domain}`;
+  const subject = uid > 0 ? `UID ${uid}` : '某应用';
   const windowSec = Number.isFinite(Number(top.window_seconds)) && Number(top.window_seconds) > 0 ? Number(top.window_seconds) : 60;
   const extra = storms.length > 1 ? `（另有 ${storms.length - 1} 项）` : '';
-  return `<div class="notice warn retry-storm-banner" role="alert">${icon('info')}<span><b>检测到高频重试（可能增加耗电）。</b>${esc(subject)} 近 ${windowSec} 秒重复请求被拦域名 <code>${esc(top.domain)}</code> 共 ${fmt(Number(top.count))} 次${esc(extra)}。可到「设置 → 拦截与缓存策略」切换响应模式（如 NXDOMAIN）或查看日志。</span></div>`;
+  return `<div class="notice warn retry-storm-banner" role="alert">${icon('info')}<span><b>检测到高频重试（可能增加耗电）。</b>${esc(subject)} 近 ${windowSec} 秒重复请求被拦域名 <code>${esc(top.domain)}</code> 共 ${fmt(Number(top.count))} 次${esc(extra)}。可到「设置 → 拦截与缓存策略」切换响应模式（如 NXDOMAIN）或查看日志。<button type="button" class="btn btn-plain" data-action="dismiss-retry-storm" data-storm-key="${esc(stormKey)}">暂不提醒</button></span></div>`;
 }
 
 // ------------------------------------------------------------ notices ----
@@ -4629,6 +4635,13 @@ document.addEventListener('click', async event => {
     case 'ai-submit': { const domains = selectedAIResults(); if (domains.length) confirm('准备共享候选草稿？', '所选域名将写入 GitHub 草稿链接。请仅选择愿意公开的域名；需你手动提交，审核通过后才会进入共享规则。', '复制草稿链接', async () => { try { await copyText(communityIssueUrl(domains)); toast('草稿链接已复制，请在浏览器检查并手动提交'); } catch (e) { toast(e.message); } }); break; }
     case 'theme': setThemeMode(state.theme === 'dark' ? 'light' : 'dark'); break;
     case 'disable-private-dns': void disablePrivateDns(); break;
+    case 'dismiss-retry-storm': {
+      const key = String(button.dataset.stormKey || '');
+      if (key) state.dismissedStormKeys.add(key);
+      const slot = $('[data-retry-storm-slot]');
+      if (slot) slot.innerHTML = retryStormBanner(state.status);
+      break;
+    }
     case 'clear-app-cache': {
       const app = state.selectedApp;
       if (!app) { toast('请先选择本机应用'); break; }
