@@ -570,7 +570,17 @@ func (c *Client) recordSuccess() {
 }
 
 func (c *Client) query(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
-	resp, err := c.queryEndpoints(ctx, c.servers, req)
+	primaryCtx := ctx
+	var cancelPrimary context.CancelFunc
+	if len(c.fallbacks) > 0 {
+		if budget, ok := splitDeadlineBudget(ctx); ok {
+			primaryCtx, cancelPrimary = context.WithTimeout(ctx, budget)
+		}
+	}
+	resp, err := c.queryEndpoints(primaryCtx, c.servers, req)
+	if cancelPrimary != nil {
+		cancelPrimary()
+	}
 	if err == nil && resp != nil && !isRetryableRcode(resp) {
 		return resp, nil
 	}
@@ -591,6 +601,23 @@ func (c *Client) query(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 		return fresp, nil
 	}
 	return nil, fmt.Errorf("upstream: primary failed: %w; fallback failed: %w", err, ferr)
+}
+
+// splitDeadlineBudget reserves 35% of ctx's remaining deadline so a blackholed
+// primary tier (or first hedged pair) cannot starve fallback/remaining peers.
+func splitDeadlineBudget(ctx context.Context) (time.Duration, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return 0, false
+	}
+	remaining := time.Until(dl)
+	if remaining <= 100*time.Millisecond {
+		return 0, false
+	}
+	return remaining * 65 / 100, true
 }
 
 // isRetryableRcode reports whether a DNS reply indicates a transient upstream
@@ -841,7 +868,17 @@ func (c *Client) loadBalance(ctx context.Context, eps []*endpoint, req *dns.Msg)
 	// not answer within hedgeDelay, race the second peer in parallel so one
 	// dropped packet or stalled socket never blocks for the full timeout.
 	if len(ordered) >= 2 && c.hedgeDelay > 0 {
-		resp, err, tried := c.exchangeHedgedPair(ctx, ordered[0], ordered[1], req)
+		pairCtx := ctx
+		var cancelPair context.CancelFunc
+		if len(ordered) > 2 {
+			if budget, ok := splitDeadlineBudget(ctx); ok {
+				pairCtx, cancelPair = context.WithTimeout(ctx, budget)
+			}
+		}
+		resp, err, tried := c.exchangeHedgedPair(pairCtx, ordered[0], ordered[1], req)
+		if cancelPair != nil {
+			cancelPair()
+		}
 		if err == nil && resp != nil {
 			if !isRetryableRcode(resp) {
 				return resp, nil

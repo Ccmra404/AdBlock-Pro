@@ -2404,3 +2404,90 @@ func TestDoHResetNetworkRotatesActiveHTTP2Client(t *testing.T) {
 		t.Fatalf("in-flight query on retired transport failed: %v", err)
 	}
 }
+
+func TestFallbackRecoversWhenPrimaryBlackholesBoundedContext(t *testing.T) {
+	// Blackhole primary never replies; before reserving fallback deadline budget,
+	// primary consumed 100% of ctx's timeout and fallback was never attempted.
+	blackhole := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		time.Sleep(2 * time.Second)
+		return nil
+	}}
+	var fallbackHits atomic.Int32
+	fallback := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		fallbackHits.Add(1)
+		return answerA(req, "198.51.100.77", 60)
+	}}
+	primaryAddr := startUDP(t, blackhole)
+	fallbackAddr := startUDP(t, fallback)
+
+	c, err := New(Config{
+		Mode:      ModeLoadBalance,
+		Servers:   []string{primaryAddr},
+		Fallback:  []string{fallbackAddr},
+		Timeout:   2 * time.Second,
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	resp, err := c.Exchange(ctx, query("blackhole-fallback.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("Exchange with bounded ctx failed to reach fallback: %v", err)
+	}
+	if got := firstA(t, resp); got != "198.51.100.77" {
+		t.Fatalf("A = %s, want 198.51.100.77", got)
+	}
+
+	// Explicit parent cancellation must stop immediately without calling fallback.
+	beforeHits := fallbackHits.Load()
+	cancelCtx, cancelNow := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		cancelNow()
+	}()
+	if _, err := c.Exchange(cancelCtx, query("canceled.example", dns.TypeA)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Exchange err = %v, want context.Canceled", err)
+	}
+	if fallbackHits.Load() != beforeHits {
+		t.Fatal("fallback should not be invoked when caller cancels context")
+	}
+}
+
+func TestLoadBalanceThirdPeerRecoversWhenHedgedPairBlackholes(t *testing.T) {
+	blackhole := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		time.Sleep(2 * time.Second)
+		return nil
+	}}
+	good := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		return answerA(req, "203.0.113.33", 60)
+	}}
+	bh1 := startUDP(t, blackhole)
+	bh2 := startUDP(t, blackhole)
+	goodAddr := startUDP(t, good)
+
+	c, err := New(Config{
+		Mode:       ModeLoadBalance,
+		Servers:    []string{bh1, bh2, goodAddr},
+		Timeout:    2 * time.Second,
+		HedgeDelay: 40 * time.Millisecond,
+		CacheSize:  -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	resp, err := c.Exchange(ctx, query("third-peer.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("Exchange failed to reach 3rd peer: %v", err)
+	}
+	if got := firstA(t, resp); got != "203.0.113.33" {
+		t.Fatalf("A = %s, want 203.0.113.33", got)
+	}
+}
