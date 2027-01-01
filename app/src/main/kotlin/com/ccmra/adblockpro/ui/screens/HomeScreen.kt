@@ -411,12 +411,13 @@ fun HomeScreen(
                                 lineHeight = if (isMiuix) 44.sp else 40.sp,
                             ),
                             color = heroTone.fg,
+                            modifier = Modifier.alignByBaseline(),
                         )
                         Text(
                             text = "本周已拦截广告",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = heroTone.fg.copy(alpha = 0.78f),
-                            modifier = Modifier.padding(bottom = 6.dp),
+                            modifier = Modifier.alignByBaseline(),
                         )
                     }
                 } else {
@@ -456,7 +457,7 @@ fun HomeScreen(
                             heroSummary.tone,
                         )
                     }
-                    if (topBlocked.isNotEmpty()) {
+                    if (topBlocked.isNotEmpty() || topBlockedUids.isNotEmpty()) {
                         HeroActionPill(
                             text = "拦截排行 ›",
                             icon = Icons.Rounded.BarChart,
@@ -1041,7 +1042,7 @@ private fun ServiceStatusBlock(
                     title = core?.displayName?.ifBlank { "AdBlockPro DNS" } ?: "AdBlockPro DNS",
                     summary = "本地 DNS 过滤核心",
                     trailingText = if (running) "运行中" else if (module != null) "已停止" else "未知",
-                    trailingColor = if (running) tokens.accent else tokens.amber,
+                    trailingColor = if (running) tokens.green else tokens.amber,
                     icon = Icons.Rounded.Dns,
                     showArrow = false,
                     onClick = onRefresh,
@@ -1052,7 +1053,7 @@ private fun ServiceStatusBlock(
                     title = "系统 DNS 接管",
                     summary = module?.takeoverModeSubtitle ?: "读取中",
                     trailingText = module?.takeoverStatusTag ?: "读取中",
-                    trailingColor = if (module?.dnsRedirect == true) tokens.accent else tokens.amber,
+                    trailingColor = if (module?.dnsRedirect == true) tokens.green else tokens.amber,
                     icon = Icons.Rounded.Public,
                     showArrow = false,
                 )

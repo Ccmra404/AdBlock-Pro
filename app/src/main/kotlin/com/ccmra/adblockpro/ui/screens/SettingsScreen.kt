@@ -345,6 +345,7 @@ fun SettingsScreen(
                             } else {
                                 "反馈漏拦、误杀或断网问题，自动附带脱敏日志"
                             },
+                            trailingBadge = if (unreadFeedbackReplies > 0) "$unreadFeedbackReplies 未读" else null,
                             icon = Icons.Rounded.Feedback,
                             onClick = { onOpenWebTool(WebToolSection.FEEDBACK) },
                         )

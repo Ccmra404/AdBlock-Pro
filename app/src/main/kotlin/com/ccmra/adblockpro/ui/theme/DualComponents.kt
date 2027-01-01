@@ -867,6 +867,9 @@ fun DualArrowRow(
     summary: String? = null,
     trailingText: String? = null,
     trailingColor: Color = LocalAppTokens.current.onCanvasSecondary,
+    trailingBadge: String? = null,
+    trailingBadgeContainer: Color = Color.Unspecified,
+    trailingBadgeContent: Color = Color.Unspecified,
     icon: ImageVector? = null,
     danger: Boolean = false,
     showArrow: Boolean = true,
@@ -894,7 +897,13 @@ fun DualArrowRow(
                 }
             },
             rightActions = {
-                if (!trailingText.isNullOrBlank()) {
+                if (!trailingBadge.isNullOrBlank()) {
+                    StatusPill(
+                        text = trailingBadge,
+                        containerColor = if (trailingBadgeContainer == Color.Unspecified) tokens.redContainer else trailingBadgeContainer,
+                        contentColor = if (trailingBadgeContent == Color.Unspecified) tokens.onRedContainer else trailingBadgeContent,
+                    )
+                } else if (!trailingText.isNullOrBlank()) {
                     Text(
                         text = trailingText,
                         style = MaterialTheme.typography.bodyMedium,
@@ -935,7 +944,7 @@ fun DualArrowRow(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = titleColor,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!summary.isNullOrBlank()) {
@@ -949,7 +958,14 @@ fun DualArrowRow(
                     )
                 }
             }
-            if (!trailingText.isNullOrBlank()) {
+            if (!trailingBadge.isNullOrBlank()) {
+                Spacer(Modifier.width(10.dp))
+                StatusPill(
+                    text = trailingBadge,
+                    containerColor = if (trailingBadgeContainer == Color.Unspecified) tokens.redContainer else trailingBadgeContainer,
+                    contentColor = if (trailingBadgeContent == Color.Unspecified) tokens.onRedContainer else trailingBadgeContent,
+                )
+            } else if (!trailingText.isNullOrBlank()) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = trailingText,
@@ -1374,12 +1390,12 @@ fun DualTextField(
                 focusedTextColor = tokens.onCanvas,
                 unfocusedTextColor = tokens.onCanvas,
                 disabledTextColor = tokens.onCanvasSecondary,
-                focusedContainerColor = tokens.card,
-                unfocusedContainerColor = tokens.card,
-                disabledContainerColor = tokens.card,
+                focusedContainerColor = tokens.cardHigh,
+                unfocusedContainerColor = tokens.cardHigh,
+                disabledContainerColor = tokens.cardHigh.copy(alpha = 0.65f),
                 focusedBorderColor = tokens.accent,
-                unfocusedBorderColor = tokens.cardBorder,
-                disabledBorderColor = tokens.cardBorder,
+                unfocusedBorderColor = tokens.onCanvasSecondary.copy(alpha = 0.28f),
+                disabledBorderColor = tokens.onCanvasSecondary.copy(alpha = 0.14f),
                 focusedPlaceholderColor = tokens.onCanvasSecondary,
                 unfocusedPlaceholderColor = tokens.onCanvasSecondary,
                 disabledPlaceholderColor = tokens.onCanvasSecondary,
