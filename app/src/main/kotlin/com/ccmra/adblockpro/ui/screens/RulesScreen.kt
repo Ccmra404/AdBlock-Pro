@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -49,6 +51,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,6 +114,7 @@ fun RulesScreen(
     domainCheckLoading: Boolean,
     installedApps: List<InstalledAppInfo> = emptyList(),
     busyAction: String?,
+    isWide: Boolean = false,
     onOpenCatalog: () -> Unit,
     onRefreshCatalog: () -> Unit,
     onAddCustomSource: (url: String, name: String, listType: String) -> Unit,
@@ -134,6 +138,7 @@ fun RulesScreen(
     val clipboard = LocalClipboardManager.current
     val configuration = LocalConfiguration.current
     val compactActionBar = configuration.screenWidthDp < 360 || configuration.fontScale >= 1.15f
+    val twoColumn = isWide && configuration.screenWidthDp >= 720
     val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.CHINA) }
     val module = snapshot?.module
     val activeRules = snapshot?.core?.rules?.takeIf { it > 0 } ?: module?.blockedRules ?: 0
@@ -189,18 +194,11 @@ fun RulesScreen(
         else items.sortedByDescending { item -> item.brands.any { it.equals(deviceBrand, ignoreCase = true) } }
     }
 
-    val bottomInset = LocalFloatingBottomInset.current
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp + bottomInset),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "rules_heading") {
-            EditorialPageHeading("规则管理")
-        }
+    val hasPendingChanges = sourcesSnapshot.pendingAdds.isNotEmpty() ||
+        sourcesSnapshot.pendingRemoves.isNotEmpty() ||
+        sourcesSnapshot.pendingReplaces.isNotEmpty()
 
-        // Summary Hero Card (aligned porcelain sheen aesthetic with WebUI rules-summary)
-        item(key = "rules_summary") {
+    val summaryHeroCard: @Composable () -> Unit = {
             val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
             val summaryFg = if (isMiuix) tokens.onCanvas else tokens.onAccentContainer
             val pillBg = if (isMiuix) tokens.accentContainer.copy(alpha = 0.72f) else tokens.card.copy(alpha = 0.72f)
@@ -382,8 +380,7 @@ fun RulesScreen(
             }
         }
 
-        // Expandable Add Panel with smooth expand/collapse animation
-        item(key = "add_panel") {
+    val addPanelBlock: @Composable () -> Unit = {
             AnimatedVisibility(
                 visible = addPanelOpen,
                 enter = expandVertically() + fadeIn(),
@@ -510,8 +507,7 @@ fun RulesScreen(
             }
         }
 
-        // Optional More Tools: History Rollback or Domain Check (animated expand/collapse matching Add panel)
-        item(key = "tool_history") {
+    val toolHistoryBlock: @Composable () -> Unit = {
             AnimatedVisibility(
                 visible = activeTool == RulesMoreTool.HISTORY,
                 enter = expandVertically() + fadeIn(),
@@ -559,7 +555,7 @@ fun RulesScreen(
                 }
             }
         }
-        item(key = "tool_domain_check") {
+    val toolDomainCheckBlock: @Composable () -> Unit = {
             AnimatedVisibility(
                 visible = activeTool == RulesMoreTool.DOMAIN_CHECK,
                 enter = expandVertically() + fadeIn(),
@@ -584,6 +580,14 @@ fun RulesScreen(
                             onValueChange = { checkInput = it },
                             placeholder = "例如 ads.example.com",
                             modifier = Modifier.weight(1f),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    if (checkInput.isNotBlank() && !domainCheckLoading && busyAction == null) {
+                                        onCheckDomain(checkInput, if (supportsAppRules) checkTargetApp?.uid else null)
+                                    }
+                                },
+                            ),
                         )
                         DualPrimaryButton(
                             text = if (domainCheckLoading) "检查中" else "检查",
@@ -658,112 +662,103 @@ fun RulesScreen(
             }
         }
 
-        // Rule Health Audit (zero-su, zero-%, only shown when actionable findings exist)
+    val ruleHealthBlock: @Composable () -> Unit = {
         if (healthFindings.isNotEmpty()) {
-            item(key = "rule_health") {
-                RuleHealthCard(
-                    findings = healthFindings,
-                    enabled = !updatingRules && busyAction == null,
-                    onDisable = { sub -> onToggleSubscription(sub, false) },
+            RuleHealthCard(
+                findings = healthFindings,
+                enabled = !updatingRules && busyAction == null,
+                onDisable = { sub -> onToggleSubscription(sub, false) },
+            )
+        }
+    }
+
+    val pendingAndErrorsBlock: @Composable () -> Unit = {
+        if (!sourcesSnapshot.loadError.isNullOrBlank()) {
+            DualCard(
+                containerColor = tokens.redContainer,
+                insidePadding = PaddingValues(14.dp),
+            ) {
+                Text(
+                    text = sourcesSnapshot.loadError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onRedContainer,
                 )
             }
         }
 
-        if (!sourcesSnapshot.loadError.isNullOrBlank()) {
-            item(key = "sources_error") {
-                DualCard(
-                    containerColor = tokens.redContainer,
-                    insidePadding = PaddingValues(14.dp),
-                ) {
-                    Text(
-                        text = sourcesSnapshot.loadError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onRedContainer,
-                    )
-                }
-            }
-        }
-
-        val hasPendingChanges = sourcesSnapshot.pendingAdds.isNotEmpty() ||
-            sourcesSnapshot.pendingRemoves.isNotEmpty() ||
-            sourcesSnapshot.pendingReplaces.isNotEmpty()
         if (hasPendingChanges) {
-            item(key = "pending_changes") {
-                DualCard(
-                    containerColor = tokens.amberContainer,
-                    insidePadding = PaddingValues(14.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "待生效订阅变更（点击「全部更新」可自动同步）",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.onAmberContainer,
-                        )
-                        val sourceByUrl = sourcesSnapshot.sources.associateBy { it.url }
-                        sourcesSnapshot.pendingAdds.forEach { url ->
-                            val pendingTag = if (sourceByUrl[url]?.isRewrite == true) "待下载（DNS 映射）" else "待下载"
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "$pendingTag：$url",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = tokens.onAmberContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                FilterPillButton(
-                                    label = "取消",
-                                    selected = false,
-                                    onClick = { if (busyAction == null && !updatingRules) onCancelPendingAdd(url) },
-                                )
-                            }
-                        }
-                        sourcesSnapshot.pendingRemoves.forEach { url ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "待清理：$url",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = tokens.onAmberContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                FilterPillButton(
-                                    label = "重试清理",
-                                    selected = false,
-                                    onClick = { if (busyAction == null && !updatingRules) onCleanupPendingRemove(url) },
-                                )
-                            }
-                        }
-                        sourcesSnapshot.pendingReplaces.forEach { (oldUrl, newUrl) ->
+            DualCard(
+                containerColor = tokens.amberContainer,
+                insidePadding = PaddingValues(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "待生效订阅变更（点击「全部更新」可自动同步）",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.onAmberContainer,
+                    )
+                    val sourceByUrl = sourcesSnapshot.sources.associateBy { it.url }
+                    sourcesSnapshot.pendingAdds.forEach { url ->
+                        val pendingTag = if (sourceByUrl[url]?.isRewrite == true) "待下载（DNS 映射）" else "待下载"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Text(
-                                text = "待替换：$oldUrl → $newUrl",
+                                text = "$pendingTag：$url",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tokens.onAmberContainer,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilterPillButton(
+                                label = "取消",
+                                selected = false,
+                                onClick = { if (busyAction == null && !updatingRules) onCancelPendingAdd(url) },
                             )
                         }
+                    }
+                    sourcesSnapshot.pendingRemoves.forEach { url ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "待清理：$url",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.onAmberContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilterPillButton(
+                                label = "重试清理",
+                                selected = false,
+                                onClick = { if (busyAction == null && !updatingRules) onCleanupPendingRemove(url) },
+                            )
+                        }
+                    }
+                    sourcesSnapshot.pendingReplaces.forEach { (oldUrl, newUrl) ->
+                        Text(
+                            text = "待替换：$oldUrl → $newUrl",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onAmberContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
         }
+    }
 
-        // My Active Subscriptions (`dns_filter_json` 1:1)
-        item(key = "subs_header") {
+    val subscriptionsBlock: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             DualSectionTitle("我的订阅（${subscriptions.size} 项）")
-        }
-
-        if (subscriptions.isEmpty()) {
-            item(key = "subs_empty") {
+            if (subscriptions.isEmpty()) {
                 DualCard(insidePadding = PaddingValues(20.dp)) {
                     Text(
                         text = "暂无已加载的规则订阅，点击上方「+ 添加」可从在线推荐目录或自定义 HTTPS 链接加入。",
@@ -771,9 +766,7 @@ fun RulesScreen(
                         color = tokens.onCanvasSecondary,
                     )
                 }
-            }
-        } else {
-            item(key = "subs_list") {
+            } else {
                 DualGroupedSection(
                     items = subscriptions.map { sub ->
                         {
@@ -809,6 +802,57 @@ fun RulesScreen(
                     },
                 )
             }
+        }
+    }
+
+    val bottomInset = LocalFloatingBottomInset.current
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp + bottomInset),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "rules_heading") {
+            EditorialPageHeading("规则管理")
+        }
+
+        if (twoColumn) {
+            item(key = "rules_two_column") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        summaryHeroCard()
+                        addPanelBlock()
+                        toolHistoryBlock()
+                        toolDomainCheckBlock()
+                        pendingAndErrorsBlock()
+                    }
+                    Column(
+                        modifier = Modifier.weight(1.2f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ruleHealthBlock()
+                        subscriptionsBlock()
+                    }
+                }
+            }
+        } else {
+            item(key = "rules_summary") { summaryHeroCard() }
+            item(key = "add_panel") { addPanelBlock() }
+            item(key = "tool_history") { toolHistoryBlock() }
+            item(key = "tool_domain_check") { toolDomainCheckBlock() }
+            if (healthFindings.isNotEmpty()) {
+                item(key = "rule_health") { ruleHealthBlock() }
+            }
+            if (!sourcesSnapshot.loadError.isNullOrBlank() || hasPendingChanges) {
+                item(key = "pending_changes") { pendingAndErrorsBlock() }
+            }
+            item(key = "subs_list") { subscriptionsBlock() }
         }
 
         item(key = "rules_footer_hint") {

@@ -168,34 +168,34 @@ fun LogsScreen(
         }
 
         item(key = "logs_head") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     DualSectionTitle("操作记录")
-                    Text(
-                        text = "仅保留最近 120 条操作，不含 DNS 请求详情。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = onCopyAllLogs, enabled = logs.isNotEmpty() && busyAction == null, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "复制日志", tint = tokens.onCanvas, modifier = Modifier.size(19.dp))
-                    }
-                    IconButton(onClick = onExportLogs, enabled = logs.isNotEmpty() && busyAction == null, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Download, contentDescription = "导出日志", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = { confirmClear = true }, enabled = logs.isNotEmpty() && !loading && busyAction == null, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "清空日志", tint = tokens.red, modifier = Modifier.size(20.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = onCopyAllLogs, enabled = logs.isNotEmpty() && busyAction == null, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "复制日志", tint = tokens.onCanvas, modifier = Modifier.size(19.dp))
+                        }
+                        IconButton(onClick = onExportLogs, enabled = logs.isNotEmpty() && busyAction == null, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Rounded.Download, contentDescription = "导出日志", tint = tokens.onCanvas, modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = { confirmClear = true }, enabled = logs.isNotEmpty() && !loading && busyAction == null, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "清空日志", tint = tokens.red, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
+                Text(
+                    text = "仅保留最近 120 条操作，不含 DNS 请求详情。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
             }
         }
 

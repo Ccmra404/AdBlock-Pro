@@ -1110,12 +1110,12 @@ function homePage() {
         </div>
       </section>
       <section class="metrics" aria-label="设备实时统计"><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('globe')}DNS 查询统计</span></div><div class="metric-value">${queryCount === null ? '—' : fmt(queryCount)}</div><div class="metric-foot" data-query-foot>${esc(blockRateText(stats))}</div></div><div class="metric"><div class="metric-label"><span class="inline-icon">${icon('server')}DNS 核心内存</span></div><div class="metric-value">${memory.value} <span class="metric-unit">MB</span></div><div class="metric-foot" data-memory-foot>${esc(memory.label)}</div></div></section>
-      <section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title group-title">快捷操作</h2><div class="action-list m3-group">
+      <div class="twocol"><section class="home-shortcuts" aria-labelledby="home-shortcuts-title"><h2 id="home-shortcuts-title" class="section-title group-title">快捷操作</h2><div class="action-list m3-group">
         ${actionRow('rules', '规则订阅', '管理来源与更新', 'data-nav="rules"')}
         ${actionRow('globe', '域名观察', '选择应用并记录请求', 'data-action="observe-shortcut"')}
         ${actionRow('activity', '环境诊断', '检查 DNS 与接管', 'data-action="diagnose"')}
       </div></section>
-      <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group service-card">${row('server', 'AdBlockPro DNS', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', takeoverModeText(s), tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}${row('refresh', '最近规则更新', '', `<span class="service-updated" data-recent-update>${esc(s ? when(s.last_update) : '读取中')}</span>`)}</div></section>
+      <section data-service-status><h2 class="section-title group-title">服务状态</h2><div class="rows m3-group service-card">${row('server', 'AdBlockPro DNS', '本地 DNS 过滤核心', tag(coreRunning(s) ? '运行中' : s ? '已停止' : '未知', coreRunning(s) ? 'accent' : 'yellow'))}${row('globe', '系统 DNS 接管', takeoverModeText(s), tag(takeoverText(s), s?.dns_redirect === '1' ? 'accent' : 'yellow'))}${row('refresh', '最近规则更新', '', `<span class="service-updated" data-recent-update>${esc(s ? when(s.last_update) : '读取中')}</span>`)}</div></section></div>
       ${companionHomeBannerMarkup()}
     </div>`;
 }
@@ -2774,11 +2774,14 @@ function parsedLogs() {
     const validDate = !Number.isNaN(date.getTime());
     const fullTime = validDate ? date.toLocaleString() : '日期未知 时间未知';
     const displaySummary = humanizeLogSummary({ status, action, argument, summary });
+    const pad2 = n => String(n).padStart(2, '0');
+    const timeLabel = validDate ? `${pad2(date.getHours())}:${pad2(date.getMinutes())}` : '';
+    const dayLabel = validDate ? `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}` : '日期未知';
     return {
       id, status, action, argument, summary, validId, displaySummary,
       iso: validDate ? date.toISOString() : '',
-      timeLabel: validDate ? date.toLocaleTimeString() : '',
-      dayLabel: validDate ? date.toLocaleDateString() : '日期未知',
+      timeLabel,
+      dayLabel,
       searchText: `${actionNames[action] || action} ${argument} ${summary} ${displaySummary} ${fullTime}`.toLowerCase(),
     };
   });
@@ -3036,7 +3039,7 @@ function observationPanel() {
   const remaining = active ? Math.max(0, Math.ceil((observation.startedAt + observation.duration * 1000 - Date.now()) / 1000)) : 0;
   const sniSupported = state.status?.sni_supported === '1';
   const sniInput = `<label class="observe-sni-label"><input type="checkbox" id="observe-sni" data-sni-observe ${state.sniObserveChecked && sniSupported ? 'checked' : ''} ${sniSupported && !active ? '' : 'disabled'}><span>同时嗅探 HTTPS 首包 SNI（实验）</span></label>${sniSupported ? '' : '<p class="field-help observe-sni-hint">当前内核不支持 NFQUEUE</p>'}`;
-  const status = active ? `<div id="observe-progress" class="notice observe-progress" role="status">${icon('activity')}<span>记录中 · 约 ${remaining} 秒后分析。${esc(observation.appLabel || '目标应用')}已重新打开，请复现广告，然后返回此页。</span></div>` : '';
+  const status = active ? `<div id="observe-progress" class="notice observe-progress" role="status">${icon('activity')}<div style="flex:1;min-width:0"><span>记录中 · 约 ${remaining} 秒后分析。${esc(observation.appLabel || '目标应用')}已重新打开，请复现广告，然后返回此页。</span><div class="progress-track"><span class="progress-bar"></span></div></div></div>` : '';
   const error = state.observationError ? `<div class="notice warn observe-error">${icon('info')}<span>${esc(state.observationError)}${observation?.id ? ` <button class="btn btn-plain" data-action="observe-retry">重试读取</button>` : ''}</span></div>` : '';
   const truncation = state.observationTruncated ? '<div class="notice warn" role="status">请求量较高或后续分页读取失败，本次最多读取 2,000 条 DNS 记录，结果可能不完整。</div>' : '';
   const debugNotice = DEBUG_BUILD && observation && !active ? `<p class="field-help">${state.debugSaveError ? esc(state.debugSaveError) : '调试版会在本机保留脱敏后的域名摘要 24 小时，供电脑通过 ADB 读取；不保存原始 DNS 日志。'}</p>` : '';

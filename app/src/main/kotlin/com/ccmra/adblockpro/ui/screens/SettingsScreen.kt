@@ -93,6 +93,7 @@ fun SettingsScreen(
     availableRemoteVersion: String = "",
     bundledCompanionUpdate: BundledCompanionUpdate? = null,
     unreadFeedbackReplies: Int = 0,
+    isWide: Boolean = false,
     onChangeStyle: (UiStyle) -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
     onChangeAccent: (AccentPalette) -> Unit,
@@ -116,6 +117,7 @@ fun SettingsScreen(
     val tokens = LocalAppTokens.current
     val configuration = LocalConfiguration.current
     val stackDonateButtons = configuration.screenWidthDp < 360 || configuration.fontScale >= 1.15f
+    val twoColumn = isWide && configuration.screenWidthDp >= 720
     val module = snapshot?.module
     val idle = busyAction == null
     val moduleIdle = idle && module != null
@@ -123,18 +125,8 @@ fun SettingsScreen(
     var showPolicyDialog by remember { mutableStateOf(false) }
     var confirmEmergency by remember { mutableStateOf(false) }
 
-    val bottomInset = LocalFloatingBottomInset.current
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp + bottomInset),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "settings_heading") {
-            EditorialPageHeading("设置")
-        }
-
-        // 1. 运行与接管
-        item(key = "sec_runtime") {
+    val secRuntime: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             DualSectionTitle("运行与接管")
             DualGroupedSection(
                 items = listOf(
@@ -220,9 +212,10 @@ fun SettingsScreen(
                 }
             }
         }
+    }
 
-        // 2. DNS 与分流
-        item(key = "sec_dns") {
+    val secDns: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             DualSectionTitle("DNS 与分流")
             DualGroupedSection(
                 items = listOf(
@@ -271,9 +264,10 @@ fun SettingsScreen(
                 ),
             )
         }
+    }
 
-        // 3. 外观与个性化
-        item(key = "sec_appearance") {
+    val secAppearance: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             DualSectionTitle("外观与个性化")
             DualGroupedSection(
                 items = listOf(
@@ -322,9 +316,10 @@ fun SettingsScreen(
                 ),
             )
         }
+    }
 
-        // 4. 诊断与反馈
-        item(key = "sec_diag") {
+    val secDiag: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             DualSectionTitle("诊断与反馈")
             DualGroupedSection(
                 items = listOf(
@@ -353,9 +348,10 @@ fun SettingsScreen(
                 ),
             )
         }
+    }
 
-        // 5. 维护与工具
-        item(key = "sec_maintenance") {
+    val secMaintenance: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             DualSectionTitle("维护与工具")
             DualGroupedSection(
                 items = listOf(
@@ -397,9 +393,10 @@ fun SettingsScreen(
                 ),
             )
         }
+    }
 
-        // 6. 关于
-        item(key = "sec_about") {
+    val secAbout: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             DualSectionTitle("关于")
             DualGroupedSection(
                 items = buildList {
@@ -509,7 +506,55 @@ fun SettingsScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    val bottomInset = LocalFloatingBottomInset.current
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp + bottomInset),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "settings_heading") {
+            EditorialPageHeading("设置")
+        }
+
+        if (twoColumn) {
+            item(key = "settings_two_column") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        secRuntime()
+                        secDns()
+                        secMaintenance()
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        secAppearance()
+                        secDiag()
+                        secAbout()
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        } else {
+            item(key = "sec_runtime") { secRuntime() }
+            item(key = "sec_dns") { secDns() }
+            item(key = "sec_appearance") { secAppearance() }
+            item(key = "sec_diag") { secDiag() }
+            item(key = "sec_maintenance") { secMaintenance() }
+            item(key = "sec_about") {
+                secAbout()
+                Spacer(Modifier.height(14.dp))
+            }
         }
     }
 
