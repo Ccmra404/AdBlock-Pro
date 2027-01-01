@@ -20,7 +20,7 @@ func NewObserver(onSNI func(domain string, uid int)) *Observer {
 }
 
 // NewEnforcer returns a stopped, unsupported enforcer.
-func NewEnforcer(decide func(domain string, uid int, proto Proto) bool, blockMark uint32) *Observer {
+func NewEnforcer(decide func(domain string, uid int, proto Proto, ipv6 bool) bool, blockMark uint32) *Observer {
 	return &Observer{}
 }
 

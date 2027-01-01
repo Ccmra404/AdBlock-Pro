@@ -247,4 +247,29 @@ func TestSNIBlockUnsupportedAndQueryLog(t *testing.T) {
 	if entry.Reason != "FilteredBlackList" || entry.Source != "sni_block" || entry.ClientProto != "quic" || entry.Rule != "||ad.example.com^" {
 		t.Fatalf("unexpected sni_block querylog entry: %+v", entry)
 	}
+
+	// Rebind-guard stripped entries must never masquerade as whitelist entries.
+	env.qlog.Add(querylog.Entry{
+		QName:   "rebind-stripped.example",
+		QType:   dns.TypeA,
+		Verdict: querylog.VerdictAllowed,
+		Rule:    "dns-rebind-guard",
+	})
+	var rebindResp struct {
+		Data []struct {
+			Reason   string `json:"reason"`
+			Rule     string `json:"rule"`
+			Question struct {
+				Name string `json:"name"`
+			} `json:"question"`
+		} `json:"data"`
+	}
+	env.mustJSON(http.MethodGet, "/api/v1/querylog?search=rebind-stripped.example", nil, &rebindResp)
+	if len(rebindResp.Data) != 1 || rebindResp.Data[0].Reason != "NotFilteredNotFound" {
+		t.Fatalf("rebind guard entry = %+v, want NotFilteredNotFound", rebindResp.Data)
+	}
+	env.mustJSON(http.MethodGet, "/api/v1/querylog?verdict=whitelisted&search=rebind-stripped.example", nil, &rebindResp)
+	if len(rebindResp.Data) != 0 {
+		t.Fatalf("rebind guard leaked into whitelisted filter: %+v", rebindResp.Data)
+	}
 }

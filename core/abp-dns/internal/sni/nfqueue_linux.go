@@ -39,7 +39,7 @@ type Stats struct {
 // (or NF_DROP if blockMark == 0) while all other traffic stays NF_ACCEPT.
 type Observer struct {
 	onSNI     func(domain string, uid int)
-	decide    func(domain string, uid int, proto Proto) bool
+	decide    func(domain string, uid int, proto Proto, ipv6 bool) bool
 	blockMark uint32
 
 	inspected   atomic.Uint64
@@ -65,7 +65,7 @@ func NewObserver(onSNI func(domain string, uid int)) *Observer {
 // decide returns true for a parsed TCP TLS or UDP QUIC Initial SNI, the packet
 // is marked with blockMark (when non-zero, triggering immediate kernel TCP RST
 // / ICMP reject in filter/OUTPUT) or dropped directly when blockMark == 0.
-func NewEnforcer(decide func(domain string, uid int, proto Proto) bool, blockMark uint32) *Observer {
+func NewEnforcer(decide func(domain string, uid int, proto Proto, ipv6 bool) bool, blockMark uint32) *Observer {
 	return &Observer{
 		decide:    decide,
 		blockMark: blockMark,
@@ -365,13 +365,13 @@ func (o *Observer) handlePacket(fd int, queue uint16, pkt nfPacket) {
 		return
 	}
 
-	domain, proto, found := ExtractClientHelloFromIPPacket(pkt.Payload)
+	domain, proto, isIPv6, found := ExtractClientHelloDetail(pkt.Payload)
 	if !found {
 		_ = sendNFVerdict(fd, queue, pkt.ID, nfAccept)
 		return
 	}
 	o.inspected.Add(1)
-	if o.decide(domain, int(pkt.UID), proto) {
+	if o.decide(domain, int(pkt.UID), proto, isIPv6) {
 		if proto == ProtoQUIC {
 			o.blockedQUIC.Add(1)
 		} else {
@@ -389,14 +389,18 @@ func (o *Observer) handlePacket(fd int, queue uint16, pkt nfPacket) {
 	_ = sendNFVerdict(fd, queue, pkt.ID, nfAccept)
 }
 
+var netlinkKernelAddr = &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}
+
 func sendNFVerdict(fd int, queue uint16, packetID uint32, verdict uint32) error {
-	msg := nfVerdictMessage(queue, packetID, verdict)
-	return syscall.Sendto(fd, msg, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK})
+	var buf [nfVerdictPlainLen]byte
+	n := encodeNFVerdict(buf[:], queue, packetID, verdict, 0, false)
+	return syscall.Sendto(fd, buf[:n], 0, netlinkKernelAddr)
 }
 
 func sendNFVerdictMark(fd int, queue uint16, packetID uint32, verdict uint32, mark uint32) error {
-	msg := nfVerdictMarkMessage(queue, packetID, verdict, mark)
-	return syscall.Sendto(fd, msg, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK})
+	var buf [nfVerdictMarkLen]byte
+	n := encodeNFVerdict(buf[:], queue, packetID, verdict, mark, true)
+	return syscall.Sendto(fd, buf[:n], 0, netlinkKernelAddr)
 }
 
 // loop drains the queue until the wake pipe is signalled by Stop.

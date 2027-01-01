@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"net/netip"
 	"strings"
 
@@ -46,18 +47,46 @@ func isRebindHostileAddr(ip netip.Addr) bool {
 	return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast()
 }
 
-// sanitizeRebindAnswers strips loopback/unspecified/link-local A/AAAA records
-// from upstream replies for public domains. Returns (stripped, allAddrStripped).
-// If all address records were stripped, any remaining CNAME chain is kept as a
-// clean NOERROR/NODATA reply without breaking DNS semantics.
+// sanitizeRebindAnswers strips loopback/unspecified/link-local A, AAAA,
+// HTTPS/SVCB hint IPs, and Extra A/AAAA records from upstream replies for
+// public domains. Returns (stripped, allAddrStripped). If all address records
+// were stripped, any remaining CNAME chain is kept as a clean NOERROR/NODATA
+// reply without breaking DNS semantics.
 func sanitizeRebindAnswers(qname string, resp *dns.Msg) (bool, bool) {
-	if resp == nil || resp.Rcode != dns.RcodeSuccess || len(resp.Answer) == 0 || isRebindExemptName(qname) {
+	if resp == nil || resp.Rcode != dns.RcodeSuccess || (len(resp.Answer) == 0 && len(resp.Extra) == 0) || isRebindExemptName(qname) {
 		return false, false
+	}
+	filteredAns, strippedAns, allAnsStripped := sanitizeRebindRRSlice(resp.Answer)
+	filteredExtra, strippedExtra, _ := sanitizeRebindRRSlice(resp.Extra)
+	if !strippedAns && !strippedExtra {
+		return false, false
+	}
+	if strippedAns {
+		resp.Answer = filteredAns
+	}
+	if strippedExtra {
+		resp.Extra = filteredExtra
+	}
+	return true, allAnsStripped
+}
+
+func sanitizeRebindRRSlice(rrs []dns.RR) ([]dns.RR, bool, bool) {
+	if len(rrs) == 0 {
+		return rrs, false, false
 	}
 	addrTotal := 0
 	addrStripped := 0
-	filtered := make([]dns.RR, 0, len(resp.Answer))
-	for _, rr := range resp.Answer {
+	hintStripped := false
+	var filtered []dns.RR
+
+	ensureFiltered := func(copyUpTo int) {
+		if filtered == nil {
+			filtered = make([]dns.RR, 0, len(rrs))
+			filtered = append(filtered, rrs[:copyUpTo]...)
+		}
+	}
+
+	for i, rr := range rrs {
 		var addr netip.Addr
 		var isAddr bool
 		switch v := rr.(type) {
@@ -67,23 +96,93 @@ func sanitizeRebindAnswers(qname string, resp *dns.Msg) (bool, bool) {
 				isAddr = true
 			}
 		case *dns.AAAA:
-			if ip16 := v.AAAA.To16(); ip16 != nil && v.AAAA.To4() == nil {
+			// Omit To4()==nil guard so IPv4-mapped IPv6 (::ffff:127.0.0.1) is also caught.
+			if ip16 := v.AAAA.To16(); ip16 != nil {
 				addr = netip.AddrFrom16([16]byte(ip16))
 				isAddr = true
+			}
+		case *dns.HTTPS:
+			if sanitizeSVCBValues(&v.SVCB) {
+				hintStripped = true
+			}
+		case *dns.SVCB:
+			if sanitizeSVCBValues(v) {
+				hintStripped = true
 			}
 		}
 		if isAddr {
 			addrTotal++
 			if isRebindHostileAddr(addr) {
+				ensureFiltered(i)
 				addrStripped++
 				continue
 			}
 		}
-		filtered = append(filtered, rr)
+		if filtered != nil {
+			filtered = append(filtered, rr)
+		}
 	}
-	if addrStripped == 0 {
-		return false, false
+	if addrStripped == 0 && !hintStripped {
+		return rrs, false, false
 	}
-	resp.Answer = filtered
-	return true, addrStripped == addrTotal
+	if filtered == nil {
+		filtered = rrs
+	}
+	return filtered, true, addrTotal > 0 && addrStripped == addrTotal
+}
+
+func sanitizeSVCBValues(rr *dns.SVCB) bool {
+	if rr == nil || len(rr.Value) == 0 {
+		return false
+	}
+	stripped := false
+	kept := rr.Value[:0]
+	for _, kv := range rr.Value {
+		switch h := kv.(type) {
+		case *dns.SVCBIPv4Hint:
+			if filtered, changed := filterHostileIPs(h.Hint); changed {
+				stripped = true
+				if len(filtered) == 0 {
+					continue
+				}
+				h.Hint = filtered
+			}
+		case *dns.SVCBIPv6Hint:
+			if filtered, changed := filterHostileIPs(h.Hint); changed {
+				stripped = true
+				if len(filtered) == 0 {
+					continue
+				}
+				h.Hint = filtered
+			}
+		}
+		kept = append(kept, kv)
+	}
+	if stripped {
+		rr.Value = kept
+	}
+	return stripped
+}
+
+func filterHostileIPs(ips []net.IP) ([]net.IP, bool) {
+	if len(ips) == 0 {
+		return ips, false
+	}
+	changed := false
+	out := make([]net.IP, 0, len(ips))
+	for _, raw := range ips {
+		ip16 := raw.To16()
+		if ip16 != nil {
+			addr := netip.AddrFrom16([16]byte(ip16))
+			if isRebindHostileAddr(addr) {
+				changed = true
+				continue
+			}
+		}
+		out = append(out, raw)
+	}
+	if !changed {
+		return ips, false
+	}
+	return out, true
 }

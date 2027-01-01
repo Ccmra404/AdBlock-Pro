@@ -296,6 +296,20 @@ func run(args []string) error {
 	})
 	statsPath := filepath.Join(filepath.Dir(*configPath), "stats.json")
 	_ = qlog.LoadStats(statsPath)
+	var cacheSnapshotMu sync.Mutex
+	saveCacheSnapshot := func() {
+		cacheSnapshotMu.Lock()
+		defer cacheSnapshotMu.Unlock()
+		if cur := clientPtr.Load(); cur != nil {
+			_ = cur.SaveCache(cacheSnapshotPath)
+		}
+	}
+	removeCacheSnapshot := func() {
+		cacheSnapshotMu.Lock()
+		_ = os.Remove(cacheSnapshotPath)
+		cacheSnapshotMu.Unlock()
+	}
+
 	statsDone := make(chan struct{})
 	defer func() {
 		close(statsDone)
@@ -314,9 +328,7 @@ func run(args []string) error {
 				if err := qlog.SaveStats(statsPath); err != nil {
 					logStatsSaveError(err)
 				}
-				if cur := clientPtr.Load(); cur != nil {
-					_ = cur.SaveCache(cacheSnapshotPath)
-				}
+				saveCacheSnapshot()
 			}
 		}
 	}()
@@ -336,12 +348,10 @@ func run(args []string) error {
 	})
 
 	// Optional zero-MitM SNI/QUIC anti-bypass enforcer (default OFF, started
-	// only via /api/v1/sni-block). Evaluates the live rule engine honoring
-	// global filtering toggle, allowlists, $badfilter, and per-app UID rules.
-	sniBlocker := sni.NewEnforcer(func(domain string, uid int, proto sni.Proto) bool {
-		if !store.Snapshot().FilteringEnabled {
-			return false
-		}
+	// only via /api/v1/sni-block). Evaluates the live rule engine directly (zero
+	// Config deep-clone per packet), honoring FilteringEnabled (Engine() == nil),
+	// allowlists, $badfilter, $dnsrewrite overrides, and per-app UID rules.
+	sniBlocker := sni.NewEnforcer(func(domain string, uid int, proto sni.Proto, ipv6 bool) bool {
 		engine := store.Engine()
 		if engine == nil {
 			return false
@@ -350,8 +360,38 @@ func run(args []string) error {
 		if uid > 0 {
 			uid32 = uint32(uid)
 		}
-		res := engine.MatchForUID(uid32, domain, dns.TypeA)
-		if res.Verdict != rules.VerdictBlock {
+		qtype := dns.TypeA
+		if ipv6 {
+			qtype = dns.TypeAAAA
+		}
+		res := engine.MatchForUID(uid32, domain, qtype)
+		rw := engine.MatchRewriteForUID(uid32, domain, qtype)
+		blocked := false
+		var blockRule, blockListID string
+		switch {
+		case rw.Matched && rw.OverridesBlock(res):
+			blocked = false
+		case res.Verdict == rules.VerdictBlock:
+			blocked = true
+			blockRule = res.Rule
+			blockListID = res.ListID
+		case rw.Matched && rw.Rcode != dns.RcodeSuccess && res.Verdict != rules.VerdictAllow:
+			blocked = true
+			blockRule = rw.Rule
+			blockListID = rw.ListID
+		}
+		if !blocked {
+			if sniObserver.Running() {
+				qlog.Add(querylog.Entry{
+					Time:      time.Now(),
+					QName:     domain,
+					QType:     dns.TypeHTTPS,
+					ClientUID: int(uid32),
+					Proto:     proto.String(),
+					Verdict:   querylog.VerdictAllowed,
+					Source:    "sni",
+				})
+			}
 			return false
 		}
 		qlog.Add(querylog.Entry{
@@ -361,11 +401,11 @@ func run(args []string) error {
 			ClientUID: int(uid32),
 			Proto:     proto.String(),
 			Verdict:   querylog.VerdictBlocked,
-			Rule:      res.Rule,
-			ListID:    res.ListID,
+			Rule:      blockRule,
+			ListID:    blockListID,
 			Source:    "sni_block",
 		})
-		log.Printf("sni blocked domain=%s proto=%s uid=%d rule=%q list=%s", domain, proto.String(), uid32, res.Rule, res.ListID)
+		log.Printf("sni blocked domain=%s proto=%s uid=%d rule=%q list=%s", domain, proto.String(), uid32, blockRule, blockListID)
 		return true
 	}, sni.DefaultBlockMark)
 
@@ -441,14 +481,14 @@ func run(args []string) error {
 		if c := clientPtr.Load(); c != nil {
 			c.ClearCache()
 		}
-		_ = os.Remove(cacheSnapshotPath)
+		removeCacheSnapshot()
 		return count, nil
 	}
 	networkReset := func() {
 		if c := clientPtr.Load(); c != nil {
 			c.ResetNetwork()
 		}
-		_ = os.Remove(cacheSnapshotPath)
+		removeCacheSnapshot()
 	}
 
 	listen := *controlAddr
@@ -529,7 +569,7 @@ func run(args []string) error {
 			}
 			old := clientPtr.Swap(next)
 			srv.SetUpstream(next)
-			_ = os.Remove(cacheSnapshotPath)
+			removeCacheSnapshot()
 			if old != nil {
 				old.ClearCache()
 				time.AfterFunc(30*time.Second, func() { _ = old.Close() })
@@ -546,7 +586,7 @@ func run(args []string) error {
 			if c := clientPtr.Load(); c != nil {
 				c.ClearCache()
 			}
-			_ = os.Remove(cacheSnapshotPath)
+			removeCacheSnapshot()
 		},
 		UpstreamHealth: func() []upstream.EndpointHealth {
 			if c := clientPtr.Load(); c != nil {
@@ -692,7 +732,7 @@ func run(args []string) error {
 	dnsErr := srv.Shutdown(dnsCtx)
 	cancelDNS()
 	if cur := clientPtr.Load(); cur != nil {
-		_ = cur.SaveCache(cacheSnapshotPath)
+		saveCacheSnapshot()
 		_ = cur.Close()
 	}
 	// Remove the rules before the fail-open TUN disappears, so a partially

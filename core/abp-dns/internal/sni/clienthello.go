@@ -61,18 +61,28 @@ func ExtractSNIFromIPPacket(pkt []byte) (sni string, ok bool) {
 // ExtractClientHelloFromIPPacket extracts the SNI hostname and transport
 // protocol (ProtoTCP or ProtoQUIC) from a raw IPv4 or IPv6 packet.
 func ExtractClientHelloFromIPPacket(pkt []byte) (sni string, proto Proto, ok bool) {
+	sni, proto, _, ok = ExtractClientHelloDetail(pkt)
+	return sni, proto, ok
+}
+
+// ExtractClientHelloDetail extracts SNI hostname, transport protocol, and
+// whether the outer IP header is IPv6 from a raw IPv4 or IPv6 packet.
+func ExtractClientHelloDetail(pkt []byte) (sni string, proto Proto, ipv6 bool, ok bool) {
+	if len(pkt) >= 1 && pkt[0]>>4 == 6 {
+		ipv6 = true
+	}
 	if payload, hit := tcpPayload(pkt); hit {
 		if host, found := extractSNI(payload); found {
-			return host, ProtoTCP, true
+			return host, ProtoTCP, ipv6, true
 		}
-		return "", ProtoUnknown, false
+		return "", ProtoUnknown, ipv6, false
 	}
 	if payload, hit := udpPayload(pkt); hit {
 		if host, found := extractQUICInitialSNI(payload); found {
-			return host, ProtoQUIC, true
+			return host, ProtoQUIC, ipv6, true
 		}
 	}
-	return "", ProtoUnknown, false
+	return "", ProtoUnknown, ipv6, false
 }
 
 // tcpPayload returns the TCP payload of an IPv4 or IPv6 packet. The packet may

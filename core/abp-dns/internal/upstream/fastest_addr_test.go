@@ -166,3 +166,53 @@ func TestFastestAddrSkipsNonPublicSingleAndLoadBalance(t *testing.T) {
 		t.Fatalf("load_balance probes = %d, want 0", probes.Load())
 	}
 }
+
+func TestFastestAddrTruncatedOrCanceledBudgetDoesNotPoisonCache(t *testing.T) {
+	srvAddr := startFastestMockUDP(t, func(req *dns.Msg) *dns.Msg {
+		resp := new(dns.Msg)
+		resp.SetReply(req)
+		a1, _ := dns.NewRR("trunc.example. 60 IN A 93.184.216.21")
+		a2, _ := dns.NewRR("trunc.example. 60 IN A 93.184.216.22")
+		resp.Answer = []dns.RR{a1, a2}
+		return resp
+	})
+	client, err := New(Config{Mode: ModeFastestAddr, Servers: []string{srvAddr}, CacheSize: -1})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer client.Close()
+
+	var probes atomic.Int32
+	client.ipProbe = func(_ context.Context, ip netip.Addr) (time.Duration, bool) {
+		probes.Add(1)
+		if probes.Load() <= 2 {
+			// Simulate failure during truncated-budget window.
+			return 0, false
+		}
+		if ip.String() == "93.184.216.22" {
+			return 5 * time.Millisecond, true
+		}
+		return 30 * time.Millisecond, true
+	}
+
+	// Remaining budget < 2 * fastestProbeTimeout -> truncated probe budget; failure must NOT cache dead=true.
+	shortCtx, cancelShort := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancelShort()
+	req := new(dns.Msg)
+	req.SetQuestion("trunc.example.", dns.TypeA)
+	if _, err := client.Exchange(shortCtx, req); err != nil {
+		t.Fatalf("short Exchange: %v", err)
+	}
+
+	// Next query with full budget must re-probe cleanly instead of hitting poisoned dead cache.
+	resp, err := client.Exchange(context.Background(), req)
+	if err != nil {
+		t.Fatalf("full Exchange: %v", err)
+	}
+	if probes.Load() != 4 {
+		t.Fatalf("expected 4 probes (no poisoned cache), got %d", probes.Load())
+	}
+	if got := resp.Answer[0].(*dns.A).A.String(); got != "93.184.216.22" {
+		t.Fatalf("fastest IP = %s, want 93.184.216.22", got)
+	}
+}

@@ -108,7 +108,7 @@ func rrToAddr(rr dns.RR) (netip.Addr, bool) {
 			return netip.AddrFrom4([4]byte(ip4)), true
 		}
 	case *dns.AAAA:
-		if ip16 := v.AAAA.To16(); ip16 != nil && v.AAAA.To4() == nil {
+		if ip16 := v.AAAA.To16(); ip16 != nil {
 			return netip.AddrFrom16([16]byte(ip16)), true
 		}
 	}
@@ -214,10 +214,12 @@ func (c *Client) rankFastestAddrs(ctx context.Context, resp *dns.Msg) {
 			}
 		}
 		if budget >= 10*time.Millisecond {
-			probeCtx, cancel := context.WithTimeout(context.Background(), budget)
+			parent := context.Background()
 			if ctx != nil {
-				probeCtx, cancel = context.WithTimeout(ctx, budget)
+				parent = ctx
 			}
+			probeCtx, cancel := context.WithTimeout(parent, budget)
+			fullBudget := budget >= fastestProbeTimeout
 			type probeRes struct {
 				ip    netip.Addr
 				rtt   time.Duration
@@ -233,8 +235,14 @@ func (c *Client) rankFastestAddrs(ctx context.Context, resp *dns.Msg) {
 			}
 			for range toProbe {
 				res := <-ch
-				c.rttCache.Put(res.ip, res.rtt, !res.alive, now)
-				results[res.ip] = ipRTTEntry{rtt: res.rtt, dead: !res.alive}
+				// Never poison rttCache with dead=true when caller context was
+				// cancelled or probing ran under a truncated remaining deadline.
+				if res.alive || (fullBudget && (ctx == nil || ctx.Err() == nil)) {
+					c.rttCache.Put(res.ip, res.rtt, !res.alive, now)
+				}
+				if res.alive || fullBudget {
+					results[res.ip] = ipRTTEntry{rtt: res.rtt, dead: !res.alive}
+				}
 			}
 			cancel()
 		}
