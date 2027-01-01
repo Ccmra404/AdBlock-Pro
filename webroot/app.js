@@ -2181,7 +2181,7 @@ function feedbackHeaderMarkup() {
   const historyLabel = unread > 0 ? `我的记录 (${count} · ${unread} 未读)` : `我的记录 (${count})`;
   const tab = (id, label) => `<button type="button" class="btn${state.feedbackTab === id ? ' btn-primary' : ''}" data-action="feedback-tab" data-tab="${id}">${label}</button>`;
   return `<header class="feedback-sheet-head">
-    <div><h2 id="feedback-title" class="feedback-sheet-title">问题反馈</h2><p class="feedback-sheet-sub">直接提交给开发者，可在「我的记录」看回复</p></div>
+    <div><h2 id="feedback-title" class="feedback-sheet-title">问题反馈</h2><p class="feedback-sheet-sub">直接提交给开发者，无需登录 GitHub</p></div>
     <button type="button" class="feedback-close" data-action="feedback-close" aria-label="关闭问题反馈">×</button>
   </header>
   <div class="feedback-tabs" role="tablist">${tab('new', '新建反馈')}${tab('history', historyLabel)}</div>`;
@@ -2201,7 +2201,7 @@ function feedbackReceiptMarkup() {
       <h3>已收到你的反馈</h3>
       <p class="field-help">开发者回复后将同步到「我的记录」，无需外加联系方式。</p>
       <div class="feedback-receipt-code"><code>${esc(state.feedbackReceiptId)}</code><button type="button" class="btn" data-action="feedback-copy-receipt">${icon('copy')} 复制编号</button></div>
-      <div class="feedback-failure-actions" style="width:100%"><button type="button" class="btn" data-action="feedback-tab" data-tab="history">查看进度</button><button type="button" class="btn btn-primary" data-action="feedback-reset">返回继续</button></div>
+      <div class="feedback-failure-actions" style="width:100%"><button type="button" class="btn" data-action="feedback-tab" data-tab="history">查看进度</button><button type="button" class="btn btn-primary" data-action="feedback-reset">返回继续反馈</button></div>
     </div>
   </div>`;
 }
