@@ -87,13 +87,13 @@ function companionHomeBannerMarkup() {
     : (state.companionInstalling ? '安装中…' : (state.companionBundled ? '一键安装' : '获取 ↗'));
   const actionAttr = (isUpdate || state.companionBundled) ? 'data-action="install-companion-app"' : 'data-action="open-companion-download"';
   return `<div class="companion-pill-card" data-companion-home-card role="region" aria-label="${ariaLabel}">
-    <div class="companion-main" ${actionAttr}>
+    <button type="button" class="companion-main" ${actionAttr}>
       <div class="companion-mini-icon" aria-hidden="true">${icon('shield')}</div>
       <div class="companion-copy">
         <span class="companion-title">${title}</span>
         <span class="companion-sub">${sub}</span>
       </div>
-    </div>
+    </button>
     <div class="companion-actions">
       <button type="button" class="link-chip" ${actionAttr}${state.companionInstalling ? ' disabled' : ''}>${btnText}</button>
       <button type="button" class="dismiss-x" data-action="dismiss-companion-guide" aria-label="不再提示">×</button>
@@ -497,11 +497,15 @@ function openSelectMenu(select) {
   if (!options.length) return;
   if (state.openAppearanceMenu) closeAppearanceMenu();
   activeSelect = select;
+  const overlayParent = activeOpenDialog() || document.body;
   let host = $('[data-select-overlay]');
-  if (!host && document.body?.appendChild) {
+  if (host && overlayParent && host.parentElement !== overlayParent && overlayParent.appendChild) {
+    overlayParent.appendChild(host);
+  }
+  if (!host && overlayParent?.appendChild) {
     host = document.createElement('div');
     host.dataset.selectOverlay = '';
-    document.body.appendChild(host);
+    overlayParent.appendChild(host);
   }
   if (!host) return;
   const items = options.map((opt, idx) => {
@@ -2222,7 +2226,7 @@ function feedbackHistoryMarkup() {
   const cards = tickets.length ? tickets.map(t => {
     const isClosed = t.issueState === 'closed';
     const hasDev = Array.isArray(t.replies) && t.replies.some(r => r.role !== 'user');
-    const pill = isClosed ? '<span class="tag">已关闭</span>' : hasDev ? '<span class="tag tag-good">有回复</span>' : '<span class="tag">处理中</span>';
+    const pill = isClosed ? '<span class="tag">已关闭</span>' : hasDev ? '<span class="tag green">有回复</span>' : '<span class="tag">处理中</span>';
     const date = t.createdAt ? new Date(t.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const replies = (t.replies || []).map(r => `<div class="feedback-reply-bubble ${r.role === 'user' ? 'is-user' : 'is-dev'}"><b>${r.role === 'user' ? '我的补充' : '开发者回复'}</b><p>${esc(r.body)}</p></div>`).join('');
     const canFollowup = t.replyToken && !isClosed && (Number(t.remainingFollowups) || 0) > 0;
@@ -2468,11 +2472,12 @@ async function copyFeedbackReceipt() {
 function diagnosticsMarkup() {
   const unread = unreadFeedbackCount();
   const feedbackSub = unread > 0 ? `收到 ${unread} 条开发者新回复，点击查看` : '反馈漏拦、误杀或断网问题，自动附带脱敏日志';
+  const feedbackEnd = unread > 0 ? `<span class="tag red">${unread} 未读</span>` : '';
   return `<section>
     <h2 class="section-title group-title">诊断与反馈</h2>
     <div class="action-list m3-group">
       ${actionRow('activity', '运行诊断', '检查 DNS 服务和当前接管', 'data-action="diagnose"')}
-      ${actionRow('send', '问题反馈', feedbackSub, 'data-action="feedback-open" aria-haspopup="dialog"')}
+      ${actionRow('send', '问题反馈', feedbackSub, 'data-action="feedback-open" aria-haspopup="dialog"', false, feedbackEnd)}
     </div></section>`;
 }
 function renderDiagnostics() {
@@ -3026,7 +3031,8 @@ function observationPanel() {
   const truncation = state.observationTruncated ? '<div class="notice warn" role="status">请求量较高或后续分页读取失败，本次最多读取 2,000 条 DNS 记录，结果可能不完整。</div>' : '';
   const debugNotice = DEBUG_BUILD && observation && !active ? `<p class="field-help">${state.debugSaveError ? esc(state.debugSaveError) : '调试版会在本机保留脱敏后的域名摘要 24 小时，供电脑通过 ADB 读取；不保存原始 DNS 日志。'}</p>` : '';
   const results = observation && !active && !state.observationError ? `<details id="observe-results" class="observe-results${state.aiOpen && (state.aiBusy || state.aiResults.length) ? ' hidden' : ''}" ${state.observationResultsOpen ? 'open' : ''}><summary class="observe-results-head"><b>观察结果</b><span class="tag">${fmt(state.observationDomains.length)} 个域名</span></summary><p class="field-help">${esc(observation.appLabel || '本次观察')} · 重复请求合并计数；以前出现过的域名再次查询也会显示。</p>${truncation}${debugNotice}<div class="btn-row"><label>搜索域名<input id="observation-search" class="field" type="search" placeholder="输入域名" value="${esc(state.observationSearch)}"></label><label>结果筛选<select id="observation-filter" class="field"><option value="all" ${state.observationFilter === 'all' ? 'selected' : ''}>全部域名</option><option value="blocked" ${state.observationFilter === 'blocked' ? 'selected' : ''}>已拦截</option><option value="allowed" ${state.observationFilter === 'allowed' ? 'selected' : ''}>未拦截</option></select></label></div><div id="observation-selection-tools">${observationSelectionTools()}</div><div id="observation-list" class="observe-list">${observationRows()}</div></details>` : '';
-  return `<section id="domain-observation" class="panel observation-card" tabindex="-1" aria-labelledby="domain-observation-title"><div class="panel-head observation-head"><span class="observation-icon">${icon('globe')}</span><div class="entry-copy"><h2 id="domain-observation-title" class="section-title">域名观察</h2><p class="section-sub">开始时会重开应用</p></div><button class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button></div><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div class="observe-sni">${sniInput}</div><div id="observe-app-results" class="app-results">${applicationResults()}</div><details class="more-help"><summary>记录范围与隐私</summary><p>只记录经过 AdBlockPro DNS 的 DNS 请求，来自整台设备，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或 VPN 可能不可见。结果不会自动上传；复制或导出只含所选域名，不含应用名、设备标识或原始 DNS 日志。AI 分析需另行确认。</p></details>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
+  const closeBtn = active ? '' : `<button type="button" class="btn" data-action="observe-close">收起</button>`;
+  return `<section id="domain-observation" class="panel observation-card" tabindex="-1" aria-labelledby="domain-observation-title"><div class="panel-head observation-head"><span class="observation-icon">${icon('globe')}</span><div class="entry-copy"><h2 id="domain-observation-title" class="section-title">域名观察</h2><p class="section-sub">开始时会重开应用</p></div><div class="observation-head-actions"><button type="button" class="btn" data-action="apps-refresh" ${state.busy || state.appsLoading ? 'disabled' : ''}>${state.appsLoading ? '读取中…' : '刷新应用'}</button>${closeBtn}</div></div><div class="observe-controls"><label class="observe-app-label">本机应用<input id="observe-app" class="field" maxlength="255" placeholder="例如：酷安" autocomplete="off" value="${esc(state.appQuery)}"></label><label class="observe-duration-label">观察时长<select id="observe-duration" class="field">${['5','10','15','30'].map(n => `<option value="${n}" ${state.observeDuration === n ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label><button class="btn btn-primary" data-action="observe-start" ${active || state.appsLoading || !state.selectedApp ? 'disabled' : ''}>${active ? '观察中…' : '开始并打开应用'}</button></div><div class="observe-sni">${sniInput}</div><div id="observe-app-results" class="app-results">${applicationResults()}</div><details class="more-help"><summary>记录范围与隐私</summary><p>只记录经过 AdBlockPro DNS 的 DNS 请求，来自整台设备，可能混入后台应用请求；缓存、应用自带 DoH/HTTPDNS 或 VPN 可能不可见。结果不会自动上传；复制或导出只含所选域名，不含应用名、设备标识或原始 DNS 日志。AI 分析需另行确认。</p></details>${status}${error}${results}<div id="ai-panel">${aiPanelMarkup()}</div></section>`;
 }
 function aiSettingsMarkup() {
   if (!state.aiSettingsOpen) return '';
@@ -5595,6 +5601,11 @@ document.addEventListener('keydown', event => {
       openSelectMenu(fieldSelect);
       return;
     }
+  }
+  if ((event.key === 'Enter' || event.key === ' ') && event.target?.matches?.('[role="button"][data-action]')) {
+    event.preventDefault();
+    event.target.click?.();
+    return;
   }
   if (!state.openAppearanceMenu) return;
   if (event.key === 'Escape') {

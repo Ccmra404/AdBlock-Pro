@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -72,6 +74,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1307,6 +1310,7 @@ fun AiSettingsModal(
     var endpoint by remember { mutableStateOf("https://api.deepseek.com/chat/completions") }
     var model by remember { mutableStateOf("deepseek-flash") }
     var apiKey by remember { mutableStateOf("") }
+    var showApiKey by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
 
     fun reload() {
@@ -1483,7 +1487,21 @@ fun AiSettingsModal(
                 onValueChange = { apiKey = it },
                 placeholder = if (config?.configured == true) "留空保留原密钥；换接口需重新填写" else "在本机填写，不会上传到无关服务",
                 readOnly = busy,
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = if (apiKey.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showApiKey) "隐藏密钥" else "显示密钥",
+                                tint = tokens.onCanvasSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
             )
 
             Text(

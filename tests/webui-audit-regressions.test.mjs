@@ -28,4 +28,8 @@ test('webroot supports feedback ticket history, dev reply unread count, follow-u
   assert.match(appJs, /收到 \$\{unread\} 条开发者新回复，点击查看/);
   assert.match(appJs, /function syncNavFeedbackBadge\(\)/);
   assert.match(appJs, /refreshFeedbackHistory\(false\)/);
+  assert.doesNotMatch(appJs, /tag-good/);
+  assert.match(appJs, /<span class="tag green">有回复<\/span>/);
+  assert.match(appJs, /data-action="observe-close"/);
+  assert.match(appJs, /activeOpenDialog\(\) \|\| document\.body/);
 });
