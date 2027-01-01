@@ -381,6 +381,7 @@ fun ObserveAndListsScreen(
             liveVerdict = VerdictFilter.ALL
             onSelectQueryLogVerdict(null, false)
             onSearchQueryLog?.invoke(target, false)
+            if (queryLogEnabled != false) onRefreshQueryLog()
             onConsumePendingQueryLogDomain()
         } else {
             liveSearch = ""
@@ -388,6 +389,7 @@ fun ObserveAndListsScreen(
             liveVerdict = VerdictFilter.BLOCKED
             onSelectQueryLogVerdict("blocked", false)
             onSearchQueryLog?.invoke(null, false)
+            if (queryLogEnabled != false) onRefreshQueryLog()
             onConsumePendingQueryLogDomain()
         }
     }

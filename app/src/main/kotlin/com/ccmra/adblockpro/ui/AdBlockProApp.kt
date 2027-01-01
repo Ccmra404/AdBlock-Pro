@@ -630,19 +630,19 @@ fun AdBlockProApp(
                         },
                         onInspectDomainInQueryLog = { domain ->
                             selectedUid = null
-                            queryLogVerdict = null
-                            queryLogSearch = domain
                             pendingQueryLogDomain = domain
                             pendingQueryLogToken++
                             currentTab = MainTab.LISTS
+                            queryLogVerdict = null
+                            queryLogSearch = domain
                         },
                         onInspectUidInQueryLog = { uid ->
                             selectedUid = uid
-                            queryLogVerdict = "blocked"
-                            queryLogSearch = null
                             pendingQueryLogDomain = null
                             pendingQueryLogToken++
                             currentTab = MainTab.LISTS
+                            queryLogVerdict = "blocked"
+                            queryLogSearch = null
                         },
                         onEnsureInstalledApps = {
                             if (installedApps.isEmpty()) {
