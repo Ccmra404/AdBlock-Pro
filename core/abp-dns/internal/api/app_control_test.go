@@ -255,6 +255,8 @@ func TestAppSessionAndListenerWhitelist(t *testing.T) {
 		{http.MethodPost, "/api/v1/network-reset", struct{}{}},
 		{http.MethodGet, "/api/v1/sni-observe", nil},
 		{http.MethodPost, "/api/v1/sni-observe", map[string]any{"enabled": false}},
+		{http.MethodGet, "/api/v1/sni-block", nil},
+		{http.MethodPost, "/api/v1/sni-block", map[string]any{"enabled": false}},
 	}
 	for _, route := range routes {
 		status, raw := env.appRequest(route.method, route.path, route.body, resp.Token)

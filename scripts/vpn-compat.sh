@@ -42,6 +42,7 @@ FIREWALL=$AGH_DIR/scripts/iptables.sh
 # disable already removes it, but pause paths call this first so a partial
 # disable failure cannot leave ADGUARD_SNI_OBS behind.
 sni_firewall_cleanup() {
+  "$BB" sh "$FIREWALL" disable-sni-block >/dev/null 2>&1 || true
   "$BB" sh "$FIREWALL" disable-sni-nfqueue >/dev/null 2>&1 || true
 }
 HISTORY=$AGH_DIR/history.log

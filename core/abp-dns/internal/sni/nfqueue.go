@@ -12,6 +12,20 @@ import (
 // DefaultQueueNum is the packet queue used when the caller does not choose one.
 const DefaultQueueNum uint16 = 5353
 
+// DefaultBlockQueueNum is the dedicated NFQUEUE used for optional fail-open
+// zero-MitM SNI enforcement (separate from observe-only queue 5353).
+const DefaultBlockQueueNum uint16 = 5595
+
+// DefaultBlockMark is the fwmark applied via NFQA_MARK to blocked SNI packets
+// so the immediately following filter/OUTPUT rule rejects them with TCP RST
+// (or ICMP port-unreachable for UDP QUIC). Disjoint from TPROXY (0x10000000),
+// bypass (0x20000000), and Android netd's low 20 bits.
+const DefaultBlockMark uint32 = 0x40000000
+
+// nfCopyRange is large enough for IP/TCP/UDP headers plus a full TLS
+// ClientHello or QUIC Initial packet while keeping netlink datagrams small.
+const nfCopyRange = 2048
+
 // ErrUnsupported is returned by the non-Linux stub.
 var ErrUnsupported = errors.New("sni: NFQUEUE observation is only supported on Linux")
 
@@ -54,6 +68,7 @@ const (
 	// Packet attributes.
 	nfqaPacketHdr  = 1
 	nfqaVerdictHdr = 2
+	nfqaMark       = 3
 	nfqaPayload    = 10
 	nfqaUID        = 16
 
@@ -159,12 +174,27 @@ func nfVerdictMessage(queue uint16, packetID uint32, verdict uint32) []byte {
 	return msg
 }
 
+// nfVerdictMarkMessage sets both verdict and NFQA_MARK (network byte order) so
+// blocked packets accepted out of mangle/OUTPUT are immediately rejected with
+// TCP RST / ICMP unreachable in filter/OUTPUT without modifying allowed skb marks.
+func nfVerdictMarkMessage(queue uint16, packetID uint32, verdict uint32, mark uint32) []byte {
+	body := nfGenMsg(nfAFUnspec, queue)
+	hdr := binary.BigEndian.AppendUint32(nil, verdict)
+	hdr = binary.BigEndian.AppendUint32(hdr, packetID)
+	body = appendNFAttr(body, nfqaVerdictHdr, hdr)
+	body = appendNFAttr(body, nfqaMark, binary.BigEndian.AppendUint32(nil, mark))
+	msg := nfHeader(nfMessageType(nfqnlMsgVerdict), nlmFRequest, nextNFSequence(), len(body))
+	copy(msg[nlmsgHdrLen:], body)
+	return msg
+}
+
 // nfPacket is one decoded NFQNL_MSG_PACKET message.
 type nfPacket struct {
 	ID      uint32
 	Payload []byte
 	UID     uint32
 	HasUID  bool
+	Mark    uint32
 }
 
 // parseNFQueuePacket decodes one NFQNL_MSG_PACKET datagram. It returns false
@@ -201,6 +231,10 @@ func parseNFQueuePacket(msg []byte) (nfPacket, bool) {
 			if len(data) >= 4 {
 				pkt.ID = binary.BigEndian.Uint32(data[0:4])
 				haveHdr = true
+			}
+		case nfqaMark:
+			if len(data) >= 4 {
+				pkt.Mark = binary.BigEndian.Uint32(data[0:4])
 			}
 		case nfqaPayload:
 			pkt.Payload = data

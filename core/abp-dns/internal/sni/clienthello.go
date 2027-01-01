@@ -1,9 +1,9 @@
-// Package sni implements the observe-only TLS ClientHello SNI sniffer used by
-// abp-dns.
+// Package sni implements zero-MitM TLS ClientHello and RFC 9001/9369 QUIC
+// Initial SNI extraction and NFQUEUE handling for abp-dns.
 //
 // The parser is deliberately portable and dependency free: it walks raw
-// IPv4/IPv6/TCP/TLS byte slices with explicit bounds checks so that malformed
-// or truncated packets captured by NFQUEUE can never panic the resolver.
+// IPv4/IPv6/TCP/UDP/TLS/QUIC byte slices with explicit bounds checks so that
+// malformed or truncated packets captured by NFQUEUE can never panic.
 package sni
 
 import (
@@ -11,8 +11,29 @@ import (
 	"strings"
 )
 
+// Proto identifies the transport carrying a parsed ClientHello SNI.
+type Proto uint8
+
+const (
+	ProtoUnknown Proto = iota
+	ProtoTCP
+	ProtoQUIC
+)
+
+func (p Proto) String() string {
+	switch p {
+	case ProtoTCP:
+		return "tcp"
+	case ProtoQUIC:
+		return "quic"
+	default:
+		return ""
+	}
+}
+
 const (
 	ipProtoTCP = 6
+	ipProtoUDP = 17
 
 	tlsRecordHandshake   = 0x16
 	tlsHandshakeHello    = 0x01
@@ -23,21 +44,35 @@ const (
 	ipv4MinHeaderLen     = 20
 	ipv6HeaderLen        = 40
 	tcpMinHeaderLen      = 20
+	udpHeaderLen         = 8
 	tlsRecordHeaderLen   = 5
 	tlsHandshakeHdrLen   = 4
 	clientHelloFixedSkip = 2 + 32 // legacy_version + random
 )
 
-// ExtractSNIFromIPPacket extracts the TLS SNI hostname from a raw IPv4 or IPv6
-// TCP packet. ok is false for every packet that is not a well-formed TLS
-// ClientHello carrying a valid ASCII server name. The returned hostname is
-// lower-cased.
+// ExtractSNIFromIPPacket extracts the SNI hostname from a raw IPv4 or IPv6
+// packet carrying either a TCP TLS ClientHello or a UDP QUIC v1/v2 Initial
+// ClientHello. The returned hostname is lower-cased.
 func ExtractSNIFromIPPacket(pkt []byte) (sni string, ok bool) {
-	payload, ok := tcpPayload(pkt)
-	if !ok {
-		return "", false
+	host, _, ok := ExtractClientHelloFromIPPacket(pkt)
+	return host, ok
+}
+
+// ExtractClientHelloFromIPPacket extracts the SNI hostname and transport
+// protocol (ProtoTCP or ProtoQUIC) from a raw IPv4 or IPv6 packet.
+func ExtractClientHelloFromIPPacket(pkt []byte) (sni string, proto Proto, ok bool) {
+	if payload, hit := tcpPayload(pkt); hit {
+		if host, found := extractSNI(payload); found {
+			return host, ProtoTCP, true
+		}
+		return "", ProtoUnknown, false
 	}
-	return extractSNI(payload)
+	if payload, hit := udpPayload(pkt); hit {
+		if host, found := extractQUICInitialSNI(payload); found {
+			return host, ProtoQUIC, true
+		}
+	}
+	return "", ProtoUnknown, false
 }
 
 // tcpPayload returns the TCP payload of an IPv4 or IPv6 packet. The packet may
@@ -128,6 +163,13 @@ func extractSNI(record []byte) (string, bool) {
 	if recordLen < len(body) {
 		body = body[:recordLen]
 	}
+	return extractSNIFromHandshake(body)
+}
+
+// extractSNIFromHandshake parses a raw TLS Handshake message (starting with
+// HandshakeType = 0x01 ClientHello) as carried inside either a TLS record or
+// a decrypted QUIC CRYPTO frame.
+func extractSNIFromHandshake(body []byte) (string, bool) {
 	if len(body) < tlsHandshakeHdrLen {
 		return "", false
 	}

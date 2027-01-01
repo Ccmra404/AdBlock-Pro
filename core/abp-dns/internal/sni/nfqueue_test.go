@@ -151,6 +151,37 @@ func TestNFQueueVerdictIsAccept(t *testing.T) {
 	}
 }
 
+func TestNFQueueVerdictMarkMessage(t *testing.T) {
+	msg := nfVerdictMarkMessage(DefaultBlockQueueNum, 77, nfAccept, DefaultBlockMark)
+	if got := binary.BigEndian.Uint16(msg[nlmsgHdrLen+2 : nlmsgHdrLen+4]); got != DefaultBlockQueueNum {
+		t.Fatalf("res_id = %d, want %d", got, DefaultBlockQueueNum)
+	}
+	attrs := splitNFAttrs(t, msg)
+	verdict, ok := findNFAttr(attrs, nfqaVerdictHdr)
+	if !ok || len(verdict) < 8 {
+		t.Fatal("missing NFQA_VERDICT_HDR")
+	}
+	if got := binary.BigEndian.Uint32(verdict[0:4]); got != nfAccept {
+		t.Fatalf("verdict = %d, want NF_ACCEPT", got)
+	}
+	if got := binary.BigEndian.Uint32(verdict[4:8]); got != 77 {
+		t.Fatalf("packet id = %d, want 77", got)
+	}
+	mark, ok := findNFAttr(attrs, nfqaMark)
+	if !ok || len(mark) < 4 {
+		t.Fatal("missing NFQA_MARK")
+	}
+	if got := binary.BigEndian.Uint32(mark[0:4]); got != DefaultBlockMark {
+		t.Fatalf("mark = %#x, want %#x", got, DefaultBlockMark)
+	}
+
+	// Plain accept verdicts must never attach NFQA_MARK (it overwrites skb->mark).
+	plain := nfVerdictMessage(DefaultBlockQueueNum, 78, nfAccept)
+	if _, hasMark := findNFAttr(splitNFAttrs(t, plain), nfqaMark); hasMark {
+		t.Fatal("plain nfVerdictMessage must not carry NFQA_MARK")
+	}
+}
+
 func TestParseNFQueuePacket(t *testing.T) {
 	payload := buildIPv4Packet(wrapTCP(buildClientHello("example.com", true, 0x0301)))
 	uid := uint32(10123)
@@ -168,6 +199,20 @@ func TestParseNFQueuePacket(t *testing.T) {
 	}
 	if got, found := ExtractSNIFromIPPacket(pkt.Payload); !found || got != "example.com" {
 		t.Fatalf("payload SNI = %q, %v", got, found)
+	}
+
+	// Verify NFQA_MARK round-trip so Android netd routing marks are preserved.
+	body := nfGenMsg(nfAFUnspec, DefaultBlockQueueNum)
+	hdr := make([]byte, 4)
+	binary.BigEndian.PutUint32(hdr, 99)
+	body = appendNFAttr(body, nfqaPacketHdr, hdr)
+	body = appendNFAttr(body, nfqaMark, binary.BigEndian.AppendUint32(nil, 0x000d0066))
+	body = appendNFAttr(body, nfqaPayload, payload)
+	markedMsg := nfHeader(nfMessageType(nfqnlMsgPacket), 0, 1, len(body))
+	copy(markedMsg[nlmsgHdrLen:], body)
+	markedPkt, ok := parseNFQueuePacket(markedMsg)
+	if !ok || markedPkt.Mark != 0x000d0066 {
+		t.Fatalf("parsed mark = %#x (ok=%v), want 0x000d0066", markedPkt.Mark, ok)
 	}
 }
 

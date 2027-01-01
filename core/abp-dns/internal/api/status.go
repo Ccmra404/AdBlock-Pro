@@ -32,6 +32,7 @@ var apiCapabilities = []string{
 	"app_rule_packages",
 	"badfilter",
 	"dnsrewrite",
+	"sni_block",
 }
 
 func currentCapabilities() []string {

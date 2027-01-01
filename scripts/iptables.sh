@@ -47,6 +47,15 @@ TPROXY_MARK=0x10000000
 # DNS filtering never depends on the nfnetlink_queue kernel module.
 SNI_NFQ_CHAIN=ADGUARD_SNI_OBS
 SNI_NFQ_NUM=5353
+# Optional fail-open SNI/QUIC anti-bypass enforcement (default OFF). Uses a
+# dedicated queue (5595) and marks only matched blocked packets with
+# SNI_BLOCK_MARK so filter/OUTPUT immediately sends TCP RST / ICMP reject
+# without ever touching allowed packets' netd routing marks.
+SNI_BLOCK_CHAIN=ADGUARD_SNI_BLK
+SNI_BLOCK_REJ_CHAIN=ADGUARD_SNI_REJ
+SNI_BLOCK_NFQ_NUM=5595
+SNI_BLOCK_MARK=0x40000000
+SNI_BYPASS_MARK=0x20000000
 # Probe chain keeps a capability test from touching an active observation chain.
 SNI_PROBE_CHAIN=ADGUARD_SNI_PROBE
 
@@ -229,10 +238,12 @@ redirect_status() {
   local count table chain present=0 unknown=0
   ipv4_redirect_status
   case "$?" in 0) present=1 ;; 1) ;; *) unknown=1 ;; esac
-  for chain in "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$BLOCK_DOH_CHAIN"; do
+  for chain in "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$BLOCK_DOH_CHAIN" "$SNI_BLOCK_REJ_CHAIN"; do
     count=$(count_chain_jumps "$iptables_w" filter "$chain" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
   done
-  count=$(count_chain_jumps "$iptables_w" mangle "$SNI_NFQ_CHAIN" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
+  for chain in "$SNI_NFQ_CHAIN" "$SNI_BLOCK_CHAIN"; do
+    count=$(count_chain_jumps "$iptables_w" mangle "$chain" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
+  done
   for table in nat filter; do
     check_ipv6_table_support "$table"
     case "$?" in
@@ -242,7 +253,7 @@ redirect_status() {
             [ "$count" -eq 0 ] || present=1
           } || unknown=1
         else
-          for chain in ADGUARD_BLOCK_DNS "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$BLOCK_DOH_CHAIN"; do
+          for chain in ADGUARD_BLOCK_DNS "$BLOCK_DOT_CHAIN" "$BLOCK_HTTPDNS_CHAIN" "$BLOCK_DOH_CHAIN" "$SNI_BLOCK_REJ_CHAIN"; do
             count=$(count_chain_jumps "$ip6tables_w" "$table" "$chain") && {
               [ "$count" -eq 0 ] || present=1
             } || unknown=1
@@ -621,6 +632,9 @@ sni_nfqueue_enable_family() {
   fi
   if ! $command -t mangle -A "$SNI_NFQ_CHAIN" -p tcp --dport 443 \
       -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets \
+      -j NFQUEUE --queue-num "$SNI_NFQ_NUM" --queue-bypass >/dev/null 2>&1 ||
+     ! $command -t mangle -A "$SNI_NFQ_CHAIN" -p udp --dport 443 \
+      -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets \
       -j NFQUEUE --queue-num "$SNI_NFQ_NUM" --queue-bypass >/dev/null 2>&1; then
     $command -t mangle -F "$SNI_NFQ_CHAIN" >/dev/null 2>&1
     $command -t mangle -X "$SNI_NFQ_CHAIN" >/dev/null 2>&1
@@ -660,6 +674,121 @@ disable_sni_nfqueue() {
     case "$?" in
       1) ;;
       *) disable_iptables_chain "$ip6tables_w" "$SNI_NFQ_CHAIN" mangle OUTPUT || rc=1 ;;
+    esac
+  fi
+  return $rc
+}
+
+# Probe the exact rule shape required by SNI/QUIC enforcement: mangle
+# connbytes + NFQUEUE --queue-bypass AND filter mark + REJECT.
+sni_block_capable() {
+  sni_nfqueue_capable || return 1
+  if ! $iptables_w -t filter -N "$SNI_PROBE_CHAIN" >/dev/null 2>&1 &&
+     ! $iptables_w -t filter -L "$SNI_PROBE_CHAIN" >/dev/null 2>&1; then
+    return 1
+  fi
+  $iptables_w -t filter -F "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+  if ! $iptables_w -t filter -A "$SNI_PROBE_CHAIN" -m mark --mark "$SNI_BLOCK_MARK/$SNI_BLOCK_MARK" \
+      -p tcp -j REJECT --reject-with tcp-reset >/dev/null 2>&1 ||
+     ! $iptables_w -t filter -A "$SNI_PROBE_CHAIN" -m mark --mark "$SNI_BLOCK_MARK/$SNI_BLOCK_MARK" \
+      -p udp -j REJECT --reject-with icmp-port-unreachable >/dev/null 2>&1; then
+    $iptables_w -t filter -F "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+    $iptables_w -t filter -X "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+    return 1
+  fi
+  $iptables_w -t filter -F "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+  $iptables_w -t filter -X "$SNI_PROBE_CHAIN" >/dev/null 2>&1
+  return 0
+}
+
+sni_block_disable_family() {
+  local command=$1 rc=0
+  disable_iptables_chain "$command" "$SNI_BLOCK_CHAIN" mangle OUTPUT || rc=1
+  disable_iptables_chain "$command" "$SNI_BLOCK_REJ_CHAIN" filter OUTPUT || rc=1
+  return $rc
+}
+
+sni_block_enable_family() {
+  local command=$1 udp_reject=$2
+  remove_chain_jumps "$command" mangle "$SNI_BLOCK_CHAIN" || return 1
+  remove_chain_jumps "$command" filter "$SNI_BLOCK_REJ_CHAIN" || return 1
+
+  if $command -t filter -L "$SNI_BLOCK_REJ_CHAIN" >/dev/null 2>&1; then
+    $command -t filter -F "$SNI_BLOCK_REJ_CHAIN" >/dev/null 2>&1 || return 1
+  else
+    $command -t filter -N "$SNI_BLOCK_REJ_CHAIN" >/dev/null 2>&1 || return 1
+  fi
+  # Persist the block bit into conntrack when xt_connmark is available so
+  # TCP retransmissions past connbytes 0:4 can never escape enforcement.
+  if $command -t filter -A "$SNI_BLOCK_REJ_CHAIN" -m mark --mark "$SNI_BLOCK_MARK/$SNI_BLOCK_MARK" \
+      -j CONNMARK --set-xmark "$SNI_BLOCK_MARK/$SNI_BLOCK_MARK" >/dev/null 2>&1; then
+    $command -t filter -A "$SNI_BLOCK_REJ_CHAIN" -m connmark --mark "$SNI_BLOCK_MARK/$SNI_BLOCK_MARK" \
+      -p tcp ! --tcp-flags RST RST -j REJECT --reject-with tcp-reset >/dev/null 2>&1 || true
+    $command -t filter -A "$SNI_BLOCK_REJ_CHAIN" -m connmark --mark "$SNI_BLOCK_MARK/$SNI_BLOCK_MARK" \
+      -p udp -j REJECT --reject-with "$udp_reject" >/dev/null 2>&1 || true
+  fi
+  if ! $command -t filter -A "$SNI_BLOCK_REJ_CHAIN" -m mark --mark "$SNI_BLOCK_MARK/$SNI_BLOCK_MARK" \
+      -p tcp ! --tcp-flags RST RST -j REJECT --reject-with tcp-reset >/dev/null 2>&1 ||
+     ! $command -t filter -A "$SNI_BLOCK_REJ_CHAIN" -m mark --mark "$SNI_BLOCK_MARK/$SNI_BLOCK_MARK" \
+      -p udp -j REJECT --reject-with "$udp_reject" >/dev/null 2>&1 ||
+     ! $command -t filter -I OUTPUT -j "$SNI_BLOCK_REJ_CHAIN" >/dev/null 2>&1; then
+    sni_block_disable_family "$command" >/dev/null 2>&1
+    return 1
+  fi
+
+  if $command -t mangle -L "$SNI_BLOCK_CHAIN" >/dev/null 2>&1; then
+    $command -t mangle -F "$SNI_BLOCK_CHAIN" >/dev/null 2>&1 || { sni_block_disable_family "$command" >/dev/null 2>&1; return 1; }
+  else
+    $command -t mangle -N "$SNI_BLOCK_CHAIN" >/dev/null 2>&1 || { sni_block_disable_family "$command" >/dev/null 2>&1; return 1; }
+  fi
+  if ! $command -t mangle -A "$SNI_BLOCK_CHAIN" -o lo -j RETURN >/dev/null 2>&1 ||
+     ! $command -t mangle -A "$SNI_BLOCK_CHAIN" -m owner --uid-owner "$adg_user" --gid-owner "$adg_group" -j RETURN >/dev/null 2>&1 ||
+     ! $command -t mangle -A "$SNI_BLOCK_CHAIN" -m mark --mark "$SNI_BYPASS_MARK/$SNI_BYPASS_MARK" -j RETURN >/dev/null 2>&1 ||
+     ! add_app_exclusions "$command" mangle "$SNI_BLOCK_CHAIN" >/dev/null 2>&1 ||
+     ! $command -t mangle -A "$SNI_BLOCK_CHAIN" -p tcp --dport 443 \
+      -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets \
+      -j NFQUEUE --queue-num "$SNI_BLOCK_NFQ_NUM" --queue-bypass >/dev/null 2>&1 ||
+     ! $command -t mangle -A "$SNI_BLOCK_CHAIN" -p udp --dport 443 \
+      -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets \
+      -j NFQUEUE --queue-num "$SNI_BLOCK_NFQ_NUM" --queue-bypass >/dev/null 2>&1 ||
+     ! $command -t mangle -I OUTPUT -j "$SNI_BLOCK_CHAIN" >/dev/null 2>&1; then
+    sni_block_disable_family "$command" >/dev/null 2>&1
+    return 1
+  fi
+  return 0
+}
+
+enable_sni_block() {
+  load_app_exclusions || return 1
+  sni_block_enable_family "$iptables_w" icmp-port-unreachable || {
+    disable_sni_block >/dev/null 2>&1
+    return 1
+  }
+  if command -v ip6tables >/dev/null 2>&1; then
+    check_ipv6_table_support mangle
+    if [ "$?" -eq 0 ]; then
+      check_ipv6_filter_support
+      if [ "$?" -eq 0 ]; then
+        sni_block_enable_family "$ip6tables_w" icmp6-port-unreachable >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
+  return 0
+}
+
+disable_sni_block() {
+  local rc=0
+  sni_block_disable_family "$iptables_w" || rc=1
+  if command -v ip6tables >/dev/null 2>&1; then
+    check_ipv6_table_support mangle
+    case "$?" in
+      1) ;;
+      *) disable_iptables_chain "$ip6tables_w" "$SNI_BLOCK_CHAIN" mangle OUTPUT || rc=1 ;;
+    esac
+    check_ipv6_filter_support
+    case "$?" in
+      1) ;;
+      *) disable_iptables_chain "$ip6tables_w" "$SNI_BLOCK_REJ_CHAIN" filter OUTPUT || rc=1 ;;
     esac
   fi
   return $rc
@@ -930,6 +1059,7 @@ disable_ipv6_iptables() {
 # If an opt-in IPv6 mode cannot be installed, tear down partial redirection
 # too. Callers should never be left with only half of the requested firewall.
 rollback_failed_enable() {
+  disable_sni_block >/dev/null 2>&1 || true
   disable_sni_nfqueue >/dev/null 2>&1 || true
   disable_block_doh >/dev/null 2>&1 || true
   disable_block_httpdns >/dev/null 2>&1 || true
@@ -1060,6 +1190,7 @@ disable)
   log "Disabling iptables and ipv6 DNS blocking" "禁用 iptables 和 ipv6 DNS 阻断"
   # Fail-open cleanup: always attempt every owned chain instead of aborting on the first error.
   disable_rc=0
+  disable_sni_block >/dev/null 2>&1 || true
   disable_sni_nfqueue >/dev/null 2>&1 || true
   if bootstrap_net_reconcile off; then
     cleanup_legacy_tproxy_rules
@@ -1093,8 +1224,22 @@ disable-sni-nfqueue)
   disable_sni_nfqueue || exit 1
   echo '[+] SNI NFQUEUE observation disabled.'
   ;;
+sni-block-capable)
+  iptables_w="iptables -w 5"
+  if sni_block_capable; then echo supported; exit 0; fi
+  echo unsupported
+  exit 1
+  ;;
+enable-sni-block)
+  enable_sni_block || exit 1
+  echo '[+] SNI/QUIC enforcement firewall enabled.'
+  ;;
+disable-sni-block)
+  disable_sni_block || exit 1
+  echo '[+] SNI/QUIC enforcement firewall disabled.'
+  ;;
 *)
-  echo "Usage: $0 {enable|disable|status|status-ipv4|diagnose-ipv4|diagnose-ipv6|sni-capable|enable-sni-nfqueue|disable-sni-nfqueue}"
+  echo "Usage: $0 {enable|disable|status|status-ipv4|diagnose-ipv4|diagnose-ipv6|sni-capable|enable-sni-nfqueue|disable-sni-nfqueue|sni-block-capable|enable-sni-block|disable-sni-block}"
   exit 1
   ;;
 esac
