@@ -83,7 +83,7 @@ test('FalsePositiveTroubleshootModal enforces height cap, external AI reuse, act
   assert.match(modal, /开启实时查询记录/);
   assert.ok(!modal.includes('%'), 'FalsePositiveTroubleshootModal must not contain any percent/block-rate copy');
 
-  const wiring = slice(observeScreen, 'if (showFalsePositiveModal && !showFalsePositiveAppPicker && clearCacheTarget == null)', 'if (showSharedDialog)');
+  const wiring = slice(observeScreen, 'if (showFalsePositiveModal) {', 'if (showSharedDialog)');
   assert.match(wiring, /onClearAppCache = \{ app -> clearCacheTarget = app \}/);
   assert.match(wiring, /onRefresh = \{ onSelectQueryLogVerdict\("blocked", true\) \}/);
   assert.match(wiring, /onAllowDomain = \{ domain ->[\s\S]*?onAddPersonalDomain\(false, domain\)/);

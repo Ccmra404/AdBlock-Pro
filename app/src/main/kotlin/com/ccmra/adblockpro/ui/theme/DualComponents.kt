@@ -1797,6 +1797,7 @@ fun DualConfirmDialog(
     val scaledDensity = LocalDensity.current
     val modalSnackbar = LocalModalSnackbarHostState.current
     val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+    val effectiveMaxWidth = if (LocalConfiguration.current.screenWidthDp >= 600) 520.dp else 380.dp
     val scope = rememberCoroutineScope()
     var dismissing by remember { mutableStateOf(false) }
     ModalPresenceEffect()
@@ -1907,7 +1908,7 @@ fun DualConfirmDialog(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth(0.88f)
-                            .widthIn(max = 380.dp)
+                            .widthIn(max = effectiveMaxWidth)
                             .heightIn(max = maxDialogHeight),
                         shape = RoundedCornerShape(28.dp),
                         color = tokens.card,
@@ -1996,6 +1997,7 @@ fun DualSheetModal(
     val scaledDensity = LocalDensity.current
     val modalSnackbar = LocalModalSnackbarHostState.current
     val maxModalHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+    val effectiveMaxWidth = if (maxWidth == 380.dp && LocalConfiguration.current.screenWidthDp >= 600) 520.dp else maxWidth
     val scope = rememberCoroutineScope()
     var dismissing by remember { mutableStateOf(false) }
     ModalPresenceEffect()
@@ -2052,7 +2054,7 @@ fun DualSheetModal(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth(maxWidthFraction)
-                                .then(if (maxWidth != Dp.Unspecified) Modifier.widthIn(max = maxWidth) else Modifier)
+                                .then(if (effectiveMaxWidth != Dp.Unspecified) Modifier.widthIn(max = effectiveMaxWidth) else Modifier)
                                 .heightIn(max = maxModalHeight),
                             shape = RoundedCornerShape(corner),
                             color = containerBg,

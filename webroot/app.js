@@ -365,11 +365,13 @@ const prefersReducedMotion = () => {
   try { return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches); } catch { return false; }
 };
 
+const MOBILE_NAV_LABELS = { home: '总览', rules: '规则', lists: '名单', manage: '设置', logs: '日志' };
 function nav(mobile = false) {
   const unreadFeedback = unreadFeedbackCount();
   return Object.entries(pages).map(([id, label]) => {
+    const text = mobile ? (MOBILE_NAV_LABELS[id] || label) : label;
     const dot = id === 'manage' ? `<span class="nav-dot"${unreadFeedback > 0 ? '' : ' hidden'} aria-hidden="true"></span>` : '';
-    return `<button type="button" data-nav="${id}" class="${mobile ? 'mobile-item' : 'nav-btn'} ${id === state.page ? 'selected' : ''}" aria-current="${id === state.page ? 'page' : 'false'}">${icon(({ home: 'home', rules: 'rules', lists: 'globe', manage: 'settings', logs: 'logs' })[id])}<span>${label}</span>${dot}</button>`;
+    return `<button type="button" data-nav="${id}" class="${mobile ? 'mobile-item' : 'nav-btn'} ${id === state.page ? 'selected' : ''}" aria-current="${id === state.page ? 'page' : 'false'}">${icon(({ home: 'home', rules: 'rules', lists: 'globe', manage: 'settings', logs: 'logs' })[id])}<span>${text}</span>${dot}</button>`;
   }).join('');
 }
 function syncNavFeedbackBadge() {
@@ -2000,8 +2002,10 @@ function renderAppFilter() {
   });
   if (state.busy) setBusy(true);
 }
+const ALL_SETTINGS_PANELS = ['trustedWifiOpen', 'appFilterOpen', 'dnsOpen', 'dnsPolicyOpen', 'backupOpen', 'aiSettingsOpen'];
 function closeSettingsPanels(keys) {
   const targets = {
+    trustedWifiOpen: ['#trusted-wifi-panel', 'trusted-wifi-open'],
     appFilterOpen: ['#app-filter-panel', 'app-filter-open'],
     dnsOpen: ['#dns-settings-panel', 'dns-settings'],
     dnsPolicyOpen: ['#dns-policy-panel', 'dns-policy-open'],
@@ -2012,6 +2016,7 @@ function closeSettingsPanels(keys) {
     const target = targets[key];
     if (!target) continue;
     state[key] = false;
+    if (key === 'trustedWifiOpen') { trustedWifiRequestId += 1; state.trustedWifiLoading = false; }
     if (key === 'appFilterOpen') { appFilterRequestId += 1; state.appFilterLoading = false; }
     if (key === 'dnsOpen') { dnsRequestId += 1; state.dnsLoading = false; }
     if (key === 'dnsPolicyOpen') { dnsPolicyRequestId += 1; state.dnsPolicyBusy = false; }
@@ -2020,6 +2025,9 @@ function closeSettingsPanels(keys) {
     $$(`[data-action="${target[1]}"]`).forEach(button => button.setAttribute('aria-expanded', 'false'));
   }
   if (keys.length) pageFragments.delete('manage');
+}
+function closeOtherSettingsPanels(keep) {
+  closeSettingsPanels(ALL_SETTINGS_PANELS.filter(key => key !== keep));
 }
 function renderAppFilterResults() {
   pageFragments.delete('manage');
@@ -2192,13 +2200,13 @@ function markFeedbackTicketsRead() {
 function feedbackHeaderMarkup() {
   const unread = unreadFeedbackCount();
   const count = (state.feedbackTickets || []).length;
-  const historyLabel = unread > 0 ? `我的记录 (${count} · ${unread} 未读)` : `我的记录 (${count})`;
-  const tab = (id, label) => `<button type="button" class="btn${state.feedbackTab === id ? ' btn-primary' : ''}" data-action="feedback-tab" data-tab="${id}">${label}</button>`;
-  return `<header class="feedback-sheet-head">
+  const historyLabel = unread > 0 ? `我的记录 (${unread} 未读)` : `我的记录 (${count})`;
+  const tab = (id, label) => `<button type="button" class="segment${state.feedbackTab === id ? ' selected' : ''}" role="tab" aria-selected="${state.feedbackTab === id}" data-action="feedback-tab" data-tab="${id}">${label}</button>`;
+  return `<div class="sheet-handle" aria-hidden="true"></div><header class="feedback-sheet-head">
     <div><h2 id="feedback-title" class="feedback-sheet-title">问题反馈</h2><p class="feedback-sheet-sub">直接提交给开发者，无需登录 GitHub</p></div>
     <button type="button" class="feedback-close" data-action="feedback-close" aria-label="关闭问题反馈">×</button>
   </header>
-  <div class="feedback-tabs" role="tablist">${tab('new', '新建反馈')}${tab('history', historyLabel)}</div>`;
+  <div class="segmented feedback-tabs" role="tablist">${tab('new', '新建反馈')}${tab('history', historyLabel)}</div>`;
 }
 function feedbackFailureMarkup() {
   const exported = state.feedbackExportPath ? `<p class="field-help diag-path feedback-export-path">已导出：<code>${esc(state.feedbackExportPath)}</code></p>` : '';
@@ -2974,7 +2982,9 @@ function observationSelectionTools(selected = selectedObservationDomains()) {
   const reverseAiLabel = state.aiBusy ? 'AI 分析中…' : selected.length > 50 ? '误杀排查一次最多 50 个' : `AI 误杀排查（${selected.length}）`;
   const reverseCandidates = reverseCandidateDomains();
   const reverseSelect = reverseCandidates.length ? `<button class="btn" data-action="observe-select-reverse" ${state.aiBusy ? 'disabled' : ''}>选择误杀候选（${reverseCandidates.length}）</button>` : '';
-  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button>${reverseSelect}<button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button><button class="btn" data-action="ai-reverse-open" ${aiDisabled ? 'disabled' : ''}>${reverseAiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button><button class="btn" data-action="observe-allow-personal" ${disabled}>批量放行</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入只处理已选域名。误杀排查优先列出当前会话已拦截项（有 UID 归属时仅计目标应用），仍只发送已勾选域名。提交共享候选请前往共享规则库。</p></div>`;
+  const primaryActions = `${reverseSelect}<button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button><button class="btn" data-action="ai-reverse-open" ${aiDisabled ? 'disabled' : ''}>${reverseAiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button><button class="btn" data-action="observe-allow-personal" ${disabled}>批量放行</button>`;
+  const secondaryActions = `<button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button><button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button>`;
+  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions">${primaryActions}</div><div class="btn-row observe-export-actions observe-export-secondary"${selected.length ? '' : ' hidden'}>${secondaryActions}</div><p class="field-help">筛选不会清除已选域名；复制、导出和导入只处理已选域名。提交共享候选请前往共享规则库。</p></div>`;
 }
 function observationAIPrompt() {
   return `请分析下面这些在短时 DNS 观察中出现的候选域名。观察期间可能混入后台应用请求，请将每项谨慎分为“疑似广告/跟踪”“疑似正常服务”“无法判断”，说明判断依据，不要声称仅凭域名可以确定。只返回输入中已有的域名，不要编造域名。最后只输出可导入的纯文本，不要代码围栏、解释文字或列表标记：\n[拦截名单]\n<仅放入有较强广告/跟踪证据的域名>\n\n[放行名单]\n<确认属于必要服务且用户希望放行的域名>\n\n候选域名：\n${selectedObservationDomains().join('\n')}`;
@@ -4162,10 +4172,10 @@ function syncModalOpenClass() {
   const openDialogs = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('dialog[open]') : null;
   body.classList.toggle('modal-open', Boolean(openDialogs && openDialogs.length));
 }
-function confirm(title, message, yesLabel, onYes) {
+function confirm(title, message, yesLabel, onYes, danger = false) {
   const modal = $('#modal');
   restoreToastToBody();
-  modal.innerHTML = `<section class="dialog"><div class="dialog-body"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p></div><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel" autofocus>取消</button><button type="button" class="btn btn-primary" data-modal="yes">${esc(yesLabel)}</button></div></section>`;
+  modal.innerHTML = `<section class="dialog"><div class="dialog-body"><h2 id="dialog-title">${esc(title)}</h2><p id="dialog-description">${esc(message)}</p></div><div class="dialog-actions"><button type="button" class="btn" data-modal="cancel" autofocus>取消</button><button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-modal="yes">${esc(yesLabel)}</button></div></section>`;
   modal.callback = onYes;
   if (modal.open) $('[data-modal="cancel"]', modal).focus();
   else modal.showModal();
@@ -4811,7 +4821,7 @@ document.addEventListener('click', async event => {
   switch (button.dataset.action) {
     case 'app-filter-open':
       if (state.appFilterOpen) { closeSettingsPanels(['appFilterOpen']); renderAppFilter(); break; }
-      closeSettingsPanels(['dnsOpen', 'dnsPolicyOpen']);
+      closeOtherSettingsPanels('appFilterOpen');
       state.appFilterOpen = true; renderAppFilter();
       await Promise.allSettled([loadAppFilter(), loadApplications()]);
       break;
@@ -4825,14 +4835,14 @@ document.addEventListener('click', async event => {
         state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true);
         break;
       }
-      closeSettingsPanels(['backupOpen']);
+      closeOtherSettingsPanels('aiSettingsOpen');
       void openAI(true); break;
     case 'ai-settings-close': state.aiSettingsOpen = false; pageFragments.delete('manage'); render(true); break;
     case 'ai-view-results': state.aiOpen = true; renderAI(); revealAI(); break;
     case 'ai-back-observation': if (!state.aiBusy) { state.aiOpen = false; state.observationResultsOpen = true; const raw = $('#observe-results'); if (raw) raw.open = true; renderAI(); revealAI('#observe-results'); } break;
-    case 'ai-settings-toggle': closeSettingsPanels(['backupOpen']); void openAI(true); break;
+    case 'ai-settings-toggle': closeOtherSettingsPanels('aiSettingsOpen'); void openAI(true); break;
     case 'ai-deepseek': { const f = $('#ai-config-form'); if (f) { f.elements.endpoint.value = 'https://api.deepseek.com/chat/completions'; f.elements.model.value = 'deepseek-flash'; f.elements.key.value = ''; } break; }
-    case 'ai-clear': confirm('删除 AI 配置？', '删除本机保存的接口密钥，不影响 DNS 或个人规则。', '删除配置', async () => { try { await aiCall('clear'); state.aiConfig = null; state.aiSettingsOpen = true; renderAISettings(); } catch (e) { toast(e.message); } }); break;
+    case 'ai-clear': confirm('删除 AI 配置？', '删除本机保存的接口密钥，不影响 DNS 或个人规则。', '删除配置', async () => { try { await aiCall('clear'); state.aiConfig = null; state.aiSettingsOpen = true; renderAISettings(); } catch (e) { toast(e.message); } }, true); break;
     case 'ai-analyze': requestAIAnalysis(); break;
     case 'ai-page': state.aiPage = Math.max(0, Number(button.dataset.page) || 0); renderAI(); break;
     case 'ai-select-all': state.aiSelected = [...new Set(state.aiResults.filter(r => aiResultSelectable(r) && validObservedDomain(r.domain)).map(r => r.domain))]; renderAI(); break;
@@ -5024,7 +5034,7 @@ document.addEventListener('click', async event => {
     }
     case 'dns-settings':
       if (state.dnsOpen) { closeSettingsPanels(['dnsOpen']); render(true); break; }
-      closeSettingsPanels(['appFilterOpen', 'dnsPolicyOpen']);
+      closeOtherSettingsPanels('dnsOpen');
       state.dnsOpen = true;
       $('[data-action="dns-settings"]')?.setAttribute('aria-expanded', 'true');
       renderDNSSettings();
@@ -5033,6 +5043,7 @@ document.addEventListener('click', async event => {
       break;
     case 'trusted-wifi-open':
       if (state.trustedWifiOpen) { closeTrustedWifiPanel(); break; }
+      closeOtherSettingsPanels('trustedWifiOpen');
       state.trustedWifiOpen = true; pageFragments.delete('manage'); render(true);
       await loadTrustedWifi(true);
       if (state.trustedWifiOpen) $('#trusted-wifi-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -5044,7 +5055,7 @@ document.addEventListener('click', async event => {
     case 'dns-close': closeSettingsPanels(['dnsOpen']); renderDNSSettings(); break;
     case 'dns-policy-open':
       if (state.dnsPolicyOpen) { closeSettingsPanels(['dnsPolicyOpen']); render(true); break; }
-      closeSettingsPanels(['appFilterOpen', 'dnsOpen']);
+      closeOtherSettingsPanels('dnsPolicyOpen');
       state.dnsPolicyOpen = true; pageFragments.delete('manage'); render(true);
       await loadDNSPolicy();
       if (state.dnsPolicyOpen) $('#dns-policy-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -5052,7 +5063,7 @@ document.addEventListener('click', async event => {
     case 'dns-policy-close': closeSettingsPanels(['dnsPolicyOpen']); render(true); break;
     case 'backup-open':
       if (state.backupOpen) { state.backupOpen = false; pageFragments.delete('manage'); render(true); break; }
-      closeSettingsPanels(['aiSettingsOpen']);
+      closeOtherSettingsPanels('backupOpen');
       state.backupOpen = true; pageFragments.delete('manage'); render(true);
       $('#backup-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       break;
@@ -5072,10 +5083,10 @@ document.addEventListener('click', async event => {
     case 'backup-restore': {
       const filename = $('#backup-filename')?.value.trim() || '';
       if (!/^AdBlock-Pro-config-\d{8}-\d{6}(?:-\d{1,10})?\.tar\.gz$/.test(filename)) { toast('请输入 Download/AdBlock Pro 中格式为 AdBlock-Pro-config-YYYYMMDD-HHMMSS[-PID].tar.gz 的文件名；PID 为可选的 1–10 位数字'); break; }
-      confirm('恢复完整备份？', `将用 Download/AdBlock Pro/${filename} 替换当前完整配置，包括账号和密钥。只恢复可信来源的文件。`, '恢复备份', () => perform('--backup-restore', filename)); break;
+      confirm('恢复完整备份？', `将用 Download/AdBlock Pro/${filename} 替换当前完整配置，包括账号和密钥。只恢复可信来源的文件。`, '恢复备份', () => perform('--backup-restore', filename), true); break;
     }
-    case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdBlockPro DNS 账号与设置（后台会重新生成随机管理员密码）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。请先手动导出备份；此操作不会自动备份。恢复完成后会重启 DNS 核心。', '恢复默认设置', () => perform('--factory-reset')); break;
-    case 'disable-takeover': confirm('紧急解除 DNS 接管', '只会移除本模块创建的 DNS 重定向规则，AdBlockPro DNS 服务会继续运行。', '解除接管', () => perform('--takeover', 'off')); break;
+    case 'restore-defaults': confirm('恢复默认设置？', '这会按当前安装包恢复模块默认状态：清除自定义订阅和名称、个人黑白名单、应用排除名单、AI 密钥、AdBlockPro DNS 账号与设置（后台会重新生成随机管理员密码）、规则缓存、共享同步状态、观察结果、日志和历史；过滤及自动运行恢复默认开启，DNS 接管恢复为 IPv4 默认开启，IPv6 仍关闭。请先手动导出备份；此操作不会自动备份。恢复完成后会重启 DNS 核心。', '恢复默认设置', () => perform('--factory-reset'), true); break;
+    case 'disable-takeover': confirm('紧急解除 DNS 接管', '只会移除本模块创建的 DNS 重定向规则，AdBlockPro DNS 服务会继续运行。', '解除接管', () => perform('--takeover', 'off'), true); break;
     case 'rollback': { const key = $('#history-select')?.value; if (!key) { toast('请先选择一个历史版本'); break; } confirm('恢复历史规则', '将替换当前规则来源和缓存。恢复后会重启 DNS 核心。', '恢复', () => perform('--rollback-history', key)); break; }
     case 'top-blocked-open': openTopBlockedModal(); break;
     case 'top-blocked-copy': {
@@ -5706,7 +5717,15 @@ document.addEventListener('visibilitychange', () => {
 watchSystemTheme();
 async function init() {
   render();
-  if (typeof document !== 'undefined') document.querySelector('#notice-modal')?.addEventListener?.('close', () => { state.noticeOpen = false; state.noticeIndex = 0; });
+  if (typeof document !== 'undefined') {
+    document.querySelector('#notice-modal')?.addEventListener?.('close', () => { state.noticeOpen = false; state.noticeIndex = 0; });
+    document.querySelector('#feedback-sheet')?.addEventListener?.('cancel', event => {
+      if (state.feedbackBusy || state.feedbackExportBusy || state.feedbackFollowupSending) event.preventDefault();
+    });
+    document.querySelector('#modal')?.addEventListener?.('cancel', event => {
+      if (state.busy) event.preventDefault();
+    });
+  }
   const aiPending = localStorage.getItem(AI_PENDING_KEY);
   if (/^\d{1,20}$/.test(aiPending || '')) { state.aiOpen = true; void monitorAI(aiPending); }
   else localStorage.removeItem(AI_PENDING_KEY);
@@ -5800,8 +5819,11 @@ const resetSheet = modal => {
   modal.style.opacity = '';
 };
 document.addEventListener('pointerdown', event => {
-  const modal = event.target?.closest?.('#modal');
+  const modal = event.target?.closest?.('#modal, #feedback-sheet');
   if (!modal?.open || event.button > 0) return;
+  if (modal.id === 'feedback-sheet' && (state.feedbackBusy || state.feedbackExportBusy || state.feedbackFollowupSending)) return;
+  if (modal.id === 'modal' && state.busy) return;
+  if ((modal.scrollTop || 0) > 4 || ($('.dialog-body', modal)?.scrollTop || 0) > 4) return;
   if (event.target?.closest?.('input, textarea, select, button, a, label, summary')) return;
   const rect = modal.getBoundingClientRect?.();
   if (!rect || (event.clientY || 0) - rect.top > 72) return;
@@ -5820,7 +5842,10 @@ document.addEventListener('pointerup', event => {
   const { modal, dy } = sheetDrag;
   sheetDrag = null;
   resetSheet(modal);
-  if (dy > 90) modal.close();
+  if (dy > 90) {
+    if (modal.id === 'feedback-sheet') closeFeedbackSheet();
+    else modal.close();
+  }
 });
 document.addEventListener('pointercancel', () => {
   if (!sheetDrag) return;
