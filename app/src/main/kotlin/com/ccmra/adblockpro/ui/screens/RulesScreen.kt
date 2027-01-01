@@ -669,60 +669,6 @@ fun RulesScreen(
             }
         }
 
-        // My Active Subscriptions (`dns_filter_json` 1:1)
-        item(key = "subs_header") {
-            DualSectionTitle("我的订阅（${subscriptions.size} 项）")
-        }
-
-        if (subscriptions.isEmpty()) {
-            item(key = "subs_empty") {
-                DualCard(insidePadding = PaddingValues(20.dp)) {
-                    Text(
-                        text = "暂无已加载的规则订阅，点击上方「+ 添加」可从在线推荐目录或自定义 HTTPS 链接加入。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvasSecondary,
-                    )
-                }
-            }
-        } else {
-            item(key = "subs_list") {
-                DualGroupedSection(
-                    items = subscriptions.map { sub ->
-                        {
-                            SubscriptionRow(
-                                sub = sub,
-                                weeklyHits = filterHits[sub.id.toString()],
-                                hasHitStats = filterHits.isNotEmpty(),
-                                numberFmt = numberFmt,
-                                enabled = !updatingRules && busyAction == null,
-                                onToggle = { checked -> onToggleSubscription(sub, checked) },
-                                onShowDetail = { detailTarget = sub },
-                                onRename = {
-                                    renameTarget = sub
-                                    renameDraft = sub.name
-                                },
-                                onEditUrl = if (sub.sourceUrl.startsWith("https://")) {
-                                    {
-                                        // Follow chained pending replaces (A -> B -> C) before --update runs.
-                                        val currentUrl = pendingReplaceByOld[sub.sourceUrl] ?: sub.sourceUrl
-                                        editUrlOld = currentUrl
-                                        editUrlDraft = currentUrl
-                                    }
-                                } else {
-                                    null
-                                },
-                                onCopyUrl = {
-                                    clipboard.setText(AnnotatedString(sub.rawAddress))
-                                    onShowMessage("已复制原始地址")
-                                },
-                                onRemove = { deleteTarget = sub },
-                            )
-                        }
-                    },
-                )
-            }
-        }
-
         if (!sourcesSnapshot.loadError.isNullOrBlank()) {
             item(key = "sources_error") {
                 DualCard(
@@ -808,6 +754,60 @@ fun RulesScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // My Active Subscriptions (`dns_filter_json` 1:1)
+        item(key = "subs_header") {
+            DualSectionTitle("我的订阅（${subscriptions.size} 项）")
+        }
+
+        if (subscriptions.isEmpty()) {
+            item(key = "subs_empty") {
+                DualCard(insidePadding = PaddingValues(20.dp)) {
+                    Text(
+                        text = "暂无已加载的规则订阅，点击上方「+ 添加」可从在线推荐目录或自定义 HTTPS 链接加入。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.onCanvasSecondary,
+                    )
+                }
+            }
+        } else {
+            item(key = "subs_list") {
+                DualGroupedSection(
+                    items = subscriptions.map { sub ->
+                        {
+                            SubscriptionRow(
+                                sub = sub,
+                                weeklyHits = filterHits[sub.id.toString()],
+                                hasHitStats = filterHits.isNotEmpty(),
+                                numberFmt = numberFmt,
+                                enabled = !updatingRules && busyAction == null,
+                                onToggle = { checked -> onToggleSubscription(sub, checked) },
+                                onShowDetail = { detailTarget = sub },
+                                onRename = {
+                                    renameTarget = sub
+                                    renameDraft = sub.name
+                                },
+                                onEditUrl = if (sub.sourceUrl.startsWith("https://")) {
+                                    {
+                                        // Follow chained pending replaces (A -> B -> C) before --update runs.
+                                        val currentUrl = pendingReplaceByOld[sub.sourceUrl] ?: sub.sourceUrl
+                                        editUrlOld = currentUrl
+                                        editUrlDraft = currentUrl
+                                    }
+                                } else {
+                                    null
+                                },
+                                onCopyUrl = {
+                                    clipboard.setText(AnnotatedString(sub.rawAddress))
+                                    onShowMessage("已复制原始地址")
+                                },
+                                onRemove = { deleteTarget = sub },
+                            )
+                        }
+                    },
+                )
             }
         }
 

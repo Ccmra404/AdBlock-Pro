@@ -32,4 +32,8 @@ test('webroot supports feedback ticket history, dev reply unread count, follow-u
   assert.match(appJs, /<span class="tag green">有回复<\/span>/);
   assert.match(appJs, /data-action="observe-close"/);
   assert.match(appJs, /activeOpenDialog\(\) \|\| document\.body/);
+  assert.match(appJs, /MOBILE_NAV_LABELS/);
+  assert.match(appJs, /function closeOtherSettingsPanels\(keep\)/);
+  assert.match(appJs, /trustedWifiOpen: \['#trusted-wifi-panel', 'trusted-wifi-open'\]/);
+  assert.match(appJs, /function confirm\(title, message, yesLabel, onYes, danger = false\)/);
 });

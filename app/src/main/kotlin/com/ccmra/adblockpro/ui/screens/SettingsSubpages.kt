@@ -1680,7 +1680,7 @@ fun FeedbackModal(
         },
     ) {
         val historyTabLabel = when {
-            unreadCount > 0 -> "我的记录 (${tickets.size} · $unreadCount 未读)"
+            unreadCount > 0 -> "我的记录 ($unreadCount 未读)"
             else -> "我的记录 (${tickets.size})"
         }
         DualSegmentedTabs(

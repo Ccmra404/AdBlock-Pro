@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -249,6 +250,7 @@ fun ObserveAndListsScreen(
     }
 
     var observeMode by rememberSaveable { mutableIntStateOf(0) } // 0 = 定时观察, 1 = 实时查询流
+    var observationCardExpanded by rememberSaveable { mutableStateOf(true) }
     var listTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 拦截名单, 1 = 放行名单
     var selectedObservePkg by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedObserveApp = remember(installedApps, selectedObservePkg) {
@@ -383,6 +385,7 @@ fun ObserveAndListsScreen(
             onSearchQueryLog?.invoke(target, false)
             if (queryLogEnabled != false) onRefreshQueryLog()
             onConsumePendingQueryLogDomain()
+            observationCardExpanded = true
         } else {
             liveSearch = ""
             lastServerQuerySearch = null
@@ -391,6 +394,7 @@ fun ObserveAndListsScreen(
             onSearchQueryLog?.invoke(null, false)
             if (queryLogEnabled != false) onRefreshQueryLog()
             onConsumePendingQueryLogDomain()
+            observationCardExpanded = true
         }
     }
 
@@ -494,18 +498,36 @@ fun ObserveAndListsScreen(
                         selected = false,
                         onClick = onRefreshApps,
                     )
+                    Spacer(Modifier.width(6.dp))
+                    FilterPillButton(
+                        label = if (observationCardExpanded) "收起" else "展开",
+                        selected = false,
+                        onClick = { observationCardExpanded = !observationCardExpanded },
+                    )
                 }
 
-                Spacer(Modifier.height(12.dp))
-                DualSegmentedTabs(
-                    tabs = listOf("定时抓包观察", "实时查询流"),
-                    selectedIndex = observeMode,
-                    onSelected = {
-                        observeMode = it
-                        if (it == 1) onSelectQueryLogVerdict(liveVerdict.apiValue, true)
-                    },
-                )
-                Spacer(Modifier.height(12.dp))
+                if (!observationCardExpanded) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (observationResults.isNotEmpty()) {
+                            "已捕获 ${observationResults.size} 个域名 · 点击「展开」查看与操作"
+                        } else {
+                            "已折叠抓包与查询流 · 下方可直接管理个人名单"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = heroSubFg,
+                    )
+                } else {
+                    Spacer(Modifier.height(12.dp))
+                    DualSegmentedTabs(
+                        tabs = listOf("定时抓包观察", "实时查询流"),
+                        selectedIndex = observeMode,
+                        onSelected = {
+                            observeMode = it
+                            if (it == 1) onSelectQueryLogVerdict(liveVerdict.apiValue, true)
+                        },
+                    )
+                    Spacer(Modifier.height(12.dp))
 
                 if (observeMode == 0) {
                     // Timed Observation — clean 2-column control row matching WebUI .observe-controls
@@ -1054,65 +1076,57 @@ fun ObserveAndListsScreen(
                                 val orderedSelectedDomains = remember(rankedResults, selectedObservedDomains) {
                                     rankedResults.map { it.domain }.filter { it in selectedObservedDomains }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    FilterPillButton(
-                                        label = "批量拦截 (${orderedSelectedDomains.size})",
-                                        selected = false,
-                                        enabled = orderedSelectedDomains.isNotEmpty() && busyAction == null,
-                                        onClick = {
-                                            if (orderedSelectedDomains.isNotEmpty() && busyAction == null) {
-                                                recordOriginsForApp(orderedSelectedDomains, selectedObserveApp)
-                                                onBatchImportPersonal(true, orderedSelectedDomains)
-                                                selectedObservedDomains = emptySet()
-                                            }
-                                        },
-                                    )
-                                    FilterPillButton(
-                                        label = "批量放行 (${orderedSelectedDomains.size})",
-                                        selected = false,
-                                        enabled = orderedSelectedDomains.isNotEmpty() && busyAction == null,
-                                        onClick = {
-                                            if (orderedSelectedDomains.isNotEmpty() && busyAction == null) {
-                                                recordOriginsForApp(orderedSelectedDomains, selectedObserveApp)
-                                                onBatchImportPersonal(false, orderedSelectedDomains)
-                                                selectedObservedDomains = emptySet()
-                                            }
-                                        },
-                                    )
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    FilterPillButton(
-                                        label = "分享给外部 AI",
-                                        selected = false,
-                                        enabled = orderedSelectedDomains.isNotEmpty(),
-                                        onClick = { shareExternalAiPrompt(orderedSelectedDomains) },
-                                    )
-                                    FilterPillButton(
-                                        label = "复制给外部 AI",
-                                        selected = false,
-                                        enabled = orderedSelectedDomains.isNotEmpty(),
-                                        onClick = { copyExternalAiPrompt(orderedSelectedDomains) },
-                                    )
-                                    FilterPillButton(
-                                        label = "复制域名",
-                                        selected = false,
-                                        enabled = orderedSelectedDomains.isNotEmpty(),
-                                        onClick = { copyDomainsToClipboard(orderedSelectedDomains) },
-                                    )
+                                AnimatedVisibility(visible = orderedSelectedDomains.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            FilterPillButton(
+                                                label = "批量拦截 (${orderedSelectedDomains.size})",
+                                                selected = false,
+                                                enabled = busyAction == null,
+                                                onClick = {
+                                                    if (busyAction == null) {
+                                                        recordOriginsForApp(orderedSelectedDomains, selectedObserveApp)
+                                                        onBatchImportPersonal(true, orderedSelectedDomains)
+                                                        selectedObservedDomains = emptySet()
+                                                    }
+                                                },
+                                            )
+                                            FilterPillButton(
+                                                label = "批量放行 (${orderedSelectedDomains.size})",
+                                                selected = false,
+                                                enabled = busyAction == null,
+                                                onClick = {
+                                                    if (busyAction == null) {
+                                                        recordOriginsForApp(orderedSelectedDomains, selectedObserveApp)
+                                                        onBatchImportPersonal(false, orderedSelectedDomains)
+                                                        selectedObservedDomains = emptySet()
+                                                    }
+                                                },
+                                            )
+                                            FilterPillButton(
+                                                label = "复制域名",
+                                                selected = false,
+                                                onClick = { copyDomainsToClipboard(orderedSelectedDomains) },
+                                            )
+                                            FilterPillButton(
+                                                label = "分享给外部 AI",
+                                                selected = false,
+                                                onClick = { shareExternalAiPrompt(orderedSelectedDomains) },
+                                            )
+                                            FilterPillButton(
+                                                label = "复制给外部 AI",
+                                                selected = false,
+                                                onClick = { copyExternalAiPrompt(orderedSelectedDomains) },
+                                            )
+                                        }
+                                    }
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 if (visibleResults.isEmpty()) {
@@ -1199,6 +1213,7 @@ fun ObserveAndListsScreen(
                         },
                         onInspectEntry = { detailQueryTarget = it },
                     )
+                }
                 }
             }
         }
@@ -1386,73 +1401,80 @@ fun ObserveAndListsScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
                 if (filteredDomains.isEmpty()) {
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         text = if (listSearch.isNotBlank()) "没有符合条件的域名" else "暂无域名",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.onCanvasSecondary,
                         modifier = Modifier.padding(vertical = 10.dp),
                     )
-                } else {
-                    filteredDomains.forEachIndexed { idx, domain ->
-                        val sdkHint = listSdkHints[domain]
-                        val origins = domainOrigins[AppDataParsers.normalizeDomain(domain)].orEmpty()
-                        val originSummary = formatDomainOriginsSummary(origins)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                }
+            }
+        }
+
+        if (filteredDomains.isNotEmpty()) {
+            val isBlock = listTab == 0
+            itemsIndexed(
+                items = filteredDomains,
+                key = { _, domain -> "personal_${isBlock}_$domain" },
+            ) { idx, domain ->
+                val sdkHint = listSdkHints[domain]
+                val origins = domainOrigins[AppDataParsers.normalizeDomain(domain)].orEmpty()
+                val originSummary = formatDomainOriginsSummary(origins)
+                VirtualGroupedRow(index = idx, total = filteredDomains.size) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = domain,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.onCanvas,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (originSummary != null) {
+                                val filterKeyword = origins.first().label.ifBlank { origins.first().packageName }
                                 Text(
-                                    text = domain,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = tokens.onCanvas,
+                                    text = originSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .clickable { listSearch = filterKeyword }
+                                        .padding(vertical = 1.dp),
+                                )
+                            }
+                            if (isBlock && sdkHint != null) {
+                                Text(
+                                    text = "疑似 $sdkHint",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.onCanvasSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (originSummary != null) {
-                                    val filterKeyword = origins.first().label.ifBlank { origins.first().packageName }
-                                    Text(
-                                        text = originSummary,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.accent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .clickable { listSearch = filterKeyword }
-                                            .padding(vertical = 1.dp),
-                                    )
-                                }
-                                if (isBlock && sdkHint != null) {
-                                    Text(
-                                        text = "疑似 $sdkHint",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.onCanvasSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    removeOriginIfUnused(isBlock, domain)
-                                    onRemovePersonalDomain(isBlock, domain)
-                                },
-                                enabled = busyAction == null,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "删除",
-                                    tint = tokens.red,
-                                    modifier = Modifier.size(19.dp),
-                                )
                             }
                         }
-                        if (idx < filteredDomains.lastIndex) DualDivider()
+                        IconButton(
+                            onClick = {
+                                removeOriginIfUnused(isBlock, domain)
+                                onRemovePersonalDomain(isBlock, domain)
+                            },
+                            enabled = busyAction == null,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "删除",
+                                tint = tokens.red,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1460,20 +1482,18 @@ fun ObserveAndListsScreen(
 
         // 3.5 Per-App Scoped DNS Override Rules (always accessible when core supports app_rules)
         if (supportsAppRules || appRules.isNotEmpty()) {
-            item(key = "per_app_rules") {
-                val flatAppRules = remember(appRules, appsByUid) {
-                    buildList {
-                        appRules.entries.sortedBy { it.key }.forEach { (uid, lines) ->
-                            val label = appsByUid[uid]?.label ?: "UID $uid"
-                            lines.forEach { raw ->
-                                AppScopedRules.parseRuleEntry(raw)?.let { entry ->
-                                    add(Triple(uid, label, entry))
-                                }
-                            }
+            val flatAppRules = buildList {
+                appRules.entries.sortedBy { it.key }.forEach { (uid, lines) ->
+                    val label = appsByUid[uid]?.label ?: "UID $uid"
+                    lines.forEach { raw ->
+                        AppScopedRules.parseRuleEntry(raw)?.let { entry ->
+                            add(Triple(uid, label, entry))
                         }
                     }
                 }
-                if (flatAppRules.isNotEmpty() || supportsAppRules) {
+            }
+            if (flatAppRules.isNotEmpty() || supportsAppRules) {
+                item(key = "per_app_rules") {
                     DualCard(insidePadding = PaddingValues(14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1503,54 +1523,57 @@ fun ObserveAndListsScreen(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
                         if (flatAppRules.isEmpty()) {
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = "暂未配置分应用规则，可点右上角「+ 添加」或在排误杀/查询详情中一键设置。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tokens.onCanvasSecondary,
                                 modifier = Modifier.padding(vertical = 4.dp),
                             )
-                        } else {
-                            flatAppRules.forEachIndexed { idx, (uid, label, entry) ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        }
+                    }
+                }
+                itemsIndexed(
+                    items = flatAppRules,
+                    key = { _, (uid, _, entry) -> "apprule_${uid}_${entry.domain}" },
+                ) { idx, (uid, label, entry) ->
+                    VirtualGroupedRow(index = idx, total = flatAppRules.size) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.domain,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.onCanvas,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "$label · ${if (entry.allow) "仅此应用放行" else "仅此应用拦截"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (entry.allow) tokens.green else tokens.red,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (onSetAppScopedRule != null) {
+                                IconButton(
+                                    onClick = { onSetAppScopedRule(uid, label, entry.domain, null) },
+                                    enabled = busyAction == null,
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = entry.domain,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = tokens.onCanvas,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = "$label · ${if (entry.allow) "仅此应用放行" else "仅此应用拦截"}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (entry.allow) tokens.green else tokens.red,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (onSetAppScopedRule != null) {
-                                        IconButton(
-                                            onClick = { onSetAppScopedRule(uid, label, entry.domain, null) },
-                                            enabled = busyAction == null,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "删除分应用规则",
-                                                tint = tokens.red,
-                                                modifier = Modifier.size(19.dp),
-                                            )
-                                        }
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除分应用规则",
+                                        tint = tokens.red,
+                                        modifier = Modifier.size(19.dp),
+                                    )
                                 }
-                                if (idx < flatAppRules.lastIndex) DualDivider()
                             }
                         }
                     }
@@ -1670,9 +1693,8 @@ fun ObserveAndListsScreen(
         )
     }
 
-    if (showFalsePositiveModal && !showFalsePositiveAppPicker && clearCacheTarget == null) {
-        if (excludeAppTarget == null) {
-            FalsePositiveTroubleshootModal(
+    if (showFalsePositiveModal) {
+        FalsePositiveTroubleshootModal(
                 result = queryLogResult,
                 queryLogEnabled = queryLogEnabled,
                 loading = queryLoading,
@@ -1712,7 +1734,6 @@ fun ObserveAndListsScreen(
                 onCopyDomain = { domain -> copyDomainsToClipboard(listOf(domain)) },
                 onDismiss = { dismissFalsePositiveWizard(true) },
             )
-        }
     }
 
     if (showFalsePositiveAppPicker) {
@@ -1730,7 +1751,7 @@ fun ObserveAndListsScreen(
         )
     }
 
-    if (showAdLeakModal && !showAdLeakAppPicker && clearCacheTarget == null) {
+    if (showAdLeakModal) {
         AdLeakDiagnosisModal(
             snapshot = snapshot,
             hasIpv6Dns = hasIpv6Dns,
@@ -1809,7 +1830,7 @@ fun ObserveAndListsScreen(
         }
     }
 
-    if (showAddAppRuleModal && !showAddAppRulePicker) {
+    if (showAddAppRuleModal) {
         val normalizedTargetDomain = remember(addAppRuleDomain) {
             AppDataParsers.normalizeDomain(addAppRuleDomain)
         }
@@ -3257,83 +3278,92 @@ private fun FalsePositiveTroubleshootModal(
             }
 
             item(key = "fp_app_selector") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onOpenAppPicker),
-                        shape = RoundedCornerShape(14.dp),
-                        color = rowBg,
-                        border = rowBorder,
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenAppPicker),
+                            shape = RoundedCornerShape(14.dp),
+                            color = rowBg,
+                            border = rowBorder,
                         ) {
-                            if (selectedApp != null) {
-                                AppIconAvatar(
-                                    packageName = selectedApp.packageName,
-                                    label = selectedApp.label,
-                                    size = 24.dp,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Apps,
-                                    contentDescription = null,
-                                    tint = tokens.onCanvasSecondary,
-                                    modifier = Modifier.size(18.dp),
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (selectedApp != null) {
+                                    AppIconAvatar(
+                                        packageName = selectedApp.packageName,
+                                        label = selectedApp.label,
+                                        size = 24.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Apps,
+                                        contentDescription = null,
+                                        tint = tokens.onCanvasSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Text(
+                                    text = selectedApp?.label ?: "选择异常应用（当前：全部应用）",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = tokens.onCanvas,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
-                            Text(
-                                text = selectedApp?.label ?: "选择异常应用（当前：全部应用）",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = tokens.onCanvas,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = !loading && queryLogEnabled != false, onClick = onRefresh),
+                            shape = RoundedCornerShape(14.dp),
+                            color = rowBg,
+                            border = rowBorder,
+                        ) {
+                            Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "刷新",
+                                    tint = tokens.onCanvas,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
-                    if (selectedApp != null && onClearAppCache != null) {
-                        val canClearCache = !busy &&
-                            selectedApp.packageName != "android" &&
-                            selectedApp.packageName != "com.android.systemui"
-                        FilterPillButton(
-                            label = "清缓存",
-                            selected = false,
-                            enabled = canClearCache,
-                            onClick = { onClearAppCache(selectedApp) },
-                        )
-                    }
-                    if (selectedApp != null && onExcludeApp != null) {
-                        FilterPillButton(
-                            label = "排除应用",
-                            selected = false,
-                            enabled = !busy,
-                            onClick = { onExcludeApp(selectedApp) },
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !loading && queryLogEnabled != false, onClick = onRefresh),
-                        shape = RoundedCornerShape(14.dp),
-                        color = rowBg,
-                        border = rowBorder,
-                    ) {
-                        Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新",
-                                tint = tokens.onCanvas,
-                                modifier = Modifier.size(20.dp),
-                            )
+                    if (selectedApp != null && (onClearAppCache != null || onExcludeApp != null)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (selectedApp != null && onClearAppCache != null) {
+                                val canClearCache = !busy &&
+                                    selectedApp.packageName != "android" &&
+                                    selectedApp.packageName != "com.android.systemui"
+                                FilterPillButton(
+                                    label = "清缓存",
+                                    selected = false,
+                                    enabled = canClearCache,
+                                    onClick = { onClearAppCache(selectedApp) },
+                                )
+                            }
+                            if (selectedApp != null && onExcludeApp != null) {
+                                FilterPillButton(
+                                    label = "排除应用",
+                                    selected = false,
+                                    enabled = !busy,
+                                    onClick = { onExcludeApp(selectedApp) },
+                                )
+                            }
                         }
                     }
                 }
@@ -3625,83 +3655,92 @@ private fun AdLeakDiagnosisModal(
             }
 
             item(key = "leak_app_selector") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onOpenAppPicker),
-                        shape = RoundedCornerShape(14.dp),
-                        color = rowBg,
-                        border = rowBorder,
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenAppPicker),
+                            shape = RoundedCornerShape(14.dp),
+                            color = rowBg,
+                            border = rowBorder,
                         ) {
-                            if (selectedApp != null) {
-                                AppIconAvatar(
-                                    packageName = selectedApp.packageName,
-                                    label = selectedApp.label,
-                                    size = 24.dp,
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (selectedApp != null) {
+                                    AppIconAvatar(
+                                        packageName = selectedApp.packageName,
+                                        label = selectedApp.label,
+                                        size = 24.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Apps,
+                                        contentDescription = null,
+                                        tint = tokens.onCanvasSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Text(
+                                    text = selectedApp?.label ?: "选择漏拦应用（当前：全部应用）",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = tokens.onCanvas,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
-                            } else {
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = !loading && queryLogEnabled != false, onClick = onRefresh),
+                            shape = RoundedCornerShape(14.dp),
+                            color = rowBg,
+                            border = rowBorder,
+                        ) {
+                            Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Apps,
-                                    contentDescription = null,
-                                    tint = tokens.onCanvasSecondary,
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "刷新",
+                                    tint = if (!loading && queryLogEnabled != false) tokens.onCanvas else tokens.onCanvasSecondary,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
-                            Text(
-                                text = selectedApp?.label ?: "选择漏拦应用（当前：全部应用）",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = tokens.onCanvas,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
                         }
                     }
-                    if (selectedApp != null && onClearAppCache != null) {
-                        val canClearCache = !busy &&
-                            selectedApp.packageName != "android" &&
-                            selectedApp.packageName != "com.android.systemui"
-                        FilterPillButton(
-                            label = "清缓存",
-                            selected = false,
-                            enabled = canClearCache,
-                            onClick = { onClearAppCache(selectedApp) },
-                        )
-                    }
-                    if (selectedApp != null && onExcludeApp != null) {
-                        FilterPillButton(
-                            label = "排除应用",
-                            selected = false,
-                            enabled = !busy,
-                            onClick = { onExcludeApp(selectedApp) },
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !loading && queryLogEnabled != false, onClick = onRefresh),
-                        shape = RoundedCornerShape(14.dp),
-                        color = rowBg,
-                        border = rowBorder,
-                    ) {
-                        Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新",
-                                tint = if (!loading && queryLogEnabled != false) tokens.onCanvas else tokens.onCanvasSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                    if (selectedApp != null && (onClearAppCache != null || onExcludeApp != null)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (selectedApp != null && onClearAppCache != null) {
+                                val canClearCache = !busy &&
+                                    selectedApp.packageName != "android" &&
+                                    selectedApp.packageName != "com.android.systemui"
+                                FilterPillButton(
+                                    label = "清缓存",
+                                    selected = false,
+                                    enabled = canClearCache,
+                                    onClick = { onClearAppCache(selectedApp) },
+                                )
+                            }
+                            if (selectedApp != null && onExcludeApp != null) {
+                                FilterPillButton(
+                                    label = "排除应用",
+                                    selected = false,
+                                    enabled = !busy,
+                                    onClick = { onExcludeApp(selectedApp) },
+                                )
+                            }
                         }
                     }
                 }
@@ -3846,6 +3885,41 @@ private fun AdLeakDiagnosisModal(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirtualGroupedRow(
+    index: Int,
+    total: Int,
+    content: @Composable () -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
+    val outer = if (isMiuix) 20.dp else 18.dp
+    val inner = 4.dp
+    val shape = when {
+        total <= 1 -> RoundedCornerShape(outer)
+        index == 0 -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
+        index >= total - 1 -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
+        else -> RoundedCornerShape(inner)
+    }
+    val border = if (tokens.cardBorder == Color.Transparent) null else BorderStroke(0.75.dp, tokens.cardBorder)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = tokens.card,
+        contentColor = tokens.onCanvas,
+        border = border,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+            if (isMiuix && index < total - 1) {
+                DualDivider()
             }
         }
     }

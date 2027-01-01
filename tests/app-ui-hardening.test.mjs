@@ -57,9 +57,10 @@ test('DualConfirmDialog bounds height without nesting verticalScroll and renders
     /CompositionLocalProvider\(LocalDensity provides scaledDensity\) \{\s*MiuixSuperDialog\(/,
   );
   assert.match(confirmDialog, /heightIn\(max = maxDialogHeight\)/);
+  assert.match(confirmDialog, /val effectiveMaxWidth = if \(LocalConfiguration\.current\.screenWidthDp >= 600\) 520\.dp else 380\.dp/);
   assert.match(
     confirmDialog,
-    /\.fillMaxWidth\(0\.88f\)\s*\.widthIn\(max = 380\.dp\)\s*\.heightIn\(max = maxDialogHeight\)/,
+    /\.fillMaxWidth\(0\.88f\)\s*\.widthIn\(max = effectiveMaxWidth\)\s*\.heightIn\(max = maxDialogHeight\)/,
   );
   assert.match(confirmDialog, /\.imePadding\(\)/);
   assert.ok(
