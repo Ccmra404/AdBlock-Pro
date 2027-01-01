@@ -102,7 +102,7 @@ fun SettingsScreen(
     onToggleAutoUpdate: (Boolean) -> Unit,
     onToggleStatusNotification: (Boolean) -> Unit,
     onOpenDnsPolicy: () -> Unit,
-    onSaveDnsPolicy: (DnsPolicyInfo) -> Unit,
+    onSaveDnsPolicy: (DnsPolicyInfo, DnsPolicyInfo) -> Unit,
     onRunDiagnose: () -> Unit,
     onRestartCore: () -> Unit,
     onEmergencyDisableTakeover: () -> Unit,
@@ -508,20 +508,21 @@ fun SettingsScreen(
     }
 
     if (showPolicyDialog) {
+        val policyInitial = dnsPolicy ?: DnsPolicyInfo(
+            available = false,
+            blockHttpDns = module?.httpdnsBlocked ?: false,
+            ipv6DnsMode = module?.ipv6DnsMode ?: "off",
+            sniBlock = module?.sniBlockEnabled ?: false,
+            supportsSniBlock = module?.sniBlockSupported == true,
+        )
         DnsPolicyDialog(
-            initial = dnsPolicy ?: DnsPolicyInfo(
-                available = false,
-                blockHttpDns = module?.httpdnsBlocked ?: false,
-                ipv6DnsMode = module?.ipv6DnsMode ?: "off",
-                sniBlock = module?.sniBlockEnabled ?: false,
-                supportsSniBlock = module?.sniBlockSupported == true && snapshot?.core?.hasCapability("sni_block") == true,
-            ),
+            initial = policyInitial,
             loading = dnsPolicyLoading,
             saving = !idle,
             onRetry = onOpenDnsPolicy,
             onSave = { updated ->
                 showPolicyDialog = false
-                onSaveDnsPolicy(updated)
+                onSaveDnsPolicy(updated, policyInitial)
             },
             onDismiss = { showPolicyDialog = false },
         )

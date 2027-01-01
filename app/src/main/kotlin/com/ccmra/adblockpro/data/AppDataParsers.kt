@@ -405,6 +405,15 @@ object AppDataParsers {
         )
     }
 
+    /** Returns true when saving requires updating abp-dns.json (and restarting abp-dns). */
+    fun dnsPolicyCoreFieldsChanged(updated: DnsPolicyInfo, baseline: DnsPolicyInfo): Boolean =
+        updated.blockMode != baseline.blockMode ||
+            updated.optimisticCache != baseline.optimisticCache ||
+            updated.blockDohCanary != baseline.blockDohCanary ||
+            updated.blockDot853 != baseline.blockDot853 ||
+            (updated.aaaaPolicySupported && updated.aaaaPolicy != baseline.aaaaPolicy) ||
+            (updated.supportsBlockDoh && updated.blockDoh != baseline.blockDoh)
+
     /** Builds the `--dns-policy` positional payload gated by module capabilities. */
     fun buildDnsPolicyPayload(policy: DnsPolicyInfo): String {
         val base = "${policy.blockMode}:${if (policy.optimisticCache) "on" else "off"}:" +
@@ -730,6 +739,14 @@ object AppDataParsers {
             if (argument == "off") "关闭分应用 TPROXY" else "开启分应用 TPROXY"
         "--set-httpdns", "httpdns" ->
             if (argument == "off") "关闭 HTTPDNS 降级" else "开启 HTTPDNS 降级"
+        "--set-ipv6-dns", "ipv6-dns" -> when (argument) {
+            "redirect" -> "开启 IPv6 智能双栈"
+            "block" -> "开启 IPv6 DNS 阻断回退"
+            "off" -> "关闭 IPv6 DNS 接管"
+            else -> "设置 IPv6 DNS 接管"
+        }
+        "--set-sni-block", "sni-block" ->
+            if (argument == "off") "关闭 SNI/QUIC 防绕过" else "开启 SNI/QUIC 防绕过"
         "--restart" -> "重启 DNS 核心"
         "--diagnose", "diagnose" -> "环境诊断"
         "--observe" -> "域名观察"

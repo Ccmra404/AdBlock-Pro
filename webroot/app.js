@@ -26,7 +26,34 @@ const systemThemeQuery = typeof window === 'undefined' ? null : window.matchMedi
 const resolveTheme = mode => mode === 'system' ? (systemThemeQuery?.matches ? 'dark' : 'light') : mode;
 const state = { page: 'home', themeMode: initialThemeMode, theme: resolveTheme(initialThemeMode), uiStyle: initialUiStyle, accent: normalizeAccent(localStorage.getItem('abp-accent')), fontScale: initialFontScale, status: null, error: '', sourceError: '', logsError: '', listErrors: {}, sources: [], sourceRenameUrl: '', sourceEditUrl: '', subscriptionRenameKey: '', customSourceKind: 'block', logs: [], logsLoaded: false, logsLoadedAt: 0, logsPromise: null, logPage: 0, logSearch: '', lists: { whitelist: [], blacklist: [] }, listSearch: { whitelist: '', blacklist: '' }, listPage: { whitelist: 0, blacklist: 0 }, listTab: 'blacklist', busy: false, job: null, jobStalled: false, observation: null, observationOpen: true, observationDomains: [], observationPage: 0, observationError: '', observationTruncated: false, debugSaveError: '', logFilter: 'all', openAppearanceMenu: '' };
 Object.assign(state, { rulesView: 'local', sharedRules: [], sharedRevision: '', sharedUpdatedAt: 0, sharedError: '', sharedLoaded: false, sharedSearch: '', sharedPage: 0, apps: [], appsLoaded: false, appsLoading: false, appsError: '', appQuery: '', selectedApp: null, observeDuration: '10', observationResultsOpen: false, selectedObservationDomains: [], tproxyBusy: false, sniObserve: false, sniObserveChecked: false });
-Object.assign(state, { observationSearch: '', observationFilter: 'all', dismissedStormKeys: new Set() });
+const DISMISSED_STORMS_KEY = 'abp-dismissed-storms';
+function loadDismissedStormKeys() {
+  try {
+    if (typeof localStorage === 'undefined') return new Set();
+    const raw = localStorage.getItem(DISMISSED_STORMS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? new Set(parsed.filter(k => typeof k === 'string' && k)) : new Set();
+  } catch { return new Set(); }
+}
+function saveDismissedStormKeys(keys = state.dismissedStormKeys) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(DISMISSED_STORMS_KEY, JSON.stringify([...keys]));
+  } catch { /* Ignore WebView storage failures. */ }
+}
+function pruneDismissedStormKeys(s) {
+  const raw = s?.dns_stats_json?.retry_storms;
+  if (!Array.isArray(raw) || !state.dismissedStormKeys.size) return;
+  const live = new Set(raw.filter(item => item && typeof item.domain === 'string' && item.domain && Number(item.count) > 0).map(item => {
+    const uid = Number.isSafeInteger(Number(item.uid)) && Number(item.uid) > 0 ? Number(item.uid) : 0;
+    return `${uid}:${item.domain}`;
+  }));
+  let changed = false;
+  for (const key of state.dismissedStormKeys) {
+    if (!live.has(key)) { state.dismissedStormKeys.delete(key); changed = true; }
+  }
+  if (changed) saveDismissedStormKeys();
+}
+Object.assign(state, { observationSearch: '', observationFilter: 'all', dismissedStormKeys: loadDismissedStormKeys() });
 Object.assign(state, { aiOpen: false, aiSettingsOpen: false, aiConfig: null, aiBusy: false, aiError: '', aiMode: 'analyze', aiResults: [], aiSelected: [], aiPage: 0, personalApplyMessage: '', personalApplyError: false, personalImportMessage: '', personalImportError: false, personalImportOpen: false, updateCheckBusy: false, updateCheck: null });
 const parsePositiveInt = value => {
   const text = String(value ?? '').trim();
@@ -1716,17 +1743,21 @@ function dnsPolicyMarkup() {
   return `<section class="panel settings-subpage dns-policy-page">
     <div class="panel-head"><div><h2 class="section-title">拦截与缓存策略</h2><p class="section-sub">调整响应模式、乐观缓存与防加密 DNS 绕过，切换后立即应用</p></div><button type="button" class="btn" data-action="dns-policy-close">收起</button></div>
     ${state.dnsPolicyBusy ? '<p class="field-help" role="status">正在读取 DNS 引擎策略…</p>' : ''}
-    ${state.dnsPolicyLoaded && info && !info.available ? '<p class="notice warn">当前无法读取 abp-dns.json，策略修改已停用；请先确认 DNS 核心已正确安装。</p>' : ''}
+    ${state.dnsPolicyLoaded && info && !info.available ? '<p class="notice warn">当前无法读取 abp-dns.json，下方 DNS 核心策略已停用；其余防火墙/接管开关仍可切换。</p>' : ''}
     <fieldset class="dns-policy-fields" ${disabled ? 'disabled' : ''}>
       <div class="rows m3-group dns-policy-rows">
         ${row('shield', '拦截返回模式', '命中拦截规则时返回的 DNS 响应类型', modeSelect)}
-        ${row('globe', 'IPv6 DNS 双栈接管', ipv6Summary, ipv6Select)}
         ${row('refresh', '乐观缓存', '命中过期缓存时先返回再异步刷新，降低解析延迟', toggle('policy-optimistic', p.optimistic_cache === 'on', '乐观缓存'))}
         ${row('shield', '拦截 DoH Canary / DDR', '阻止浏览器与应用探测并自动升级到内置 DoH', toggle('policy-canary', p.block_doh_canary === 'on', '拦截 DoH Canary / DDR'))}
         ${row('globe', '阻断 DoT 853 端口', '防止应用绕过本地 DNS 直连外部 853 端口；VPN 时自动暂停', toggle('policy-block-dot', p.block_dot_853 === 'on', '阻断 DoT 853 端口'))}
-        ${row('shield', 'HTTPDNS 快速降级', '阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS', toggle('httpdns', httpdnsOn, 'HTTPDNS 快速降级'))}
         ${p.aaaa_policy_supported ? row('globe', '纯 DNS 抑制 AAAA', aaaaSummary, aaaaSelect) : ''}
         ${p.block_doh_supported ? row('shield', '阻断公共 DoH（443）', '默认关闭；开启后快速拒绝主流公共 DoH 节点 443 端口（豁免本模块自身上游），促使应用回退到本地 DNS。', toggle('policy-block-doh', p.block_doh === 'on', '阻断公共 DoH（443）')) : ''}
+      </div>
+    </fieldset>
+    <fieldset class="dns-policy-fields" ${state.busy ? 'disabled' : ''}>
+      <div class="rows m3-group dns-policy-rows">
+        ${row('globe', 'IPv6 DNS 双栈接管', ipv6Summary, ipv6Select)}
+        ${row('shield', 'HTTPDNS 快速降级', '阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS', toggle('httpdns', httpdnsOn, 'HTTPDNS 快速降级'))}
         ${sniBlockSupported ? row('shield', '零 MitM SNI/QUIC 防绕过（实验）', '默认关闭；仅检查 443 首包 TLS/QUIC SNI 并瞬断命中广告规则的直连，无需证书、不解密流量、VPN 自动避让。', toggle('sni-block', sniBlockOn, '零 MitM SNI/QUIC 防绕过（实验）')) : ''}
       </div>
     </fieldset>
@@ -2785,7 +2816,7 @@ function observationSelectionTools(selected = selectedObservationDomains()) {
   const reverseAiLabel = state.aiBusy ? 'AI 分析中…' : selected.length > 50 ? '误杀排查一次最多 50 个' : `AI 误杀排查（${selected.length}）`;
   const reverseCandidates = reverseCandidateDomains();
   const reverseSelect = reverseCandidates.length ? `<button class="btn" data-action="observe-select-reverse" ${state.aiBusy ? 'disabled' : ''}>选择误杀候选（${reverseCandidates.length}）</button>` : '';
-  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button>${reverseSelect}<button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button><button class="btn" data-action="ai-reverse-open" ${aiDisabled ? 'disabled' : ''}>${reverseAiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入只处理已选域名。误杀排查优先列出当前会话已拦截项（有 UID 归属时仅计目标应用），仍只发送已勾选域名。提交共享候选请前往共享规则库。</p></div>`;
+  return `<div class="observe-selection-tools"><div class="observe-selection-head"><b>${fmt(selected.length)} 个已选</b><button class="btn" data-action="observe-select-all" ${filtered.length ? '' : 'disabled'}>${state.observationSearch || state.observationFilter !== 'all' ? '全选筛选结果' : '全选全部'}</button><button class="btn" data-action="observe-select-visible" ${visible.length ? '' : 'disabled'}>${allVisibleSelected ? '取消本页选择' : '全选本页'}</button><button class="btn" data-action="observe-clear-selection" ${disabled}>取消全选</button></div><div class="btn-row observe-export-actions"><button class="btn" data-action="observe-copy-domains" ${disabled}>复制域名</button><button class="btn" data-action="observe-export" ${disabled}>导出 TXT</button>${reverseSelect}<button class="btn" data-action="ai-open" ${aiDisabled ? 'disabled' : ''}>${aiLabel}</button><button class="btn" data-action="ai-reverse-open" ${aiDisabled ? 'disabled' : ''}>${reverseAiLabel}</button>${state.aiResults.length ? '<button class="btn" data-action="ai-view-results">查看 AI 结果</button>' : ''}<button class="btn" data-action="observe-copy-ai" ${disabled}>复制给外部 AI</button><button class="btn" data-action="observe-import-personal" ${disabled}>导入个人拦截规则</button><button class="btn" data-action="observe-allow-personal" ${disabled}>批量放行</button></div><p class="field-help">筛选不会清除已选域名；复制、导出和导入只处理已选域名。误杀排查优先列出当前会话已拦截项（有 UID 归属时仅计目标应用），仍只发送已勾选域名。提交共享候选请前往共享规则库。</p></div>`;
 }
 function observationAIPrompt() {
   return `请分析下面这些在短时 DNS 观察中出现的候选域名。观察期间可能混入后台应用请求，请将每项谨慎分为“疑似广告/跟踪”“疑似正常服务”“无法判断”，说明判断依据，不要声称仅凭域名可以确定。只返回输入中已有的域名，不要编造域名。最后只输出可导入的纯文本，不要代码围栏、解释文字或列表标记：\n[拦截名单]\n<仅放入有较强广告/跟踪证据的域名>\n\n[放行名单]\n<确认属于必要服务且用户希望放行的域名>\n\n候选域名：\n${selectedObservationDomains().join('\n')}`;
@@ -3139,6 +3170,13 @@ function syncStatusView() {
     updateTag($('.tag', serviceRows[1]), takeoverText(s), s?.dns_redirect === '1');
     setText('[data-recent-update]', s ? when(s.last_update) : '读取中');
   } else if (state.page === 'manage') {
+    if (state.dnsPolicyOpen) {
+      const hasSniRow = Boolean($('[data-toggle="sni-block"]'));
+      const wantSniRow = s?.sni_block_supported === '1';
+      if (hasSniRow !== wantSniRow) renderDNSPolicy();
+    }
+    const policySummary = $('[data-action="dns-policy-open"] small');
+    if (policySummary) policySummary.textContent = dnsPolicySummary();
     for (const [key, on] of [['takeover', s?.dns_takeover === 'on'], ['vpn-compat', s?.vpn_compat === 'on'], ['autostart', s?.autostart !== 'off'], ['auto-update', s?.auto_update !== 'off'], ['httpdns', s?.block_httpdns === 'on'], ['sni-block', s?.sni_block === 'on']]) {
       const input = $('[data-toggle="' + key + '"]');
       if (input && !state.busy && !input.disabled) input.checked = Boolean(s && on);
@@ -3247,6 +3285,7 @@ async function refreshStatus(silent = false, fresh = false) {
       if (requestId !== statusRequestId) return;
       if (Number(result.errno) !== 0) throw new Error(textOf(result) || '读取状态失败');
       state.status = parseStatus(result.stdout || '');
+      pruneDismissedStormKeys(state.status);
       state.error = '';
       syncStatusView();
       scheduleStatusRecovery();
@@ -3490,7 +3529,7 @@ async function withButtonPending(button, action) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  const controls = $$('.btn:not([data-action="job-retry"]):not([data-action="job-abandon"]), .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-sub-toggle], [data-app-filter], [data-policy-field], form input, form textarea, form select, form button');
+  const controls = $$('.btn:not([data-action="job-retry"]):not([data-action="job-abandon"]), .choice, .action-row[data-action]:not([data-action="observe-shortcut"]), .source-actions button, [data-toggle], [data-sub-toggle], [data-app-filter], [data-policy-field], [data-ipv6-mode], form input, form textarea, form select, form button');
   for (const control of controls) {
     if (busy) {
       if (!control.disabled) {
@@ -4034,7 +4073,12 @@ async function perform(action, argument = '') {
   } catch (error) { setBusy(false); syncStatusView(); toast(error.message || String(error)); }
 }
 async function exportLogs() {
-  const rows = state.logs.map(line => { const [id, status, action, argument, summary] = line.split('\t'); return { time: new Date(Number(id)).toISOString(), status, action: actionNames[action] || action, argument, summary }; });
+  const rows = state.logs.map(line => {
+    const [id, status, action, argument, summary] = line.split('\t');
+    const ts = Number(id);
+    const time = Number.isFinite(ts) && ts > 0 ? new Date(ts).toISOString() : String(id || '');
+    return { time, status, action: actionNames[action] || action, argument, summary };
+  });
   const content = JSON.stringify(rows, null, 2);
   const path = await saveExportFile('operation-logs', content, 'AdBlock-Pro-operation-logs.json', 'application/json;charset=utf-8');
   if (path) toast(`日志已导出到：${path}`);
@@ -4535,15 +4579,13 @@ function navigate(next) {
 }
 
 function openObservationFromHome() {
-  if (state.rulesView === 'shared') {
-    state.rulesView = 'local';
-    pageFragments.delete('lists');
-  }
+  state.rulesView = 'local';
+  pageFragments.delete('lists');
   state.observationOpen = true;
   navigate('lists');
   const observation = $('#domain-observation');
-  observation.focus({ preventScroll: true });
-  observation.scrollIntoView({ block: 'start', behavior: 'instant' });
+  observation?.focus?.({ preventScroll: true });
+  observation?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
 }
 
 document.addEventListener('mousedown', event => {
@@ -4642,7 +4684,10 @@ document.addEventListener('click', async event => {
     case 'disable-private-dns': void disablePrivateDns(); break;
     case 'dismiss-retry-storm': {
       const key = String(button.dataset.stormKey || '');
-      if (key) state.dismissedStormKeys.add(key);
+      if (key) {
+        state.dismissedStormKeys.add(key);
+        saveDismissedStormKeys();
+      }
       const slot = $('[data-retry-storm-slot]');
       if (slot) slot.innerHTML = retryStormBanner(state.status);
       break;
@@ -4771,16 +4816,26 @@ document.addEventListener('click', async event => {
     case 'observe-copy-ai':
       try { await copyText(observationAIPrompt()); toast('已复制 AI 分析模板和所选域名'); } catch (e) { toast(e.message); }
       break;
-    case 'observe-import-personal': {
+    case 'observe-import-personal':
+    case 'observe-allow-personal': {
+      const isAllow = button.dataset.action === 'observe-allow-personal';
       const chosen = selectedObservationDomains();
       try { await ensurePersonalListsReady(); } catch (error) { toast(error.message); break; }
-      const preview = preparePersonalImport({ blacklist: chosen, whitelist: [] });
-      const domains = preview.lists.blacklist, skipped = preview.skipped;
+      const preview = preparePersonalImport(isAllow ? { blacklist: [], whitelist: chosen } : { blacklist: chosen, whitelist: [] });
+      const domains = isAllow ? preview.lists.whitelist : preview.lists.blacklist;
+      const skipped = preview.skipped;
+      const label = isAllow ? '放行' : '拦截';
       if (!domains.length) { toast('所选域名已存在于个人名单或与现有规则重叠，无需重复导入'); break; }
-      confirm('加入个人拦截名单？', `预览：新增 ${domains.length} 个拦截域名，跳过现有黑白名单重复或重叠项 ${skipped} 个。加入后会拦截该域名及其子域名，保存后自动应用，无需更新订阅。`, '确认导入', async () => {
-        try { await importPersonalLists({ blacklist: domains, whitelist: [] }, `已加入个人拦截名单，共 ${domains.length} 个域名`); }
-        catch (error) { toast(error.message || '导入失败'); }
-      });
+      confirm(
+        `加入个人${label}名单？`,
+        `预览：新增 ${domains.length} 个${label}域名，跳过现有黑白名单重复或重叠项 ${skipped} 个。加入后会${label}该域名及其子域名，保存后自动应用，无需更新订阅。`,
+        '确认导入',
+        async () => {
+          const lists = isAllow ? { blacklist: [], whitelist: domains } : { blacklist: domains, whitelist: [] };
+          try { await importPersonalLists(lists, `已加入个人${label}名单，共 ${domains.length} 个域名`); }
+          catch (error) { toast(error.message || '导入失败'); }
+        },
+      );
       break;
     }
     case 'observe-add':

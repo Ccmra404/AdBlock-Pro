@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const appJs = readFileSync(new URL('../webroot/app.js', import.meta.url), 'utf8');
+
+test('webroot dnsPolicyMarkup splits script toggles out of abp-dns.json disabled fieldset and syncStatusView updates summary', () => {
+  assert.match(appJs, /下方 DNS 核心策略已停用；其余防火墙\/接管开关仍可切换。/);
+  assert.match(appJs, /<fieldset class="dns-policy-fields" \$\{state\.busy \? 'disabled' : ''\}>/);
+  assert.match(appJs, /const policySummary = \$\('\[data-action="dns-policy-open"\] small'\);/);
+  assert.match(appJs, /if \(hasSniRow !== wantSniRow\) renderDNSPolicy\(\);/);
+  assert.match(appJs, /\[data-policy-field\], \[data-ipv6-mode\]/);
+});
+
+test('webroot supports batch allow on observed domains, persists/prunes dismissed storms, and guards log export timestamps', () => {
+  assert.match(appJs, /data-action="observe-allow-personal" \$\{disabled\}>批量放行<\/button>/);
+  assert.match(appJs, /case 'observe-allow-personal':/);
+  assert.match(appJs, /const DISMISSED_STORMS_KEY = 'abp-dismissed-storms';/);
+  assert.match(appJs, /pruneDismissedStormKeys\(state\.status\);/);
+  assert.match(appJs, /Number\.isFinite\(ts\) && ts > 0 \? new Date\(ts\)\.toISOString\(\) : String\(id \|\| ''\)/);
+  assert.match(appJs, /observation\?\.focus\?\.\(\{ preventScroll: true \}\);/);
+});

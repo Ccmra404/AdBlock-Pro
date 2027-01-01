@@ -557,4 +557,41 @@ class AppDataParsersTest {
         assertTrue(prompt.endsWith("候选域名：\nads.example.com\napi.example.com"))
         assertFalse(prompt.contains("bad;domain"))
     }
+
+    @Test
+    fun detectsCorePolicyChangesSeparatelyFromScriptToggles() {
+        val base = DnsPolicyInfo(
+            available = true,
+            blockMode = "ip",
+            optimisticCache = true,
+            blockDohCanary = false,
+            blockDot853 = false,
+            blockHttpDns = false,
+            ipv6DnsMode = "off",
+            aaaaPolicy = "off",
+            aaaaPolicySupported = true,
+            blockDoh = false,
+            supportsBlockDoh = true,
+            sniBlock = false,
+            supportsSniBlock = true,
+        )
+        assertFalse(
+            AppDataParsers.dnsPolicyCoreFieldsChanged(
+                base.copy(blockHttpDns = true, ipv6DnsMode = "redirect", sniBlock = true),
+                base,
+            ),
+        )
+        assertTrue(AppDataParsers.dnsPolicyCoreFieldsChanged(base.copy(blockMode = "nxdomain"), base))
+        assertTrue(AppDataParsers.dnsPolicyCoreFieldsChanged(base.copy(aaaaPolicy = "ipv4_preferred"), base))
+        assertTrue(AppDataParsers.dnsPolicyCoreFieldsChanged(base.copy(blockDoh = true), base))
+    }
+
+    @Test
+    fun translatesSniBlockAndIpv6DnsActionTitles() {
+        assertEquals("开启 SNI/QUIC 防绕过", AppDataParsers.humanActionTitle("--set-sni-block", "on"))
+        assertEquals("关闭 SNI/QUIC 防绕过", AppDataParsers.humanActionTitle("sni-block", "off"))
+        assertEquals("开启 IPv6 智能双栈", AppDataParsers.humanActionTitle("--set-ipv6-dns", "redirect"))
+        assertEquals("开启 IPv6 DNS 阻断回退", AppDataParsers.humanActionTitle("ipv6-dns", "block"))
+        assertEquals("关闭 IPv6 DNS 接管", AppDataParsers.humanActionTitle("--set-ipv6-dns", "off"))
+    }
 }

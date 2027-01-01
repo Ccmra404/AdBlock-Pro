@@ -630,21 +630,19 @@ fun AdBlockProApp(
                         },
                         onInspectDomainInQueryLog = { domain ->
                             selectedUid = null
+                            queryLogVerdict = null
+                            queryLogSearch = domain
                             pendingQueryLogDomain = domain
                             pendingQueryLogToken++
                             currentTab = MainTab.LISTS
-                            queryLogVerdict = null
-                            queryLogSearch = domain
-                            refreshQueryLog(null, null, domain)
                         },
                         onInspectUidInQueryLog = { uid ->
                             selectedUid = uid
-                            pendingQueryLogDomain = null
-                            pendingQueryLogToken++
                             queryLogVerdict = "blocked"
                             queryLogSearch = null
+                            pendingQueryLogDomain = null
+                            pendingQueryLogToken++
                             currentTab = MainTab.LISTS
-                            refreshQueryLog(uid, "blocked", null)
                         },
                         onEnsureInstalledApps = {
                             if (installedApps.isEmpty()) {
@@ -992,19 +990,15 @@ fun AdBlockProApp(
                                         httpdnsBlocked = snapshot?.module?.httpdnsBlocked ?: false,
                                         ipv6DnsMode = snapshot?.module?.ipv6DnsMode ?: "off",
                                         sniBlock = snapshot?.module?.sniBlockEnabled ?: false,
-                                        supportsSniBlock = snapshot?.module?.sniBlockSupported == true &&
-                                            snapshot?.core?.hasCapability("sni_block") == true,
+                                        supportsSniBlock = snapshot?.module?.sniBlockSupported == true,
                                     )
                                 } finally {
                                     dnsPolicyLoading = false
                                 }
                             }
                         },
-                        onSaveDnsPolicy = { updated ->
-                            val prevHttpDns = snapshot?.module?.httpdnsBlocked ?: false
-                            val prevIpv6 = snapshot?.module?.ipv6DnsMode ?: "off"
-                            val prevSniBlock = snapshot?.module?.sniBlockEnabled ?: false
-                            runAction("dns_policy") { repository.saveDnsPolicy(updated, prevHttpDns, prevIpv6, prevSniBlock) }
+                        onSaveDnsPolicy = { updated, baseline ->
+                            runAction("dns_policy") { repository.saveDnsPolicy(updated, baseline) }
                         },
                         onRunDiagnose = ::startDiagnose,
                         onRestartCore = { runAction("restart") { repository.restartCore() } },
