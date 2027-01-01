@@ -2,6 +2,7 @@ package server
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/miekg/dns"
@@ -46,13 +47,18 @@ func TestRebindGuardProtectsPublicAndExemptsLocalAllowRewriteAndRFC1918(t *testi
 		t.Fatalf("LoadList: %v", err)
 	}
 
-	var events []QueryEvent
+	var (
+		eventsMu sync.Mutex
+		events   []QueryEvent
+	)
 	srv := startServer(t, Config{
 		ListenUDP: "127.0.0.1:0",
 		Upstream:  newUpstream(t, upAddr),
 		Engine:    eng,
 		OnQuery: func(ev QueryEvent) {
+			eventsMu.Lock()
 			events = append(events, ev)
+			eventsMu.Unlock()
 		},
 	})
 	udp := srv.UDPAddr().String()
@@ -71,8 +77,11 @@ func TestRebindGuardProtectsPublicAndExemptsLocalAllowRewriteAndRFC1918(t *testi
 			t.Fatalf("%s: got rcode=%d answers=%v, want empty NOERROR", tc.name, resp.Rcode, resp.Answer)
 		}
 	}
-	if len(events) < 3 || events[0].Rule != dnsRebindGuardRule {
-		t.Fatalf("expected dns-rebind-guard event rule, got %+v", events)
+	eventsMu.Lock()
+	gotEvents := append([]QueryEvent(nil), events...)
+	eventsMu.Unlock()
+	if len(gotEvents) < 3 || gotEvents[0].Rule != dnsRebindGuardRule {
+		t.Fatalf("expected dns-rebind-guard event rule, got %+v", gotEvents)
 	}
 
 	// Mixed reply keeps the legitimate public IP while dropping 127.0.0.1.
