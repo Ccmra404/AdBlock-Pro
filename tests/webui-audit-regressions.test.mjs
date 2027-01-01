@@ -36,4 +36,6 @@ test('webroot supports feedback ticket history, dev reply unread count, follow-u
   assert.match(appJs, /function closeOtherSettingsPanels\(keep\)/);
   assert.match(appJs, /trustedWifiOpen: \['#trusted-wifi-panel', 'trusted-wifi-open'\]/);
   assert.match(appJs, /function confirm\(title, message, yesLabel, onYes, danger = false\)/);
+  assert.match(appJs, /<div class="twocol">/);
+  assert.match(appJs, /id="observe-progress"[\s\S]*progress-track/);
 });

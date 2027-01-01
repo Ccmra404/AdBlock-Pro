@@ -734,6 +734,7 @@ fun AdBlockProApp(
                         domainCheckLoading = domainCheckLoading,
                         installedApps = installedApps,
                         busyAction = busyAction,
+                        isWide = isWide,
                         onOpenCatalog = ::openCatalogSequential,
                         onRefreshCatalog = { loadCatalog(forceRefresh = true, silent = false) },
                         onAddCustomSource = { url, name, listType ->
@@ -1032,6 +1033,7 @@ fun AdBlockProApp(
                         availableRemoteVersion = availableRemoteVersion,
                         bundledCompanionUpdate = bundledCompanionUpdate,
                         unreadFeedbackReplies = unreadFeedbackReplies,
+                        isWide = isWide,
                         onChangeStyle = { style ->
                             onUpdatePrefs(prefs.copy(style = style, accent = prefs.accent.coerceFor(style)))
                             showMessage("已切换为「${style.label}」风格")
