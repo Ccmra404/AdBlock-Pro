@@ -336,6 +336,13 @@ class AppRepository(
         timeoutMs = 15_000L,
     )
 
+    suspend fun setSniBlock(enabled: Boolean): ActionResult = runJobSync(
+        action = "--set-sni-block",
+        arg = if (enabled) "on" else "off",
+        successMsg = if (enabled) "零 MitM SNI/QUIC 防绕过已开启" else "零 MitM SNI/QUIC 防绕过已关闭",
+        timeoutMs = 15_000L,
+    )
+
     suspend fun setIpv6DnsMode(mode: String): ActionResult {
         val normalized = mode.takeIf { it in setOf("off", "redirect", "block") } ?: "off"
         val label = when (normalized) {
@@ -768,16 +775,34 @@ class AppRepository(
 
     // ---- DNS Policy, Diagnostics, Notices, Update & Logs ----
 
-    suspend fun loadDnsPolicy(httpdnsBlocked: Boolean, ipv6DnsMode: String = "off"): DnsPolicyInfo = withContext(io) {
+    suspend fun loadDnsPolicy(
+        httpdnsBlocked: Boolean,
+        ipv6DnsMode: String = "off",
+        sniBlock: Boolean = false,
+        supportsSniBlock: Boolean = false,
+    ): DnsPolicyInfo = withContext(io) {
         val res = Shell.run("sh $BINDHOSTS_SCRIPT --dns-policy-info", 4_000L)
-        if (!res.ok) return@withContext DnsPolicyInfo(available = false, blockHttpDns = httpdnsBlocked, ipv6DnsMode = ipv6DnsMode)
-        AppDataParsers.parseDnsPolicy(res.stdout, httpdnsBlocked = httpdnsBlocked, ipv6DnsMode = ipv6DnsMode)
+        if (!res.ok) return@withContext DnsPolicyInfo(
+            available = false,
+            blockHttpDns = httpdnsBlocked,
+            ipv6DnsMode = ipv6DnsMode,
+            sniBlock = sniBlock,
+            supportsSniBlock = supportsSniBlock,
+        )
+        AppDataParsers.parseDnsPolicy(
+            res.stdout,
+            httpdnsBlocked = httpdnsBlocked,
+            ipv6DnsMode = ipv6DnsMode,
+            sniBlock = sniBlock,
+            supportsSniBlock = supportsSniBlock,
+        )
     }
 
     suspend fun saveDnsPolicy(
         policy: DnsPolicyInfo,
         previousHttpDns: Boolean,
         previousIpv6Mode: String = "off",
+        previousSniBlock: Boolean = false,
     ): ActionResult = withContext(io) {
         val payload = AppDataParsers.buildDnsPolicyPayload(policy)
         val main = runJobSync("--dns-policy", payload, "拦截与缓存策略已保存", 20_000L)
@@ -789,6 +814,10 @@ class AppRepository(
         if (policy.ipv6DnsMode != previousIpv6Mode) {
             val v6 = setIpv6DnsMode(policy.ipv6DnsMode)
             if (!v6.ok) return@withContext v6
+        }
+        if (policy.supportsSniBlock && policy.sniBlock != previousSniBlock) {
+            val sni = setSniBlock(policy.sniBlock)
+            if (!sni.ok) return@withContext sni
         }
         ActionResult(true, "拦截与缓存策略已保存并生效")
     }
@@ -1385,7 +1414,7 @@ private const val NOTICE_CACHE_TTL_MS = 10 * 60 * 1_000L
 private const val CORE_STATUS_FALLBACK_CMD = "$CURL $CURL_ARGS $API/status"
 private const val EXTENDED_MODULE_STATUS_CMD =
     "sh $BINDHOSTS_SCRIPT --status 2>/dev/null || exit 1; " +
-        "grep -E '^(enable_ipv6_dns|block_ipv6_dns|block_httpdns|block_dot_853|notice_enabled|per_app_tproxy)=' " +
+        "grep -E '^(enable_ipv6_dns|block_ipv6_dns|block_httpdns|block_dot_853|sni_block|notice_enabled|per_app_tproxy)=' " +
         "/data/adb/adblockpro/settings.conf 2>/dev/null || true; " +
         "grep -E '^(version|versionCode)=' $MODULE_DIR/module.prop 2>/dev/null || true; " +
         "printf 'notice_dismissed='; tr '\\n' ',' < /data/adb/adblockpro/notice/dismissed 2>/dev/null || true; echo; " +

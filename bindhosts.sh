@@ -1084,6 +1084,27 @@ status() {
       mv -f "$sni_cap_cache.tmp.$$" "$sni_cap_cache" 2>/dev/null || rm -f "$sni_cap_cache.tmp.$$"
   fi
   printf 'sni_supported=%s\n' "$sni_supported"
+  sni_block_supported=0
+  sni_block_cap_cache="$STATE/sni-block-capability"
+  sni_block_cached=0
+  if [ -r "$sni_block_cap_cache" ]; then
+    {
+      IFS= read -r sni_block_cached_key
+      IFS= read -r sni_block_cached_value
+    } < "$sni_block_cap_cache"
+    if [ "$sni_block_cached_key" = "$sni_boot_id" ]; then
+      case "$sni_block_cached_value" in 0|1) sni_block_supported=$sni_block_cached_value; sni_block_cached=1 ;; esac
+    fi
+  fi
+  if [ "$sni_block_cached" != 1 ]; then
+    sni_block_supported=0
+    "$BB" sh "$AGH/scripts/iptables.sh" sni-block-capable >/dev/null 2>&1 && sni_block_supported=1
+    printf '%s\n%s\n' "$sni_boot_id" "$sni_block_supported" > "$sni_block_cap_cache.tmp.$$" 2>/dev/null &&
+      mv -f "$sni_block_cap_cache.tmp.$$" "$sni_block_cap_cache" 2>/dev/null || rm -f "$sni_block_cap_cache.tmp.$$"
+  fi
+  sni_block_setting=$(printf '%s' "${sni_block:-off}" | "$BB" tr -d '[:space:]"' | "$BB" tr 'A-Z' 'a-z')
+  case "$sni_block_setting" in on) sni_block_setting=on ;; *) sni_block_setting=off ;; esac
+  printf 'sni_block_supported=%s\nsni_block=%s\n' "$sni_block_supported" "$sni_block_setting"
   printf 'private_dns_mode=%s\n' "$(read_private_dns_mode)"
   httpdns_setting=$(printf '%s' "${block_httpdns:-off}" | "$BB" tr -d '[:space:]"' | "$BB" tr 'A-Z' 'a-z')
   case "$httpdns_setting" in on) httpdns_setting=on ;; *) httpdns_setting=off ;; esac
@@ -2163,6 +2184,46 @@ set_httpdns() {
   echo "[+] HTTPDNS fast fallback $mode."
 }
 
+set_sni_block() {
+  local mode=$1 sni_tmp
+  case "$mode" in on|off) ;; *) echo '[!] Expected on or off.' >&2; return 1 ;; esac
+  [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; return 1; }
+  if [ "$mode" = on ]; then
+    "$BB" sh "$AGH/scripts/iptables.sh" sni-block-capable >/dev/null 2>&1 || {
+      echo '[!] 当前内核不支持零 MitM SNI/QUIC 防绕过（需要 NFQUEUE + connbytes + mark REJECT）。' >&2
+      return 1
+    }
+  fi
+  sni_tmp=$AGH/settings.conf.tmp.$$
+  "$BB" awk -v value="$mode" '
+    BEGIN { done=0 }
+    /^[[:blank:]]*sni_block=/ { if (!done) { print "sni_block=" value; done=1 }; next }
+    { print }
+    END { if (!done) print "sni_block=" value }
+  ' "$AGH/settings.conf" > "$sni_tmp" &&
+    chmod 600 "$sni_tmp" && mv -f "$sni_tmp" "$AGH/settings.conf" ||
+    { rm -f "$sni_tmp"; echo '[!] Cannot save the SNI anti-bypass setting.' >&2; return 1; }
+  read_redirect_state
+  if [ "$mode" = on ]; then
+    if [ "$redirected" = 1 ]; then
+      if ! native_api_post /sni-block '{"enabled":true}' 8 >/dev/null 2>&1; then
+        echo '[!] SNI setting saved, but DNS core did not enable /api/v1/sni-block.' >&2
+        return 1
+      fi
+      if ! "$BB" sh "$AGH/scripts/iptables.sh" enable-sni-block >/dev/null 2>&1; then
+        native_api_post /sni-block '{"enabled":false}' 5 >/dev/null 2>&1 || true
+        echo '[!] SNI setting saved, but applying firewall rules failed.' >&2
+        return 1
+      fi
+    fi
+    echo '[+] Zero-MitM SNI/QUIC anti-bypass enabled.'
+  else
+    "$BB" sh "$AGH/scripts/iptables.sh" disable-sni-block >/dev/null 2>&1 || true
+    native_api_post /sni-block '{"enabled":false}' 5 >/dev/null 2>&1 || true
+    echo '[+] Zero-MitM SNI/QUIC anti-bypass disabled.'
+  fi
+}
+
 set_ipv6_dns() {
   local mode=$1 enable_v6=false block_v6=false ipv6_tmp port_hex pid need_restart=0
   case "$mode" in
@@ -2373,6 +2434,9 @@ case "$1" in
     ;;
   --set-httpdns)
     set_httpdns "$2" || exit 1
+    ;;
+  --set-sni-block)
+    set_sni_block "$2" || exit 1
     ;;
   --set-ipv6-dns)
     set_ipv6_dns "$2" || exit 1

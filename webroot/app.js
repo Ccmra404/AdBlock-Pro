@@ -1708,6 +1708,8 @@ function dnsPolicyMarkup() {
       ? '无条件返回空 AAAA（零 ip6tables 干扰），可能影响纯 IPv6 站点'
       : '关闭；与第三方代理共存且遇 IPv6 漏拦时建议选「优先 IPv4」';
   const httpdnsOn = state.status?.block_httpdns === 'on';
+  const sniBlockSupported = state.status?.sni_block_supported === '1';
+  const sniBlockOn = state.status?.sni_block === 'on';
   const modeSelect = `<select class="field policy-inline-select" data-policy-field="block_mode" aria-label="拦截返回模式">${modes.map(([value, label]) => `<option value="${value}" ${p.block_mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   const ipv6Select = `<select class="field policy-inline-select" data-ipv6-mode aria-label="IPv6 DNS 双栈接管">${ipv6Modes.map(([value, label]) => `<option value="${value}" ${ipv6Mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   const aaaaSelect = `<select class="field policy-inline-select" data-policy-field="aaaa_policy" aria-label="纯 DNS 抑制 AAAA">${aaaaModes.map(([value, label]) => `<option value="${value}" ${p.aaaa_policy === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
@@ -1725,6 +1727,7 @@ function dnsPolicyMarkup() {
         ${row('shield', 'HTTPDNS 快速降级', '阻断阿里/腾讯/百度/火山 IPv4 & IPv6 HTTPDNS，回退标准 DNS', toggle('httpdns', httpdnsOn, 'HTTPDNS 快速降级'))}
         ${p.aaaa_policy_supported ? row('globe', '纯 DNS 抑制 AAAA', aaaaSummary, aaaaSelect) : ''}
         ${p.block_doh_supported ? row('shield', '阻断公共 DoH（443）', '默认关闭；开启后快速拒绝主流公共 DoH 节点 443 端口（豁免本模块自身上游），促使应用回退到本地 DNS。', toggle('policy-block-doh', p.block_doh === 'on', '阻断公共 DoH（443）')) : ''}
+        ${sniBlockSupported ? row('shield', '零 MitM SNI/QUIC 防绕过（实验）', '默认关闭；仅检查 443 首包 TLS/QUIC SNI 并瞬断命中广告规则的直连，无需证书、不解密流量、VPN 自动避让。', toggle('sni-block', sniBlockOn, '零 MitM SNI/QUIC 防绕过（实验）')) : ''}
       </div>
     </fieldset>
     <div id="dns-policy-feedback" aria-live="polite">${dnsPolicyFeedbackMarkup()}</div>
@@ -2533,6 +2536,8 @@ actionNames['--backup-export'] = '导出完整备份';
 actionNames['--backup-restore'] = '恢复完整备份';
 actionNames['httpdns'] = 'HTTPDNS 快速降级';
 actionNames['--set-httpdns'] = 'HTTPDNS 快速降级';
+actionNames['sni-block'] = '零 MitM SNI/QUIC 防绕过';
+actionNames['--set-sni-block'] = '零 MitM SNI/QUIC 防绕过';
 actionNames['ipv6-dns'] = 'IPv6 DNS 双栈接管';
 actionNames['--set-ipv6-dns'] = 'IPv6 DNS 双栈接管';
 function logDate(id) {
@@ -3134,7 +3139,7 @@ function syncStatusView() {
     updateTag($('.tag', serviceRows[1]), takeoverText(s), s?.dns_redirect === '1');
     setText('[data-recent-update]', s ? when(s.last_update) : '读取中');
   } else if (state.page === 'manage') {
-    for (const [key, on] of [['takeover', s?.dns_takeover === 'on'], ['vpn-compat', s?.vpn_compat === 'on'], ['autostart', s?.autostart !== 'off'], ['auto-update', s?.auto_update !== 'off'], ['httpdns', s?.block_httpdns === 'on']]) {
+    for (const [key, on] of [['takeover', s?.dns_takeover === 'on'], ['vpn-compat', s?.vpn_compat === 'on'], ['autostart', s?.autostart !== 'off'], ['auto-update', s?.auto_update !== 'off'], ['httpdns', s?.block_httpdns === 'on'], ['sni-block', s?.sni_block === 'on']]) {
       const input = $('[data-toggle="' + key + '"]');
       if (input && !state.busy && !input.disabled) input.checked = Boolean(s && on);
     }

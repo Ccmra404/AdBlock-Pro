@@ -991,6 +991,9 @@ fun AdBlockProApp(
                                     dnsPolicy = repository.loadDnsPolicy(
                                         httpdnsBlocked = snapshot?.module?.httpdnsBlocked ?: false,
                                         ipv6DnsMode = snapshot?.module?.ipv6DnsMode ?: "off",
+                                        sniBlock = snapshot?.module?.sniBlockEnabled ?: false,
+                                        supportsSniBlock = snapshot?.module?.sniBlockSupported == true &&
+                                            snapshot?.core?.hasCapability("sni_block") == true,
                                     )
                                 } finally {
                                     dnsPolicyLoading = false
@@ -1000,7 +1003,8 @@ fun AdBlockProApp(
                         onSaveDnsPolicy = { updated ->
                             val prevHttpDns = snapshot?.module?.httpdnsBlocked ?: false
                             val prevIpv6 = snapshot?.module?.ipv6DnsMode ?: "off"
-                            runAction("dns_policy") { repository.saveDnsPolicy(updated, prevHttpDns, prevIpv6) }
+                            val prevSniBlock = snapshot?.module?.sniBlockEnabled ?: false
+                            runAction("dns_policy") { repository.saveDnsPolicy(updated, prevHttpDns, prevIpv6, prevSniBlock) }
                         },
                         onRunDiagnose = ::startDiagnose,
                         onRestartCore = { runAction("restart") { repository.restartCore() } },

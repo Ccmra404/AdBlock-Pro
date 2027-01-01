@@ -151,6 +151,8 @@ object ModuleStatusParser {
             "per_app_dns_mode" -> status.copy(perAppDnsMode = value)
             "tproxy_supported" -> status.copy(tproxySupported = value == "1" || value == "true" || value == "on")
             "sni_supported" -> status.copy(sniSupported = value == "1" || value == "true" || value == "on")
+            "sni_block" -> status.copy(sniBlockEnabled = value == "on" || value == "true" || value == "1")
+            "sni_block_supported" -> status.copy(sniBlockSupported = value == "1" || value == "true" || value == "on")
             "dns_redirect" -> status.copy(
                 dnsRedirect = value == "1" || value == "true" || value == "on",
                 dnsRedirectRaw = value,

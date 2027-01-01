@@ -138,6 +138,8 @@ data class DnsPolicyInfo(
     val aaaaPolicySupported: Boolean = false,
     val blockDoh: Boolean = false,
     val supportsBlockDoh: Boolean = false,
+    val sniBlock: Boolean = false,
+    val supportsSniBlock: Boolean = false,
 )
 
 /** Aggregated domain entry from `webui-job.sh observe-result <id>`. */
@@ -183,6 +185,8 @@ data class ModuleStatus(
     val perAppDnsMode: String = "",
     val tproxySupported: Boolean = false,
     val sniSupported: Boolean = false,
+    val sniBlockEnabled: Boolean = false,
+    val sniBlockSupported: Boolean = false,
     val dnsRedirect: Boolean = false,
     val dnsRedirectRaw: String = "",
     val dnsCoreRunning: String = "",
