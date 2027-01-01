@@ -134,6 +134,9 @@ type Config struct {
 	// BlockDoHCanary answers NXDOMAIN for use-application-dns.net and the
 	// iCloud Private Relay masks.
 	BlockDoHCanary bool
+	// DisableRebindGuard disables stripping loopback/unspecified/link-local
+	// answers returned by upstream resolvers for public domains.
+	DisableRebindGuard bool
 	// OnWarn reports non-fatal listener problems. Defaults to the std logger.
 	OnWarn func(string)
 	// Upstream handles forwarded queries. When nil, non-blocked queries get
@@ -797,6 +800,11 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 				resp = s.blockedResponseWithContext(req, q, name, clientUID, isAppRuleListID(cnameRes.ListID))
 			} else {
 				resp = upstreamResp
+				if !s.cfg.DisableRebindGuard && !nat64Probe {
+					if stripped, allStripped := sanitizeRebindAnswers(name, resp); stripped && allStripped {
+						event.Rule = dnsRebindGuardRule
+					}
+				}
 			}
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strings"
@@ -137,8 +138,11 @@ type Client struct {
 	connFailures int
 	lastAutoHeal time.Time
 	// now overrides time.Now in tests; nil uses time.Now.
-	now       func() time.Time
-	closeOnce sync.Once
+	now        func() time.Time
+	socketMark int
+	ipProbe    func(ctx context.Context, ip netip.Addr) (time.Duration, bool)
+	rttCache   *ipRTTCache
+	closeOnce  sync.Once
 	// inflightMu coalesces concurrent cache-miss queries for the same question
 	// so cold starts and network switches send one upstream query instead of N.
 	inflightMu sync.Mutex
@@ -260,8 +264,12 @@ func New(cfg Config) (*Client, error) {
 		hedgeDelay: hedgeDelay,
 		optimistic: optimistic,
 		grace:      grace,
+		socketMark: cfg.SocketMark,
 		refreshing: make(map[cacheKey]struct{}),
 		refreshQ:   make(chan *dns.Msg, refreshQueueSize),
+	}
+	if mode == ModeFastestAddr {
+		c.rttCache = newIPRTTCache()
 	}
 	c.bgCtx, c.bgCancel = context.WithCancel(context.Background())
 	if needsBootstrap(cfg.Servers, cfg.Fallback) {
@@ -638,7 +646,7 @@ func (c *Client) queryEndpoints(ctx context.Context, eps []*endpoint, req *dns.M
 	case ModeParallel:
 		return c.raceEndpoints(ctx, eps, req, false)
 	case ModeFastestAddr:
-		return c.raceEndpoints(ctx, eps, req, true)
+		return c.fastestAddrQuery(ctx, eps, req)
 	default:
 		return c.loadBalance(ctx, eps, req)
 	}
@@ -1098,6 +1106,9 @@ func (c *Client) ResetNetwork() {
 		return
 	}
 	c.healNetwork()
+	if c.rttCache != nil {
+		c.rttCache.Clear()
+	}
 	for _, ep := range c.servers {
 		ep.resetStats()
 	}
