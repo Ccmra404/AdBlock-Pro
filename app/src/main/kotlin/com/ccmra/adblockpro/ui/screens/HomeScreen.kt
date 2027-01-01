@@ -392,7 +392,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(if (isMiuix) 16.dp else 14.dp))
 
                 if (showBlockedCounter) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .then(
@@ -400,6 +400,7 @@ fun HomeScreen(
                                 else Modifier,
                             ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         AnimatedCounterText(
                             targetValue = blockedCount ?: 0L,
