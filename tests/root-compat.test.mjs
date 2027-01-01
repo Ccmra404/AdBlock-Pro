@@ -218,7 +218,7 @@ for (const stopResult of [0, 1]) {
     const commands = path.join(fixture.dir, 'commands');
     mkdirSync(commands);
     for (const [name, body] of [
-      ['iptables', "printf '%s\\n' '-P OUTPUT ACCEPT'"],
+      ['iptables', "case \"$*\" in *PREROUTING*) printf '%s\\n' '-P PREROUTING ACCEPT';; *) printf '%s\\n' '-P OUTPUT ACCEPT';; esac"],
       ['ip6tables', "echo \"ip6tables: can't initialize ip6tables table nat: Table does not exist\" >&2; exit 3"],
     ]) {
       const file = path.join(commands, name);

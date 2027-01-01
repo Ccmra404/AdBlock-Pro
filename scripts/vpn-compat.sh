@@ -84,7 +84,6 @@ sni_firewall_cleanup() {
 # down while abp-dns keeps running (e.g. takeover OFF or Wi-Fi pause).
 disable_takeover_firewall() {
   local rc=0
-  sni_firewall_cleanup
   "$BB" sh "$FIREWALL" disable || rc=1
   if [ -f "$STATE_DIR/sni-observe" ]; then
     rm -f "$STATE_DIR/sni-observe" 2>/dev/null || true
