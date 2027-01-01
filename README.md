@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Ccmra404/AdBlock-Pro?style=flat-square&color=202124&label=Release)](https://github.com/Ccmra404/AdBlock-Pro/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-202124?style=flat-square)](LICENSE)
-[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.8.md)
+[![Core](https://img.shields.io/badge/Core-AdBlockPro%20DNS-202124?style=flat-square)](docs/release-v0.15.9.md)
 
 [![Platform: Android ARM64](https://img.shields.io/badge/Platform-Android%20ARM64-202124?style=flat-square&logo=android&logoColor=white)](#安装与校验)
 [![Root: Required](https://img.shields.io/badge/Root-Required-202124?style=flat-square)](#安装与校验)
@@ -37,7 +37,7 @@
 
 ## 界面预览
 
-配套 **原生伴侣 App（v0.2.4）** 默认采用极简黑白主题与 Material 3 风格，支持一键切换 **澎湃 Miuix** 风格、浅色/深色/跟随系统、多套主题色（含莫奈取色）与全局多档字号，同时模块仍完整保留 WebUI 双轨可用。下图为 KernelSU 真机原生 App 实拍截图；点击可查看原图。
+配套 **原生伴侣 App（v0.2.5）** 默认采用极简黑白主题与 Material 3 风格，支持一键切换 **澎湃 Miuix** 风格、浅色/深色/跟随系统、多套主题色（含莫奈取色）与全局多档字号，同时模块仍完整保留 WebUI 双轨可用。下图为 KernelSU 真机原生 App 实拍截图；点击可查看原图。
 
 <table>
 <tr>
@@ -88,7 +88,7 @@
 
 </details>
 
-> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心并自动迁移旧版受支持字段；v0.15.8（伴侣 App v0.2.4）实现防火墙全模式（`outer-sync` / `redirect` / `tproxy` / `off` / `ipv6-*`）原子 `iptables-save/restore` 无断档快路径与 IPv4 接管漂移自愈，升级 `abp-dns` 并发引导 + RFC 8305 Happy Eyeballs + RFC 8484 DoH 合规与陈旧连接自愈 + `sockdiag` netlink 池化与零拷贝热路径 + 重试风暴自适应 10 秒退避，落地包名绑定分应用规则自动重绑、服务端 `?search=` / 单应用 `check_host?uid=`、首页重试风暴一键放行与国内 26 类 / 75 精确后缀 SDK 指纹三端一致。近期真机验证已在手机与平板双端 KernelSU（Android 17 / ARM64）与 Magisk（Android 10 / ARM64）完成，APatch 及更多机型/代理组合仍未完成全量实测。
+> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心并自动迁移旧版受支持字段；v0.15.9（伴侣 App v0.2.5）新增 `abp-dns` DoH HTTP/2 连接轮换健康检查、`warm-cache.bin` 热缓存持久化与冷启动保留、SmartDNS 风格 `fastest_addr` 多 IP TCP-443 测速择优及 DNS Rebind 防护、AdGuard `$badfilter` / `$dnsrewrite` 与微修补层 v2（`@allow` / `@badfilter`）、以及可选零 MitM NFQUEUE QUIC+TLS SNI 拦截；并上线问题反馈 `FB-*` 回执与「我的记录」双向回复跟踪、WebUI 限时观察多选批量放行、个人名单来源应用过滤与三波双端 M3/Miuix UI 及平板双栏布局优化。近期真机验证已在 KernelSU 平板（Android 17 / ARM64）完成，Magisk / APatch 及更多机型与代理组合仍需进一步实测反馈。
 
 <details>
 <summary>规则来源、导入与备份说明</summary>
@@ -112,18 +112,18 @@
 <details>
 <summary>安装前如何校验 SHA-256</summary>
 
-将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.8 为例，请将文件名替换为实际下载的版本：
+将正式 ZIP 和对应 `.sha256` 文件下载到同一目录。以下以 v0.15.9 为例，请将文件名替换为实际下载的版本：
 
 ```bash
 # Linux
-sha256sum AdBlock-Pro-v0.15.8-arm64.zip
+sha256sum AdBlock-Pro-v0.15.9-arm64.zip
 # macOS
-shasum -a 256 AdBlock-Pro-v0.15.8-arm64.zip
+shasum -a 256 AdBlock-Pro-v0.15.9-arm64.zip
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.8-arm64.zip
+Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.9-arm64.zip
 ```
 
 将计算得到的 64 位十六进制字符串与官方 Release 的 `.sha256` 文件核对（不区分大小写）；不一致时不要安装。
@@ -153,7 +153,7 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.8-arm64.zip
 | 安装、WebUI 与常见问题 | [完整使用指南](docs/guide.md) · [常见问题](docs/guide.md#常见问题) · [配置备份与恢复](docs/guide.md#导出与恢复默认设置) |
 | 功能专项说明 | [VPN 与代理兼容](docs/vpn-compatibility.md) · [分应用 DNS 接管](docs/application-filtering.md) · [共享规则与观察](docs/shared-app-rules.md) · [AI 域名分析](docs/ai-domain-analysis.md) |
 | 进阶设置与故障排查 | [DNS 上游设置](docs/dns-upstreams.md) · [Debug 版诊断](docs/adb-debug.md) · [网络诊断说明](docs/network-diagnostics.md) |
-| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.8 更新说明](docs/release-v0.15.8.md) · [规则来源维护](docs/rule-source-maintenance.md) · [升级与回退](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
+| 版本记录与规则审核 | [Releases 更新日志](https://github.com/Ccmra404/AdBlock-Pro/releases) · [v0.15.9 更新说明](docs/release-v0.15.9.md) · [规则来源维护](docs/rule-source-maintenance.md) · [升级与回退](docs/guide.md#从旧版-adguard-home-核心升级或回退) |
 
 ## 参与共建与支持
 
