@@ -270,7 +270,7 @@ function harness() {
     setInterval() {},
   });
   vm.runInContext(appSource, context);
-  return vm.runInContext('({ state, observationPanel, observationRows, observationSourceBadge, parseObservationSnapshot })', context);
+  return vm.runInContext('({ state, observationPanel, observationRows, observationSourceBadge, parseObservationSnapshot, dnsPolicyMarkup })', context);
 }
 
 function sniInput(markup) {
@@ -330,4 +330,27 @@ test('webroot keeps zero fetch() and XMLHttpRequest usage', () => {
     assert.doesNotMatch(text, /\bfetch\s*\(/, `webroot/${name} must not call fetch()`);
     assert.doesNotMatch(text, /XMLHttpRequest/, `webroot/${name} must not use XMLHttpRequest`);
   }
+});
+
+test('sni_block toggle is capability-gated in WebUI and wired through scripts', () => {
+  const h = harness();
+  h.state.dnsPolicyLoaded = true;
+  h.state.dnsPolicyInfo = { available: true, block_mode: 'ip', optimistic_cache: 'on', block_doh_canary: 'off', block_dot_853: 'off', aaaa_policy: 'off', aaaa_policy_supported: false, block_doh: 'off', block_doh_supported: false };
+  h.state.dnsPolicyDraft = { ...h.state.dnsPolicyInfo };
+
+  h.state.status = { sni_block_supported: '0', sni_block: 'off' };
+  assert.doesNotMatch(h.dnsPolicyMarkup(), /data-toggle="sni-block"/);
+
+  h.state.status = { sni_block_supported: '1', sni_block: 'on' };
+  const markup = h.dnsPolicyMarkup();
+  assert.match(markup, /零 MitM SNI\/QUIC 防绕过（实验）/);
+  assert.match(markup, /data-toggle="sni-block"[^>]*checked/);
+
+  assert.match(bindhosts, /--set-sni-block\)/);
+  assert.match(bindhosts, /printf 'sni_block_supported=%s\\nsni_block=%s\\n'/);
+  assert.match(vpnCompat, /sync_sni_block/);
+  const backup = readFileSync(new URL('../scripts/config-backup.sh', import.meta.url), 'utf8');
+  assert.match(backup, /\^sni_block=\(on\|off\)\$/);
+  const diag = readFileSync(new URL('../scripts/diag-export.sh', import.meta.url), 'utf8');
+  assert.match(diag, /dns_policy_sni_block=/);
 });

@@ -41,9 +41,45 @@ FIREWALL=$AGH_DIR/scripts/iptables.sh
 # Experimental SNI observation must never survive a DNS pause. iptables.sh
 # disable already removes it, but pause paths call this first so a partial
 # disable failure cannot leave ADGUARD_SNI_OBS behind.
+sni_block_api_post() {
+  local payload=$1 sock curl_bin auth url
+  sock=${ABP_CONTROL_SOCK:-$AGH_DIR/run/abp-dns.sock}
+  url=${ABP_CONTROL_SNI_BLOCK_URL:-http://127.0.0.1:3000/api/v1/sni-block}
+  for curl_bin in "${CURL:-}" "${ABP_CURL:-}" /data/adb/adblockpro/bin/curl /system/bin/curl "$(command -v curl 2>/dev/null)"; do
+    [ -n "$curl_bin" ] && [ -x "$curl_bin" ] || continue
+    if [ -n "$sock" ] && [ -S "$sock" ]; then
+      "$curl_bin" --unix-socket "$sock" --noproxy '*' --silent --fail --connect-timeout 1 --max-time 3 \
+        -H 'Content-Type: application/json' \
+        -X POST --data-binary "$payload" "http://localhost/api/v1/sni-block" >/dev/null 2>&1
+      return $?
+    fi
+    [ -r "$AGH_DIR/admin.auth" ] || return 1
+    auth=$(cat "$AGH_DIR/admin.auth" 2>/dev/null) || return 1
+    "$curl_bin" --noproxy '*' --basic --silent --fail --connect-timeout 1 --max-time 3 \
+      --user "$auth" -H 'Content-Type: application/json' \
+      -X POST --data-binary "$payload" "$url" >/dev/null 2>&1
+    return $?
+  done
+  return 1
+}
+
 sni_firewall_cleanup() {
   "$BB" sh "$FIREWALL" disable-sni-block >/dev/null 2>&1 || true
   "$BB" sh "$FIREWALL" disable-sni-nfqueue >/dev/null 2>&1 || true
+  sni_block_api_post '{"enabled":false}' >/dev/null 2>&1 || true
+}
+
+# Re-arm optional zero-MitM SNI/QUIC enforcement after DNS takeover is active.
+# Always fail-open: any error tears down SNI rules without impacting DNS.
+sync_sni_block() {
+  [ "${sni_block:-off}" = on ] || return 0
+  if sni_block_api_post '{"enabled":true}'; then
+    if ! "$BB" sh "$FIREWALL" enable-sni-block >/dev/null 2>&1; then
+      "$BB" sh "$FIREWALL" disable-sni-block >/dev/null 2>&1 || true
+      sni_block_api_post '{"enabled":false}' >/dev/null 2>&1 || true
+    fi
+  fi
+  return 0
 }
 HISTORY=$AGH_DIR/history.log
 
@@ -952,6 +988,7 @@ apply_redirect() {
   # Preserve the warm DNS cache snapshot just restored on a clean start; clear
   # only when resuming after a VPN/Wi-Fi/network transition or manual recovery.
   [ "${1:-}" = start ] || silent_cache_clear
+  sync_sni_block
   clear_pause "${1:-auto}"
   describe_safely active
 }

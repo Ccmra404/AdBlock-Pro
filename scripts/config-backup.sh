@@ -74,6 +74,7 @@ validate_runtime_settings() {
     /^block_dot_853=(on|off)$/ ||
     /^block_httpdns=(on|off)$/ ||
     /^block_doh=(on|off)$/ ||
+    /^sni_block=(on|off)$/ ||
     /^notice_enabled=(on|off)$/ ||
     /^per_app_tproxy=(on|off)$/ ||
     /^per_app_dns_mode=(tproxy|redirect)$/ ||

@@ -513,6 +513,8 @@ fun SettingsScreen(
                 available = false,
                 blockHttpDns = module?.httpdnsBlocked ?: false,
                 ipv6DnsMode = module?.ipv6DnsMode ?: "off",
+                sniBlock = module?.sniBlockEnabled ?: false,
+                supportsSniBlock = module?.sniBlockSupported == true && snapshot?.core?.hasCapability("sni_block") == true,
             ),
             loading = dnsPolicyLoading,
             saving = !idle,
@@ -711,6 +713,17 @@ private fun DnsPolicyDialog(
                                     checked = draft.blockDoh,
                                     enabled = !saving,
                                     onCheckedChange = { draft = draft.copy(blockDoh = it) },
+                                )
+                            }
+                        }
+                        if (draft.supportsSniBlock) {
+                            add {
+                                DualSwitchRow(
+                                    title = "零 MitM SNI/QUIC 防绕过（实验）",
+                                    summary = "默认关闭；仅检查 443 首包 TLS/QUIC SNI 并瞬断命中广告规则的直连，无需证书、不解密流量、VPN 自动避让。",
+                                    checked = draft.sniBlock,
+                                    enabled = !saving,
+                                    onCheckedChange = { draft = draft.copy(sniBlock = it) },
                                 )
                             }
                         }

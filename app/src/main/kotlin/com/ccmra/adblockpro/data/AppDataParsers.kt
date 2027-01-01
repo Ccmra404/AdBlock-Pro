@@ -372,7 +372,13 @@ object AppDataParsers {
     }
 
     /** Parses `bindhosts.sh --dns-policy-info` output. */
-    fun parseDnsPolicy(raw: String, httpdnsBlocked: Boolean = false, ipv6DnsMode: String = "off"): DnsPolicyInfo {
+    fun parseDnsPolicy(
+        raw: String,
+        httpdnsBlocked: Boolean = false,
+        ipv6DnsMode: String = "off",
+        sniBlock: Boolean = false,
+        supportsSniBlock: Boolean = false,
+    ): DnsPolicyInfo {
         val map = LinkedHashMap<String, String>()
         for (line in raw.lineSequence()) {
             val t = line.trim()
@@ -394,6 +400,8 @@ object AppDataParsers {
             aaaaPolicySupported = "aaaa_policy" in map,
             blockDoh = map["block_doh"] == "on",
             supportsBlockDoh = "block_doh" in map,
+            sniBlock = sniBlock || map["sni_block"] == "on",
+            supportsSniBlock = supportsSniBlock,
         )
     }
 
