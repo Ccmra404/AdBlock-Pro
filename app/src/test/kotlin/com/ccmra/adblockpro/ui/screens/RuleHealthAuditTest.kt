@@ -86,4 +86,13 @@ class RuleHealthAuditTest {
         val findings = auditRuleHealth(subs, mapOf("1" to 12L))
         assertTrue(findings.isEmpty())
     }
+
+    @Test
+    fun `ignores pending_remove subscriptions when counting blocklists and health findings`() {
+        val subs = (1L..4L).map { id ->
+            sub(id, "规则 $id", rulesCount = 4000, duplicateRules = 200)
+        } + sub(5L, "待移除规则", rulesCount = 0, status = "pending_remove")
+        val findings = auditRuleHealth(subs, emptyMap())
+        assertTrue(findings.isEmpty())
+    }
 }

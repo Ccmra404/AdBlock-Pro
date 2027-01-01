@@ -800,26 +800,27 @@ class AppRepository(
 
     suspend fun saveDnsPolicy(
         policy: DnsPolicyInfo,
-        previousHttpDns: Boolean,
-        previousIpv6Mode: String = "off",
-        previousSniBlock: Boolean = false,
+        baseline: DnsPolicyInfo,
     ): ActionResult = withContext(io) {
-        val payload = AppDataParsers.buildDnsPolicyPayload(policy)
-        val main = runJobSync("--dns-policy", payload, "拦截与缓存策略已保存", 20_000L)
-        if (!main.ok) return@withContext main
-        if (policy.blockHttpDns != previousHttpDns) {
+        val coreChanged = AppDataParsers.dnsPolicyCoreFieldsChanged(policy, baseline)
+        if (coreChanged) {
+            val payload = AppDataParsers.buildDnsPolicyPayload(policy)
+            val main = runJobSync("--dns-policy", payload, "拦截与缓存策略已保存", 20_000L)
+            if (!main.ok) return@withContext main
+        }
+        if (policy.blockHttpDns != baseline.blockHttpDns) {
             val h = setHttpDns(policy.blockHttpDns)
             if (!h.ok) return@withContext h
         }
-        if (policy.ipv6DnsMode != previousIpv6Mode) {
+        if (policy.ipv6DnsMode != baseline.ipv6DnsMode) {
             val v6 = setIpv6DnsMode(policy.ipv6DnsMode)
             if (!v6.ok) return@withContext v6
         }
-        if (policy.supportsSniBlock && policy.sniBlock != previousSniBlock) {
+        if (policy.supportsSniBlock && policy.sniBlock != baseline.sniBlock) {
             val sni = setSniBlock(policy.sniBlock)
             if (!sni.ok) return@withContext sni
         }
-        ActionResult(true, "拦截与缓存策略已保存并生效")
+        ActionResult(true, if (coreChanged) "拦截与缓存策略已保存并生效" else "策略切换已保存并生效")
     }
 
     suspend fun runDiagnoseWithProgress(onLog: (String) -> Unit): ActionResult =

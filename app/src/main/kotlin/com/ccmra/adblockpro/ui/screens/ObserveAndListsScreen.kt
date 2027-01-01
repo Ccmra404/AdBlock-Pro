@@ -390,6 +390,7 @@ fun ObserveAndListsScreen(
             onSelectQueryLogVerdict("blocked", false)
             onSearchQueryLog?.invoke(null, false)
             if (queryLogEnabled != false) onRefreshQueryLog()
+            onConsumePendingQueryLogDomain()
         }
     }
 
@@ -3125,18 +3126,38 @@ private fun SharedRulesDialog(
                 )
             }
             DualTextField(value = search, onValueChange = { search = it }, placeholder = "搜索共享域名")
+            if (filtered.size > 100) {
+                Text(
+                    text = "仅显示前 100 条（共 ${filtered.size} 条），可输入关键词筛选。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.onCanvasSecondary,
+                )
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceIn(140.dp, 240.dp)),
             ) {
                 items(filtered.take(100), key = { it }) { d ->
-                    Text(
-                        text = d,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.onCanvas,
-                        modifier = Modifier.padding(vertical = 5.dp),
-                    )
+                    val kindLabel = when {
+                        d.startsWith("@@") -> "官方误杀放行"
+                        d.contains("\$badfilter") -> "官方废止误杀规则"
+                        else -> null
+                    }
+                    Column(modifier = Modifier.padding(vertical = 5.dp)) {
+                        Text(
+                            text = d,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvas,
+                        )
+                        if (kindLabel != null) {
+                            Text(
+                                text = kindLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.accent,
+                            )
+                        }
+                    }
                 }
             }
         }

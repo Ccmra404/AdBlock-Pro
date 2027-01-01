@@ -37,11 +37,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.ccmra.adblockpro.ui.UiPreferencesStore
+import com.ccmra.adblockpro.ui.pruneDismissedStormKeys
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,7 +129,19 @@ fun HomeScreen(
     val stackMetricTiles = configuration.screenWidthDp < 340 || configuration.fontScale >= 1.25f
     val sideBySideSections = isWide && configuration.screenWidthDp >= 720
     var showTopBlockedModal by remember { mutableStateOf(false) }
-    var dismissedStormKeys by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var dismissedStormKeys by remember(context) {
+        mutableStateOf(UiPreferencesStore.readDismissedStormKeys(context))
+    }
+    LaunchedEffect(retryStorms, overviewLoading, snapshot?.core) {
+        if (!overviewLoading && snapshot?.core != null) {
+            val liveKeys = retryStorms.map { "${it.uid}:${it.domain}" }.toSet()
+            val pruned = pruneDismissedStormKeys(dismissedStormKeys, liveKeys)
+            if (pruned != dismissedStormKeys) {
+                dismissedStormKeys = pruned
+                UiPreferencesStore.writeDismissedStormKeys(context, pruned)
+            }
+        }
+    }
     val visibleRetryStorms = remember(retryStorms, dismissedStormKeys) {
         retryStorms.filter { "${it.uid}:${it.domain}" !in dismissedStormKeys }
     }
@@ -552,7 +566,9 @@ fun HomeScreen(
                                 selected = false,
                                 onClick = {
                                     if (stormKey !in dismissedStormKeys) {
-                                        dismissedStormKeys = dismissedStormKeys + stormKey
+                                        val next = dismissedStormKeys + stormKey
+                                        dismissedStormKeys = next
+                                        UiPreferencesStore.writeDismissedStormKeys(context, next)
                                     }
                                 },
                             )

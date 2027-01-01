@@ -37,7 +37,7 @@ fun auditRuleHealth(
     val totalWeeklyHits = filterHits.values.sum()
     val findings = ArrayList<RuleHealthFinding>()
 
-    val enabledBlockSubs = subscriptions.filter { it.enabled && it.listType == "block" }
+    val enabledBlockSubs = subscriptions.filter { it.enabled && it.listType == "block" && it.status != "pending_remove" }
     if (enabledBlockSubs.size >= EXCESS_BLOCK_SUBSCRIPTIONS_MIN) {
         val totalDuplicates = enabledBlockSubs.sumOf { it.duplicateRules.coerceAtLeast(0) }
         val dupNote = if (totalDuplicates > 0) "（跨订阅已去重 ${fmt.format(totalDuplicates)} 条）" else ""
@@ -51,7 +51,7 @@ fun auditRuleHealth(
     }
 
     for (sub in subscriptions) {
-        if (!sub.enabled) continue
+        if (!sub.enabled || sub.status == "pending_remove") continue
 
         if (sub.status == "cache_missing" || sub.status == "parse_error") {
             findings += RuleHealthFinding(

@@ -104,6 +104,17 @@ internal fun resolveLoadedUiPreferences(
     )
 }
 
+internal fun encodeDismissedStormKeys(keys: List<String>): String =
+    keys.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+
+internal fun decodeDismissedStormKeys(raw: String?): List<String> =
+    raw.orEmpty().lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+
+internal fun pruneDismissedStormKeys(
+    dismissed: List<String>,
+    liveStormKeys: Set<String>?,
+): List<String> = if (liveStormKeys == null) dismissed else dismissed.filter { it in liveStormKeys }
+
 object UiPreferencesStore {
     private const val PREFS = "abp_ui_prefs"
     private const val KEY_STYLE = "ui_style_v2"
@@ -113,7 +124,20 @@ object UiPreferencesStore {
     private const val KEY_FONT_SCALE = "font_scale_v2"
     private const val KEY_UPDATE_CHECKED_AT = "module_update_checked_at"
     private const val KEY_UPDATE_REMOTE_VERSION = "module_update_remote_version"
+    private const val KEY_DISMISSED_STORM_KEYS = "dismissed_retry_storm_keys_v1"
     private const val UPDATE_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
+
+    fun readDismissedStormKeys(context: Context): List<String> =
+        decodeDismissedStormKeys(
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_DISMISSED_STORM_KEYS, null),
+        )
+
+    fun writeDismissedStormKeys(context: Context, keys: List<String>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_DISMISSED_STORM_KEYS, encodeDismissedStormKeys(keys))
+            .apply()
+    }
 
     fun shouldCheckModuleUpdate(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val last = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

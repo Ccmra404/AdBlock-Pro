@@ -63,4 +63,18 @@ class UiPreferencesTest {
         assertEquals(AccentPalette.DYNAMIC, AccentPalette.MONO.coerceFor(UiStyle.MATERIAL))
         assertEquals(AccentPalette.MONO, AccentPalette.MONO.coerceFor(UiStyle.MIUIX))
     }
+
+    @Test
+    fun encodesDecodesAndPrunesDismissedStormKeys() {
+        val raw = encodeDismissedStormKeys(listOf("101:ads.example.com", "", "101:ads.example.com", "202:log.example.com"))
+        val decoded = decodeDismissedStormKeys(raw)
+        assertEquals(listOf("101:ads.example.com", "202:log.example.com"), decoded)
+
+        assertEquals(decoded, pruneDismissedStormKeys(decoded, null))
+        assertEquals(
+            listOf("202:log.example.com"),
+            pruneDismissedStormKeys(decoded, setOf("202:log.example.com", "303:other.example.com")),
+        )
+        assertEquals(emptyList<String>(), pruneDismissedStormKeys(decoded, emptySet()))
+    }
 }
