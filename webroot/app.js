@@ -366,7 +366,15 @@ const prefersReducedMotion = () => {
 };
 
 function nav(mobile = false) {
-  return Object.entries(pages).map(([id, label]) => `<button type="button" data-nav="${id}" class="${mobile ? 'mobile-item' : 'nav-btn'} ${id === state.page ? 'selected' : ''}" aria-current="${id === state.page ? 'page' : 'false'}">${icon(({ home: 'home', rules: 'rules', lists: 'globe', manage: 'settings', logs: 'logs' })[id])}<span>${label}</span></button>`).join('');
+  const unreadFeedback = unreadFeedbackCount();
+  return Object.entries(pages).map(([id, label]) => {
+    const dot = id === 'manage' ? `<span class="nav-dot"${unreadFeedback > 0 ? '' : ' hidden'} aria-hidden="true"></span>` : '';
+    return `<button type="button" data-nav="${id}" class="${mobile ? 'mobile-item' : 'nav-btn'} ${id === state.page ? 'selected' : ''}" aria-current="${id === state.page ? 'page' : 'false'}">${icon(({ home: 'home', rules: 'rules', lists: 'globe', manage: 'settings', logs: 'logs' })[id])}<span>${label}</span>${dot}</button>`;
+  }).join('');
+}
+function syncNavFeedbackBadge() {
+  const show = unreadFeedbackCount() > 0;
+  $$('[data-nav="manage"] .nav-dot').forEach(dot => { dot.hidden = !show; });
 }
 function toggle(key, checked, label) {
   return `<label class="switch"><input type="checkbox" aria-label="${esc(label)}" data-toggle="${key}" ${checked ? 'checked' : ''}><span class="track"></span></label>`;
@@ -630,6 +638,7 @@ function layout(content) {
     $('.side-footer p').textContent = state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。';
     syncDeviceTag();
     syncNoticeBell();
+    syncNavFeedbackBadge();
     return;
   }
   $('#app').innerHTML = `<div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">${icon('shield')}</span><div><div class="brand-title">AdBlock Pro</div><div class="brand-sub">Root · DNS 过滤</div></div></div><nav class="side-nav" aria-label="主导航">${nav()}</nav><div class="side-footer"><strong><span class="dot ${sideDot}"></span> ${sideState}</strong><p>${state.error ? '请通过支持 Root 接口的管理器或 WebUI 宿主打开本模块。' : '状态来自模块与 AdBlockPro DNS 后端实时查询。'}</p></div></aside><main class="container"><header class="topbar"><div class="breadcrumb">AdBlock Pro ${connectionIndicatorMarkup()} <span style="padding:0 7px">/</span><b>${pages[state.page]}</b></div><div class="mobile-brand"><span class="brand-mark">${icon('shield')}</span>AdBlock Pro ${connectionIndicatorMarkup()}</div><div class="top-actions">${noticeBellMarkup()}<button class="theme-btn" data-action="theme" aria-label="${themeShortcutLabel()}" title="${themeShortcutLabel()}">${icon(state.theme === 'dark' ? 'sun' : 'moon')}</button></div></header><div id="job-banner" class="job-banner" role="region" aria-label="后台任务状态" hidden></div><div id="page-content">${content}</div></main><nav class="mobile-nav" aria-label="移动端导航">${nav(true)}</nav></div>`;
@@ -2174,6 +2183,7 @@ function markFeedbackTicketsRead() {
     return t;
   });
   if (changed) { saveFeedbackTickets(); renderDiagnostics(); }
+  syncNavFeedbackBadge();
 }
 function feedbackHeaderMarkup() {
   const unread = unreadFeedbackCount();
@@ -2311,6 +2321,7 @@ async function refreshFeedbackHistory(markRead = true) {
     renderDiagnostics();
   } finally {
     state.feedbackHistoryRefreshing = false;
+    syncNavFeedbackBadge();
     if (state.feedbackOpen && state.feedbackTab === 'history') renderFeedbackSheet();
   }
 }
@@ -2467,6 +2478,7 @@ function diagnosticsMarkup() {
 function renderDiagnostics() {
   const host = $('#diag-section');
   if (host) host.innerHTML = diagnosticsMarkup();
+  syncNavFeedbackBadge();
 }
 function backupMarkup() {
   if (!state.backupOpen) return '';
@@ -5689,6 +5701,11 @@ async function init() {
   else localStorage.removeItem(AI_PENDING_KEY);
   await Promise.allSettled([refreshStatus(true), loadNotices(), detectCompanionApp()]);
   syncStatusView();
+  if ((state.feedbackTickets || []).some(t => t.replyToken && t.issueState !== 'closed')) {
+    setTimeout(() => {
+      if (!state.busy && !document.hidden) void refreshFeedbackHistory(false);
+    }, 2500);
+  }
   const pending = localStorage.getItem('abp-pending-job');
   if (pending) {
     const [id, action] = pending.split(':');

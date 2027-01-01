@@ -1356,6 +1356,35 @@ fun ObserveAndListsScreen(
                             null
                         },
                     )
+                    val originFilterApps = remember(currentDomains, domainOrigins) {
+                        extractDistinctOriginApps(currentDomains, domainOrigins)
+                    }
+                    if (originFilterApps.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterPillButton(
+                                label = "全部 (${currentDomains.size})",
+                                selected = listSearch.isBlank(),
+                                onClick = { listSearch = "" },
+                            )
+                            originFilterApps.forEach { origin ->
+                                val keyword = origin.label.ifBlank { origin.packageName }
+                                val active = listSearch.equals(keyword, ignoreCase = true) ||
+                                    listSearch.equals(origin.packageName, ignoreCase = true)
+                                FilterPillButton(
+                                    label = keyword,
+                                    selected = active,
+                                    onClick = { listSearch = if (active) "" else keyword },
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 if (filteredDomains.isEmpty()) {
