@@ -92,6 +92,7 @@ fun SettingsScreen(
     busyAction: String?,
     availableRemoteVersion: String = "",
     bundledCompanionUpdate: BundledCompanionUpdate? = null,
+    unreadFeedbackReplies: Int = 0,
     onChangeStyle: (UiStyle) -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
     onChangeAccent: (AccentPalette) -> Unit,
@@ -339,7 +340,11 @@ fun SettingsScreen(
                     {
                         DualArrowRow(
                             title = "问题反馈",
-                            summary = "反馈漏拦、误杀或断网问题，自动附带脱敏日志",
+                            summary = if (unreadFeedbackReplies > 0) {
+                                "收到 $unreadFeedbackReplies 条开发者新回复，点击查看"
+                            } else {
+                                "反馈漏拦、误杀或断网问题，自动附带脱敏日志"
+                            },
                             icon = Icons.Rounded.Feedback,
                             onClick = { onOpenWebTool(WebToolSection.FEEDBACK) },
                         )

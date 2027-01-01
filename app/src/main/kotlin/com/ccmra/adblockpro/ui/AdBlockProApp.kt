@@ -118,6 +118,7 @@ import com.ccmra.adblockpro.data.AppDataParsers
 import com.ccmra.adblockpro.data.AppRepository
 import com.ccmra.adblockpro.data.DnsPolicyInfo
 import com.ccmra.adblockpro.data.DomainCheckResult
+import com.ccmra.adblockpro.data.FeedbackTicketRecord
 import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.NoticeItem
 import com.ccmra.adblockpro.data.ObservationDomain
@@ -134,7 +135,12 @@ import com.ccmra.adblockpro.ui.screens.AiSettingsModal
 import com.ccmra.adblockpro.ui.screens.AppFilterModal
 import com.ccmra.adblockpro.ui.screens.BackupRestoreModal
 import com.ccmra.adblockpro.ui.screens.DnsUpstreamModal
+import com.ccmra.adblockpro.ui.screens.FeedbackHistoryPrefs
 import com.ccmra.adblockpro.ui.screens.FeedbackModal
+import com.ccmra.adblockpro.ui.screens.applyFeedbackStatus
+import com.ccmra.adblockpro.ui.screens.countUnreadFeedbackReplies
+import com.ccmra.adblockpro.ui.screens.markAllFeedbackTicketsRead
+import com.ccmra.adblockpro.ui.screens.prependFeedbackTicket
 import com.ccmra.adblockpro.ui.screens.HeroStateTone
 import com.ccmra.adblockpro.ui.screens.HomeScreen
 import com.ccmra.adblockpro.ui.screens.LogsScreen
@@ -270,6 +276,14 @@ fun AdBlockProApp(
     val bundledCompanionUpdate = remember(snapshot?.module, context) {
         repository.resolveBundledCompanionUpdate(context, snapshot?.module)
     }
+    var feedbackTickets by remember(context) {
+        mutableStateOf(FeedbackHistoryPrefs.load(context))
+    }
+    var feedbackHistoryRefreshing by remember { mutableStateOf(false) }
+    var lastFeedbackAutoRefreshMs by remember { mutableStateOf(0L) }
+    val unreadFeedbackReplies = remember(feedbackTickets) {
+        countUnreadFeedbackReplies(feedbackTickets)
+    }
 
     LaunchedEffect(Unit) {
         if (!UiPreferencesStore.shouldCheckModuleUpdate(context)) return@LaunchedEffect
@@ -297,6 +311,43 @@ fun AdBlockProApp(
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    fun updateFeedbackTickets(transform: (List<FeedbackTicketRecord>) -> List<FeedbackTicketRecord>) {
+        val next = transform(feedbackTickets)
+        if (next != feedbackTickets) {
+            feedbackTickets = next
+            FeedbackHistoryPrefs.save(context, next)
+        }
+    }
+
+    fun refreshFeedbackHistory(markRead: Boolean = false, showEmptyToast: Boolean = false) {
+        val targets = feedbackTickets.filter { it.replyToken.isNotBlank() }.take(5)
+        if (targets.isEmpty()) {
+            if (showEmptyToast) showMessage("暂无可查询进度的反馈记录")
+            return
+        }
+        if (feedbackHistoryRefreshing) return
+        scope.launch {
+            feedbackHistoryRefreshing = true
+            try {
+                lastFeedbackAutoRefreshMs = System.currentTimeMillis()
+                var next = feedbackTickets
+                for (t in targets) {
+                    val st = repository.fetchFeedbackStatus(t.id, t.replyToken)
+                    if (st.ok) {
+                        next = applyFeedbackStatus(next, st, markRead = markRead)
+                    }
+                }
+                if (markRead) next = markAllFeedbackTicketsRead(next)
+                if (next != feedbackTickets) {
+                    feedbackTickets = next
+                    FeedbackHistoryPrefs.save(context, next)
+                }
+            } finally {
+                feedbackHistoryRefreshing = false
+            }
         }
     }
 
@@ -519,7 +570,13 @@ fun AdBlockProApp(
                 refreshPersonalLists()
                 refreshQueryLog(selectedUid)
             }
-            MainTab.SETTINGS -> refreshOverview()
+            MainTab.SETTINGS -> {
+                refreshOverview()
+                val hasOpenTracked = feedbackTickets.any { it.replyToken.isNotBlank() && it.issueState != "closed" }
+                if (hasOpenTracked && System.currentTimeMillis() - lastFeedbackAutoRefreshMs >= 15 * 60_000L) {
+                    refreshFeedbackHistory(markRead = false, showEmptyToast = false)
+                }
+            }
             MainTab.LOGS -> refreshLogs()
         }
     }
@@ -964,6 +1021,7 @@ fun AdBlockProApp(
                         busyAction = busyAction,
                         availableRemoteVersion = availableRemoteVersion,
                         bundledCompanionUpdate = bundledCompanionUpdate,
+                        unreadFeedbackReplies = unreadFeedbackReplies,
                         onChangeStyle = { style ->
                             onUpdatePrefs(prefs.copy(style = style, accent = prefs.accent.coerceFor(style)))
                             showMessage("已切换为「${style.label}」风格")
@@ -1417,6 +1475,18 @@ fun AdBlockProApp(
             )
             WebToolSection.FEEDBACK -> FeedbackModal(
                 repository = repository,
+                tickets = feedbackTickets,
+                refreshingHistory = feedbackHistoryRefreshing,
+                onSaveTicket = { id, token, kind, desc ->
+                    updateFeedbackTickets { current -> prependFeedbackTicket(current, id, token, kind, desc) }
+                },
+                onRefreshHistory = { refreshFeedbackHistory(markRead = true, showEmptyToast = true) },
+                onMarkHistoryRead = {
+                    updateFeedbackTickets { current -> markAllFeedbackTicketsRead(current) }
+                },
+                onApplyThreadStatus = { status ->
+                    updateFeedbackTickets { current -> applyFeedbackStatus(current, status, markRead = true) }
+                },
                 onShowMessage = ::showMessage,
                 onDismiss = { activeWebTool = null },
             )

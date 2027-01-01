@@ -20,3 +20,10 @@ test('webroot supports batch allow on observed domains, persists/prunes dismisse
   assert.match(appJs, /Number\.isFinite\(ts\) && ts > 0 \? new Date\(ts\)\.toISOString\(\) : String\(id \|\| ''\)/);
   assert.match(appJs, /observation\?\.focus\?\.\(\{ preventScroll: true \}\);/);
 });
+
+test('webroot supports feedback ticket history, dev reply unread count, and follow-up reply', () => {
+  assert.match(appJs, /const FEEDBACK_TICKETS_KEY = 'abp-feedback-tickets';/);
+  assert.match(appJs, /--feedback status --id/);
+  assert.match(appJs, /--feedback reply --id/);
+  assert.match(appJs, /收到 \$\{unread\} 条开发者新回复，点击查看/);
+});

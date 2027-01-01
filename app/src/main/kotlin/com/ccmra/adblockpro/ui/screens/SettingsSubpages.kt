@@ -81,7 +81,12 @@ import com.ccmra.adblockpro.data.AppRepository
 import com.ccmra.adblockpro.data.DnsTestRow
 import com.ccmra.adblockpro.data.DnsUpstreamConfig
 import com.ccmra.adblockpro.data.DnsUpstreamInfo
+import com.ccmra.adblockpro.data.FeedbackThreadStatus
+import com.ccmra.adblockpro.data.FeedbackTicketRecord
 import com.ccmra.adblockpro.data.UpstreamEndpointHealth
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.ccmra.adblockpro.data.InstalledAppInfo
 import com.ccmra.adblockpro.data.ModuleStatus
 import com.ccmra.adblockpro.data.TrustedWifiState
@@ -1498,6 +1503,12 @@ fun AiSettingsModal(
 @Composable
 fun FeedbackModal(
     repository: AppRepository,
+    tickets: List<FeedbackTicketRecord> = emptyList(),
+    refreshingHistory: Boolean = false,
+    onSaveTicket: (id: String, replyToken: String, kind: String, description: String) -> Unit = { _, _, _, _ -> },
+    onRefreshHistory: () -> Unit = {},
+    onMarkHistoryRead: () -> Unit = {},
+    onApplyThreadStatus: (FeedbackThreadStatus) -> Unit = {},
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1505,6 +1516,12 @@ fun FeedbackModal(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+
+    val unreadCount = remember(tickets) { countUnreadFeedbackReplies(tickets) }
+    var activeTab by remember { mutableIntStateOf(if (unreadCount > 0) 1 else 0) }
+    var followupInputs by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var followupSendingId by remember { mutableStateOf<String?>(null) }
+    var followupErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     var kind by remember { mutableStateOf("ad_leak") }
     var description by remember { mutableStateOf("") }
@@ -1530,6 +1547,15 @@ fun FeedbackModal(
     var receiptId by remember { mutableStateOf<String?>(null) }
     var exportPath by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(activeTab) {
+        if (activeTab == 1) {
+            onMarkHistoryRead()
+            if (tickets.any { it.replyToken.isNotBlank() }) {
+                onRefreshHistory()
+            }
+        }
+    }
+
     val cleanDesc = description.trim()
     val descValid = cleanDesc.length >= 6 && cleanDesc.toByteArray(Charsets.UTF_8).size >= 6
     val selectedSuspectList = remember(attachSuspects, kind, suspectCandidates, selectedSuspectDomains) {
@@ -1553,10 +1579,10 @@ fun FeedbackModal(
 
     DualSheetModal(
         title = "问题反馈",
-        subtitle = "直接提交给开发者，无需登录 GitHub",
+        subtitle = "直接提交给开发者，可在「我的记录」查看回复",
         onDismiss = onDismiss,
-        dismissable = !submitting && !exporting && !sharing,
-        footer = if (receiptId == null) {
+        dismissable = !submitting && !exporting && !sharing && followupSendingId == null,
+        footer = if (activeTab == 0 && receiptId == null) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DualPrimaryButton(
@@ -1568,8 +1594,10 @@ fun FeedbackModal(
                                 error = null
                                 exportPath = null
                                 try {
-                                    val reply = repository.submitFeedback(kind, effectiveDescription, contact, includeDiag)
+                                    val submittedDesc = effectiveDescription
+                                    val reply = repository.submitFeedback(kind, submittedDesc, contact, includeDiag)
                                     if (reply.ok && reply.id.isNotBlank()) {
+                                        onSaveTicket(reply.id, reply.replyToken, kind, submittedDesc)
                                         receiptId = reply.id
                                         description = ""
                                         contact = ""
@@ -1633,7 +1661,58 @@ fun FeedbackModal(
             null
         },
     ) {
-        if (receiptId != null) {
+        val historyTabLabel = when {
+            unreadCount > 0 -> "我的记录 (${tickets.size} · $unreadCount 未读)"
+            else -> "我的记录 (${tickets.size})"
+        }
+        DualSegmentedTabs(
+            tabs = listOf("新建反馈", historyTabLabel),
+            selectedIndex = activeTab,
+            onSelected = {
+                if (!submitting && !exporting && !sharing && followupSendingId == null) {
+                    activeTab = it
+                }
+            },
+        )
+        Spacer(Modifier.height(10.dp))
+        if (activeTab == 1) {
+            FeedbackHistoryTab(
+                tickets = tickets,
+                refreshing = refreshingHistory,
+                followupInputs = followupInputs,
+                followupSendingId = followupSendingId,
+                followupErrors = followupErrors,
+                onRefresh = onRefreshHistory,
+                onChangeFollowup = { id, text ->
+                    followupInputs = followupInputs + (id to text)
+                },
+                onSendFollowup = { ticket ->
+                    val draft = followupInputs[ticket.id].orEmpty().trim()
+                    if (draft.length < 2 || followupSendingId != null) return@FeedbackHistoryTab
+                    scope.launch {
+                        followupSendingId = ticket.id
+                        followupErrors = followupErrors - ticket.id
+                        try {
+                            val post = repository.sendFeedbackFollowup(ticket.id, ticket.replyToken, draft)
+                            if (post.ok) {
+                                followupInputs = followupInputs - ticket.id
+                                val latest = repository.fetchFeedbackStatus(ticket.id, ticket.replyToken)
+                                if (latest.ok) onApplyThreadStatus(latest)
+                                onShowMessage("补充说明已发送")
+                            } else {
+                                followupErrors = followupErrors + (ticket.id to post.message.ifBlank { "发送失败" })
+                            }
+                        } finally {
+                            followupSendingId = null
+                        }
+                    }
+                },
+                onCopyId = { id ->
+                    clipboard.setText(AnnotatedString(id))
+                    onShowMessage("反馈编号已复制")
+                },
+            )
+        } else if (receiptId != null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1655,7 +1734,7 @@ fun FeedbackModal(
                     color = tokens.onCanvas,
                 )
                 Text(
-                    text = "感谢反馈，回访时提供下方编号即可定位本次内容。",
+                    text = "感谢反馈，开发者回复后会同步到「我的记录」，无需联系微信或邮箱。",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.onCanvasSecondary,
                 )
@@ -1685,11 +1764,24 @@ fun FeedbackModal(
                         )
                     }
                 }
-                DualPrimaryButton(
-                    text = "完成",
-                    onClick = onDismiss,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DualTonalButton(
+                        text = "查看进度",
+                        onClick = {
+                            receiptId = null
+                            activeTab = 1
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    DualPrimaryButton(
+                        text = "完成",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         } else {
             Column(
@@ -2021,6 +2113,196 @@ fun FeedbackModal(
                                 .background(tokens.card)
                                 .padding(10.dp),
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedbackHistoryTab(
+    tickets: List<FeedbackTicketRecord>,
+    refreshing: Boolean,
+    followupInputs: Map<String, String>,
+    followupSendingId: String?,
+    followupErrors: Map<String, String>,
+    onRefresh: () -> Unit,
+    onChangeFollowup: (String, String) -> Unit,
+    onSendFollowup: (FeedbackTicketRecord) -> Unit,
+    onCopyId: (String) -> Unit,
+) {
+    val tokens = LocalAppTokens.current
+    val dateFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
+    val kindLabel = { k: String -> FEEDBACK_KINDS.firstOrNull { it.first == k }?.second ?: "其他建议" }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.56f).dp.coerceIn(180.dp, 440.dp))
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (refreshing) DualLinearProgress()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "仅展示本机提交记录与开发者回复",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.onCanvasSecondary,
+                modifier = Modifier.weight(1f),
+            )
+            FilterPillButton(
+                label = if (refreshing) "刷新中…" else "刷新进度",
+                selected = false,
+                enabled = !refreshing && tickets.any { it.replyToken.isNotBlank() },
+                onClick = onRefresh,
+            )
+        }
+        if (tickets.isEmpty()) {
+            DualCard(insidePadding = PaddingValues(16.dp)) {
+                Text(
+                    text = "暂无本机反馈记录",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = tokens.onCanvas,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "在「新建反馈」提交后，开发者回复与处理进度会自动同步到这里。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                )
+            }
+        } else {
+            tickets.forEach { ticket ->
+                DualCard(insidePadding = PaddingValues(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = kindLabel(ticket.kind),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.accent,
+                        )
+                        Text(
+                            text = if (ticket.createdAtMs > 0L) dateFmt.format(Date(ticket.createdAtMs)) else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.onCanvasSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        val isClosed = ticket.issueState == "closed"
+                        StatusPill(
+                            text = when {
+                                isClosed -> "已关闭"
+                                ticket.replies.any { it.role == "dev" } -> "有回复"
+                                else -> "处理中"
+                            },
+                            containerColor = if (isClosed) tokens.cardHigh else tokens.accentContainer,
+                            contentColor = if (isClosed) tokens.onCanvasSecondary else tokens.onAccentContainer,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onCopyId(ticket.id) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = ticket.id,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = tokens.onCanvasSecondary,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "复制编号",
+                            tint = tokens.onCanvasSecondary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                    if (ticket.preview.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = ticket.preview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onCanvas,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (ticket.replies.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ticket.replies.forEach { reply ->
+                                val isDev = reply.role == "dev"
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isDev) tokens.accentContainer.copy(alpha = 0.7f) else tokens.cardHigh,
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = if (isDev) "开发者回复" else "我的补充",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (isDev) tokens.accent else tokens.onCanvasSecondary,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = reply.body,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isDev) tokens.onAccentContainer else tokens.onCanvas,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (ticket.replyToken.isBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "旧版回执不支持在线进度查询",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.onCanvasSecondary,
+                        )
+                    }
+                    val canFollowup = ticket.replyToken.isNotBlank() &&
+                        ticket.issueState != "closed" &&
+                        ticket.remainingFollowups > 0
+                    if (canFollowup) {
+                        val draft = followupInputs[ticket.id].orEmpty()
+                        val err = followupErrors[ticket.id]
+                        Spacer(Modifier.height(8.dp))
+                        if (!err.isNullOrBlank()) {
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.red,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DualTextField(
+                                value = draft,
+                                onValueChange = { if (it.length <= 1500) onChangeFollowup(ticket.id, it) },
+                                placeholder = "补充说明（剩余 ${ticket.remainingFollowups} 次）",
+                                readOnly = followupSendingId == ticket.id,
+                                modifier = Modifier.weight(1f),
+                            )
+                            DualTonalButton(
+                                text = if (followupSendingId == ticket.id) "发送中" else "发送",
+                                enabled = draft.trim().length >= 2 && followupSendingId == null,
+                                onClick = { onSendFollowup(ticket) },
+                            )
+                        }
                     }
                 }
             }

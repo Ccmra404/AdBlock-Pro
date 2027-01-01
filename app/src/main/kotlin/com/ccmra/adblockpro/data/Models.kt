@@ -438,9 +438,45 @@ data class AiConfigState(
 data class FeedbackReply(
     val ok: Boolean,
     val id: String = "",
+    val replyToken: String = "",
     val path: String = "",
     val message: String = "",
 )
+
+/** Single reply inside a tracked feedback thread (`bindhosts.sh --feedback status`). */
+data class FeedbackThreadComment(
+    val id: Long = 0L,
+    val role: String = "dev",
+    val body: String = "",
+    val createdAt: String = "",
+)
+
+/** Status payload returned by `bindhosts.sh --feedback status|reply`. */
+data class FeedbackThreadStatus(
+    val ok: Boolean,
+    val id: String = "",
+    val issueState: String = "open",
+    val remainingFollowups: Int = 5,
+    val replies: List<FeedbackThreadComment> = emptyList(),
+    val message: String = "",
+)
+
+/** Locally persisted submitted feedback ticket + latest fetched reply thread. */
+data class FeedbackTicketRecord(
+    val id: String,
+    val replyToken: String,
+    val kind: String,
+    val preview: String,
+    val createdAtMs: Long,
+    val issueState: String = "open",
+    val seenDevCount: Int = 0,
+    val knownDevCount: Int = 0,
+    val remainingFollowups: Int = 5,
+    val lastCheckedAtMs: Long = 0L,
+    val replies: List<FeedbackThreadComment> = emptyList(),
+) {
+    val unreadCount: Int get() = (knownDevCount - seenDevCount).coerceAtLeast(0)
+}
 
 /** Parsed result of a timed observation job (`webui-job.sh observe-result <id>`). */
 data class ObservationResult(

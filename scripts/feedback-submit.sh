@@ -30,6 +30,7 @@ umask 077
 
 AGH=${ABP_AGH_DIR:-/data/adb/adblockpro}
 URL=${ABP_FEEDBACK_URL:-https://feedback.adblockpro.ccmra.top/submit}
+BASE_URL=${ABP_FEEDBACK_BASE_URL:-${URL%/submit}}
 MAX_BYTES=${ABP_FEEDBACK_MAX_BYTES:-65536}
 case "$MAX_BYTES" in ''|*[!0-9]*) MAX_BYTES=65536 ;; esac
 SUMMARY_MAX=${ABP_FEEDBACK_SUMMARY_MAX:-24576}
@@ -40,11 +41,13 @@ MODE=submit
 KIND=''
 DESC_B64=''
 CONTACT_B64=''
+FEEDBACK_ID=''
+FEEDBACK_TOKEN=''
 DIAG=1
 TMP=''
 
 usage() {
-  printf 'usage: %s [submit|preview|export] --kind KIND --description B64|- [--contact B64] [--diag 0|1]\n' "${0##*/}"
+  printf 'usage: %s [submit|preview|export|status|reply] ...\n' "${0##*/}"
 }
 
 cleanup() {
@@ -59,7 +62,7 @@ error_json() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    submit|preview|export) MODE=$1 ;;
+    submit|preview|export|status|reply) MODE=$1 ;;
     --preview) MODE=preview ;;
     --kind) shift; KIND=${1:-} ;;
     --kind=*) KIND=${1#--kind=} ;;
@@ -67,6 +70,10 @@ while [ $# -gt 0 ]; do
     --description=*) DESC_B64=${1#--description=} ;;
     --contact) shift; CONTACT_B64=${1:-} ;;
     --contact=*) CONTACT_B64=${1#--contact=} ;;
+    --id) shift; FEEDBACK_ID=${1:-} ;;
+    --id=*) FEEDBACK_ID=${1#--id=} ;;
+    --token) shift; FEEDBACK_TOKEN=${1:-} ;;
+    --token=*) FEEDBACK_TOKEN=${1#--token=} ;;
     --diag) shift; DIAG=${1:-1} ;;
     --diag=*) DIAG=${1#--diag=} ;;
     -h|--help) usage; exit 0 ;;
@@ -77,12 +84,17 @@ done
 
 case "$DIAG" in 0|false|no|off) DIAG=0 ;; *) DIAG=1 ;; esac
 case "$DIAG" in 1) DIAG_JSON=true ;; *) DIAG_JSON=false ;; esac
-case "$KIND" in
-  ad_leak) KIND_LABEL='广告漏拦' ;;
-  false_positive) KIND_LABEL='页面误杀' ;;
-  network_conflict) KIND_LABEL='断网或代理冲突' ;;
-  other) KIND_LABEL='其他建议' ;;
-  *) usage >&2; exit 2 ;;
+case "$MODE" in
+  status|reply) ;;
+  *)
+    case "$KIND" in
+      ad_leak) KIND_LABEL='广告漏拦' ;;
+      false_positive) KIND_LABEL='页面误杀' ;;
+      network_conflict) KIND_LABEL='断网或代理冲突' ;;
+      other) KIND_LABEL='其他建议' ;;
+      *) usage >&2; exit 2 ;;
+    esac
+    ;;
 esac
 
 mkdir -p "$TMP_BASE" 2>/dev/null
@@ -131,20 +143,46 @@ json_escape_file() {
   ' "$1"
 }
 
-decode_field "$DESC_B64" "$TMP/description.txt" || {
-  error_json invalid_description '问题描述无法解码'
-  exit 1
-}
-decode_field "$CONTACT_B64" "$TMP/contact.txt" || {
-  error_json invalid_contact '联系方式无法解码'
-  exit 1
+validate_ticket_args() {
+  case "$FEEDBACK_ID" in
+    FB-[0-9]*-[A-Za-z0-9]*) ;;
+    *) error_json invalid_receipt '反馈编号格式无效'; return 1 ;;
+  esac
+  [ "${#FEEDBACK_ID}" -le 43 ] || { error_json invalid_receipt '反馈编号格式无效'; return 1; }
+  case "$FEEDBACK_TOKEN" in
+    v1.[0-9]*.[0-9a-f]*)
+      case "$FEEDBACK_TOKEN" in
+        *[!A-Za-z0-9._-]*) error_json invalid_token '查询凭证格式无效'; return 1 ;;
+      esac
+      [ "${#FEEDBACK_TOKEN}" -le 80 ] || { error_json invalid_token '查询凭证格式无效'; return 1; }
+      ;;
+    *) error_json invalid_token '查询凭证格式无效'; return 1 ;;
+  esac
+  return 0
 }
 
-nonws=$("$BB" tr -d '[:space:]' < "$TMP/description.txt" 2>/dev/null | "$BB" wc -c 2>/dev/null | "$BB" tr -d '[:space:]') || nonws=0
-case "$nonws" in ''|*[!0-9]*) nonws=0 ;; esac
-[ "$nonws" -ge 6 ] || {
-  error_json description_too_short '问题描述至少 6 个字'
-  exit 1
+handle_ticket_http_status() {
+  local rc=$1 status=$2 resp=$3
+  if [ "$rc" -ne 0 ]; then
+    error_json offline '网络不可用或超时，请稍后再试'
+    return 1
+  fi
+  case "$status" in
+    200)
+      if "$BB" grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' "$resp" 2>/dev/null; then
+        "$BB" tr -d '\r\n' < "$resp"
+        printf '\n'
+        return 0
+      fi
+      error_json bad_response '服务返回格式无效'
+      return 1
+      ;;
+    403) error_json invalid_reply_token '查询凭证无效或已失效'; return 1 ;;
+    409) error_json issue_closed '该反馈已关闭，如需继续请新建反馈'; return 1 ;;
+    429) error_json rate_limited '操作过于频繁或补充回复次数已达上限'; return 1 ;;
+    ''|*[!0-9]*) error_json bad_response '服务返回格式无效'; return 1 ;;
+    *) error_json "http_$status" "服务返回 HTTP $status"; return 1 ;;
+  esac
 }
 
 # scripts/diag-export.sh --summary is the only producer of diagnostic content.
@@ -221,6 +259,20 @@ extract_receipt_id() {
   ' "$1" 2>/dev/null
 }
 
+extract_reply_token() {
+  "$BB" awk '
+    { body = body $0 "\n" }
+    END {
+      if (match(body, /"reply_token"[[:space:]]*:[[:space:]]*"v1\.[0-9]+\.[0-9a-f]+"/)) {
+        token = substr(body, RSTART, RLENGTH)
+        sub(/^.*"v1\./, "v1.", token)
+        sub(/"$/, "", token)
+        if (length(token) <= 80) print token
+      }
+    }
+  ' "$1" 2>/dev/null
+}
+
 post_payload() {
   curl=$(abp_find_curl 2>/dev/null) || {
     error_json no_curl 'curl 不可用，无法提交反馈'
@@ -251,8 +303,16 @@ post_payload() {
     return 1
   fi
   id=$(extract_receipt_id "$response")
+  reply_token=$(extract_reply_token "$response")
   case "$id" in
-    FB-*) printf '{"ok":true,"id":"%s"}\n' "$id"; return 0 ;;
+    FB-*)
+      if [ -n "$reply_token" ]; then
+        printf '{"ok":true,"id":"%s","reply_token":"%s"}\n' "$id" "$reply_token"
+      else
+        printf '{"ok":true,"id":"%s"}\n' "$id"
+      fi
+      return 0
+      ;;
     *) error_json bad_response '服务未返回反馈编号'; return 1 ;;
   esac
 }
@@ -286,6 +346,63 @@ export_bundle() {
     /*) printf '{"ok":true,"path":"%s"}\n' "$path"; return 0 ;;
     *) error_json export_failed '未生成诊断包'; return 1 ;;
   esac
+}
+
+if [ "$MODE" = status ]; then
+  validate_ticket_args || exit 1
+  curl=$(abp_find_curl 2>/dev/null) || { error_json no_curl 'curl 不可用，无法查询反馈进度'; exit 1; }
+  response=$TMP/response.json
+  status=$("$curl" --silent --show-error --location \
+    --connect-timeout 8 --max-time 15 \
+    -H 'X-ABP-Client: abp-feedback/1' \
+    --output "$response" \
+    --write-out '%{http_code}' \
+    -- "${BASE_URL}/status?id=${FEEDBACK_ID}&token=${FEEDBACK_TOKEN}" 2>"$TMP/curl.err")
+  handle_ticket_http_status "$?" "$status" "$response"
+  exit $?
+fi
+
+if [ "$MODE" = reply ]; then
+  validate_ticket_args || exit 1
+  decode_field "$DESC_B64" "$TMP/description.txt" || { error_json invalid_description '补充说明无法解码'; exit 1; }
+  nonws=$("$BB" tr -d '[:space:]' < "$TMP/description.txt" 2>/dev/null | "$BB" wc -c 2>/dev/null | "$BB" tr -d '[:space:]') || nonws=0
+  case "$nonws" in ''|*[!0-9]*) nonws=0 ;; esac
+  [ "$nonws" -ge 2 ] || { error_json description_too_short '补充说明至少 2 个字'; exit 1; }
+  payload=$TMP/reply.json
+  {
+    printf '{"id":"%s","token":"%s","message":"' "$FEEDBACK_ID" "$FEEDBACK_TOKEN"
+    json_escape_file "$TMP/description.txt"
+    printf '"}\n'
+  } > "$payload" || { error_json payload_failed '无法生成补充内容'; exit 1; }
+  check_size || { error_json payload_too_large '补充内容超过上限，请精简'; exit 1; }
+  curl=$(abp_find_curl 2>/dev/null) || { error_json no_curl 'curl 不可用，无法发送补充说明'; exit 1; }
+  response=$TMP/response.json
+  status=$("$curl" --silent --show-error --location \
+    --connect-timeout 8 --max-time 15 \
+    -H 'Content-Type: application/json' \
+    -H 'X-ABP-Client: abp-feedback/1' \
+    --data-binary "@$payload" \
+    --output "$response" \
+    --write-out '%{http_code}' \
+    -- "${BASE_URL}/reply" 2>"$TMP/curl.err")
+  handle_ticket_http_status "$?" "$status" "$response"
+  exit $?
+fi
+
+decode_field "$DESC_B64" "$TMP/description.txt" || {
+  error_json invalid_description '问题描述无法解码'
+  exit 1
+}
+decode_field "$CONTACT_B64" "$TMP/contact.txt" || {
+  error_json invalid_contact '联系方式无法解码'
+  exit 1
+}
+
+nonws=$("$BB" tr -d '[:space:]' < "$TMP/description.txt" 2>/dev/null | "$BB" wc -c 2>/dev/null | "$BB" tr -d '[:space:]') || nonws=0
+case "$nonws" in ''|*[!0-9]*) nonws=0 ;; esac
+[ "$nonws" -ge 6 ] || {
+  error_json description_too_short '问题描述至少 6 个字'
+  exit 1
 }
 
 if [ "$MODE" = export ]; then

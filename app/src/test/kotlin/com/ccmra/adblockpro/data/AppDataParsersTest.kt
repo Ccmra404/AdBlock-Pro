@@ -594,4 +594,24 @@ class AppDataParsersTest {
         assertEquals("开启 IPv6 DNS 阻断回退", AppDataParsers.humanActionTitle("ipv6-dns", "block"))
         assertEquals("关闭 IPv6 DNS 接管", AppDataParsers.humanActionTitle("--set-ipv6-dns", "off"))
     }
+
+    @Test
+    fun parsesFeedbackReplyWithTokenAndThreadStatus() {
+        val tok = "v1.42." + "b".repeat(32)
+        val reply = AppDataParsers.parseFeedbackReply("""{"ok":true,"id":"FB-20270101-0001","reply_token":"$tok"}""")
+        assertNotNull(reply)
+        assertEquals("FB-20270101-0001", reply!!.id)
+        assertEquals(tok, reply.replyToken)
+
+        val statusRaw = """{"ok":true,"id":"FB-20270101-0001","issue_state":"open","remaining_followups":4,"replies":[{"id":9,"role":"dev","body":"已解决","created_at":"2027-01-01T10:00:00Z"},{"id":10,"role":"user","body":"多谢","created_at":"2027-01-01T10:02:00Z"}]}"""
+        val st = AppDataParsers.parseFeedbackThreadStatus(statusRaw)
+        assertNotNull(st)
+        assertEquals("open", st!!.issueState)
+        assertEquals(4, st.remainingFollowups)
+        assertEquals(2, st.replies.size)
+        assertEquals("dev", st.replies[0].role)
+        assertEquals("已解决", st.replies[0].body)
+        assertEquals("user", st.replies[1].role)
+        assertEquals("多谢", st.replies[1].body)
+    }
 }
