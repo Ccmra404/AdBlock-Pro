@@ -17,13 +17,13 @@ func TestQUICRFC9001KeyDerivationVectors(t *testing.T) {
 	wantKey := "1f369613dd76d5467730efcbe3b1a22d"
 	wantIV := "fa044b2f42a3fd3b46fb255c"
 	wantHP := "9f50449e04a0e810283a1e9933adedd2"
-	if got := hex.EncodeToString(key); got != wantKey {
+	if got := hex.EncodeToString(key[:]); got != wantKey {
 		t.Fatalf("quic key = %s, want %s", got, wantKey)
 	}
-	if got := hex.EncodeToString(iv); got != wantIV {
+	if got := hex.EncodeToString(iv[:]); got != wantIV {
 		t.Fatalf("quic iv = %s, want %s", got, wantIV)
 	}
-	if got := hex.EncodeToString(hp); got != wantHP {
+	if got := hex.EncodeToString(hp[:]); got != wantHP {
 		t.Fatalf("quic hp = %s, want %s", got, wantHP)
 	}
 }
@@ -77,12 +77,12 @@ func buildQUICInitialPacket(t *testing.T, ver uint32, dcid []byte, pn uint32, cr
 
 	key, iv, hpKey := deriveQUICClientInitialKeys(salt, dcid, keyLabel, ivLabel, hpLabel)
 	var nonce [12]byte
-	copy(nonce[:], iv)
+	copy(nonce[:], iv[:])
 	for i := 0; i < 8; i++ {
 		nonce[4+i] ^= byte(uint64(pn) >> uint(56-8*i))
 	}
 
-	aeadBlock, err := aes.NewCipher(key)
+	aeadBlock, err := aes.NewCipher(key[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func buildQUICInitialPacket(t *testing.T, ver uint32, dcid []byte, pn uint32, cr
 	pkt := append(append([]byte(nil), hdr...), ciphertext...)
 
 	// Apply RFC 9001 header protection.
-	hpBlock, err := aes.NewCipher(hpKey)
+	hpBlock, err := aes.NewCipher(hpKey[:])
 	if err != nil {
 		t.Fatal(err)
 	}

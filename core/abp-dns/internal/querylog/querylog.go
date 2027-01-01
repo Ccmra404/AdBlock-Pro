@@ -889,7 +889,7 @@ func matchesVerdict(e Entry, verdict Verdict) bool {
 	case VerdictAllowed:
 		return e.Verdict == VerdictAllowed
 	case VerdictWhitelisted:
-		return e.Source != "sni" && e.Verdict != VerdictBlocked && e.Upstream != "rewrite" && e.Rule != ""
+		return e.Source != "sni" && e.Verdict != VerdictBlocked && e.Upstream != "rewrite" && e.Rule != "" && e.Rule != "dns-rebind-guard"
 	case VerdictRewritten:
 		return e.Source != "sni" && e.Verdict != VerdictBlocked && e.Upstream == "rewrite"
 	default:

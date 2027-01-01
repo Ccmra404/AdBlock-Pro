@@ -756,6 +756,9 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 			aCtx, aCancel := context.WithTimeout(context.Background(), s.cfg.Timeout)
 			aResp, aErr := exchangeUpstream(aCtx, upstreamClient, aReq, false)
 			aCancel()
+			if aErr == nil && !s.cfg.DisableRebindGuard {
+				_, _ = sanitizeRebindAnswers(name, aResp)
+			}
 			if aErr == nil && hasARecord(aResp) {
 				if match.Verdict != rules.VerdictAllow {
 					if target, cnameRes := blockedCNAME(engine, clientUID, aResp, q); target != "" {

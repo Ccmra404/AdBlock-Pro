@@ -158,14 +158,20 @@ func extractQUICInitialSNI(p []byte) (string, bool) {
 
 	key, iv, hpKey := deriveQUICClientInitialKeys(salt, dcid, keyLabel, ivLabel, hpLabel)
 
-	hpBlock, err := aes.NewCipher(hpKey)
+	hpBlock, err := aes.NewCipher(hpKey[:])
 	if err != nil {
 		return "", false
 	}
 	var mask [16]byte
 	hpBlock.Encrypt(mask[:], sample)
 
-	hdr := make([]byte, pnOffset+4)
+	var stackHdr [64]byte
+	var hdr []byte
+	if pnOffset+4 <= len(stackHdr) {
+		hdr = stackHdr[:pnOffset+4]
+	} else {
+		hdr = make([]byte, pnOffset+4)
+	}
 	copy(hdr, p[:pnOffset+4])
 	hdr[0] ^= mask[0] & 0x0f
 	pnLen := int(hdr[0]&0x03) + 1
@@ -179,12 +185,12 @@ func extractQUICInitialSNI(p []byte) (string, bool) {
 	}
 
 	var nonce [12]byte
-	copy(nonce[:], iv)
+	copy(nonce[:], iv[:])
 	for i := 0; i < 8; i++ {
 		nonce[4+i] ^= byte(pn >> uint(56-8*i))
 	}
 
-	aeadBlock, err := aes.NewCipher(key)
+	aeadBlock, err := aes.NewCipher(key[:])
 	if err != nil {
 		return "", false
 	}
@@ -192,7 +198,13 @@ func extractQUICInitialSNI(p []byte) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	plaintext, err := gcm.Open(nil, nonce[:], p[pnOffset+pnLen:pktEnd], hdr[:pnOffset+pnLen])
+	ct := p[pnOffset+pnLen : pktEnd]
+	var stackPlain [1536]byte
+	var dst []byte
+	if len(ct) <= len(stackPlain) {
+		dst = stackPlain[:0]
+	}
+	plaintext, err := gcm.Open(dst, nonce[:], ct, hdr[:pnOffset+pnLen])
 	if err != nil {
 		return "", false
 	}
@@ -203,29 +215,33 @@ func extractQUICInitialSNI(p []byte) (string, bool) {
 	return extractSNIFromHandshake(cryptoData)
 }
 
-func deriveQUICClientInitialKeys(salt, dcid []byte, keyLabel, ivLabel, hpLabel string) (key, iv, hp []byte) {
-	initialSecret := hkdfExtractSHA256(salt, dcid)
-	clientSecret := hkdfExpandLabelSHA256(initialSecret, "client in", 32)
-	key = hkdfExpandLabelSHA256(clientSecret, keyLabel, 16)
-	iv = hkdfExpandLabelSHA256(clientSecret, ivLabel, 12)
-	hp = hkdfExpandLabelSHA256(clientSecret, hpLabel, 16)
+func deriveQUICClientInitialKeys(salt, dcid []byte, keyLabel, ivLabel, hpLabel string) (key [16]byte, iv [12]byte, hp [16]byte) {
+	var initialSecret, clientSecret, digest [32]byte
+	hkdfExtractSHA256(salt, dcid, initialSecret[:])
+	hkdfExpandLabelSHA256(initialSecret[:], "client in", 32, clientSecret[:])
+	hkdfExpandLabelSHA256(clientSecret[:], keyLabel, 16, digest[:])
+	copy(key[:], digest[:16])
+	hkdfExpandLabelSHA256(clientSecret[:], ivLabel, 12, digest[:])
+	copy(iv[:], digest[:12])
+	hkdfExpandLabelSHA256(clientSecret[:], hpLabel, 16, digest[:])
+	copy(hp[:], digest[:16])
 	return key, iv, hp
 }
 
-func hkdfExtractSHA256(salt, ikm []byte) []byte {
+func hkdfExtractSHA256(salt, ikm, out []byte) {
 	mac := hmac.New(sha256.New, salt)
 	mac.Write(ikm)
-	return mac.Sum(nil)
+	mac.Sum(out[:0])
 }
 
 // hkdfExpandLabelSHA256 implements TLS 1.3 / RFC 9001 HKDF-Expand-Label for
 // outputs <= 32 bytes (single SHA-256 HMAC block).
-func hkdfExpandLabelSHA256(secret []byte, label string, length int) []byte {
-	fullLabel := "tls13 " + label
+func hkdfExpandLabelSHA256(secret []byte, label string, length int, out []byte) []byte {
 	var info [64]byte
 	binary.BigEndian.PutUint16(info[0:2], uint16(length))
-	info[2] = byte(len(fullLabel))
-	n := 3 + copy(info[3:], fullLabel)
+	info[2] = byte(6 + len(label))
+	copy(info[3:], "tls13 ")
+	n := 9 + copy(info[9:], label)
 	info[n] = 0 // empty context
 	n++
 	info[n] = 1 // HKDF-Expand counter = 0x01
@@ -233,7 +249,7 @@ func hkdfExpandLabelSHA256(secret []byte, label string, length int) []byte {
 
 	mac := hmac.New(sha256.New, secret)
 	mac.Write(info[:n])
-	return mac.Sum(nil)[:length]
+	return mac.Sum(out[:0])[:length]
 }
 
 // readQUICVarInt decodes an RFC 9000 Section 16 variable-length integer.

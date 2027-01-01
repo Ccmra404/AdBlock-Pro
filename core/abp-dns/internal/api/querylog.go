@@ -116,6 +116,8 @@ func queryLogEntryToJSON(entry querylog.Entry) queryLogEntryJSON {
 		out.Reason = "FilteredBlackList"
 	case entry.Upstream == "rewrite":
 		out.Reason = "Rewrite"
+	case entry.Rule == "dns-rebind-guard":
+		out.Reason = "NotFilteredNotFound"
 	case entry.Verdict != querylog.VerdictBlocked && entry.Rule != "":
 		out.Reason = "NotFilteredWhiteList"
 	default:

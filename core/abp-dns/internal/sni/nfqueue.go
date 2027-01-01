@@ -163,14 +163,43 @@ func nfQueueConfigFlags(queue uint16, mask, flags uint32) []byte {
 	return msg
 }
 
+const (
+	nfVerdictPlainLen = nlmsgHdrLen + nfGenMsgLen + 12 // nfqaVerdictHdr (4+8)
+	nfVerdictMarkLen  = nfVerdictPlainLen + 8          // + nfqaMark (4+4)
+)
+
+func encodeNFVerdict(dst []byte, queue uint16, packetID uint32, verdict uint32, mark uint32, withMark bool) int {
+	total := nfVerdictPlainLen
+	if withMark {
+		total = nfVerdictMarkLen
+	}
+	clear(dst[:total])
+	binary.NativeEndian.PutUint32(dst[0:4], uint32(total))
+	binary.NativeEndian.PutUint16(dst[4:6], nfMessageType(nfqnlMsgVerdict))
+	binary.NativeEndian.PutUint16(dst[6:8], nlmFRequest)
+	binary.NativeEndian.PutUint32(dst[8:12], nextNFSequence())
+	dst[nlmsgHdrLen] = nfAFUnspec
+	dst[nlmsgHdrLen+1] = nfnetlinkV0
+	binary.BigEndian.PutUint16(dst[nlmsgHdrLen+2:nlmsgHdrLen+4], queue)
+
+	off := nlmsgHdrLen + nfGenMsgLen
+	binary.NativeEndian.PutUint16(dst[off:off+2], 12)
+	binary.NativeEndian.PutUint16(dst[off+2:off+4], nfqaVerdictHdr)
+	binary.BigEndian.PutUint32(dst[off+4:off+8], verdict)
+	binary.BigEndian.PutUint32(dst[off+8:off+12], packetID)
+	if withMark {
+		off += 12
+		binary.NativeEndian.PutUint16(dst[off:off+2], 8)
+		binary.NativeEndian.PutUint16(dst[off+2:off+4], nfqaMark)
+		binary.BigEndian.PutUint32(dst[off+4:off+8], mark)
+	}
+	return total
+}
+
 // nfVerdictMessage accepts or drops one queued packet.
 func nfVerdictMessage(queue uint16, packetID uint32, verdict uint32) []byte {
-	body := nfGenMsg(nfAFUnspec, queue)
-	hdr := binary.BigEndian.AppendUint32(nil, verdict)
-	hdr = binary.BigEndian.AppendUint32(hdr, packetID)
-	body = appendNFAttr(body, nfqaVerdictHdr, hdr)
-	msg := nfHeader(nfMessageType(nfqnlMsgVerdict), nlmFRequest, nextNFSequence(), len(body))
-	copy(msg[nlmsgHdrLen:], body)
+	msg := make([]byte, nfVerdictPlainLen)
+	encodeNFVerdict(msg, queue, packetID, verdict, 0, false)
 	return msg
 }
 
@@ -178,13 +207,8 @@ func nfVerdictMessage(queue uint16, packetID uint32, verdict uint32) []byte {
 // blocked packets accepted out of mangle/OUTPUT are immediately rejected with
 // TCP RST / ICMP unreachable in filter/OUTPUT without modifying allowed skb marks.
 func nfVerdictMarkMessage(queue uint16, packetID uint32, verdict uint32, mark uint32) []byte {
-	body := nfGenMsg(nfAFUnspec, queue)
-	hdr := binary.BigEndian.AppendUint32(nil, verdict)
-	hdr = binary.BigEndian.AppendUint32(hdr, packetID)
-	body = appendNFAttr(body, nfqaVerdictHdr, hdr)
-	body = appendNFAttr(body, nfqaMark, binary.BigEndian.AppendUint32(nil, mark))
-	msg := nfHeader(nfMessageType(nfqnlMsgVerdict), nlmFRequest, nextNFSequence(), len(body))
-	copy(msg[nlmsgHdrLen:], body)
+	msg := make([]byte, nfVerdictMarkLen)
+	encodeNFVerdict(msg, queue, packetID, verdict, mark, true)
 	return msg
 }
 
