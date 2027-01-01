@@ -353,4 +353,31 @@ test('sni_block toggle is capability-gated in WebUI and wired through scripts', 
   assert.match(backup, /\^sni_block=\(on\|off\)\$/);
   const diag = readFileSync(new URL('../scripts/diag-export.sh', import.meta.url), 'utf8');
   assert.match(diag, /dns_policy_sni_block=/);
+  assert.match(diag, /log##\*\/\}" = "bin\.log"/);
+});
+
+test('enable-sni-nfqueue appends after ADGUARD_SNI_BLK so observation never shadows SNI blocking', t => {
+  const f = fixture(t);
+  assert.equal(f.run('enable-sni-block').status, 0);
+  const obs = f.run('enable-sni-nfqueue');
+  assert.equal(obs.status, 0, obs.stderr);
+  const state = f.read();
+  assert.deepEqual(state['mangle:OUTPUT'], ['-j ADGUARD_SNI_BLK', '-j ADGUARD_SNI_OBS']);
+  assert.deepEqual(state['ip6:mangle:OUTPUT'], ['-j ADGUARD_SNI_BLK', '-j ADGUARD_SNI_OBS']);
+});
+
+test('iptables.sh disable fails non-zero when disable_sni_block fails and uninstall checks new chains', t => {
+  assert.match(original, /disable_sni_block >\/dev\/null 2>&1 \|\| disable_rc=1/);
+  assert.match(original, /disable_sni_nfqueue >\/dev\/null 2>&1 \|\| disable_rc=1/);
+  const uninstall = readFileSync(new URL('../uninstall.sh', import.meta.url), 'utf8');
+  for (const chain of ['ADGUARD_TPROXY_DNS', 'ADGUARD_SNI_BLK', 'ADGUARD_SNI_REJ', 'ADGUARD_SNI_OBS']) {
+    assert.ok(uninstall.includes(chain), `uninstall.sh must verify ${chain} is absent`);
+  }
+  assert.match(vpnCompat, /main_takeover_absent\(\)/);
+  assert.match(vpnCompat, /disable_takeover_firewall/);
+  assert.match(vpnCompat, /our_core_port_3000_allowed/);
+  const webuiJob = readFileSync(new URL('../webui-job.sh', import.meta.url), 'utf8');
+  assert.match(webuiJob, /httpdns\|ipv6-dns\|sni-block\) loggable=1/);
+  const backup = readFileSync(new URL('../scripts/config-backup.sh', import.meta.url), 'utf8');
+  assert.match(backup, /rm -f "\$AGH\/warm-cache\.bin"/);
 });

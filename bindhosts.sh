@@ -2174,6 +2174,10 @@ set_httpdns() {
   ' "$AGH/settings.conf" > "$httpdns_tmp" &&
     chmod 600 "$httpdns_tmp" && mv -f "$httpdns_tmp" "$AGH/settings.conf" ||
     { rm -f "$httpdns_tmp"; echo '[!] Cannot save the HTTPDNS fallback setting.' >&2; return 1; }
+  if pause_active; then
+    echo "[+] HTTPDNS fast fallback $mode (paused during VPN/Wi-Fi bypass)."
+    return 0
+  fi
   read_redirect_state
   if [ "$redirected" = 1 ]; then
     "$BB" sh "$AGH/scripts/iptables.sh" enable || {
@@ -2184,8 +2188,20 @@ set_httpdns() {
   echo "[+] HTTPDNS fast fallback $mode."
 }
 
+pause_active() {
+  local vpn_compat vpn_state wifi_state
+  vpn_compat=$(cat "$STATE/vpn-compat" 2>/dev/null)
+  vpn_state=$(cat "$STATE/vpn-compat-state" 2>/dev/null)
+  wifi_state=$(cat "$AGH/run/wifi-pause" 2>/dev/null)
+  case "$wifi_state" in wifi|resume_wait|error) return 0 ;; esac
+  if [ "$vpn_compat" != off ]; then
+    case "$vpn_state" in vpn|netproxy_tun|netproxy_ebpf|unknown|resume_wait|error) return 0 ;; esac
+  fi
+  return 1
+}
+
 set_sni_block() {
-  local mode=$1 sni_tmp
+  local mode=$1 sni_tmp sni_bak
   case "$mode" in on|off) ;; *) echo '[!] Expected on or off.' >&2; return 1 ;; esac
   [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; return 1; }
   if [ "$mode" = on ]; then
@@ -2195,6 +2211,8 @@ set_sni_block() {
     }
   fi
   sni_tmp=$AGH/settings.conf.tmp.$$
+  sni_bak=$AGH/settings.conf.bak.$$
+  cp -p "$AGH/settings.conf" "$sni_bak" 2>/dev/null || sni_bak=''
   "$BB" awk -v value="$mode" '
     BEGIN { done=0 }
     /^[[:blank:]]*sni_block=/ { if (!done) { print "sni_block=" value; done=1 }; next }
@@ -2202,22 +2220,28 @@ set_sni_block() {
     END { if (!done) print "sni_block=" value }
   ' "$AGH/settings.conf" > "$sni_tmp" &&
     chmod 600 "$sni_tmp" && mv -f "$sni_tmp" "$AGH/settings.conf" ||
-    { rm -f "$sni_tmp"; echo '[!] Cannot save the SNI anti-bypass setting.' >&2; return 1; }
-  read_redirect_state
+    { rm -f "$sni_tmp" "$sni_bak"; echo '[!] Cannot save the SNI anti-bypass setting.' >&2; return 1; }
   if [ "$mode" = on ]; then
-    if [ "$redirected" = 1 ]; then
-      if ! native_api_post /sni-block '{"enabled":true}' 8 >/dev/null 2>&1; then
-        echo '[!] SNI setting saved, but DNS core did not enable /api/v1/sni-block.' >&2
-        return 1
-      fi
-      if ! "$BB" sh "$AGH/scripts/iptables.sh" enable-sni-block >/dev/null 2>&1; then
-        native_api_post /sni-block '{"enabled":false}' 5 >/dev/null 2>&1 || true
-        echo '[!] SNI setting saved, but applying firewall rules failed.' >&2
-        return 1
+    if ! pause_active; then
+      read_redirect_state
+      if [ "$redirected" = 1 ]; then
+        if ! native_api_post /sni-block '{"enabled":true}' 8 >/dev/null 2>&1; then
+          [ -n "$sni_bak" ] && mv -f "$sni_bak" "$AGH/settings.conf" 2>/dev/null || rm -f "$sni_bak"
+          echo '[!] DNS 核心未响应 SNI 开启请求，已保留原设置。' >&2
+          return 1
+        fi
+        if ! "$BB" sh "$AGH/scripts/iptables.sh" enable-sni-block >/dev/null 2>&1; then
+          native_api_post /sni-block '{"enabled":false}' 5 >/dev/null 2>&1 || true
+          [ -n "$sni_bak" ] && mv -f "$sni_bak" "$AGH/settings.conf" 2>/dev/null || rm -f "$sni_bak"
+          echo '[!] SNI 防火墙规则安装失败，已恢复原设置。' >&2
+          return 1
+        fi
       fi
     fi
+    rm -f "$sni_bak"
     echo '[+] Zero-MitM SNI/QUIC anti-bypass enabled.'
   else
+    rm -f "$sni_bak"
     "$BB" sh "$AGH/scripts/iptables.sh" disable-sni-block >/dev/null 2>&1 || true
     native_api_post /sni-block '{"enabled":false}' 5 >/dev/null 2>&1 || true
     echo '[+] Zero-MitM SNI/QUIC anti-bypass disabled.'
@@ -2268,6 +2292,10 @@ set_ipv6_dns() {
       return 1
     }
   else
+    if pause_active; then
+      echo "[+] IPv6 DNS mode set to $mode (paused during VPN/Wi-Fi bypass)."
+      return 0
+    fi
     read_redirect_state
     if [ "$redirected" = 1 ]; then
       "$BB" sh "$AGH/scripts/iptables.sh" enable || {
@@ -2432,14 +2460,17 @@ case "$1" in
     "$AGH/scripts/tool.sh" stop || exit 1
     "$AGH/scripts/tool.sh" start
     ;;
-  --set-httpdns)
-    set_httpdns "$2" || exit 1
-    ;;
-  --set-sni-block)
-    set_sni_block "$2" || exit 1
-    ;;
-  --set-ipv6-dns)
-    set_ipv6_dns "$2" || exit 1
+  --set-httpdns|--set-sni-block|--set-ipv6-dns)
+    if [ "${ABP_DNS_TRANSITION_LOCKED:-0}" != 1 ] && [ -n "${STATE:-}" ] &&
+       { command -v flock >/dev/null 2>&1 || "$BB" flock --version >/dev/null 2>&1; }; then
+      export ABP_DNS_TRANSITION_LOCKED=1
+      exec "$BB" flock "$STATE/dns-transition.lock" "$BB" sh "$0" "$@"
+    fi
+    case "$1" in
+      --set-httpdns) set_httpdns "$2" || exit 1 ;;
+      --set-sni-block) set_sni_block "$2" || exit 1 ;;
+      --set-ipv6-dns) set_ipv6_dns "$2" || exit 1 ;;
+    esac
     ;;
   --observe) observe_capture "$2" "$3" "${4:-}" ;;
   --sni-observe)

@@ -26,16 +26,16 @@ fi
 # A successful helper exit is not enough if an owned jump survived cleanup.
 # Only a successfully read OUTPUT snapshot can prove that no owned jump remains.
 verify_no_jump() {
-  local command=$1 table=$2 chain=$3 snapshot rule policy=0 present=0
-  if ! snapshot=$("$command" -w 5 -t "$table" -S OUTPUT 2>&1); then
-    # Optional IPv6 tables can be genuinely unsupported; generic errors (even
-    # exit 1) and missing binaries do not prove the absence of legacy rules.
-    if [ "$command" = ip6tables ]; then
+  local command=$1 table=$2 chain=$3 builtin=${4:-OUTPUT} snapshot rule policy=0 present=0
+  if ! snapshot=$("$command" -w 5 -t "$table" -S "$builtin" 2>&1); then
+    # Optional IPv6 or mangle tables can be genuinely unsupported; generic
+    # errors (even exit 1) and missing binaries do not prove absence.
+    if [ "$command" = ip6tables ] || [ "$table" = mangle ]; then
       case "$snapshot" in
-        *"-A OUTPUT "*) ;;
-        *"can't initialize ip6tables table "*": Table does not exist"* | \
-        *"can't initialize ip6tables table "*": Address family not supported by protocol"* | \
-        *"can't initialize ip6tables table "*": Protocol not supported"*) return 0 ;;
+        *"-A $builtin "*) ;;
+        *"can't initialize "*" table "*": Table does not exist"* | \
+        *"can't initialize "*" table "*": Address family not supported by protocol"* | \
+        *"can't initialize "*" table "*": Protocol not supported"*) return 0 ;;
       esac
     fi
     echo "[AdBlock Pro] Cannot verify DNS firewall state: $chain; keeping runtime." >&2
@@ -43,8 +43,8 @@ verify_no_jump() {
   fi
   while IFS= read -r rule; do
     case "$rule" in
-      '-P OUTPUT ACCEPT'|'-P OUTPUT DROP') [ "$policy" = 0 ] || return 1; policy=1 ;;
-      '-A OUTPUT '*)
+      "-P $builtin ACCEPT"|"-P $builtin DROP") [ "$policy" = 0 ] || return 1; policy=1 ;;
+      "-A $builtin "*)
         case "$rule" in
           *" -j $chain"|*" --jump $chain"|*" -g $chain"|*" --goto $chain") present=1 ;;
         esac ;;
@@ -67,9 +67,16 @@ command -v iptables >/dev/null 2>&1 || {
   exit 1
 }
 verify_no_jump iptables nat ADGUARD_REDIRECT_DNS || exit 1
+verify_no_jump iptables mangle ADGUARD_TPROXY_DNS PREROUTING || exit 1
+verify_no_jump iptables mangle ADGUARD_SNI_BLK || exit 1
+verify_no_jump iptables filter ADGUARD_SNI_REJ || exit 1
+verify_no_jump iptables mangle ADGUARD_SNI_OBS || exit 1
 # Explicitly unsupported IPv6 tables do not prevent safe IPv4-only uninstall.
 verify_no_jump ip6tables nat ADGUARD_REDIRECT_DNS6 || exit 1
 verify_no_jump ip6tables filter ADGUARD_BLOCK_DNS || exit 1
+verify_no_jump ip6tables mangle ADGUARD_SNI_BLK || exit 1
+verify_no_jump ip6tables filter ADGUARD_SNI_REJ || exit 1
+verify_no_jump ip6tables mangle ADGUARD_SNI_OBS || exit 1
 if [ -L "$AGH_DIR" ]; then
   echo '[AdBlock Pro] Runtime directory is a symlink; keeping files.' >&2
   exit 1

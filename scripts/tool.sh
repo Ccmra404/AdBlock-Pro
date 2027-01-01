@@ -499,6 +499,7 @@ start_adguardhome() {
   takeover=$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null)
   if [ "$enable_iptables" != true ] || [ "$takeover" = off ]; then
     # A preference change must also remove leftovers from older boots.
+    rm -f /data/adb/bindhosts_personal/sni-observe 2>/dev/null || true
     "$SCRIPT_DIR/iptables.sh" disable || {
       log "Could not remove stale DNS redirection" "无法移除旧 DNS 重定向"
       return 1

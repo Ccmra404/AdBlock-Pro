@@ -217,7 +217,7 @@ case "$1" in
   code=$?
   printf '%s\n' "$result"
   case "$2" in
-   add-whitelist|add-blacklist|remove-whitelist|remove-blacklist|import-lists|import-personal|export-rules|auto-update|autostart|vpn-compat|notice|per-app-tproxy|set-mode|set-source|add-source|remove-source|rename-source|edit-source|app-filter-set|httpdns|ipv6-dns) loggable=1 ;;
+   add-whitelist|add-blacklist|remove-whitelist|remove-blacklist|import-lists|import-personal|export-rules|auto-update|autostart|vpn-compat|notice|per-app-tproxy|set-mode|set-source|add-source|remove-source|rename-source|edit-source|app-filter-set|httpdns|ipv6-dns|sni-block) loggable=1 ;;
    *) loggable=0 ;;
   esac
   case "$event_id" in ''|*[!0-9]*) loggable=0 ;; esac

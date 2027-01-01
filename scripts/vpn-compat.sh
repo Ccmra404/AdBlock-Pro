@@ -41,6 +41,16 @@ FIREWALL=$AGH_DIR/scripts/iptables.sh
 # Experimental SNI observation must never survive a DNS pause. iptables.sh
 # disable already removes it, but pause paths call this first so a partial
 # disable failure cannot leave ADGUARD_SNI_OBS behind.
+# Check whether our own abp-dns owns port 3000 before falling back to Basic Auth over HTTP.
+our_core_port_3000_allowed() {
+  local pid
+  [ -r "$AGH_DIR/bin/agh.pid" ] || return 1
+  pid=$(cat "$AGH_DIR/bin/agh.pid" 2>/dev/null)
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ -r "$PROC_ROOT/$pid/cmdline" ] || return 1
+  "$BB" tr '\000' ' ' < "$PROC_ROOT/$pid/cmdline" | "$BB" grep -Fq "$AGH_DIR/bin/abp-dns"
+}
+
 sni_block_api_post() {
   local payload=$1 sock curl_bin auth url
   sock=${ABP_CONTROL_SOCK:-$AGH_DIR/run/abp-dns.sock}
@@ -53,6 +63,7 @@ sni_block_api_post() {
         -X POST --data-binary "$payload" "http://localhost/api/v1/sni-block" >/dev/null 2>&1
       return $?
     fi
+    our_core_port_3000_allowed || return 1
     [ -r "$AGH_DIR/admin.auth" ] || return 1
     auth=$(cat "$AGH_DIR/admin.auth" 2>/dev/null) || return 1
     "$curl_bin" --noproxy '*' --basic --silent --fail --connect-timeout 1 --max-time 3 \
@@ -67,6 +78,27 @@ sni_firewall_cleanup() {
   "$BB" sh "$FIREWALL" disable-sni-block >/dev/null 2>&1 || true
   "$BB" sh "$FIREWALL" disable-sni-nfqueue >/dev/null 2>&1 || true
   sni_block_api_post '{"enabled":false}' >/dev/null 2>&1 || true
+}
+
+# Cleanup SNI firewall rules AND notify abp-dns whenever DNS takeover is torn
+# down while abp-dns keeps running (e.g. takeover OFF or Wi-Fi pause).
+disable_takeover_firewall() {
+  local rc=0
+  "$BB" sh "$FIREWALL" disable || rc=1
+  if [ -f "$STATE_DIR/sni-observe" ]; then
+    rm -f "$STATE_DIR/sni-observe" 2>/dev/null || true
+    # Best-effort notify /sni-observe off over UDS if available.
+    if [ -S "${ABP_CONTROL_SOCK:-$AGH_DIR/run/abp-dns.sock}" ]; then
+      for curl_bin in "${CURL:-}" "${ABP_CURL:-}" /data/adb/adblockpro/bin/curl /system/bin/curl "$(command -v curl 2>/dev/null)"; do
+        [ -n "$curl_bin" ] && [ -x "$curl_bin" ] || continue
+        "$curl_bin" --unix-socket "${ABP_CONTROL_SOCK:-$AGH_DIR/run/abp-dns.sock}" --noproxy '*' \
+          --silent --connect-timeout 1 --max-time 2 -H 'Content-Type: application/json' \
+          -X POST --data-binary '{"enabled":false}' "http://localhost/api/v1/sni-observe" >/dev/null 2>&1 || true
+        break
+      done
+    fi
+  fi
+  return "$rc"
 }
 
 # Re-arm optional zero-MitM SNI/QUIC enforcement after DNS takeover is active.
@@ -127,6 +159,13 @@ clear_wifi_pause() {
 # Strictly confirm the module redirect chain is gone before skipping a rebuild.
 firewall_absent() {
   "$BB" sh "$FIREWALL" status >/dev/null 2>&1
+  [ $? -eq 1 ]
+}
+
+# Strictly confirm main IPv4 DNS takeover (REDIRECT or TPROXY) is absent,
+# ignoring auxiliary chains (e.g. SNI_BLK / HTTPDNS) that must not block recovery.
+main_takeover_absent() {
+  "$BB" sh "$FIREWALL" status-ipv4 >/dev/null 2>&1
   [ $? -eq 1 ]
 }
 
@@ -954,12 +993,12 @@ apply_redirect() {
   # 3 so callers can distinguish "left paused" from a firewall failure.
   case "$(wifi_state)" in
     wifi|resume_wait)
-      firewall_absent || "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
+      firewall_absent || disable_takeover_firewall >/dev/null 2>&1 || true
       describe_safely wifi
       return 3
       ;;
     error)
-      firewall_absent || "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
+      firewall_absent || disable_takeover_firewall >/dev/null 2>&1 || true
       describe_safely error
       return 3
       ;;
@@ -967,7 +1006,7 @@ apply_redirect() {
   case "${enable_iptables:-true}" in
     true) ;;
     false)
-      "$BB" sh "$FIREWALL" disable || { describe_safely error; return 1; }
+      disable_takeover_firewall || { describe_safely error; return 1; }
       clear_pause scope
       describe_safely off
       return 0 ;;
@@ -1027,7 +1066,7 @@ watch() {
     previous=$(current_state)
     wifi_previous=$(wifi_state)
     if [ "$("$BB" sh "$FIREWALL" status 2>/dev/null)" != absent ]; then
-      "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || { describe_safely error; exit 1; }
+      disable_takeover_firewall >/dev/null 2>&1 || { describe_safely error; exit 1; }
     fi
     clear_pause takeover-off
     if [ "$previous" != none ] || [ "$wifi_previous" != none ]; then describe_safely off; fi
@@ -1098,7 +1137,7 @@ set_mode() {
           apply_redirect manual || true
           ;;
         ready)
-          if firewall_absent; then
+          if main_takeover_absent; then
             apply_redirect manual || true
           fi
           ;;
@@ -1130,7 +1169,7 @@ set_takeover() {
     # Persist explicit user intent first. If firewall cleanup transiently
     # fails, watch() will keep retrying cleanup and must never auto-resume.
     write_atomic "$STATE_DIR/dns-takeover" off || return 1
-    "$BB" sh "$FIREWALL" disable || { write_atomic "$STATE_FILE" error || true; describe_safely error; return 1; }
+    disable_takeover_firewall || { write_atomic "$STATE_FILE" error || true; describe_safely error; return 1; }
     clear_pause takeover-off
     describe_safely off
     echo '[+] DNS redirection disabled; AdGuard Home remains available.'
@@ -1177,7 +1216,7 @@ refresh() {
   firewall_enabled=${enable_iptables:-true}
   if [ "$takeover" != on ] || [ "$firewall_enabled" != true ] ||
      module_disabled_or_removed || ! core_ready; then
-    "$BB" sh "$FIREWALL" disable || { describe_safely error; return 1; }
+    disable_takeover_firewall || { describe_safely error; return 1; }
     [ "$takeover" != unknown ] || { describe_safely error; echo '[!] DNS 接管偏好无法读取；未启用重定向。' >&2; return 1; }
     case "$firewall_enabled" in true|false) ;; *) describe_safely error; echo '[!] DNS 防火墙设置无效；未启用重定向。' >&2; return 1 ;; esac
     clear_pause scope
