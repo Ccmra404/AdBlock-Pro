@@ -84,3 +84,12 @@ test('missing credentials or curl skip the cache clear silently', t => {
   assert.equal(noCurlResult.status, 0, noCurlResult.stderr);
   assert.equal(noCurlResult.stdout.trim(), 'rc=0');
 });
+
+test('apply_redirect preserves warm cache on clean start while clearing on VPN/Wi-Fi resume', () => {
+  const applyStart = source.indexOf('apply_redirect() {');
+  const applyEnd = source.indexOf('\nstart_guard() {', applyStart);
+  assert.ok(applyStart > 0 && applyEnd > applyStart);
+  const body = source.slice(applyStart, applyEnd);
+  assert.match(body, /\[\s*"\$\{1:-\}"\s*=\s*start\s*\]\s*\|\|\s*silent_cache_clear/);
+  assert.match(source, /start-redirect\)\s*apply_redirect start\s*;;/);
+});

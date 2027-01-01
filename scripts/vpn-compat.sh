@@ -948,7 +948,9 @@ apply_redirect() {
     describe_safely error
     return 1
   }
-  silent_cache_clear
+  # Preserve the warm DNS cache snapshot just restored on a clean start; clear
+  # only when resuming after a VPN/Wi-Fi/network transition or manual recovery.
+  [ "${1:-}" = start ] || silent_cache_clear
   clear_pause "${1:-auto}"
   describe_safely active
 }
