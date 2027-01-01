@@ -88,4 +88,16 @@ class DomainOriginStoreTest {
         assertEquals("来源：酷安 · 测试|应用=100\t换行\n完毕%25", formatDomainOriginsSummary(decoded["ads.example.com"].orEmpty()))
         assertNull(formatDomainOriginsSummary(emptyList()))
     }
+
+    @Test
+    fun extractDistinctOriginApps_dedupesAcrossDomainsAndRespectsMax() {
+        val coolapk = app("com.coolapk.market", "酷安")
+        val weibo = app("com.sina.weibo", "微博")
+        var map = recordDomainOrigins(emptyMap(), listOf("a.example.com", "b.example.com"), coolapk)
+        map = recordDomainOrigins(map, listOf("b.example.com", "c.example.com"), weibo)
+
+        val apps = extractDistinctOriginApps(listOf("A.EXAMPLE.COM.", "b.example.com", "other.example.com"), map)
+        assertEquals(listOf("com.coolapk.market", "com.sina.weibo"), apps.map { it.packageName })
+        assertEquals(1, extractDistinctOriginApps(listOf("a.example.com", "b.example.com"), map, maxApps = 1).size)
+    }
 }

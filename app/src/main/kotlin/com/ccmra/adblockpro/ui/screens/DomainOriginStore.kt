@@ -88,6 +88,26 @@ internal fun formatDomainOriginsSummary(origins: List<DomainOrigin>): String? {
     return "来源：$joined"
 }
 
+internal fun extractDistinctOriginApps(
+    domains: Collection<String>,
+    domainOrigins: Map<String, List<DomainOrigin>>,
+    maxApps: Int = 12,
+): List<DomainOrigin> {
+    if (domains.isEmpty() || domainOrigins.isEmpty() || maxApps <= 0) return emptyList()
+    val seen = HashSet<String>()
+    val out = ArrayList<DomainOrigin>()
+    for (raw in domains) {
+        val list = domainOrigins[AppDataParsers.normalizeDomain(raw)].orEmpty()
+        for (origin in list) {
+            if (seen.add(origin.packageName)) {
+                out.add(origin)
+                if (out.size >= maxApps) return out
+            }
+        }
+    }
+    return out
+}
+
 internal fun encodeDomainOrigins(origins: Map<String, List<DomainOrigin>>): String {
     if (origins.isEmpty()) return ""
     val sb = StringBuilder()

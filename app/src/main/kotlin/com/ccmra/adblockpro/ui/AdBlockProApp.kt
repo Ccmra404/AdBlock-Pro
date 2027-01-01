@@ -109,6 +109,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ccmra.adblockpro.data.ActionResult
@@ -351,6 +352,18 @@ fun AdBlockProApp(
         }
     }
 
+    fun maybeAutoRefreshFeedbackHistory() {
+        val hasOpenTracked = feedbackTickets.any { it.replyToken.isNotBlank() && it.issueState != "closed" }
+        if (hasOpenTracked && System.currentTimeMillis() - lastFeedbackAutoRefreshMs >= 15 * 60_000L) {
+            refreshFeedbackHistory(markRead = false, showEmptyToast = false)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        delay(2_500L)
+        maybeAutoRefreshFeedbackHistory()
+    }
+
     fun openExternalUrl(url: String) {
         if (!url.startsWith("https://")) return
         try {
@@ -572,10 +585,7 @@ fun AdBlockProApp(
             }
             MainTab.SETTINGS -> {
                 refreshOverview()
-                val hasOpenTracked = feedbackTickets.any { it.replyToken.isNotBlank() && it.issueState != "closed" }
-                if (hasOpenTracked && System.currentTimeMillis() - lastFeedbackAutoRefreshMs >= 15 * 60_000L) {
-                    refreshFeedbackHistory(markRead = false, showEmptyToast = false)
-                }
+                maybeAutoRefreshFeedbackHistory()
             }
             MainTab.LOGS -> refreshLogs()
         }
@@ -1556,7 +1566,7 @@ fun AdBlockProApp(
                                     NavigationRailItem(
                                         selected = selected,
                                         onClick = { currentTab = tab },
-                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        icon = { NavTabIcon(tab, unreadFeedbackReplies) },
                                         label = { Text(tab.label, maxLines = 1) },
                                         colors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = tokens.onAccentContainer,
@@ -1618,6 +1628,7 @@ fun AdBlockProApp(
                         if (!hideBottomBar) {
                             MiuixFloatingBottomBar(
                                 currentTab = currentTab,
+                                unreadFeedbackReplies = unreadFeedbackReplies,
                                 onSelectTab = { currentTab = it },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -1646,7 +1657,7 @@ fun AdBlockProApp(
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { currentTab = tab },
-                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        icon = { NavTabIcon(tab, unreadFeedbackReplies) },
                                         label = {
                                             Text(
                                                 text = when (tab) {
@@ -1722,8 +1733,49 @@ private fun KeepAliveTabHost(
 }
 
 @Composable
+private fun NavTabIcon(
+    tab: MainTab,
+    unreadFeedbackReplies: Int,
+    tint: Color? = null,
+    size: Dp = 24.dp,
+) {
+    val showDot = tab == MainTab.SETTINGS && unreadFeedbackReplies > 0
+    val iconContent: @Composable () -> Unit = {
+        if (tint != null) {
+            Icon(
+                imageVector = tab.icon,
+                contentDescription = tab.label,
+                tint = tint,
+                modifier = Modifier.size(size),
+            )
+        } else {
+            Icon(
+                imageVector = tab.icon,
+                contentDescription = tab.label,
+                modifier = Modifier.size(size),
+            )
+        }
+    }
+    if (!showDot) {
+        iconContent()
+        return
+    }
+    BadgedBox(
+        badge = {
+            Badge(
+                modifier = Modifier.size(7.dp),
+                containerColor = LocalAppTokens.current.red,
+            )
+        },
+    ) {
+        iconContent()
+    }
+}
+
+@Composable
 private fun MiuixFloatingBottomBar(
     currentTab: MainTab,
+    unreadFeedbackReplies: Int,
     onSelectTab: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1792,11 +1844,11 @@ private fun MiuixFloatingBottomBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
+                        NavTabIcon(
+                            tab = tab,
+                            unreadFeedbackReplies = unreadFeedbackReplies,
                             tint = contentColor,
-                            modifier = Modifier.size(20.dp),
+                            size = 20.dp,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
