@@ -329,11 +329,12 @@ case "$1" in
  start)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-ipv6-dns|--set-httpdns|--set-sni-block|clear-app-cache) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-sni-block|--set-ipv6-dns|--set-httpdns|clear-app-cache) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)(:(off|ipv4_preferred|nodata_all)(:(on|off))?)?$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
-  case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns|--set-sni-block) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  if [ "$3" = --set-sni-block ]; then case "$4" in on|off) ;; *) exit 1;; esac; fi
   if [ "$3" = --set-ipv6-dns ]; then case "$4" in off|redirect|block) ;; *) exit 1;; esac; fi
   if [ "$3" = --observe ]; then case "$4" in 5|10|15|30|60|90) ;; *) exit 1;; esac; fi
   if [ "$3" = --rollback-history ]; then echo "$4" | "$BB" grep -Eq '^[0-9]{14}-[0-9]+$' || exit 1; fi
@@ -357,11 +358,12 @@ case "$1" in
  worker)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-ipv6-dns|--set-httpdns|--set-sni-block|clear-app-cache) ;; *) exit 1;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-sni-block|--set-ipv6-dns|--set-httpdns|clear-app-cache) ;; *) exit 1;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)(:(off|ipv4_preferred|nodata_all)(:(on|off))?)?$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
-  case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns|--set-sni-block) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  if [ "$3" = --set-sni-block ]; then case "$4" in on|off) ;; *) exit 1;; esac; fi
   if [ "$3" = --set-ipv6-dns ]; then case "$4" in off|redirect|block) ;; *) exit 1;; esac; fi
   if [ "$3" = --observe ]; then case "$4" in 5|10|15|30|60|90) ;; *) exit 1;; esac; fi
   # Serialize privileged mutations from multiple WebUI sessions.
@@ -385,11 +387,12 @@ case "$1" in
  execute)
   case "$2" in ''|*[!0-9]* ) exit 1;; esac
   [ ${#2} -le 20 ] || exit 1
-  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-ipv6-dns|--set-httpdns|--set-sni-block|clear-app-cache) ;; *) exit 1 ;; esac
+  case "$3" in --update|--sync-shared|--apply-personal|--pause|--resume|--rollback|--rollback-history|--filtering|--takeover|--set-per-app-tproxy|--restart|--factory-reset|--diagnose|--observe|--dns-save|--dns-restore|--dns-policy|--backup-export|--backup-restore|--set-sni-block|--set-ipv6-dns|--set-httpdns|clear-app-cache) ;; *) exit 1 ;; esac
   case "$3" in --dns-save|--dns-restore) case "$4" in ''|*[!A-Za-z0-9+/=]*) exit 1;; esac; [ ${#4} -le 24000 ] || exit 1;; esac
   if [ "$3" = --dns-policy ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^(ip|nxdomain|refused):(on|off):(on|off):(on|off)(:(off|ipv4_preferred|nodata_all)(:(on|off))?)?$' || exit 1; fi
   if [ "$3" = --backup-restore ]; then printf '%s\n' "$4" | "$BB" grep -Eq '^AdBlock-Pro-config-[0-9]{8}-[0-9]{6}(-[0-9]{1,10})?\.tar\.gz$' || exit 1; fi
-  case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns|--set-sni-block) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  case "$3" in --filtering|--takeover|--set-per-app-tproxy|--set-httpdns) case "$4" in on|off) ;; *) exit 1;; esac ;; esac
+  if [ "$3" = --set-sni-block ]; then case "$4" in on|off) ;; *) exit 1;; esac; fi
   if [ "$3" = --set-ipv6-dns ]; then case "$4" in off|redirect|block) ;; *) exit 1;; esac; fi
   if [ "$3" = clear-app-cache ]; then case "$4" in android|com.android.systemui) exit 1;; esac; [ ${#4} -le 200 ] && printf '%s\n' "$4" | "$BB" grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || exit 1; fi
   if [ "$3" = --observe ]; then
