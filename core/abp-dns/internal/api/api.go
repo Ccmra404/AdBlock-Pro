@@ -93,6 +93,13 @@ type Options struct {
 	// SNIStatus reports whether the observer is running and its queue number.
 	// Nil reports disabled.
 	SNIStatus func() (enabled bool, queue int)
+	// SNIBlockStart starts the fail-open SNI/QUIC enforcement NFQUEUE listener.
+	SNIBlockStart func(queue int) error
+	// SNIBlockStop stops the SNI/QUIC enforcement listener.
+	SNIBlockStop func() error
+	// SNIBlockStatus reports whether SNI enforcement is running, its queue, and
+	// cumulative packet counters.
+	SNIBlockStatus func() (enabled bool, queue int, stats SNIBlockStats)
 	// UpdateTPROXYExcludeUIDs hot-updates the kernel per-app TPROXY policy
 	// routing UID ranges when app exclusions change. Nil when TPROXY is off.
 	UpdateTPROXYExcludeUIDs func(uids []uint32) error
@@ -273,6 +280,8 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/v1/network-reset", s.handleNetworkReset)
 	mux.HandleFunc("GET /api/v1/sni-observe", s.handleSNIObserveGet)
 	mux.HandleFunc("POST /api/v1/sni-observe", s.handleSNIObservePost)
+	mux.HandleFunc("GET /api/v1/sni-block", s.handleSNIBlockGet)
+	mux.HandleFunc("POST /api/v1/sni-block", s.handleSNIBlockPost)
 	// App session issuance is only reachable through the main control mux
 	// (Unix socket or Basic Auth TCP), never through the app loopback listener.
 	mux.HandleFunc("POST /api/v1/app/session", s.handleAppSession)

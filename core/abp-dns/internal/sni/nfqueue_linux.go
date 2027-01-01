@@ -15,23 +15,36 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 const (
 	nlmsgErrorType = 2
-	// nfCopyRange is large enough for the usual IP/TCP headers plus a full
-	// TLS ClientHello, while keeping each netlink datagram small.
-	nfCopyRange = 2048
 	// nfSetupTimeout bounds the queue configuration exchange.
 	nfSetupTimeout = 2 * time.Second
 )
 
-// Observer owns the NFQUEUE netlink socket. It is safe to start and stop
-// concurrently; Start with a different queue number restarts the socket.
+// Stats holds lock-free counters reported by an Observer / Enforcer.
+type Stats struct {
+	Inspected   uint64
+	BlockedTCP  uint64
+	BlockedQUIC uint64
+}
+
+// Observer owns an NFQUEUE netlink socket. In default observe-only mode
+// (decide == nil) every packet receives NF_ACCEPT before inspection. When
+// created via NewEnforcer, matching blocked SNIs receive NF_ACCEPT + blockMark
+// (or NF_DROP if blockMark == 0) while all other traffic stays NF_ACCEPT.
 type Observer struct {
-	onSNI func(domain string, uid int)
+	onSNI     func(domain string, uid int)
+	decide    func(domain string, uid int, proto Proto) bool
+	blockMark uint32
+
+	inspected   atomic.Uint64
+	blockedTCP  atomic.Uint64
+	blockedQUIC atomic.Uint64
 
 	mu      sync.Mutex
 	running bool
@@ -43,9 +56,36 @@ type Observer struct {
 	done    chan struct{}
 }
 
-// NewObserver creates a stopped observer. onSNI may be nil.
+// NewObserver creates a stopped observe-only observer. onSNI may be nil.
 func NewObserver(onSNI func(domain string, uid int)) *Observer {
 	return &Observer{onSNI: onSNI, fd: -1, epfd: -1, wakeR: -1, wakeW: -1}
+}
+
+// NewEnforcer creates a stopped fail-open SNI enforcement listener. When
+// decide returns true for a parsed TCP TLS or UDP QUIC Initial SNI, the packet
+// is marked with blockMark (when non-zero, triggering immediate kernel TCP RST
+// / ICMP reject in filter/OUTPUT) or dropped directly when blockMark == 0.
+func NewEnforcer(decide func(domain string, uid int, proto Proto) bool, blockMark uint32) *Observer {
+	return &Observer{
+		decide:    decide,
+		blockMark: blockMark,
+		fd:        -1,
+		epfd:      -1,
+		wakeR:     -1,
+		wakeW:     -1,
+	}
+}
+
+// Stats returns the cumulative packet counters for this queue instance.
+func (o *Observer) Stats() Stats {
+	if o == nil {
+		return Stats{}
+	}
+	return Stats{
+		Inspected:   o.inspected.Load(),
+		BlockedTCP:  o.blockedTCP.Load(),
+		BlockedQUIC: o.blockedQUIC.Load(),
+	}
 }
 
 // Start opens the NFQUEUE socket for queue (0 selects DefaultQueueNum), binds
@@ -292,8 +332,9 @@ func nfTolerates(errors []syscall.Errno, errno syscall.Errno) bool {
 	return false
 }
 
-// handleDatagram accepts every queued packet and then, only for TLS
-// ClientHello payloads, reports the SNI to the callback.
+// handleDatagram handles queued packets in either observe-only mode (accept
+// first, inspect second) or fail-open enforce mode (inspect ClientHello SNI,
+// mark/drop only on explicit block match, accept everything else untouched).
 func (o *Observer) handleDatagram(fd int, data []byte, queue uint16) {
 	for len(data) >= nlmsgHdrLen {
 		length := int(binary.NativeEndian.Uint32(data[0:4]))
@@ -303,11 +344,7 @@ func (o *Observer) handleDatagram(fd int, data []byte, queue uint16) {
 		msg := data[:length]
 		if binary.NativeEndian.Uint16(msg[4:6]) == nfMessageType(nfqnlMsgPacket) {
 			if pkt, ok := parseNFQueuePacket(msg); ok {
-				// Observe-only invariant: accept first, inspect second.
-				_ = sendNFVerdict(fd, queue, pkt.ID, nfAccept)
-				if domain, found := ExtractSNIFromIPPacket(pkt.Payload); found && o.onSNI != nil {
-					o.onSNI(domain, int(pkt.UID))
-				}
+				o.handlePacket(fd, queue, pkt)
 			}
 		}
 		pad := (length + 3) &^ 3
@@ -318,8 +355,47 @@ func (o *Observer) handleDatagram(fd int, data []byte, queue uint16) {
 	}
 }
 
+func (o *Observer) handlePacket(fd int, queue uint16, pkt nfPacket) {
+	if o.decide == nil {
+		// Observe-only invariant: accept first, inspect second.
+		_ = sendNFVerdict(fd, queue, pkt.ID, nfAccept)
+		if domain, found := ExtractSNIFromIPPacket(pkt.Payload); found && o.onSNI != nil {
+			o.onSNI(domain, int(pkt.UID))
+		}
+		return
+	}
+
+	domain, proto, found := ExtractClientHelloFromIPPacket(pkt.Payload)
+	if !found {
+		_ = sendNFVerdict(fd, queue, pkt.ID, nfAccept)
+		return
+	}
+	o.inspected.Add(1)
+	if o.decide(domain, int(pkt.UID), proto) {
+		if proto == ProtoQUIC {
+			o.blockedQUIC.Add(1)
+		} else {
+			o.blockedTCP.Add(1)
+		}
+		if o.blockMark != 0 {
+			// Preserve existing skb->mark bits (e.g., Android netd routing
+			// fwmark in the low 20 bits) while setting only our high block bit.
+			_ = sendNFVerdictMark(fd, queue, pkt.ID, nfAccept, pkt.Mark|o.blockMark)
+		} else {
+			_ = sendNFVerdict(fd, queue, pkt.ID, nfDrop)
+		}
+		return
+	}
+	_ = sendNFVerdict(fd, queue, pkt.ID, nfAccept)
+}
+
 func sendNFVerdict(fd int, queue uint16, packetID uint32, verdict uint32) error {
 	msg := nfVerdictMessage(queue, packetID, verdict)
+	return syscall.Sendto(fd, msg, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK})
+}
+
+func sendNFVerdictMark(fd int, queue uint16, packetID uint32, verdict uint32, mark uint32) error {
+	msg := nfVerdictMarkMessage(queue, packetID, verdict, mark)
 	return syscall.Sendto(fd, msg, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK})
 }
 

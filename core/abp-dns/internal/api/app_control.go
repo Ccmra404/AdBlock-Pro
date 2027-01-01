@@ -57,6 +57,8 @@ func (s *Server) appHandler() http.Handler {
 		{http.MethodPost, "/api/v1/network-reset"}:       s.handleNetworkReset,
 		{http.MethodGet, "/api/v1/sni-observe"}:          s.handleSNIObserveGet,
 		{http.MethodPost, "/api/v1/sni-observe"}:         s.handleSNIObservePost,
+		{http.MethodGet, "/api/v1/sni-block"}:            s.handleSNIBlockGet,
+		{http.MethodPost, "/api/v1/sni-block"}:           s.handleSNIBlockPost,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler, ok := routes[appRouteKey{method: r.Method, path: r.URL.Path}]

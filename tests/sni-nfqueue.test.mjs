@@ -16,6 +16,9 @@ const bindhosts = readFileSync(new URL('../bindhosts.sh', import.meta.url), 'utf
 const vpnCompat = readFileSync(new URL('../scripts/vpn-compat.sh', import.meta.url), 'utf8');
 
 const sniRule = '-p tcp --dport 443 -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets -j NFQUEUE --queue-num 5353 --queue-bypass';
+const sniUdpRule = '-p udp --dport 443 -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets -j NFQUEUE --queue-num 5353 --queue-bypass';
+const sniBlockTcpRule = '-p tcp --dport 443 -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets -j NFQUEUE --queue-num 5595 --queue-bypass';
+const sniBlockUdpRule = '-p udp --dport 443 -m connbytes --connbytes 0:4 --connbytes-dir original --connbytes-mode packets -j NFQUEUE --queue-num 5595 --queue-bypass';
 
 const mock = [
   '#!/usr/bin/env node',
@@ -136,11 +139,61 @@ test('enable-sni-nfqueue installs the first-packet jump with --queue-bypass', t 
   const result = f.run('enable-sni-nfqueue');
   assert.equal(result.status, 0, result.stderr);
   const state = f.read();
-  assert.deepEqual(state['mangle:ADGUARD_SNI_OBS'], [sniRule]);
+  assert.deepEqual(state['mangle:ADGUARD_SNI_OBS'], [sniRule, sniUdpRule]);
   assert(state['mangle:OUTPUT'].includes('-j ADGUARD_SNI_OBS'));
   // IPv6 is best-effort but present in this fixture.
-  assert.deepEqual(state['ip6:mangle:ADGUARD_SNI_OBS'], [sniRule]);
+  assert.deepEqual(state['ip6:mangle:ADGUARD_SNI_OBS'], [sniRule, sniUdpRule]);
   assert(state['ip6:mangle:OUTPUT'].includes('-j ADGUARD_SNI_OBS'));
+});
+
+test('sni-block-capable probes NFQUEUE + mark REJECT and cleans up probe chains', t => {
+  const f = fixture(t);
+  const ok = f.run('sni-block-capable');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout.trim(), 'supported');
+  const state = f.read();
+  assert.ok(!('mangle:ADGUARD_SNI_PROBE' in state));
+  assert.ok(!('filter:ADGUARD_SNI_PROBE' in state));
+  assert.equal(state['mangle:OUTPUT'].length, 0);
+  assert.equal(state['filter:OUTPUT'].length, 0);
+
+  const unsupported = f.run('sni-block-capable', { FAIL_CONNBYTES: '1' });
+  assert.notEqual(unsupported.status, 0);
+  assert.equal(unsupported.stdout.trim(), 'unsupported');
+});
+
+test('enable-sni-block installs fail-open mangle NFQUEUE + filter mark REJECT and cleans up on disable', t => {
+  const f = fixture(t);
+  const enable = f.run('enable-sni-block');
+  assert.equal(enable.status, 0, enable.stderr);
+  let state = f.read();
+  assert.deepEqual(state['mangle:ADGUARD_SNI_BLK'], [
+    '-o lo -j RETURN',
+    '-m owner --uid-owner root --gid-owner net_raw -j RETURN',
+    '-m mark --mark 0x20000000/0x20000000 -j RETURN',
+    sniBlockTcpRule,
+    sniBlockUdpRule,
+  ]);
+  assert.deepEqual(state['filter:ADGUARD_SNI_REJ'], [
+    '-m mark --mark 0x40000000/0x40000000 -j CONNMARK --set-xmark 0x40000000/0x40000000',
+    '-m connmark --mark 0x40000000/0x40000000 -p tcp ! --tcp-flags RST RST -j REJECT --reject-with tcp-reset',
+    '-m connmark --mark 0x40000000/0x40000000 -p udp -j REJECT --reject-with icmp-port-unreachable',
+    '-m mark --mark 0x40000000/0x40000000 -p tcp ! --tcp-flags RST RST -j REJECT --reject-with tcp-reset',
+    '-m mark --mark 0x40000000/0x40000000 -p udp -j REJECT --reject-with icmp-port-unreachable',
+  ]);
+  assert(state['mangle:OUTPUT'].includes('-j ADGUARD_SNI_BLK'));
+  assert(state['filter:OUTPUT'].includes('-j ADGUARD_SNI_REJ'));
+  assert(state['ip6:mangle:OUTPUT'].includes('-j ADGUARD_SNI_BLK'));
+  assert(state['ip6:filter:OUTPUT'].includes('-j ADGUARD_SNI_REJ'));
+
+  // iptables.sh disable must clean up both SNI enforcement chains.
+  const disabled = f.run('disable');
+  assert.equal(disabled.status, 0, disabled.stderr);
+  state = f.read();
+  assert.ok(!('mangle:ADGUARD_SNI_BLK' in state));
+  assert.ok(!('filter:ADGUARD_SNI_REJ' in state));
+  assert.ok(!('ip6:mangle:ADGUARD_SNI_BLK' in state));
+  assert.ok(!('ip6:filter:ADGUARD_SNI_REJ' in state));
 });
 
 test('enable-sni-nfqueue rolls back when the kernel rejects the rule', t => {
@@ -186,6 +239,7 @@ test('iptables.sh disable always cleans up a leftover observation chain', t => {
 test('vpn-compat pause paths clean SNI observation before disabling DNS', () => {
   const setPause = vpnCompat.slice(vpnCompat.indexOf('set_pause()'), vpnCompat.indexOf('clear_pause()'));
   assert.match(vpnCompat, /sni_firewall_cleanup\(\)/);
+  assert.match(vpnCompat, /disable-sni-block/);
   assert.ok(setPause.indexOf('sni_firewall_cleanup') < setPause.indexOf('"$BB" sh "$FIREWALL" disable'));
 });
 

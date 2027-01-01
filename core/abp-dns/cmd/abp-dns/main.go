@@ -34,6 +34,7 @@ import (
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/apksig"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/config"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/querylog"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/server"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/sni"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/tproxy"
@@ -334,6 +335,40 @@ func run(args []string) error {
 		})
 	})
 
+	// Optional zero-MitM SNI/QUIC anti-bypass enforcer (default OFF, started
+	// only via /api/v1/sni-block). Evaluates the live rule engine honoring
+	// global filtering toggle, allowlists, $badfilter, and per-app UID rules.
+	sniBlocker := sni.NewEnforcer(func(domain string, uid int, proto sni.Proto) bool {
+		if !store.Snapshot().FilteringEnabled {
+			return false
+		}
+		engine := store.Engine()
+		if engine == nil {
+			return false
+		}
+		var uid32 uint32
+		if uid > 0 {
+			uid32 = uint32(uid)
+		}
+		res := engine.MatchForUID(uid32, domain, dns.TypeA)
+		if res.Verdict != rules.VerdictBlock {
+			return false
+		}
+		qlog.Add(querylog.Entry{
+			Time:      time.Now(),
+			QName:     domain,
+			QType:     dns.TypeHTTPS,
+			ClientUID: int(uid32),
+			Proto:     proto.String(),
+			Verdict:   querylog.VerdictBlocked,
+			Rule:      res.Rule,
+			ListID:    res.ListID,
+			Source:    "sni_block",
+		})
+		log.Printf("sni blocked domain=%s proto=%s uid=%d rule=%q list=%s", domain, proto.String(), uid32, res.Rule, res.ListID)
+		return true
+	}, sni.DefaultBlockMark)
+
 	bm, err := blockModeFrom(cfg.DNS.BlockMode)
 	if err != nil {
 		return err
@@ -541,6 +576,28 @@ func run(args []string) error {
 		SNIStatus: func() (bool, int) {
 			return sniObserver.Running(), int(sniObserver.Queue())
 		},
+		SNIBlockStart: func(queue int) error {
+			if err := sniBlocker.Start(uint16(queue)); err != nil {
+				return err
+			}
+			log.Printf("sni block: enforcing TCP/QUIC SNI on NFQUEUE %d (mark=%#x)", queue, sni.DefaultBlockMark)
+			return nil
+		},
+		SNIBlockStop: func() error {
+			if err := sniBlocker.Stop(); err != nil {
+				return err
+			}
+			log.Printf("sni block: stopped")
+			return nil
+		},
+		SNIBlockStatus: func() (bool, int, api.SNIBlockStats) {
+			st := sniBlocker.Stats()
+			return sniBlocker.Running(), int(sniBlocker.Queue()), api.SNIBlockStats{
+				Inspected:   st.Inspected,
+				BlockedTCP:  st.BlockedTCP,
+				BlockedQUIC: st.BlockedQUIC,
+			}
+		},
 		UpdateTPROXYExcludeUIDs: updateTPROXYExcludeUIDs,
 		TestTimeout:             3 * time.Second,
 	})
@@ -630,6 +687,7 @@ func run(args []string) error {
 	apiErr := control.Shutdown(apiCtx)
 	cancelAPI()
 	sniErr := sniObserver.Stop()
+	sniBlockErr := sniBlocker.Stop()
 	dnsCtx, cancelDNS := context.WithTimeout(context.Background(), 2*time.Second)
 	dnsErr := srv.Shutdown(dnsCtx)
 	cancelDNS()
@@ -657,7 +715,7 @@ func run(args []string) error {
 	if tun != nil {
 		_ = tun.Close()
 	}
-	return errors.Join(apiErr, dnsErr, sniErr)
+	return errors.Join(apiErr, dnsErr, sniErr, sniBlockErr)
 }
 
 func newUpstreamClient(d config.DNS, socketMark int) (*upstream.Client, error) {
