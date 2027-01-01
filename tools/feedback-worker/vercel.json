@@ -1,6 +1,8 @@
 {
   "rewrites": [
     { "source": "/submit", "destination": "/api/submit" },
+    { "source": "/status", "destination": "/api/status" },
+    { "source": "/reply", "destination": "/api/reply" },
     { "source": "/health", "destination": "/api/health" },
     { "source": "/", "destination": "/api/health" }
   ]

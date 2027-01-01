@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 
 import worker, {
   handleSubmit,
+  handleStatus,
+  handleReply,
+  signReplyToken,
+  verifyReplyToken,
   redactSensitive,
   validatePayload,
   buildIssueBody,
@@ -432,5 +436,76 @@ test('per-IP daily limit blocks spam, GitHub 5xx does not burn quota, and Vercel
     assert.equal(rateMock.record.calls, 2);
   } finally {
     rateMock.restore();
+  }
+});
+
+test('reply_token signing, /status comment mapping, and bounded /reply enforcement', async () => {
+  const secret = 'test-reply-secret-xyz';
+  const tok = await signReplyToken(secret, 'FB-20270101-0001', 42);
+  assert.match(tok, /^v1\.42\.[0-9a-f]{32}$/);
+  assert.equal(await verifyReplyToken(secret, 'FB-20270101-0001', tok), 42);
+  assert.equal(await verifyReplyToken(secret, 'FB-20270101-0002', tok), 0);
+  assert.equal(await verifyReplyToken(secret, 'FB-20270101-0001', 'v1.42.' + '0'.repeat(32)), 0);
+
+  const original = globalThis.fetch;
+  let state = 'open';
+  let comments = [
+    { id: 1, body: '已在 #390 修复，请更新测试', created_at: '2027-01-01T10:00:00Z' },
+    { id: 2, body: '[用户补充] 已验证生效，sk-secret1234567890', created_at: '2027-01-01T10:05:00Z' },
+  ];
+  let postedBody = null;
+  globalThis.fetch = async (url, options) => {
+    const u = String(url);
+    if (u.endsWith('/issues/42') && (!options || options.method === 'GET')) {
+      return new Response(JSON.stringify({ number: 42, state, updated_at: '2027-01-01T10:05:00Z' }), { status: 200 });
+    }
+    if (u.includes('/issues/42/comments') && options?.method === 'GET') {
+      return new Response(JSON.stringify(comments), { status: 200 });
+    }
+    if (u.includes('/issues/42/comments') && options?.method === 'POST') {
+      postedBody = JSON.parse(options.body).body;
+      comments.push({ id: 3, body: postedBody, created_at: '2027-01-01T10:10:00Z' });
+      return new Response(JSON.stringify({ id: 3 }), { status: 201 });
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+  try {
+    const testEnv = env({ REPLY_SECRET: secret });
+    const badStatus = await worker.fetch(new Request(`https://feedback.adblockpro.ccmra.top/status?id=FB-20270101-0001&token=v1.42.${'a'.repeat(32)}`, {
+      headers: { 'x-abp-client': 'abp-feedback/1' },
+    }), testEnv, {});
+    assert.equal(badStatus.status, 403);
+
+    const statusRes = await worker.fetch(new Request(`https://feedback.adblockpro.ccmra.top/status?id=FB-20270101-0001&token=${tok}`, {
+      headers: { 'x-abp-client': 'abp-feedback/1' },
+    }), testEnv, {});
+    assert.equal(statusRes.status, 200);
+    const statusJson = await statusRes.json();
+    assert.equal(statusJson.issue_state, 'open');
+    assert.equal(statusJson.remaining_followups, 4);
+    assert.deepEqual(statusJson.replies.map(r => [r.role, r.body]), [
+      ['dev', '已在 #390 修复，请更新测试'],
+      ['user', '已验证生效，[REDACTED]'],
+    ]);
+
+    const replyRes = await handleReply(new Request('https://feedback.adblockpro.ccmra.top/reply', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-abp-client': 'abp-feedback/1', 'cf-connecting-ip': '198.51.100.2' },
+      body: JSON.stringify({ id: 'FB-20270101-0001', token: tok, message: '补充一条复现步骤' }),
+    }), testEnv);
+    assert.equal(replyRes.status, 200);
+    assert.equal(postedBody, '[用户补充] 补充一条复现步骤');
+    assert.equal((await replyRes.json()).remaining_followups, 3);
+
+    state = 'closed';
+    const closedRes = await handleReply(new Request('https://feedback.adblockpro.ccmra.top/reply', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-abp-client': 'abp-feedback/1', 'cf-connecting-ip': '198.51.100.2' },
+      body: JSON.stringify({ id: 'FB-20270101-0001', token: tok, message: '已关闭后再发' }),
+    }), testEnv);
+    assert.equal(closedRes.status, 409);
+    assert.equal((await closedRes.json()).error, 'issue_closed');
+  } finally {
+    globalThis.fetch = original;
   }
 });

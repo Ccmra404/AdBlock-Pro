@@ -231,7 +231,21 @@ async function installCompanionApp() {
 }
 Object.assign(state, { trustedWifiOpen: false, trustedWifiLoaded: false, trustedWifiLoading: false, trustedWifiBusy: false, trustedWifiList: [], trustedWifiCurrent: '', trustedWifiError: '', trustedWifiInput: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
-Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, noticeIndex: 0, noticeOpen: false, noticeAutoOpened: false, feedbackOpen: false, feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '' });
+const FEEDBACK_TICKETS_KEY = 'abp-feedback-tickets';
+function loadFeedbackTickets() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(FEEDBACK_TICKETS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(t => t && typeof t.id === 'string' && t.id).slice(0, 20) : [];
+  } catch { return []; }
+}
+function saveFeedbackTickets(tickets = state.feedbackTickets) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(FEEDBACK_TICKETS_KEY, JSON.stringify(tickets.slice(0, 20)));
+  } catch { /* ignore storage failure */ }
+}
+Object.assign(state, { notices: [], noticesLoaded: false, noticeBusy: false, noticeIndex: 0, noticeOpen: false, noticeAutoOpened: false, feedbackOpen: false, feedbackTab: 'new', feedbackKind: '', feedbackText: '', feedbackContact: '', feedbackIncludeDiag: true, feedbackPreviewOpen: false, feedbackPreview: '', feedbackPreviewBusy: false, feedbackBusy: false, feedbackError: '', feedbackReceiptId: '', feedbackExportBusy: false, feedbackExportPath: '', feedbackTickets: loadFeedbackTickets(), feedbackHistoryRefreshing: false, feedbackFollowupDrafts: {}, feedbackFollowupSending: '', feedbackFollowupErrors: {} });
 Object.assign(state, { appFilterOpen: false, appFilterExcluded: [], appFilterLoaded: false, appFilterLoading: false, appFilterBusy: false, appFilterError: '', appFilterMessage: '', appFilterQuery: '', appFilterPage: 0 });
 Object.assign(state, { pendingSourceAdds: [], pendingSourceReplaces: [], pendingSourceRemoves: [], sourcesLoaded: false, subscriptionManageKey: '', subscriptionDetailKey: '', subscriptionEditKey: '', subscriptionAddMode: '', rulesMoreTool: '', catalog: null, catalogLoading: false, catalogError: '' });
 let domainCheckRequestId = 0;
@@ -2113,11 +2127,64 @@ function feedbackCommand(mode) {
   const encoded = value => shellArg(encodeTextBase64(String(value ?? '').trim()));
   return `${COMMAND} --feedback ${mode} --kind ${shellArg(state.feedbackKind)} --description ${encoded(state.feedbackText)} --contact ${encoded(state.feedbackContact)} --diag ${state.feedbackIncludeDiag ? '1' : '0'}`;
 }
+function unreadFeedbackCount() {
+  return (state.feedbackTickets || []).reduce((sum, t) => sum + Math.max(0, (Number(t.knownDevCount) || 0) - (Number(t.seenDevCount) || 0)), 0);
+}
+function saveNewFeedbackTicket(id, replyToken, kind, description) {
+  const preview = String(description || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  const fresh = {
+    id,
+    replyToken: String(replyToken || ''),
+    kind,
+    preview,
+    createdAt: Date.now(),
+    issueState: 'open',
+    seenDevCount: 0,
+    knownDevCount: 0,
+    remainingFollowups: 5,
+    replies: [],
+  };
+  state.feedbackTickets = [fresh, ...(state.feedbackTickets || []).filter(t => t.id !== id)].slice(0, 20);
+  saveFeedbackTickets();
+}
+function applyFeedbackTicketStatus(id, st, markRead = false) {
+  const replies = Array.isArray(st?.replies) ? st.replies.filter(r => r && typeof r.body === 'string' && r.body.trim()) : [];
+  const devCount = replies.filter(r => r.role !== 'user').length;
+  state.feedbackTickets = (state.feedbackTickets || []).map(t => {
+    if (t.id !== id) return t;
+    const known = Math.max(Number(t.knownDevCount) || 0, devCount);
+    const seen = markRead ? known : Math.min(Number(t.seenDevCount) || 0, known);
+    return {
+      ...t,
+      issueState: st.issue_state === 'closed' ? 'closed' : 'open',
+      knownDevCount: known,
+      seenDevCount: seen,
+      remainingFollowups: Number.isFinite(Number(st.remaining_followups)) ? Math.max(0, Number(st.remaining_followups)) : 5,
+      replies,
+    };
+  });
+  saveFeedbackTickets();
+}
+function markFeedbackTicketsRead() {
+  let changed = false;
+  state.feedbackTickets = (state.feedbackTickets || []).map(t => {
+    const known = Number(t.knownDevCount) || 0;
+    const seen = Number(t.seenDevCount) || 0;
+    if (known > seen) { changed = true; return { ...t, seenDevCount: known }; }
+    return t;
+  });
+  if (changed) { saveFeedbackTickets(); renderDiagnostics(); }
+}
 function feedbackHeaderMarkup() {
+  const unread = unreadFeedbackCount();
+  const count = (state.feedbackTickets || []).length;
+  const historyLabel = unread > 0 ? `我的记录 (${count} · ${unread} 未读)` : `我的记录 (${count})`;
+  const tab = (id, label) => `<button type="button" class="btn${state.feedbackTab === id ? ' btn-primary' : ''}" data-action="feedback-tab" data-tab="${id}">${label}</button>`;
   return `<header class="feedback-sheet-head">
     <div><h2 id="feedback-title" class="feedback-sheet-title">问题反馈</h2><p class="feedback-sheet-sub">直接提交给开发者，无需登录 GitHub</p></div>
     <button type="button" class="feedback-close" data-action="feedback-close" aria-label="关闭问题反馈">×</button>
-  </header>`;
+  </header>
+  <div class="feedback-tabs" role="tablist">${tab('new', '新建反馈')}${tab('history', historyLabel)}</div>`;
 }
 function feedbackFailureMarkup() {
   const exported = state.feedbackExportPath ? `<p class="field-help diag-path feedback-export-path">已导出：<code>${esc(state.feedbackExportPath)}</code></p>` : '';
@@ -2132,11 +2199,30 @@ function feedbackReceiptMarkup() {
     <div class="feedback-receipt-view" role="status">
       <span class="feedback-receipt-check">${icon('check')}</span>
       <h3>已收到你的反馈</h3>
-      <p class="field-help">感谢反馈，回访时提供下方编号即可定位本次内容。</p>
+      <p class="field-help">开发者回复后将同步到「我的记录」，无需外加联系方式。</p>
       <div class="feedback-receipt-code"><code>${esc(state.feedbackReceiptId)}</code><button type="button" class="btn" data-action="feedback-copy-receipt">${icon('copy')} 复制编号</button></div>
-      <button type="button" class="btn feedback-receipt-back" data-action="feedback-reset">返回继续反馈</button>
+      <div class="feedback-failure-actions" style="width:100%"><button type="button" class="btn" data-action="feedback-tab" data-tab="history">查看进度</button><button type="button" class="btn btn-primary" data-action="feedback-reset">返回继续反馈</button></div>
     </div>
   </div>`;
+}
+function feedbackHistoryMarkup() {
+  const tickets = state.feedbackTickets || [];
+  const hasTracked = tickets.some(t => t.replyToken);
+  const kindLabel = k => (FEEDBACK_KINDS.find(([id]) => id === k)?.[1]) || '其他建议';
+  const cards = tickets.length ? tickets.map(t => {
+    const isClosed = t.issueState === 'closed';
+    const hasDev = Array.isArray(t.replies) && t.replies.some(r => r.role !== 'user');
+    const pill = isClosed ? '<span class="tag">已关闭</span>' : hasDev ? '<span class="tag tag-good">有回复</span>' : '<span class="tag">处理中</span>';
+    const date = t.createdAt ? new Date(t.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const replies = (t.replies || []).map(r => `<div class="feedback-reply-bubble ${r.role === 'user' ? 'is-user' : 'is-dev'}"><b>${r.role === 'user' ? '我的补充' : '开发者回复'}</b><p>${esc(r.body)}</p></div>`).join('');
+    const canFollowup = t.replyToken && !isClosed && (Number(t.remainingFollowups) || 0) > 0;
+    const draft = String((state.feedbackFollowupDrafts || {})[t.id] || '');
+    const err = (state.feedbackFollowupErrors || {})[t.id] || '';
+    const followupBox = canFollowup ? `${err ? `<p class="notice warn">${esc(err)}</p>` : ''}<div class="feedback-followup-row"><input class="field" data-feedback-followup="${esc(t.id)}" maxlength="1500" placeholder="补充说明（剩余 ${t.remainingFollowups} 次）" value="${esc(draft)}" ${state.feedbackFollowupSending === t.id ? 'disabled' : ''}><button type="button" class="btn" data-action="feedback-send-followup" data-ticket-id="${esc(t.id)}" ${state.feedbackFollowupSending ? 'disabled' : ''}>${state.feedbackFollowupSending === t.id ? '发送中' : '发送'}</button></div>` : '';
+    const legacy = !t.replyToken ? '<p class="field-help">旧版回执不支持在线进度查询</p>' : '';
+    return `<article class="feedback-ticket"><div class="feedback-ticket-head"><strong>${esc(kindLabel(t.kind))}</strong><span class="field-help">${esc(date)}</span>${pill}</div><div class="feedback-ticket-id"><code>${esc(t.id)}</code></div>${t.preview ? `<p class="feedback-ticket-preview">${esc(t.preview)}</p>` : ''}${replies ? `<div class="feedback-reply-list">${replies}</div>` : ''}${legacy}${followupBox}</article>`;
+  }).join('') : '<div class="empty-state">暂无本机反馈记录；提交后可在此查看开发者回复与状态。</div>';
+  return `<div class="feedback-sheet-scroll">${feedbackHeaderMarkup()}<div class="feedback-history-toolbar"><span class="field-help">仅保存本机提交记录与回复</span><button type="button" class="btn" data-action="feedback-refresh-history" ${state.feedbackHistoryRefreshing || !hasTracked ? 'disabled' : ''}>${state.feedbackHistoryRefreshing ? '刷新中…' : '刷新进度'}</button></div><div class="feedback-ticket-list">${cards}</div></div>`;
 }
 function feedbackFormMarkup() {
   const kinds = FEEDBACK_KINDS.map(([id, label]) => {
@@ -2185,6 +2271,7 @@ function feedbackFormMarkup() {
   </div>`;
 }
 function feedbackMarkup() {
+  if (state.feedbackTab === 'history') return feedbackHistoryMarkup();
   return state.feedbackReceiptId ? feedbackReceiptMarkup() : feedbackFormMarkup();
 }
 function renderFeedbackSheet() {
@@ -2193,13 +2280,64 @@ function renderFeedbackSheet() {
 }
 function openFeedbackSheet() {
   state.feedbackOpen = true;
+  if (unreadFeedbackCount() > 0) state.feedbackTab = 'history';
   renderFeedbackSheet();
   const sheet = $('#feedback-sheet');
   if (sheet && !sheet.open) {
     try { sheet.showModal(); } catch { /* already open */ }
   }
   if (sheet) setModalOpen(true);
-  if (state.feedbackPreviewOpen && feedbackKindValid() && feedbackTextValid()) void loadFeedbackPreview();
+  if (state.feedbackTab === 'history') {
+    markFeedbackTicketsRead();
+    void refreshFeedbackHistory(true);
+  } else if (state.feedbackPreviewOpen && feedbackKindValid() && feedbackTextValid()) {
+    void loadFeedbackPreview();
+  }
+}
+async function refreshFeedbackHistory(markRead = true) {
+  const targets = (state.feedbackTickets || []).filter(t => t.replyToken).slice(0, 5);
+  if (!targets.length || state.feedbackHistoryRefreshing) return;
+  state.feedbackHistoryRefreshing = true;
+  if (state.feedbackOpen && state.feedbackTab === 'history') renderFeedbackSheet();
+  try {
+    for (const t of targets) {
+      const result = await exec(`${COMMAND} --feedback status --id ${shellArg(t.id)} --token ${shellArg(t.replyToken)}`);
+      const reply = parseFeedbackReply(result?.stdout);
+      if (Number(result?.errno) === 0 && reply && reply.ok === true) {
+        applyFeedbackTicketStatus(t.id, reply, markRead);
+      }
+    }
+    if (markRead) markFeedbackTicketsRead();
+    renderDiagnostics();
+  } finally {
+    state.feedbackHistoryRefreshing = false;
+    if (state.feedbackOpen && state.feedbackTab === 'history') renderFeedbackSheet();
+  }
+}
+async function sendFeedbackFollowup(id) {
+  const t = (state.feedbackTickets || []).find(item => item.id === id);
+  const draft = String((state.feedbackFollowupDrafts || {})[id] || '').trim();
+  if (!t || !t.replyToken || draft.length < 2 || state.feedbackFollowupSending) return;
+  state.feedbackFollowupSending = id;
+  state.feedbackFollowupErrors = { ...(state.feedbackFollowupErrors || {}), [id]: '' };
+  renderFeedbackSheet();
+  try {
+    const res = await exec(`${COMMAND} --feedback reply --id ${shellArg(t.id)} --token ${shellArg(t.replyToken)} --description ${shellArg(encodeTextBase64(draft))}`);
+    const parsed = parseFeedbackReply(res?.stdout);
+    if (Number(res?.errno) !== 0 || !parsed || parsed.ok !== true) {
+      throw new Error(parsed?.message || textOf(res) || '发送失败');
+    }
+    state.feedbackFollowupDrafts = { ...(state.feedbackFollowupDrafts || {}), [id]: '' };
+    const stRes = await exec(`${COMMAND} --feedback status --id ${shellArg(t.id)} --token ${shellArg(t.replyToken)}`);
+    const stParsed = parseFeedbackReply(stRes?.stdout);
+    if (Number(stRes?.errno) === 0 && stParsed?.ok === true) applyFeedbackTicketStatus(t.id, stParsed, true);
+    toast('补充说明已发送');
+  } catch (error) {
+    state.feedbackFollowupErrors = { ...(state.feedbackFollowupErrors || {}), [id]: String(error?.message || error) || '发送失败' };
+  } finally {
+    state.feedbackFollowupSending = '';
+    renderFeedbackSheet();
+  }
 }
 function closeFeedbackSheet() {
   state.feedbackOpen = false;
@@ -2249,6 +2387,7 @@ async function submitFeedbackForm() {
       throw new Error(reply?.message || textOf(result).split(/\r?\n/).filter(Boolean).join(' ').slice(0, 300) || '网络不可用或超时');
     }
     state.feedbackReceiptId = String(reply.id);
+    saveNewFeedbackTicket(String(reply.id), String(reply.reply_token || ''), state.feedbackKind, state.feedbackText);
     state.feedbackText = '';
     state.feedbackContact = '';
     state.feedbackPreview = '';
@@ -2316,11 +2455,13 @@ async function copyFeedbackReceipt() {
   catch (error) { toast(error.message || '复制失败'); }
 }
 function diagnosticsMarkup() {
+  const unread = unreadFeedbackCount();
+  const feedbackSub = unread > 0 ? `收到 ${unread} 条开发者新回复，点击查看` : '反馈漏拦、误杀或断网问题，自动附带脱敏日志';
   return `<section>
     <h2 class="section-title group-title">诊断与反馈</h2>
     <div class="action-list m3-group">
       ${actionRow('activity', '运行诊断', '检查 DNS 服务和当前接管', 'data-action="diagnose"')}
-      ${actionRow('send', '问题反馈', '反馈漏拦、误杀或断网问题，自动附带脱敏日志', 'data-action="feedback-open" aria-haspopup="dialog"')}
+      ${actionRow('send', '问题反馈', feedbackSub, 'data-action="feedback-open" aria-haspopup="dialog"')}
     </div></section>`;
 }
 function renderDiagnostics() {
@@ -4756,6 +4897,19 @@ document.addEventListener('click', async event => {
     case 'feedback-open': openFeedbackSheet(); break;
     case 'feedback-close': closeFeedbackSheet(); break;
     case 'feedback-reset': resetFeedbackForm(); break;
+    case 'feedback-tab': {
+      const next = button.dataset.tab === 'history' ? 'history' : 'new';
+      state.feedbackTab = next;
+      state.feedbackReceiptId = '';
+      renderFeedbackSheet();
+      if (next === 'history') {
+        markFeedbackTicketsRead();
+        void refreshFeedbackHistory(true);
+      }
+      break;
+    }
+    case 'feedback-refresh-history': void refreshFeedbackHistory(true); break;
+    case 'feedback-send-followup': void sendFeedbackFollowup(button.dataset.ticketId || ''); break;
     case 'feedback-preview-toggle': toggleFeedbackPreview(); break;
     case 'feedback-kind': {
       const kind = button.dataset.kind || '';
@@ -5365,6 +5519,10 @@ document.addEventListener('input', event => {
   }
   if (event.target.matches('#feedback-contact')) { state.feedbackContact = event.target.value; invalidateFeedbackPreview(); }
   if (event.target.matches('#feedback-diag')) { state.feedbackIncludeDiag = event.target.checked; invalidateFeedbackPreview(); }
+  if (event.target.matches('[data-feedback-followup]')) {
+    const id = event.target.dataset.feedbackFollowup || '';
+    if (id) state.feedbackFollowupDrafts = { ...(state.feedbackFollowupDrafts || {}), [id]: event.target.value };
+  }
 });
 document.addEventListener('toggle', async event => {
   const details = event.target;

@@ -25,6 +25,12 @@ const DEDUP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_REPO = 'Ccmra404/AdBlock-Pro-Feedback';
 const DEFAULT_DAILY_LIMIT = 80;
 const DEFAULT_IP_DAILY_LIMIT = 5;
+const DEFAULT_IP_REPLY_LIMIT = 20;
+const REPLY_PREFIX = '[用户补充]';
+const MAX_USER_FOLLOWUPS = 5;
+const MIN_FOLLOWUP = 2;
+const MAX_FOLLOWUP = 1500;
+const RECEIPT_PATTERN = /^FB-\d{8}-\d{4,}$/;
 
 // --- Secondary redaction ---------------------------------------------------
 // Each pattern replaces the credential itself, keeping the surrounding key so
@@ -188,6 +194,61 @@ function utcDateKey(date = new Date()) {
   return `${y}${m}${d}`;
 }
 
+async function hmacHex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function signReplyToken(secret, receipt, issueNumber) {
+  if (!secret || !RECEIPT_PATTERN.test(String(receipt || '')) || !Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
+    return '';
+  }
+  const sig = (await hmacHex(secret, `abp-fb-v1|${receipt}|${issueNumber}`)).slice(0, 32);
+  return `v1.${issueNumber}.${sig}`;
+}
+
+export async function verifyReplyToken(secret, receipt, token) {
+  if (!secret || !RECEIPT_PATTERN.test(String(receipt || '')) || typeof token !== 'string') return 0;
+  const match = /^v1\.([1-9]\d{0,9})\.([0-9a-f]{32})$/.exec(token.trim());
+  if (!match) return 0;
+  const issueNumber = Number.parseInt(match[1], 10);
+  if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) return 0;
+  const expected = (await hmacHex(secret, `abp-fb-v1|${receipt}|${issueNumber}`)).slice(0, 32);
+  return timingSafeEqualStr(match[2], expected) ? issueNumber : 0;
+}
+
+function replySecretFromEnv(env) {
+  return (env && (env.REPLY_SECRET || env.GITHUB_TOKEN)) || '';
+}
+
+function ghHeaders(token) {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'Content-Type': 'application/json',
+    'User-Agent': 'adblock-pro-feedback',
+  };
+}
+
 function clientIp(request, env = {}) {
   const trustCf = env.TRUST_CF_IP !== '0' && !env.VERCEL;
   return (
@@ -218,7 +279,7 @@ function markdownInline(value) {
   return String(value).replace(/[\\`*_[\]()<>#@!~|]/g, '\\$&');
 }
 
-export function buildIssueBody(value, ip, now) {
+export function buildIssueBody(value, ip, now, receipt = '') {
   const descriptionFence = fenceFor(value.description);
   // contact is free text rendered outside any fence: collapse every line
   // separator (CR, LF, U+0085, U+2028, U+2029) and escape Markdown so it can
@@ -227,6 +288,7 @@ export function buildIssueBody(value, ip, now) {
   const contact = markdownInline(contactLines || '(none)');
   const lines = [
     `**Category:** ${value.category}`,
+    ...(receipt ? [`**Receipt:** ${markdownInline(receipt)}`] : []),
     `**Submitted (UTC):** ${now.toISOString()}`,
     `**Reporter contact:** ${contact}`,
     `**Source:** ${ip === 'unknown' ? 'unknown' : 'feedback-relay'}`,
@@ -300,20 +362,19 @@ export async function handleSubmit(request, env = {}) {
   // 10-minute idempotency: return the existing receipt, do not re-open.
   const existing = await store.getDedup(dedupKey);
   if (existing) {
+    if (typeof existing === 'string' && existing.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(existing);
+        if (parsed && parsed.id) {
+          return json(200, {
+            ok: true,
+            id: parsed.id,
+            ...(parsed.reply_token ? { reply_token: parsed.reply_token } : {}),
+          });
+        }
+      } catch { /* fall through */ }
+    }
     return json(200, { ok: true, id: existing });
-  }
-
-  // Build the body before consuming daily quota: fences make the body up to
-  // three times the reported text, so an oversized one must be rejected
-  // instead of failing at the GitHub API after the quota was spent.
-  const issue = {
-    // Truncate by code point so a surrogate pair is never split.
-    title: `[feedback] ${value.category}: ${Array.from(description.replace(/\s+/g, ' ')).slice(0, 80).join('')}`,
-    body: buildIssueBody({ ...value, description, contact, diag_summary: diag }, ip, new Date()),
-    labels: ['feedback'],
-  };
-  if (issue.body.length > MAX_ISSUE_BODY_CHARS) {
-    return json(413, { ok: false, error: 'payload_too_large' });
   }
 
   const ipLimit = Number.parseInt(env.IP_DAILY_LIMIT || '', 10) || DEFAULT_IP_DAILY_LIMIT;
@@ -328,17 +389,26 @@ export async function handleSubmit(request, env = {}) {
     return json(429, { ok: false, error: 'daily_limit_reached' });
   }
 
+  const next = used + 1;
+  const receipt = `FB-${dateKey}-${String(next).padStart(4, '0')}`;
+
+  // Build the body before consuming the GitHub call: fences make the body up to
+  // three times the reported text, so an oversized one must be rejected first.
+  const issue = {
+    // Truncate by code point so a surrogate pair is never split.
+    title: `[feedback] ${value.category}: ${Array.from(description.replace(/\s+/g, ' ')).slice(0, 80).join('')}`,
+    body: buildIssueBody({ ...value, description, contact, diag_summary: diag }, ip, new Date(), receipt),
+    labels: ['feedback'],
+  };
+  if (issue.body.length > MAX_ISSUE_BODY_CHARS) {
+    return json(413, { ok: false, error: 'payload_too_large' });
+  }
+
   let ghResponse;
   try {
     ghResponse = await fetch(`https://api.github.com/repos/${repo}/issues`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'Content-Type': 'application/json',
-        'User-Agent': 'adblock-pro-feedback',
-      },
+      headers: ghHeaders(token),
       body: JSON.stringify(issue),
     });
   } catch {
@@ -349,13 +419,183 @@ export async function handleSubmit(request, env = {}) {
     return json(502, { ok: false, error: 'github_rejected' });
   }
 
-  const next = used + 1;
+  let ghData = null;
+  try {
+    ghData = await ghResponse.json();
+  } catch { /* optional metadata */ }
+  const issueNumber = Number(ghData?.number);
+  const replyToken = await signReplyToken(replySecretFromEnv(env), receipt, issueNumber);
+
   await store.setSeq(dateKey, next);
   await store.setIpCount(dateKey, ipHash, ipUsed + 1);
-  const receipt = `FB-${dateKey}-${String(next).padStart(4, '0')}`;
-  await store.setDedup(dedupKey, receipt);
-  // Never leak the private repo URL or Issue number back to the client.
-  return json(200, { ok: true, id: receipt });
+  await store.setDedup(dedupKey, replyToken ? JSON.stringify({ id: receipt, reply_token: replyToken }) : receipt);
+  // Never leak the private repo URL or raw html_url back to the client.
+  return json(200, {
+    ok: true,
+    id: receipt,
+    ...(replyToken ? { reply_token: replyToken } : {}),
+  });
+}
+
+async function fetchIssueAndComments(repo, token, issueNumber) {
+  const headers = ghHeaders(token);
+  const [issueRes, commentsRes] = await Promise.all([
+    fetch(`https://api.github.com/repos/${repo}/issues/${issueNumber}`, { method: 'GET', headers }),
+    fetch(`https://api.github.com/repos/${repo}/issues/${issueNumber}/comments?per_page=30`, { method: 'GET', headers }),
+  ]);
+  if (!issueRes || !issueRes.ok || !commentsRes || !commentsRes.ok) {
+    return null;
+  }
+  const [issueJson, commentsJson] = await Promise.all([issueRes.json(), commentsRes.json()]);
+  return { issue: issueJson, comments: Array.isArray(commentsJson) ? commentsJson : [] };
+}
+
+function normalizeThreadComments(comments) {
+  return comments.map((c) => {
+    const rawBody = String(c?.body || '').trim();
+    const isUser = rawBody.startsWith(REPLY_PREFIX);
+    const body = (isUser ? rawBody.slice(REPLY_PREFIX.length) : rawBody).trim().slice(0, 2000);
+    return {
+      id: Number(c?.id) || 0,
+      role: isUser ? 'user' : 'dev',
+      body: redactSensitive(body),
+      created_at: String(c?.created_at || ''),
+    };
+  }).filter((c) => c.body.length > 0);
+}
+
+// --- GET /status?id=FB-...&token=v1.... ------------------------------------
+export async function handleStatus(request, env = {}) {
+  if ((request.method || 'GET').toUpperCase() !== 'GET') {
+    return json(405, { ok: false, error: 'method_not_allowed' });
+  }
+  if (request.headers.get('x-abp-client') !== CLIENT_HEADER) {
+    return json(403, { ok: false, error: 'forbidden_client' });
+  }
+  const token = env.GITHUB_TOKEN;
+  const repo = env.GITHUB_REPO || DEFAULT_REPO;
+  if (!token) {
+    return json(500, { ok: false, error: 'relay_not_configured' });
+  }
+  const url = new URL(request.url);
+  const receipt = String(url.searchParams.get('id') || '').trim();
+  const replyToken = String(url.searchParams.get('token') || '').trim();
+  const issueNumber = await verifyReplyToken(replySecretFromEnv(env), receipt, replyToken);
+  if (!issueNumber) {
+    return json(403, { ok: false, error: 'invalid_reply_token' });
+  }
+  let data;
+  try {
+    data = await fetchIssueAndComments(repo, token, issueNumber);
+  } catch {
+    return json(502, { ok: false, error: 'github_unreachable' });
+  }
+  if (!data) {
+    return json(502, { ok: false, error: 'github_rejected' });
+  }
+  const replies = normalizeThreadComments(data.comments);
+  const userFollowups = replies.filter((r) => r.role === 'user').length;
+  return json(200, {
+    ok: true,
+    id: receipt,
+    issue_state: data.issue?.state === 'closed' ? 'closed' : 'open',
+    updated_at: String(data.issue?.updated_at || ''),
+    remaining_followups: Math.max(0, MAX_USER_FOLLOWUPS - userFollowups),
+    replies,
+  });
+}
+
+// --- POST /reply -----------------------------------------------------------
+export async function handleReply(request, env = {}) {
+  if ((request.method || 'GET').toUpperCase() !== 'POST') {
+    return json(405, { ok: false, error: 'method_not_allowed' });
+  }
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  if (!/^application\/json\b/.test(contentType.trim())) {
+    return json(400, { ok: false, error: 'unsupported_media_type' });
+  }
+  if (request.headers.get('x-abp-client') !== CLIENT_HEADER) {
+    return json(403, { ok: false, error: 'forbidden_client' });
+  }
+  const declared = Number.parseInt(request.headers.get('content-length') || '', 10);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    return json(413, { ok: false, error: 'payload_too_large' });
+  }
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) {
+    return json(413, { ok: false, error: 'payload_too_large' });
+  }
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return json(400, { ok: false, error: 'invalid_json' });
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return json(400, { ok: false, error: 'invalid_payload' });
+  }
+  const receipt = String(payload.id || '').trim();
+  const replyToken = String(payload.token || '').trim();
+  const message = typeof payload.message === 'string' ? redactSensitive(payload.message.trim()) : '';
+  if (message.length < MIN_FOLLOWUP || message.length > MAX_FOLLOWUP) {
+    return json(400, { ok: false, error: 'invalid_message' });
+  }
+  const token = env.GITHUB_TOKEN;
+  const repo = env.GITHUB_REPO || DEFAULT_REPO;
+  if (!token) {
+    return json(500, { ok: false, error: 'relay_not_configured' });
+  }
+  const issueNumber = await verifyReplyToken(replySecretFromEnv(env), receipt, replyToken);
+  if (!issueNumber) {
+    return json(403, { ok: false, error: 'invalid_reply_token' });
+  }
+
+  const ip = clientIp(request, env);
+  const store = makeStore(env);
+  const dateKey = utcDateKey();
+  const ipHash = await sha256Hex(`reply:${ip}`);
+  const ipLimit = Number.parseInt(env.IP_REPLY_LIMIT || '', 10) || DEFAULT_IP_REPLY_LIMIT;
+  const ipUsed = await store.getIpCount(dateKey, ipHash);
+  if (ipUsed >= ipLimit) {
+    return json(429, { ok: false, error: 'ip_rate_limited' });
+  }
+
+  let data;
+  try {
+    data = await fetchIssueAndComments(repo, token, issueNumber);
+  } catch {
+    return json(502, { ok: false, error: 'github_unreachable' });
+  }
+  if (!data) {
+    return json(502, { ok: false, error: 'github_rejected' });
+  }
+  if (data.issue?.state === 'closed') {
+    return json(409, { ok: false, error: 'issue_closed' });
+  }
+  const userFollowups = normalizeThreadComments(data.comments).filter((r) => r.role === 'user').length;
+  if (userFollowups >= MAX_USER_FOLLOWUPS) {
+    return json(429, { ok: false, error: 'followup_limit_reached' });
+  }
+
+  let postRes;
+  try {
+    postRes = await fetch(`https://api.github.com/repos/${repo}/issues/${issueNumber}/comments`, {
+      method: 'POST',
+      headers: ghHeaders(token),
+      body: JSON.stringify({ body: `${REPLY_PREFIX} ${message}` }),
+    });
+  } catch {
+    return json(502, { ok: false, error: 'github_unreachable' });
+  }
+  if (!postRes || !postRes.ok) {
+    return json(502, { ok: false, error: 'github_rejected' });
+  }
+  await store.setIpCount(dateKey, ipHash, ipUsed + 1);
+  return json(200, {
+    ok: true,
+    id: receipt,
+    remaining_followups: Math.max(0, MAX_USER_FOLLOWUPS - userFollowups - 1),
+  });
 }
 
 // --- Cloudflare entrypoint -------------------------------------------------
@@ -363,6 +603,12 @@ export async function handleFetch(request, env, _ctx) {
   const url = new URL(request.url);
   if (url.pathname === '/submit') {
     return handleSubmit(request, env);
+  }
+  if (url.pathname === '/status') {
+    return handleStatus(request, env);
+  }
+  if (url.pathname === '/reply') {
+    return handleReply(request, env);
   }
   if (url.pathname === '/' || url.pathname === '/health') {
     return json(200, { ok: true, service: 'adblock-pro-feedback' });

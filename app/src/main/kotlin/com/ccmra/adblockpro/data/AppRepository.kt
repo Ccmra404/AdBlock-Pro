@@ -1292,6 +1292,48 @@ class AppRepository(
             "--description ${RootShell.quote(descB64)} --contact ${RootShell.quote(contactB64)} --diag $diagFlag"
     }
 
+    suspend fun fetchFeedbackStatus(id: String, replyToken: String): FeedbackThreadStatus = withContext(io) {
+        if (id.isBlank() || replyToken.isBlank()) {
+            return@withContext FeedbackThreadStatus(ok = false, message = "缺少回执编号或查询凭证")
+        }
+        val cmd = "sh $BINDHOSTS_SCRIPT --feedback status --id ${RootShell.quote(id)} --token ${RootShell.quote(replyToken)}"
+        val res = Shell.run(cmd, 20_000L)
+        val parsed = AppDataParsers.parseFeedbackThreadStatus(res.stdout)
+        if (res.ok && parsed != null && parsed.ok) {
+            parsed
+        } else {
+            FeedbackThreadStatus(
+                ok = false,
+                id = id,
+                message = parsed?.message?.ifBlank { null }
+                    ?: AppDataParsers.friendlyError(res.error.ifBlank { res.stdout.trim().take(240) }),
+            )
+        }
+    }
+
+    suspend fun sendFeedbackFollowup(id: String, replyToken: String, message: String): FeedbackThreadStatus =
+        withContext(io) {
+            val clean = message.trim()
+            if (clean.length < 2) {
+                return@withContext FeedbackThreadStatus(ok = false, id = id, message = "补充说明至少 2 个字")
+            }
+            val msgB64 = Base64.encodeToString(clean.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val cmd = "sh $BINDHOSTS_SCRIPT --feedback reply --id ${RootShell.quote(id)} " +
+                "--token ${RootShell.quote(replyToken)} --description ${RootShell.quote(msgB64)}"
+            val res = Shell.run(cmd, 20_000L)
+            val parsed = AppDataParsers.parseFeedbackThreadStatus(res.stdout)
+            if (res.ok && parsed != null && parsed.ok) {
+                parsed
+            } else {
+                FeedbackThreadStatus(
+                    ok = false,
+                    id = id,
+                    message = parsed?.message?.ifBlank { null }
+                        ?: AppDataParsers.friendlyError(res.error.ifBlank { res.stdout.trim().take(240) }),
+                )
+            }
+        }
+
     suspend fun loadInstalledApps(context: Context): List<InstalledAppInfo> = withContext(io) {
         try {
             val pm = context.packageManager

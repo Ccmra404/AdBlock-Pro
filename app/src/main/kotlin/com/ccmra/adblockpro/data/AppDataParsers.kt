@@ -1244,7 +1244,31 @@ object AppDataParsers {
         return FeedbackReply(
             ok = ok,
             id = jsonString(line, "id"),
+            replyToken = jsonString(line, "reply_token"),
             path = jsonString(line, "path"),
+            message = jsonString(line, "message"),
+        )
+    }
+
+    fun parseFeedbackThreadStatus(raw: String): FeedbackThreadStatus? {
+        val line = raw.trim().lineSequence().map { it.trim() }.lastOrNull { it.startsWith("{") } ?: return null
+        val ok = jsonBool(line, "ok") ?: false
+        val replies = extractArrayObjects(line, "replies").mapNotNull { obj ->
+            val body = jsonString(obj, "body")
+            if (body.isBlank()) return@mapNotNull null
+            FeedbackThreadComment(
+                id = jsonLong(obj, "id") ?: 0L,
+                role = if (jsonString(obj, "role") == "user") "user" else "dev",
+                body = body,
+                createdAt = jsonString(obj, "created_at"),
+            )
+        }
+        return FeedbackThreadStatus(
+            ok = ok,
+            id = jsonString(line, "id"),
+            issueState = if (jsonString(line, "issue_state") == "closed") "closed" else "open",
+            remainingFollowups = (jsonLong(line, "remaining_followups") ?: 5L).toInt().coerceAtLeast(0),
+            replies = replies,
             message = jsonString(line, "message"),
         )
     }

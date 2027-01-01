@@ -391,3 +391,30 @@ test('export packages the description into a local diagnostic archive', t => {
   assert.ok(note.stdout.includes(description));
   assert.ok(note.stdout.includes(contact));
 });
+
+test('submit preserves reply_token when present, and status / reply talk to worker cleanly', t => {
+  const f = feedbackFixture(t);
+  const tok = `v1.42.${'a'.repeat(32)}`;
+  writeFileSync(f.response, JSON.stringify({ ok: true, id: 'FB-20261212-0001', reply_token: tok }) + '\n');
+  const sub = f.run(['submit', '--kind', 'other', '--description', b64('测试保留 reply_token'), '--diag', '0']);
+  assert.equal(sub.status, 0, sub.stderr);
+  assert.deepEqual(lastJson(sub.stdout), { ok: true, id: 'FB-20261212-0001', reply_token: tok });
+
+  writeFileSync(f.response, JSON.stringify({
+    ok: true,
+    id: 'FB-20261212-0001',
+    issue_state: 'open',
+    remaining_followups: 4,
+    replies: [{ id: 1, role: 'dev', body: '已修复', created_at: '2026-12-12T00:00:00Z' }],
+  }) + '\n');
+  const st = f.run(['status', '--id', 'FB-20261212-0001', '--token', tok]);
+  assert.equal(st.status, 0, st.stderr);
+  assert.equal(lastJson(st.stdout).replies[0].body, '已修复');
+  assert.ok(f.calls().at(-1).includes(`https://feedback.invalid/status?id=FB-20261212-0001&token=${tok}`));
+
+  writeFileSync(f.response, JSON.stringify({ ok: true, id: 'FB-20261212-0001', remaining_followups: 3 }) + '\n');
+  const rp = f.run(['reply', '--id', 'FB-20261212-0001', '--token', tok, '--description', b64('补充日志已验证')]);
+  assert.equal(rp.status, 0, rp.stderr);
+  assert.equal(lastJson(rp.stdout).remaining_followups, 3);
+  assert.deepEqual(JSON.parse(f.body()), { id: 'FB-20261212-0001', token: tok, message: '补充日志已验证' });
+});
