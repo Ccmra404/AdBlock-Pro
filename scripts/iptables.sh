@@ -618,12 +618,12 @@ sni_nfqueue_capable() {
   return 0
 }
 
-# Install the observation chain for one address family. The OUTPUT jump carries
-# no match: the chain itself matches only the first few packets of a new TCP
-# connection to port 443, and --queue-bypass keeps traffic flowing if no
-# listener is attached.
+# Install the observation chain for one address family. When SNI blocking
+# (ADGUARD_SNI_BLK, queue 5595) is already active, append ADGUARD_SNI_OBS after
+# it instead of inserting ahead of it: NFQUEUE NF_ACCEPT skips subsequent rules
+# in mangle OUTPUT, so inserting ADGUARD_SNI_OBS first would shadow blocking.
 sni_nfqueue_enable_family() {
-  local command=$1
+  local command=$1 blk_count=0
   remove_chain_jumps "$command" mangle "$SNI_NFQ_CHAIN" || return 1
   if $command -t mangle -L "$SNI_NFQ_CHAIN" >/dev/null 2>&1; then
     $command -t mangle -F "$SNI_NFQ_CHAIN" >/dev/null 2>&1 || return 1
@@ -640,7 +640,14 @@ sni_nfqueue_enable_family() {
     $command -t mangle -X "$SNI_NFQ_CHAIN" >/dev/null 2>&1
     return 1
   fi
-  if ! $command -t mangle -I OUTPUT -j "$SNI_NFQ_CHAIN" >/dev/null 2>&1; then
+  blk_count=$(count_chain_jumps "$command" mangle "$SNI_BLOCK_CHAIN" OUTPUT 2>/dev/null) || blk_count=0
+  if [ "$blk_count" -gt 0 ]; then
+    $command -t mangle -A OUTPUT -j "$SNI_NFQ_CHAIN" >/dev/null 2>&1 || {
+      $command -t mangle -F "$SNI_NFQ_CHAIN" >/dev/null 2>&1
+      $command -t mangle -X "$SNI_NFQ_CHAIN" >/dev/null 2>&1
+      return 1
+    }
+  elif ! $command -t mangle -I OUTPUT -j "$SNI_NFQ_CHAIN" >/dev/null 2>&1; then
     $command -t mangle -F "$SNI_NFQ_CHAIN" >/dev/null 2>&1
     $command -t mangle -X "$SNI_NFQ_CHAIN" >/dev/null 2>&1
     return 1
@@ -664,16 +671,26 @@ enable_sni_nfqueue() {
   return 0
 }
 
+disable_mangle_chain() {
+  local command=$1 chain=$2
+  if $command -t mangle -S OUTPUT >/dev/null 2>&1; then
+    disable_iptables_chain "$command" "$chain" mangle OUTPUT || return 1
+  else
+    disable_iptables_chain "$command" "$chain" mangle OUTPUT >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
 disable_sni_nfqueue() {
   local rc=0
-  disable_iptables_chain "$iptables_w" "$SNI_NFQ_CHAIN" mangle OUTPUT || rc=1
+  disable_mangle_chain "$iptables_w" "$SNI_NFQ_CHAIN" || rc=1
   # Always attempt IPv6 cleanup unless the table is explicitly unsupported;
   # an unreadable-but-present jump must not be left behind.
   if command -v ip6tables >/dev/null 2>&1; then
     check_ipv6_table_support mangle
     case "$?" in
       1) ;;
-      *) disable_iptables_chain "$ip6tables_w" "$SNI_NFQ_CHAIN" mangle OUTPUT || rc=1 ;;
+      *) disable_mangle_chain "$ip6tables_w" "$SNI_NFQ_CHAIN" || rc=1 ;;
     esac
   fi
   return $rc
@@ -703,7 +720,7 @@ sni_block_capable() {
 
 sni_block_disable_family() {
   local command=$1 rc=0
-  disable_iptables_chain "$command" "$SNI_BLOCK_CHAIN" mangle OUTPUT || rc=1
+  disable_mangle_chain "$command" "$SNI_BLOCK_CHAIN" || rc=1
   disable_iptables_chain "$command" "$SNI_BLOCK_REJ_CHAIN" filter OUTPUT || rc=1
   return $rc
 }
@@ -783,7 +800,7 @@ disable_sni_block() {
     check_ipv6_table_support mangle
     case "$?" in
       1) ;;
-      *) disable_iptables_chain "$ip6tables_w" "$SNI_BLOCK_CHAIN" mangle OUTPUT || rc=1 ;;
+      *) disable_mangle_chain "$ip6tables_w" "$SNI_BLOCK_CHAIN" || rc=1 ;;
     esac
     check_ipv6_filter_support
     case "$?" in
@@ -1190,8 +1207,8 @@ disable)
   log "Disabling iptables and ipv6 DNS blocking" "禁用 iptables 和 ipv6 DNS 阻断"
   # Fail-open cleanup: always attempt every owned chain instead of aborting on the first error.
   disable_rc=0
-  disable_sni_block >/dev/null 2>&1 || true
-  disable_sni_nfqueue >/dev/null 2>&1 || true
+  disable_sni_block >/dev/null 2>&1 || disable_rc=1
+  disable_sni_nfqueue >/dev/null 2>&1 || disable_rc=1
   if bootstrap_net_reconcile off; then
     cleanup_legacy_tproxy_rules
   else

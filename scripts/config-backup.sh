@@ -262,6 +262,7 @@ restore() {
       mkdir -p "$AGH/$(dirname "$path")" || return 1
       cp -R "$old/dns-core/$path" "$AGH/$path" || return 1
     done
+    rm -f "$AGH/warm-cache.bin"
     clear_state || return 1
     cp -R "$old/module-state/". "$STATE/" || return 1
   }
@@ -272,6 +273,7 @@ restore() {
       mkdir -p "$AGH/$(dirname "$path")" || return 1
       cp -R "$imported/$path" "$AGH/$path" || return 1
     done
+    rm -f "$AGH/warm-cache.bin"
     clear_state || return 1
     cp -R "$stage/import/module-state/". "$STATE/" || return 1
     if [ -x "$BOOTSTRAP" ] && [ -f "$AGH/abp-dns.json" ]; then

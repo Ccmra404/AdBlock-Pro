@@ -818,7 +818,22 @@ logs_found=0
     [ -r "$log" ] || continue
     logs_found=$((logs_found + 1))
     printf '\n===== %s (last %s lines) =====\n' "${log##*/}" "$TAIL_LINES"
-    "$BB" tail -n "$TAIL_LINES" "$log" 2>/dev/null
+    if [ "${log##*/}" = "bin.log" ]; then
+      "$BB" tail -n "$TAIL_LINES" "$log" 2>/dev/null | "$BB" awk -v cfg="$AGH/abp-dns.json" -v pubfile="$pub_allowlist" "$LIST_SOURCE_AWK"'
+        BEGIN { load_list_sources(cfg, pubfile, src_map) }
+        {
+          line = $0
+          if (line ~ /(^| )blocked /) {
+            lid = extract_blocked_list(line)
+            src = (lid in src_map) ? src_map[lid] : "unknown"
+            if (src != "public") line = redact_rule_field(line)
+          }
+          print line
+        }
+      ' 2>/dev/null
+    else
+      "$BB" tail -n "$TAIL_LINES" "$log" 2>/dev/null
+    fi
   done
   [ "$logs_found" -gt 0 ] || printf 'no log files found\n'
 } > "$stage/logs.txt" 2>/dev/null
