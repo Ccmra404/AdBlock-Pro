@@ -69,3 +69,21 @@ func TestParseOrigDstAddrErrors(t *testing.T) {
 		t.Fatal("unaligned trailing non-origdst cmsg parsed without error")
 	}
 }
+
+func TestParseOrigDstAddrIPv6(t *testing.T) {
+	const headerLen = 16
+	oob := make([]byte, headerLen+cmsgSockaddrIn6Size)
+	binary.LittleEndian.PutUint64(oob[0:], uint64(len(oob)))
+	binary.LittleEndian.PutUint32(oob[8:], uint32(cmsgLevelIPv6))
+	binary.LittleEndian.PutUint32(oob[12:], uint32(cmsgTypeOrigDst6))
+	binary.LittleEndian.PutUint16(oob[headerLen:], sockaddrIn6Family)
+	binary.BigEndian.PutUint16(oob[headerLen+2:], 53)
+	copy(oob[headerLen+8:headerLen+24], net.ParseIP("2400:3200::1").To16())
+	got, err := parseOrigDstAddr(oob)
+	if err != nil {
+		t.Fatalf("parse IPv6 origdst: %v", err)
+	}
+	if want := netip.MustParseAddrPort("[2400:3200::1]:53"); got != want {
+		t.Fatalf("orig dst = %s, want %s", got, want)
+	}
+}

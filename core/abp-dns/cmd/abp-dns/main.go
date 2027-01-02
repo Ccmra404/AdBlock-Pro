@@ -177,10 +177,12 @@ func run(args []string) error {
 		tproxyListen  = fs.String("tproxy-listen", "", "serve transparent UDP/TCP DNS on this address and install per-app TPROXY policy rules (Linux only)")
 		tproxyExclude = fs.String("tproxy-exclude-uids", "", "comma-separated UIDs excluded from per-app TPROXY policy rules")
 		tproxyTable   = fs.Uint("tproxy-table", tproxy.DefaultRouteTable, "policy routing table for per-app TPROXY")
-		tproxyPref    = fs.Uint("tproxy-pref", tproxy.DefaultRulePriority, "policy routing rule priority for per-app TPROXY")
-		tproxyMark    = fs.Uint("tproxy-mark", tproxy.DefaultBypassMark, "fwmark mask that keeps the resolver's own sockets out of per-app TPROXY")
+		tproxyPref     = fs.Uint("tproxy-pref", tproxy.DefaultRulePriority, "policy routing rule priority for per-app TPROXY")
+		tproxyMark     = fs.Uint("tproxy-mark", tproxy.DefaultBypassMark, "fwmark mask that keeps the resolver's own sockets out of per-app TPROXY")
+		tproxyListen6  = fs.String("tproxy-listen6", "", "optional IPv6 transparent TPROXY listen address (e.g. [::1]:5592, or off)")
 
-		probeNetlink = fs.Bool("probe-netlink-rule", false, "add and immediately delete one dummy policy rule to test kernel FRA_DPORT_RANGE support, then exit")
+		probeNetlink  = fs.Bool("probe-netlink-rule", false, "add and immediately delete one dummy policy rule to test kernel FRA_DPORT_RANGE support, then exit")
+		probeNetlink6 = fs.Bool("probe-netlink-rule6", false, "add and immediately delete one dummy IPv6 policy rule to test kernel FRA_DPORT_RANGE support, then exit")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -204,6 +206,13 @@ func run(args []string) error {
 			return fmt.Errorf("netlink policy rule probe: %w", err)
 		}
 		fmt.Println("netlink policy rule probe ok")
+		return nil
+	}
+	if *probeNetlink6 {
+		if err := tproxy.ProbeRule6(); err != nil {
+			return fmt.Errorf("netlink ipv6 policy rule probe: %w", err)
+		}
+		fmt.Println("netlink ipv6 policy rule probe ok")
 		return nil
 	}
 	if *checkConfig {
@@ -405,11 +414,21 @@ func run(args []string) error {
 		return err
 	}
 
+	tproxy6Addr := strings.TrimSpace(*tproxyListen6)
+	if tproxy6Addr == "off" || tproxy6Addr == "false" {
+		tproxy6Addr = ""
+	} else if tproxy6Addr == "" && *tproxyListen != "" {
+		if _, port, splitErr := net.SplitHostPort(*tproxyListen); splitErr == nil && port != "" {
+			tproxy6Addr = net.JoinHostPort("::1", port)
+		}
+	}
+
 	srv, err := server.New(server.Config{
 		ListenUDP:      cfg.DNS.ListenUDP,
 		ListenTCP:      cfg.DNS.ListenTCP,
 		Listen6:        listen6Runtime,
 		TPROXYListen:   *tproxyListen,
+		TPROXYListen6:  tproxy6Addr,
 		BlockDoHCanary: cfg.DNS.BlockDoHCanary,
 		Upstream:       client,
 		Engine:         store.Engine(),
@@ -497,6 +516,7 @@ func run(args []string) error {
 
 	var ruleMu sync.Mutex
 	rulesInstalled := false
+	rules6Installed := false
 	var updateTPROXYExcludeUIDs func([]uint32) error
 	if *tproxyListen != "" {
 		updateTPROXYExcludeUIDs = func(uids []uint32) error {
@@ -511,6 +531,15 @@ func run(args []string) error {
 				if err := tproxy.InstallRules(ruleCfg, nextRanges); err != nil {
 					_ = tproxy.RemoveRules(ruleCfg, nextRanges)
 					return err
+				}
+				if srv.TPROXY6Active() && !rules6Installed {
+					_ = tproxy.CleanupPriority6(ruleCfg.Priority)
+					if err := tproxy.InstallRules6(ruleCfg, nextRanges); err != nil {
+						log.Printf("per-app tproxy ipv6 unavailable: %v", err)
+						_ = tproxy.RemoveRules6(ruleCfg, nextRanges)
+					} else {
+						rules6Installed = true
+					}
 				}
 				ruleRanges = nextRanges
 				rulesInstalled = true
@@ -530,6 +559,14 @@ func run(args []string) error {
 					_ = tproxy.InstallRules(ruleCfg, toDel)
 					_ = tproxy.RemoveRules(ruleCfg, toAdd)
 					return err
+				}
+			}
+			if rules6Installed {
+				if len(toAdd) > 0 {
+					_ = tproxy.InstallRules6(ruleCfg, toAdd)
+				}
+				if len(toDel) > 0 {
+					_ = tproxy.RemoveRules6(ruleCfg, toDel)
 				}
 			}
 			ruleRanges = nextRanges
@@ -671,6 +708,17 @@ func run(args []string) error {
 			log.Printf("per-app tproxy: %d UID range(s) routed via pref=%d table=%d bypass-mark=%#x listen=%s",
 				len(ruleRanges), ruleCfg.Priority, ruleCfg.Table, ruleCfg.BypassMark, *tproxyListen)
 		}
+		if srv.TPROXY6Active() {
+			_ = tproxy.CleanupPriority6(ruleCfg.Priority)
+			if err := tproxy.InstallRules6(ruleCfg, ruleRanges); err != nil {
+				log.Printf("per-app tproxy ipv6 unavailable: %v", err)
+				_ = tproxy.RemoveRules6(ruleCfg, ruleRanges)
+			} else {
+				rules6Installed = true
+				log.Printf("per-app tproxy ipv6: %d UID range(s) routed via pref=%d table=%d listen=%s",
+					len(ruleRanges), ruleCfg.Priority, ruleCfg.Table, tproxy6Addr)
+			}
+		}
 		ruleMu.Unlock()
 	}
 
@@ -730,10 +778,20 @@ func run(args []string) error {
 		if rulesInstalled {
 			ruleErr = tproxy.RemoveRules(ruleCfg, ruleRanges)
 		}
+		if rules6Installed {
+			if err6 := tproxy.RemoveRules6(ruleCfg, ruleRanges); err6 != nil && ruleErr == nil {
+				ruleErr = err6
+			}
+		}
 		ruleMu.Unlock()
 		// A sweeper pass catches rules a killed previous run left behind.
 		if err := tproxy.CleanupPriority(ruleCfg.Priority); err != nil && ruleErr == nil {
 			ruleErr = err
+		}
+		if srv.TPROXY6Active() || rules6Installed {
+			if err := tproxy.CleanupPriority6(ruleCfg.Priority); err != nil && ruleErr == nil {
+				ruleErr = err
+			}
 		}
 		if ruleErr != nil {
 			log.Printf("per-app tproxy: policy rule removal failed: %v", ruleErr)

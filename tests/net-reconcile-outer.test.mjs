@@ -44,7 +44,7 @@ function setupFixture(t, { settings = '', failBootstrap = false, failOuterSync =
   writeFileSync(mockIpt, '#!/bin/sh\ncase "$*" in *" -S PREROUTING"*) echo "-P PREROUTING ACCEPT"; exit 0 ;; *" -S OUTPUT"*) echo "-P OUTPUT ACCEPT"; exit 0 ;; *" -D "*|*" -L ADGUARD_HOTSPOT_DNS"*) exit 1 ;; esac\nexit 0\n');
   chmodSync(mockIpt, 0o755);
   const mockIp6t = path.join(bin, 'ip6tables');
-  writeFileSync(mockIp6t, '#!/bin/sh\ncase "$*" in *" -S OUTPUT"*) echo "-P OUTPUT ACCEPT"; exit 0 ;; *" -D "*) exit 1 ;; esac\nexit 0\n');
+  writeFileSync(mockIp6t, '#!/bin/sh\ncase "$*" in *" -S PREROUTING"*) echo "-P PREROUTING ACCEPT"; exit 0 ;; *" -S OUTPUT"*) echo "-P OUTPUT ACCEPT"; exit 0 ;; *" -D "*|*" -L ADGUARD_TPROXY_DNS6"*) exit 1 ;; esac\nexit 0\n');
   chmodSync(mockIp6t, 0o755);
   const mockIp = path.join(bin, 'ip');
   writeFileSync(mockIp, '#!/bin/sh\nexit 0\n');

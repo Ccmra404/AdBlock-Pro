@@ -73,6 +73,7 @@ verify_no_jump iptables filter ADGUARD_SNI_REJ || exit 1
 verify_no_jump iptables mangle ADGUARD_SNI_OBS || exit 1
 # Explicitly unsupported IPv6 tables do not prevent safe IPv4-only uninstall.
 verify_no_jump ip6tables nat ADGUARD_REDIRECT_DNS6 || exit 1
+verify_no_jump ip6tables mangle ADGUARD_TPROXY_DNS6 PREROUTING || exit 1
 verify_no_jump ip6tables filter ADGUARD_BLOCK_DNS || exit 1
 verify_no_jump ip6tables mangle ADGUARD_SNI_BLK || exit 1
 verify_no_jump ip6tables filter ADGUARD_SNI_REJ || exit 1

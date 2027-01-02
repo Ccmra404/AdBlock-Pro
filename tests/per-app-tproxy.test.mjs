@@ -16,6 +16,7 @@ const iptablesMock = [
   "const file = process.env.FIREWALL_TEST_STATE;",
   "const data = JSON.parse(fs.readFileSync(file, 'utf8'));",
   "const ipv6 = /[\\\\/]ip6tables$/.test(process.argv[1]);",
+  "if (process.env.FAIL_IP6_NAT === '1' && ipv6 && process.argv.slice(2).join(' ').includes('-t nat')) { console.error(\"ip6tables: can't initialize ip6tables table `nat': Table does not exist (do you need to insmod?)\"); process.exit(3); }",
   "let args = process.argv.slice(2);",
   "if (args[0] === '--version') { console.log('iptables v1.8.10 (nf_tables)'); process.exit(0); }",
   "if (args[0] === '-w') args = args.slice(2);",
@@ -92,7 +93,8 @@ const ipMock = [
   "}",
   "if (args[0] === 'route' && args[1] === 'del') {",
   "  const table = value('table');",
-  "  const i = data.routes.findIndex(r => r.includes('table ' + table));",
+  "  const dest = args[2] === 'local' ? args[3] : '';",
+  "  const i = data.routes.findIndex(r => r.includes('table ' + table) && (!dest || r.includes('local ' + dest + ' ')));",
   "  if (i < 0) process.exit(1);",
   "  data.routes.splice(i, 1); save(); process.exit(0);",
   "}",
@@ -177,9 +179,12 @@ function fixture(t) {
   return {
     run,
     dir,
+    proc,
+    firewallState,
     makeBinary,
     exclude: () => writeFileSync(excluded, '0:com.example.excluded\n'),
     read: () => JSON.parse(readFileSync(firewallState, 'utf8')),
+    writeFirewall: state => writeFileSync(firewallState, JSON.stringify(state)),
     ipState: () => JSON.parse(readFileSync(ipState, 'utf8')),
     writeIp: state => writeFileSync(ipState, JSON.stringify(state)),
     ipLog: () => readFileSync(ipLog, 'utf8'),
@@ -465,4 +470,66 @@ test('enable and disable prefer adblock-bootstrap net-reconcile and fall back cl
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(f.read()['mangle:PREROUTING'], []);
   assert.deepEqual(f.read()['nat:OUTPUT'], []);
+});
+
+test('GKI missing ip6table_nat uses IPv6 per-app TPROXY when listener and netlink probe succeed, and cleans up on disable', t => {
+  const f = fixture(t);
+  const fw = f.read();
+  fw['ip6:mangle:OUTPUT'] = [];
+  fw['ip6:mangle:PREROUTING'] = [];
+  f.writeFirewall(fw);
+
+  const probe = f.makeBinary('abp-dns', [
+    '#!/bin/sh',
+    'case "$1" in',
+    '  -probe-netlink-rule) exit "${FAIL_NETLINK4:-0}" ;;',
+    '  -probe-netlink-rule6) exit "${FAIL_NETLINK6:-0}" ;;',
+    'esac',
+    'exit 1',
+  ].join('\n'));
+
+  // 15D8 hex = 5592 (default tproxy_port).
+  writeFileSync(path.join(f.proc, 'net/udp6'), [
+    '  sl  local_address                         remote_address                        st',
+    '   0: 00000000000000000000000001000000:15D8 00000000000000000000000000000000:0000 07',
+    '',
+  ].join('\n'));
+
+  let r = f.run('enable', {
+    ABP_DNS_BIN: probe,
+    TEST_PER_APP_TPROXY: 'on',
+    TEST_IPV6_ENABLED: 'true',
+    TEST_IPV6_BLOCK: 'false',
+    FAIL_IP6_NAT: '1',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const state = f.read();
+  assert(state['ip6:mangle:PREROUTING'].includes('-j ADGUARD_TPROXY_DNS6'));
+  assert(state['ip6:mangle:ADGUARD_TPROXY_DNS6'].some(x => x.includes('-p udp --dport 53 -j TPROXY --on-ip ::1 --on-port 5592')));
+  assert(state['ip6:mangle:ADGUARD_TPROXY_DNS6'].some(x => x.includes('-p tcp --dport 53 -j TPROXY --on-ip ::1 --on-port 5592')));
+  assert.equal(state['ip6:filter:ADGUARD_BLOCK_DNS'], undefined);
+  assert(f.ipState().routes.some(x => x.includes('local ::/0 dev lo table 236')));
+  assert.equal(f.run('status').status, 0);
+  const diag = f.run('diagnose-ipv6', { TEST_IPV6_ENABLED: 'true', FAIL_IP6_NAT: '1' });
+  assert.match(diag.stdout, /diag_ipv6_nat_table=unsupported/);
+  assert.match(diag.stdout, /diag_ipv6_tproxy=present/);
+
+  r = f.run('disable', { ABP_DNS_BIN: probe, FAIL_IP6_NAT: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(f.read()['ip6:mangle:PREROUTING'], []);
+  assert.equal(f.read()['ip6:mangle:ADGUARD_TPROXY_DNS6'], undefined);
+  assert.deepEqual(f.ipState().routes, []);
+
+  // When -probe-netlink-rule6 fails without an IPv4 default route, IPv6 DNS stays untouched (fail-open).
+  r = f.run('enable', {
+    ABP_DNS_BIN: probe,
+    TEST_PER_APP_TPROXY: 'on',
+    TEST_IPV6_ENABLED: 'true',
+    TEST_IPV6_BLOCK: 'false',
+    FAIL_IP6_NAT: '1',
+    FAIL_NETLINK6: '1',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(f.read()['ip6:mangle:PREROUTING'], []);
+  assert.equal(f.read()['ip6:mangle:ADGUARD_TPROXY_DNS6'], undefined);
 });

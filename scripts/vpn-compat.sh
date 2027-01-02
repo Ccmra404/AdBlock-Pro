@@ -394,13 +394,13 @@ detect_tproxy() {
         sub(/\r$/, "")
         if ($1 != "-A") next
         chain = $2
-        if (chain == "ADGUARD_TPROXY_DNS") next
+        if (chain == "ADGUARD_TPROXY_DNS" || chain == "ADGUARD_TPROXY_DNS6") next
         line = strip_comments($0)
         rc++
         rchain[rc] = chain
         rline[rc] = line
         tgt = jump_target(line)
-        if (tgt != "" && tgt != "ADGUARD_TPROXY_DNS") {
+        if (tgt != "" && tgt != "ADGUARD_TPROXY_DNS" && tgt != "ADGUARD_TPROXY_DNS6") {
           ec++
           efrom[ec] = chain
           eto[ec] = tgt
