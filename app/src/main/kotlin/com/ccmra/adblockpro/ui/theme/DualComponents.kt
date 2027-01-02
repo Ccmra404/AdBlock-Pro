@@ -2088,7 +2088,7 @@ fun DualSheetModal(
                                 .fillMaxWidth(maxWidthFraction)
                                 .then(if (effectiveMaxWidth != Dp.Unspecified) Modifier.widthIn(max = effectiveMaxWidth) else Modifier)
                                 .heightIn(max = maxModalHeight),
-                            shape = RoundedCornerShape(corner),
+                            shape = dualSurfaceShape(corner),
                             color = containerBg,
                             border = border,
                             shadowElevation = if (isMiuix) (if (isDark) 16.dp else 12.dp) else 6.dp,
@@ -2247,12 +2247,14 @@ fun DualSheetModal(
                         ) {
                             content()
                         }
-                    }
-                    if (modalSnackbar != null) {
-                        SnackbarHost(
-                            hostState = modalSnackbar,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        if (modalSnackbar != null) {
+                            SnackbarHost(
+                                hostState = modalSnackbar,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(),
+                            )
+                        }
                     }
                     if (footer != null) {
                         footer()
@@ -2339,13 +2341,15 @@ fun DualSheetModal(
                         ) {
                             content()
                         }
-                    }
-                    // Keep the in-modal snackbar above the footer so it never covers footer actions.
-                    if (modalSnackbar != null) {
-                        SnackbarHost(
-                            hostState = modalSnackbar,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        // Overlay above the footer so showing a message never shifts footer actions.
+                        if (modalSnackbar != null) {
+                            SnackbarHost(
+                                hostState = modalSnackbar,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(),
+                            )
+                        }
                     }
                     if (footer != null) {
                         footer()

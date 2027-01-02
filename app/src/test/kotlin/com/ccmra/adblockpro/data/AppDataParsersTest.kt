@@ -251,23 +251,49 @@ class AppDataParsersTest {
         val loopbackConfig = DnsUpstreamConfig(
             upstreamDns = listOf("https://dns.alidns.com/dns-query", "1.1.1.1"),
             fallbackDns = listOf("223.5.5.5", "1.1.1.1"),
-            bootstrapDns = listOf("223.5.5.5"),
+            bootstrapDns = listOf("119.29.29.29", "223.5.5.5"),
         )
         val loopbackBody = AppDataParsers.encodeLoopbackDnsTestJson(loopbackConfig)
-        assertTrue(loopbackBody.contains("\"upstream_dns\":[\"https://dns.alidns.com/dns-query\",\"1.1.1.1\",\"223.5.5.5\"]"))
-        assertTrue(loopbackBody.contains("\"bootstrap_dns\":[\"223.5.5.5\"]"))
+        assertTrue(loopbackBody.contains("\"upstream_dns\":[\"https://dns.alidns.com/dns-query\",\"1.1.1.1\",\"223.5.5.5\",\"119.29.29.29\"]"))
+        assertTrue(loopbackBody.contains("\"bootstrap_dns\":[\"119.29.29.29\",\"223.5.5.5\"]"))
 
         val loopbackRows = AppDataParsers.parseLoopbackDnsTestResults(
-            """{"https://dns.alidns.com/dns-query":"OK","https://dns.alidns.com:443/dns-query":"OK","1.1.1.1":"i/o timeout","223.5.5.5":"OK"}""",
+            """{"https://dns.alidns.com/dns-query":"OK","https://dns.alidns.com:443/dns-query":"OK","1.1.1.1":"i/o timeout","223.5.5.5":"OK","119.29.29.29":"OK"}""",
             AppDataParsers.loopbackDnsTestTargets(loopbackConfig),
         )
-        assertEquals(3, loopbackRows.size)
+        assertEquals(4, loopbackRows.size)
         assertEquals("https://dns.alidns.com/dns-query", loopbackRows[0].server)
         assertTrue(loopbackRows[0].ok)
         assertEquals("1.1.1.1", loopbackRows[1].server)
         assertFalse(loopbackRows[1].ok)
         assertEquals("223.5.5.5", loopbackRows[2].server)
         assertTrue(loopbackRows[2].ok)
+        assertEquals("119.29.29.29", loopbackRows[3].server)
+        assertTrue(loopbackRows[3].ok)
+
+        assertEquals(null, AppDataParsers.validateDnsDraft(loopbackConfig))
+        assertEquals(
+            "至少保留一个不限域名的默认上游 DNS",
+            AppDataParsers.validateDnsDraft(
+                DnsUpstreamConfig(upstreamDns = listOf("[/corp.lan/]192.168.1.1")),
+            ),
+        )
+        assertNotNull(
+            AppDataParsers.validateDnsDraft(
+                DnsUpstreamConfig(
+                    upstreamDns = listOf("223.5.5.5"),
+                    bootstrapDns = listOf("foo:bar:baz"),
+                ),
+            ),
+        )
+        assertNotNull(
+            AppDataParsers.validateDnsDraft(
+                DnsUpstreamConfig(
+                    upstreamDns = listOf("223.5.5.5"),
+                    fallbackDns = listOf("[/corp.lan/]192.168.1.1"),
+                ),
+            ),
+        )
 
         val ai = AppDataParsers.parseAiConfig("""{"configured":true,"endpoint":"https://api.deepseek.com/chat/completions","model":"","has_key":true}""")
         assertNotNull(ai)

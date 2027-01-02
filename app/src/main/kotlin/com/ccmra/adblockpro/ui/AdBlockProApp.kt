@@ -1578,6 +1578,14 @@ fun AdBlockProApp(
             WebToolSection.BACKUP -> BackupRestoreModal(
                 repository = repository,
                 onModuleChanged = {
+                    domainCheckResult = null
+                    queryLogResult = null
+                    observationResults = emptyList()
+                    aiResults = emptyList()
+                    aiError = null
+                    sharedRules = emptyList()
+                    sharedRulesError = null
+                    logs = emptyList()
                     refreshOverview()
                     refreshRules()
                     refreshPersonalLists()
