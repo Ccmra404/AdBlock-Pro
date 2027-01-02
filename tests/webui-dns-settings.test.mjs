@@ -33,7 +33,7 @@ test('the settings entry reads current DNS only when opened and can be collapsed
   read.resolve({errno:0,stdout:JSON.stringify(initial())});
   await open;
   assert.deepEqual(JSON.parse(JSON.stringify(h.state.dnsDraft)), initial().config);
-  assert.match(h.panel.innerHTML, /DNS 上游设置/); assert.match(h.panel.innerHTML, /当前查询模式及备用 DNS/);
+  assert.match(h.panel.innerHTML, /DNS 上游设置/); assert.match(h.panel.innerHTML, /当前查询模式及备用 DNS/); assert.match(h.panel.innerHTML, /\[\/域名\/\]地址/);
   assert.equal(h.panel.scrolled, true);
   h.state.dnsDraft.upstream_dns = ['private.example']; assert.deepEqual(Array.from(h.state.dnsInfo.config.upstream_dns), initial().config.upstream_dns);
   await h.click('dns-close');
