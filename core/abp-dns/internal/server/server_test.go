@@ -1338,3 +1338,42 @@ func TestServerUpstreamErrorRateLimitedWarnOmitsDomain(t *testing.T) {
 		t.Fatalf("suppressed count = %d, want 1", got)
 	}
 }
+
+func TestSplitDNSQueryEventUpstreamAttribution(t *testing.T) {
+	defaultAddr := startMockUpstream(t, allA("1.1.1.1"))
+	corpAddr := startMockUpstream(t, allA("10.0.0.10"))
+	up, err := upstream.New(upstream.Config{
+		Mode:      upstream.ModeLoadBalance,
+		Servers:   []string{defaultAddr, "[/corp.lan/]" + corpAddr},
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("upstream.New: %v", err)
+	}
+	t.Cleanup(func() { _ = up.Close() })
+
+	var lastEvent QueryEvent
+	srv, err := New(Config{
+		ListenUDP: "127.0.0.1:0",
+		Upstream:  up,
+		Engine:    rules.New(),
+		OnQuery:   func(ev QueryEvent) { lastEvent = ev },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	reqDefault := new(dns.Msg)
+	reqDefault.SetQuestion("public.example.", dns.TypeA)
+	srv.handle(reqDefault, nil, nil)
+	if lastEvent.Upstream != "load_balance "+defaultAddr {
+		t.Fatalf("default Upstream = %q, want %q", lastEvent.Upstream, "load_balance "+defaultAddr)
+	}
+
+	reqCorp := new(dns.Msg)
+	reqCorp.SetQuestion("git.corp.lan.", dns.TypeA)
+	srv.handle(reqCorp, nil, nil)
+	if lastEvent.Upstream != "load_balance [/corp.lan/]"+corpAddr {
+		t.Fatalf("split Upstream = %q, want %q", lastEvent.Upstream, "load_balance [/corp.lan/]"+corpAddr)
+	}
+}

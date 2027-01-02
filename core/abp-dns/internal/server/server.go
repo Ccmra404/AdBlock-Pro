@@ -835,7 +835,7 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 				break
 			}
 		}
-		event.Upstream = upstreamClient.Describe()
+		event.Upstream = upstreamClient.DescribeForQuery(req)
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.Timeout)
 		upstreamResp, err := exchangeUpstream(ctx, upstreamClient, req, nat64Probe)
 		cancel()

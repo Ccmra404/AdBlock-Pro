@@ -1026,9 +1026,18 @@ object AppDataParsers {
         }
     }
 
+    fun loopbackDnsTestTargets(config: DnsUpstreamConfig): List<String> =
+        (config.upstreamDns + config.fallbackDns)
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(24)
+            .toList()
+
     fun encodeLoopbackDnsTestJson(config: DnsUpstreamConfig): String = buildString {
         append("{\"upstream_dns\":")
-        appendJsonStringArray(config.upstreamDns)
+        appendJsonStringArray(loopbackDnsTestTargets(config))
         append(",\"bootstrap_dns\":")
         appendJsonStringArray(config.bootstrapDns)
         append('}')
