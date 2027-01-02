@@ -280,6 +280,10 @@ test('per-app TPROXY works without /dev/net/tun and detects missing table 236 ro
   assert.deepEqual(f.read()['mangle:PREROUTING'], ['-j ADGUARD_TPROXY_DNS']);
   assert.equal(f.run('status').status, 0);
 
+  // Android iproute2 formats `0.0.0.0/0` as `default` in `ip -4 route show table 236`.
+  writeFileSync(path.join(f.dir, 'ip.json'), JSON.stringify({ ...f.ipState(), routes: ['local default dev lo scope host src 127.0.0.1 table 236'] }));
+  assert.equal(f.run('status').status, 0);
+
   // If an external VPN wipes table 236 while leaving the mangle jump, status must not claim active takeover.
   writeFileSync(path.join(f.dir, 'ip.json'), JSON.stringify({ ...f.ipState(), routes: [] }));
   assert.equal(f.run('status').status, 1);
