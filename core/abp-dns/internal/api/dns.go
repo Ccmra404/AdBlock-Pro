@@ -122,7 +122,7 @@ func (s *Server) handleTestUpstream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "at least one upstream DNS is required")
 		return
 	}
-	if len(servers) > 16 {
+	if len(servers) > 24 {
 		writeError(w, http.StatusBadRequest, "too many upstream DNS addresses")
 		return
 	}

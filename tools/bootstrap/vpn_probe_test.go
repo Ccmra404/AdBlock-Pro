@@ -329,12 +329,31 @@ func TestOwnTakeoverDetectionAndReportFlag(t *testing.T) {
 		}
 	})
 
-	t.Run("parseTProxyTable236LocalRoute accepts iproute2 default and 0.0.0.0/0 formats", func(t *testing.T) {
+	t.Run("v6 tproxy jump with missing table 236 route downgrades own_takeover to absent", func(t *testing.T) {
+		sys := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(sys, "wlan0"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		res := probeVPN(context.Background(), vpnProbeSpec{SysClassNet: sys, ReportTakeover: true}, vpnProbeDeps{
+			readDir:        os.ReadDir,
+			readFile:       os.ReadFile,
+			proxyConflict:  func() proxyConflictResult { return proxyConflictResult{Kind: conflictNone, OwnTakeover: "present", V6TProxyPresent: true} },
+			tproxyRoute6OK: func(context.Context) bool { return false },
+		})
+		if res.Status != "absent" || res.OwnTakeover != "absent" {
+			t.Fatalf("got %+v, want absent with own_takeover=absent on missing IPv6 table 236 route", res)
+		}
+	})
+
+	t.Run("parseTProxyTable236LocalRoute accepts iproute2 default, 0.0.0.0/0, and ::/0 formats", func(t *testing.T) {
 		if !parseTProxyTable236LocalRoute("local default dev lo scope host src 127.0.0.1 \n") {
 			t.Fatal("expected Android iproute2 'local default' format to match")
 		}
 		if !parseTProxyTable236LocalRoute("local 0.0.0.0/0 dev lo src 127.0.0.1\n") {
 			t.Fatal("expected 'local 0.0.0.0/0' format to match")
+		}
+		if !parseTProxyTable236LocalRoute("local ::/0 dev lo proto kernel metric 1024\n") {
+			t.Fatal("expected IPv6 'local ::/0' format to match")
 		}
 		if parseTProxyTable236LocalRoute("") || parseTProxyTable236LocalRoute("unicast default dev rmnet_data0\n") {
 			t.Fatal("unexpected match for missing/non-local route")

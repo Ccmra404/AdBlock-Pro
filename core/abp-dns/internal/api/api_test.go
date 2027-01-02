@@ -445,6 +445,13 @@ func TestTestUpstreamDNS(t *testing.T) {
 	if status, _ := env.json(http.MethodPost, "/control/test_upstream_dns", testUpstreamRequest{}); status != http.StatusBadRequest {
 		t.Fatalf("empty upstream test status = %d", status)
 	}
+	tooMany := make([]string, 25)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("223.5.5.%d", i+1)
+	}
+	if status, _ := env.json(http.MethodPost, "/control/test_upstream_dns", testUpstreamRequest{Upstream: tooMany}); status != http.StatusBadRequest {
+		t.Fatalf(">24 upstream test status = %d, want 400", status)
+	}
 	if got := dnsTestResultKey("[/corp.lan/]https://dns.example/a/]b"); got != "[/corp.lan/]https://dns.example:443/a/]b" {
 		t.Fatalf("dnsTestResultKey with /] in path = %q", got)
 	}

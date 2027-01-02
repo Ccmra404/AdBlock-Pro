@@ -467,6 +467,9 @@ start_adguardhome() {
     listen6_opt=''
     [ "$enable_ipv6_dns" != true ] || listen6_opt="-listen6 [::1]:$redir_port"
     tproxy_opt=$(tproxy_listen_options)
+    if [ -n "$tproxy_opt" ] && { [ "$enable_ipv6_dns" != true ] || [ "$block_ipv6_dns" = true ]; }; then
+      tproxy_opt="$tproxy_opt -tproxy-listen6 off"
+    fi
     if [ "$per_app_dns_mode" = tproxy ] && [ -z "$tproxy_opt" ]; then
       log "Per-app TPROXY is unavailable; using DNS REDIRECT" \
         "内核不支持分应用 TPROXY，已回退到 DNS REDIRECT"
