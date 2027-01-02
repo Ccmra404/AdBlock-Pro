@@ -1316,6 +1316,18 @@ object AppDataParsers {
         return extractTopLevelObjects(src, i + 1)
     }
 
+    internal fun extractObjectBody(src: String, fieldName: String): String? {
+        val key = "\"$fieldName\""
+        val keyIdx = src.indexOf(key)
+        if (keyIdx < 0) return null
+        val colon = src.indexOf(':', keyIdx + key.length)
+        if (colon < 0) return null
+        var i = colon + 1
+        while (i < src.length && src[i].isWhitespace()) i++
+        if (i >= src.length || src[i] != '{') return null
+        return extractTopLevelObjects(src, i).firstOrNull()
+    }
+
     private fun extractStringArray(src: String, fieldName: String): List<String> {
         val key = "\"$fieldName\""
         val keyIdx = src.indexOf(key)
@@ -1403,6 +1415,32 @@ object AppDataParsers {
     private fun jsonBool(obj: String, key: String): Boolean? {
         val match = Regex("\"${Regex.escape(key)}\"\\s*:\\s*(true|false)").find(obj)
         return match?.groupValues?.get(1)?.toBoolean()
+    }
+
+    fun parseSelfCheckResult(json: String): SelfCheckResult? {
+        val trimmed = json.trim()
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
+        val verdict = jsonString(trimmed, "verdict")
+        if (verdict.isEmpty()) return null
+        val localObj = extractObjectBody(trimmed, "local_dns").orEmpty()
+        return SelfCheckResult(
+            ok = jsonBool(trimmed, "ok") ?: (verdict == "ok" || verdict == "degraded_with_fallback"),
+            verdict = verdict,
+            localDns = SelfCheckLocalDns(
+                ok = jsonBool(localObj, "ok") ?: false,
+                latencyMs = (jsonLong(localObj, "latency_ms") ?: 0L).coerceAtLeast(0L),
+                error = jsonString(localObj, "error"),
+            ),
+            bootstrap = parseStringMap(extractObjectBody(trimmed, "bootstrap").orEmpty()),
+            upstream = parseStringMap(extractObjectBody(trimmed, "upstream").orEmpty()),
+            fallback = parseStringMap(extractObjectBody(trimmed, "fallback").orEmpty()),
+            bootstrapOk = (jsonLong(trimmed, "bootstrap_ok") ?: 0L).toInt().coerceAtLeast(0),
+            bootstrapTotal = (jsonLong(trimmed, "bootstrap_total") ?: 0L).toInt().coerceAtLeast(0),
+            upstreamOk = (jsonLong(trimmed, "upstream_ok") ?: 0L).toInt().coerceAtLeast(0),
+            upstreamTotal = (jsonLong(trimmed, "upstream_total") ?: 0L).toInt().coerceAtLeast(0),
+            fallbackOk = (jsonLong(trimmed, "fallback_ok") ?: 0L).toInt().coerceAtLeast(0),
+            fallbackTotal = (jsonLong(trimmed, "fallback_total") ?: 0L).toInt().coerceAtLeast(0),
+        )
     }
 
     private fun parseStringMap(src: String): Map<String, String> {

@@ -1,0 +1,46 @@
+[
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/mipmap-anydpi-v26_ic_launcher.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/mipmap-anydpi-v26/ic_launcher.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/drawable_ic_launcher_foreground.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/drawable/ic_launcher_foreground.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/layout_adblock_widget.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/layout/adblock_widget.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/xml_network_security_config.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/xml/network_security_config.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/drawable_ic_tile.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/drawable/ic_tile.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/mipmap-anydpi-v26_ic_launcher_round.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/mipmap-anydpi-v26/ic_launcher_round.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/drawable_adblock_widget_background.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/drawable/adblock_widget_background.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/xml_adblock_widget_info.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/xml/adblock_widget_info.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/drawable_adblock_widget_toggle.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/drawable/adblock_widget_toggle.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/xml_file_paths.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/xml/file_paths.xml"
+    },
+    {
+        "merged": "com.ccmra.adblockpro-debug-35:/xml_shortcuts.xml.flat",
+        "source": "com.ccmra.adblockpro-main-37:/xml/shortcuts.xml"
+    }
+]

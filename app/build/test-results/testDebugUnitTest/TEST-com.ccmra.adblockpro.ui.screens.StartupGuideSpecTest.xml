@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.ui.screens.StartupGuideSpecTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.003">
+  <properties/>
+  <testcase name="every startup stage defines exactly three stepper nodes and two guide steps" classname="com.ccmra.adblockpro.ui.screens.StartupGuideSpecTest" time="0.003"/>
+  <testcase name="module unavailable passes root fails module and shows official docs button" classname="com.ccmra.adblockpro.ui.screens.StartupGuideSpecTest" time="0.0"/>
+  <testcase name="root timeout warns step one with re-request action and no secondary button" classname="com.ccmra.adblockpro.ui.screens.StartupGuideSpecTest" time="0.0"/>
+  <testcase name="waiting stage marks root loading with no bottom action buttons" classname="com.ccmra.adblockpro.ui.screens.StartupGuideSpecTest" time="0.0"/>
+  <testcase name="asset load failed passes root and module hides manager row and shows docs button" classname="com.ccmra.adblockpro.ui.screens.StartupGuideSpecTest" time="0.0"/>
+  <testcase name="root denied fails step one with fallback manager row and single primary button" classname="com.ccmra.adblockpro.ui.screens.StartupGuideSpecTest" time="0.0"/>
+  <testcase name="module pending reboot passes root warns module and hides docs button" classname="com.ccmra.adblockpro.ui.screens.StartupGuideSpecTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,275 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.ccmra.adblockpro"
+4    android:versionCode="7"
+5    android:versionName="0.2.5" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="35" />
+10
+11    <!--
+12      Only one user-facing entry point (the LAUNCHER activity), one system entry
+13      point (the Quick Settings tile, protected by the framework-only
+14      BIND_QUICK_SETTINGS_TILE permission), the shortcut dispatcher, which
+15      accepts two allowlisted actions and nothing else, and the home-screen
+16      widget receiver below, which is not exported and only runs its own three
+17      actions. No other component is exported.
+18
+19      INTERNET is declared only for the native loopback Bearer client that talks
+20      to the module's abp-dns control listener on 127.0.0.1 (and for future
+21      in-app update/notification capabilities). The WebView still loads bundled
+22      assets only from the virtual https://adblockpro.local origin and never
+23      performs direct network requests itself. External links remain HTTPS-only
+24      by default, and network_security_config.xml denies cleartext everywhere
+25      except the local 127.0.0.1 loopback. Module status, takeover and the
+26      legacy fallback still go through su + the Unix socket.
+27
+28      QUERY_ALL_PACKAGES feeds the app picker (window.ksu.listPackages) and read-only
+29      detection of installed Root managers in StartupGuideScreen;
+30      ACCESS_NETWORK_STATE only reads the default link's Private DNS flag locally.
+31      POST_NOTIFICATIONS only backs the optional, event-driven status card, which
+32      is off by default. The app still has no location or storage permission.
+33    -->
+34    <!--
+35      ACCESS_NETWORK_STATE is required by ConnectivityManager's default-network
+36      callback and LinkProperties reads. It is a normal install-time permission:
+37      no runtime prompt, and it only feeds the foreground Private DNS banner in
+38      the WebUI. The INTERNET permission above is only exercised by the native
+39      loopback client, not by the WebView page.
+40    -->
+41    <!--
+42         Loopback-only Bearer client to abp-dns on 127.0.0.1; cleartext is
+43         restricted to that address by network_security_config.xml.
+44    -->
+45    <uses-permission android:name="android.permission.INTERNET" />
+45-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:37:5-67
+45-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:37:22-64
+46    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+46-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:39:5-79
+46-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:39:22-76
+47
+48    <!-- Android 13+ runtime permission for the optional status card. -->
+49    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+49-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:42:5-77
+49-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:42:22-74
+50    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+50-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:44:5-46:53
+50-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:45:9-61
+51
+52    <permission
+52-->[androidx.core:core:1.15.0] D:\Dev\GradleCache\caches\8.11.1\transforms\194fc5b8dad60fb0807411fbf655d1b0\transformed\core-1.15.0\AndroidManifest.xml:22:5-24:47
+53        android:name="com.ccmra.adblockpro.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+53-->[androidx.core:core:1.15.0] D:\Dev\GradleCache\caches\8.11.1\transforms\194fc5b8dad60fb0807411fbf655d1b0\transformed\core-1.15.0\AndroidManifest.xml:23:9-81
+54        android:protectionLevel="signature" />
+54-->[androidx.core:core:1.15.0] D:\Dev\GradleCache\caches\8.11.1\transforms\194fc5b8dad60fb0807411fbf655d1b0\transformed\core-1.15.0\AndroidManifest.xml:24:9-44
+55
+56    <uses-permission android:name="com.ccmra.adblockpro.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+56-->[androidx.core:core:1.15.0] D:\Dev\GradleCache\caches\8.11.1\transforms\194fc5b8dad60fb0807411fbf655d1b0\transformed\core-1.15.0\AndroidManifest.xml:26:5-97
+56-->[androidx.core:core:1.15.0] D:\Dev\GradleCache\caches\8.11.1\transforms\194fc5b8dad60fb0807411fbf655d1b0\transformed\core-1.15.0\AndroidManifest.xml:26:22-94
+57
+58    <application
+58-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:48:5-142:19
+59        android:allowBackup="false"
+59-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:49:9-36
+60        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+60-->[androidx.core:core:1.15.0] D:\Dev\GradleCache\caches\8.11.1\transforms\194fc5b8dad60fb0807411fbf655d1b0\transformed\core-1.15.0\AndroidManifest.xml:28:18-86
+61        android:debuggable="true"
+62        android:extractNativeLibs="false"
+63        android:icon="@mipmap/ic_launcher"
+63-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:50:9-43
+64        android:label="@string/app_name"
+64-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:52:9-41
+65        android:networkSecurityConfig="@xml/network_security_config"
+65-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:53:9-69
+66        android:roundIcon="@mipmap/ic_launcher_round"
+66-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:51:9-54
+67        android:supportsRtl="true"
+67-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:54:9-35
+68        android:theme="@style/Theme.AdBlockPro" >
+68-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:55:9-48
+69
+70        <!--
+71             Keep Compose state (drafts, open modals, running jobs) across rotation, foldable
+72             resize and uiMode/theme changes instead of recreating the Activity and rerunning
+73             StartupPreflight.
+74        -->
+75        <activity
+75-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:60:9-73:20
+76            android:name="com.ccmra.adblockpro.MainActivity"
+76-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:61:13-41
+77            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
+77-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:62:13-121
+78            android:exported="true"
+78-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:63:13-36
+79            android:windowSoftInputMode="adjustResize" >
+79-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:64:13-55
+80            <intent-filter>
+80-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:65:13-68:29
+81                <action android:name="android.intent.action.MAIN" />
+81-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:66:17-69
+81-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:66:25-66
+82
+83                <category android:name="android.intent.category.LAUNCHER" />
+83-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:67:17-77
+83-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:67:27-74
+84            </intent-filter>
+85
+86            <meta-data
+86-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:70:13-72:53
+87                android:name="android.app.shortcuts"
+87-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:71:17-53
+88                android:resource="@xml/shortcuts" />
+88-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:72:17-50
+89        </activity>
+90
+91        <!--
+92             Long-press shortcuts. NoDisplay forces finish() inside onCreate, so the
+93             window never appears and the work runs in ShortcutRunner. Exported for
+94             the launcher only; anything outside the two actions is ignored.
+95        -->
+96        <activity
+96-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:78:9-89:20
+97            android:name="com.ccmra.adblockpro.shortcut.ShortcutActionActivity"
+97-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:79:13-60
+98            android:excludeFromRecents="true"
+98-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:80:13-46
+99            android:exported="true"
+99-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:81:13-36
+100            android:noHistory="true"
+100-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:82:13-37
+101            android:theme="@android:style/Theme.NoDisplay" >
+101-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:83:13-59
+102            <intent-filter>
+102-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:84:13-88:29
+103                <action android:name="com.ccmra.adblockpro.action.TOGGLE_TAKEOVER" />
+103-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:85:17-86
+103-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:85:25-83
+104                <action android:name="com.ccmra.adblockpro.action.CLEAR_CACHE" />
+104-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:86:17-82
+104-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:86:25-79
+105
+106                <category android:name="android.intent.category.DEFAULT" />
+106-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:87:17-76
+106-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:87:27-73
+107            </intent-filter>
+108        </activity>
+109
+110        <service
+110-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:91:9-100:19
+111            android:name="com.ccmra.adblockpro.tile.TakeoverTileService"
+111-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:92:13-53
+112            android:exported="true"
+112-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:93:13-36
+113            android:icon="@drawable/ic_tile"
+113-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:94:13-45
+114            android:label="@string/tile_label"
+114-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:95:13-47
+115            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" >
+115-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:96:13-77
+116            <intent-filter>
+116-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:97:13-99:29
+117                <action android:name="android.service.quicksettings.action.QS_TILE" />
+117-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:98:17-87
+117-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:98:25-84
+118            </intent-filter>
+119        </service>
+120
+121        <!--
+122             Home-screen widget. Not exported: the framework widget service and
+123             this app's own immutable PendingIntents are the only senders, and
+124             onReceive executes only ACTION_REFRESH / TOGGLE_TAKEOVER /
+125             CLEAR_CACHE. updatePeriodMillis is 0 in the provider info, so it
+126             never polls.
+127        -->
+128        <receiver
+128-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:107:9-118:20
+129            android:name="com.ccmra.adblockpro.widget.AdBlockWidgetProvider"
+129-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:108:13-57
+130            android:exported="false"
+130-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:109:13-37
+131            android:label="@string/widget_label" >
+131-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:110:13-49
+132            <intent-filter>
+132-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:111:13-113:29
+133                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+133-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:112:17-84
+133-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:112:25-81
+134            </intent-filter>
+135
+136            <meta-data
+136-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:115:13-117:63
+137                android:name="android.appwidget.provider"
+137-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:116:17-58
+138                android:resource="@xml/adblock_widget_info" />
+138-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:117:17-60
+139        </receiver>
+140
+141        <!--
+142             Shares exactly one exported diagnostic archive with another app.
+143             The provider exposes only cacheDir/diag (never the module folder),
+144             is not exported, and grants one-shot read URIs. The archive itself
+145             comes from the Root shell and is already sanitized by
+146             scripts/diag-export.sh.
+147        -->
+148        <provider
+148-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:125:9-133:20
+149            android:name="androidx.core.content.FileProvider"
+149-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:126:13-62
+150            android:authorities="com.ccmra.adblockpro.fileprovider"
+150-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:127:13-68
+151            android:exported="false"
+151-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:128:13-37
+152            android:grantUriPermissions="true" >
+152-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:129:13-47
+153            <meta-data
+153-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:130:13-132:54
+154                android:name="android.support.FILE_PROVIDER_PATHS"
+154-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:131:17-67
+155                android:resource="@xml/file_paths" />
+155-->D:\Dev\Projects\AdBlock-Pro-wt-394\app\src\main\AndroidManifest.xml:132:17-51
+156        </provider>
+157
+158        <uses-library
+158-->[androidx.window:window:1.5.1] D:\Dev\GradleCache\caches\8.11.1\transforms\79f84c6eff2216dc689c37fd20e5fffe\transformed\window-1.5.1\AndroidManifest.xml:23:9-25:40
+159            android:name="androidx.window.extensions"
+159-->[androidx.window:window:1.5.1] D:\Dev\GradleCache\caches\8.11.1\transforms\79f84c6eff2216dc689c37fd20e5fffe\transformed\window-1.5.1\AndroidManifest.xml:24:13-54
+160            android:required="false" />
+160-->[androidx.window:window:1.5.1] D:\Dev\GradleCache\caches\8.11.1\transforms\79f84c6eff2216dc689c37fd20e5fffe\transformed\window-1.5.1\AndroidManifest.xml:25:13-37
+161        <uses-library
+161-->[androidx.window:window:1.5.1] D:\Dev\GradleCache\caches\8.11.1\transforms\79f84c6eff2216dc689c37fd20e5fffe\transformed\window-1.5.1\AndroidManifest.xml:26:9-28:40
+162            android:name="androidx.window.sidecar"
+162-->[androidx.window:window:1.5.1] D:\Dev\GradleCache\caches\8.11.1\transforms\79f84c6eff2216dc689c37fd20e5fffe\transformed\window-1.5.1\AndroidManifest.xml:27:13-51
+163            android:required="false" />
+163-->[androidx.window:window:1.5.1] D:\Dev\GradleCache\caches\8.11.1\transforms\79f84c6eff2216dc689c37fd20e5fffe\transformed\window-1.5.1\AndroidManifest.xml:28:13-37
+164
+165        <provider
+165-->[androidx.emoji2:emoji2:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\7d2ec576c13b0848fb86ffef8a1581f4\transformed\emoji2-1.4.0\AndroidManifest.xml:24:9-32:20
+166            android:name="androidx.startup.InitializationProvider"
+166-->[androidx.emoji2:emoji2:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\7d2ec576c13b0848fb86ffef8a1581f4\transformed\emoji2-1.4.0\AndroidManifest.xml:25:13-67
+167            android:authorities="com.ccmra.adblockpro.androidx-startup"
+167-->[androidx.emoji2:emoji2:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\7d2ec576c13b0848fb86ffef8a1581f4\transformed\emoji2-1.4.0\AndroidManifest.xml:26:13-68
+168            android:exported="false" >
+168-->[androidx.emoji2:emoji2:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\7d2ec576c13b0848fb86ffef8a1581f4\transformed\emoji2-1.4.0\AndroidManifest.xml:27:13-37
+169            <meta-data
+169-->[androidx.emoji2:emoji2:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\7d2ec576c13b0848fb86ffef8a1581f4\transformed\emoji2-1.4.0\AndroidManifest.xml:29:13-31:52
+170                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+170-->[androidx.emoji2:emoji2:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\7d2ec576c13b0848fb86ffef8a1581f4\transformed\emoji2-1.4.0\AndroidManifest.xml:30:17-75
+171                android:value="androidx.startup" />
+171-->[androidx.emoji2:emoji2:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\7d2ec576c13b0848fb86ffef8a1581f4\transformed\emoji2-1.4.0\AndroidManifest.xml:31:17-49
+172            <meta-data
+172-->[androidx.lifecycle:lifecycle-process:2.9.4] D:\Dev\GradleCache\caches\8.11.1\transforms\2869213a8c420e10201e91d9772e2fd6\transformed\lifecycle-process-2.9.4\AndroidManifest.xml:29:13-31:52
+173                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+173-->[androidx.lifecycle:lifecycle-process:2.9.4] D:\Dev\GradleCache\caches\8.11.1\transforms\2869213a8c420e10201e91d9772e2fd6\transformed\lifecycle-process-2.9.4\AndroidManifest.xml:30:17-78
+174                android:value="androidx.startup" />
+174-->[androidx.lifecycle:lifecycle-process:2.9.4] D:\Dev\GradleCache\caches\8.11.1\transforms\2869213a8c420e10201e91d9772e2fd6\transformed\lifecycle-process-2.9.4\AndroidManifest.xml:31:17-49
+175            <meta-data
+175-->[androidx.profileinstaller:profileinstaller:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\fa8500a4bc031c821c1ea09e76ee4661\transformed\profileinstaller-1.4.0\AndroidManifest.xml:29:13-31:52
+176                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+176-->[androidx.profileinstaller:profileinstaller:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\fa8500a4bc031c821c1ea09e76ee4661\transformed\profileinstaller-1.4.0\AndroidManifest.xml:30:17-85
+177                android:value="androidx.startup" />
+177-->[androidx.profileinstaller:profileinstaller:1.4.0] D:\Dev\GradleCache\caches\8.11.1\transforms\fa8500a4bc031c821c1ea09e76ee4661\transformed\profileinstaller-1.4.0\AndroidManifest.xml:31:17-49
+178        </provider>
+179    </application>
+180
+181</manifest>

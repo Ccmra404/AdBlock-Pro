@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.data.AppDataParsersTest" tests="21" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.043">
+  <properties/>
+  <testcase name="parsesSettingsSubpagePayloadsAndEncoders" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.01"/>
+  <testcase name="matchesExpandedDomesticAdSdkSignatures" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesDnsPolicyCapabilitiesAndBuildsCompatPayload" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.003"/>
+  <testcase name="parsesDnsPolicyAndDomainCheck" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.0"/>
+  <testcase name="parsesMultiPageJsonObservationSnapshotAndMetadata" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.006"/>
+  <testcase name="treatsWhitelistedObservationAsUnblockedAndRanksSuspectDomainsFirst" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesOnlineRuleCatalogJson" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesAiPollAndCoreStatusQueryLogEnabled" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.007"/>
+  <testcase name="detectsCorePolicyChangesSeparatelyFromScriptToggles" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.0"/>
+  <testcase name="parsesActiveSubscriptionsSkippingInternalFiles" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesObservationResultAndSdkHint" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.0"/>
+  <testcase name="buildsExternalAiPromptAndFormatsDomainsForCopy" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesSelfCheckVerdictsAndHops" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesSharedRulesAndUpdateCheckAndRuleSourcesPendingReplace" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.004"/>
+  <testcase name="selectsAndFormatsSuspectUnblockedDomains" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesRewriteSubscriptionsSourcesAndDomainCheck" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesVpnBypassAndWatchdogFields" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="translatesSniBlockAndIpv6DnsActionTitles" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.0"/>
+  <testcase name="humanizesRawLogSummaries" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.002"/>
+  <testcase name="parsesFeedbackReplyWithTokenAndThreadStatus" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.001"/>
+  <testcase name="parsesExtendedModuleStatusWithSubscriptionsAndHistory" classname="com.ccmra.adblockpro.data.AppDataParsersTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

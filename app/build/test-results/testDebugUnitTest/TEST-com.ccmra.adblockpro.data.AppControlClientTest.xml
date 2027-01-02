@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.data.AppControlClientTest" tests="15" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.088">
+  <properties/>
+  <testcase name="allows check_host querylog_config filtering status and rejects malformed check_host queries" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.044"/>
+  <testcase name="fetchQueryLog propagates transportUnavailable when handshake fails" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.002"/>
+  <testcase name="connection failure clears the cache and retries against the new port" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.005"/>
+  <testcase name="401 clears the cached session re-handshakes and retries once" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.005"/>
+  <testcase name="handshake failures map to transportUnavailable" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.004"/>
+  <testcase name="post requests send the json body with the bearer token" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.001"/>
+  <testcase name="querylog allows uid and limit query params and parses typed entries" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.006"/>
+  <testcase name="fetchQueryLog does not retry 400 when verdict was not sent" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.002"/>
+  <testcase name="querylog verdict param is normalized validated and passed to server" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.006"/>
+  <testcase name="fetchQueryLog falls back once without verdict on 400 from older core" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.002"/>
+  <testcase name="first request handshakes once and later requests reuse the cached session" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.002"/>
+  <testcase name="persistent 403 after retry marks transportUnavailable so callers fall back to su" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.002"/>
+  <testcase name="querylog search param is normalized validated and passed to server" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.002"/>
+  <testcase name="non-whitelisted methods and paths are rejected locally" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.001"/>
+  <testcase name="notifyNetworkReset skips without active session and debounces repeated switches" classname="com.ccmra.adblockpro.data.AppControlClientTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the diagnostic archive copied from the module export folder lives
+     here; nothing else is ever shared through FileProvider. -->
+<paths>
+    <cache-path name="diag" path="diag/" />
+</paths>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.web.RootManagerDetectorTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.002">
+  <properties/>
+  <testcase name="returns null when no known manager is launchable" classname="com.ccmra.adblockpro.web.RootManagerDetectorTest" time="0.001"/>
+  <testcase name="ignores unknown or hidden randomized manager packages" classname="com.ccmra.adblockpro.web.RootManagerDetectorTest" time="0.0"/>
+  <testcase name="follows documented priority order when multiple managers exist" classname="com.ccmra.adblockpro.web.RootManagerDetectorTest" time="0.001"/>
+  <testcase name="known managers list keeps exact package names and order" classname="com.ccmra.adblockpro.web.RootManagerDetectorTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

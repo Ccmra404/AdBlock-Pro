@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.web.StartupPreflightTest" tests="17" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:55" hostname="DESKTOP-K90V6HQ" time="0.005">
+  <properties/>
+  <testcase name="root timeout maps to ROOT_TIMEOUT and skips asset read" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.001"/>
+  <testcase name="a non-zero su exit maps to ROOT_DENIED" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.001"/>
+  <testcase name="a missing index maps to ASSET_LOAD_FAILED" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="the combined command checks the active module script and absence of disable and remove" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="an empty index maps to ASSET_LOAD_FAILED" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.001"/>
+  <testcase name="an interrupted thread returns Cancelled and consumes the flag" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="a retry after a cancelled run still reads the bundled index asset" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="happy path verifies root and module in a single su invocation" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="partial substring marker does not pass module check" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="root without module marker maps to MODULE_UNAVAILABLE" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="cancellation wins over a timeout flag" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="a shell identity without uid 0 maps to ROOT_DENIED" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="a missing su binary maps to ROOT_DENIED" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="staged modules_update without active module maps to MODULE_PENDING_REBOOT" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="a cancelled probe returns Cancelled and skips the asset read" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.001"/>
+  <testcase name="active module wins even when a staged update also exists" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <testcase name="a uid that only starts with 0 is not root" classname="com.ccmra.adblockpro.web.StartupPreflightTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

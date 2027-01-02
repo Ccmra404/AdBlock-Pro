@@ -1,0 +1,26 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.ccmra.adblockpro-mergeDebugResources-33:/values-v31/values-v31.xml",
+            "map": [
+                {
+                    "source": "D:\\Dev\\Projects\\AdBlock-Pro-wt-346\\app\\src\\main\\res\\values-v31\\dimens.xml",
+                    "from": {
+                        "startLines": "3",
+                        "startColumns": "4",
+                        "startOffsets": "133",
+                        "endColumns": "97",
+                        "endOffsets": "226"
+                    },
+                    "to": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "97",
+                        "endOffsets": "148"
+                    }
+                }
+            ]
+        }
+    ]
+}

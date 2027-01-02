@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.web.DiagnosticShareTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.001">
+  <properties/>
+  <testcase name="requires the promised archive magic" classname="com.ccmra.adblockpro.web.DiagnosticShareTest" time="0.001"/>
+  <testcase name="rejects any other path so the bridge never shares arbitrary files" classname="com.ccmra.adblockpro.web.DiagnosticShareTest" time="0.0"/>
+  <testcase name="accepts the archives scripts diag-export sh writes" classname="com.ccmra.adblockpro.web.DiagnosticShareTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

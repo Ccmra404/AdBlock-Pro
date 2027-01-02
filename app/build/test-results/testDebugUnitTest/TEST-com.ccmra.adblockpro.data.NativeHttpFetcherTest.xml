@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.data.NativeHttpFetcherTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.032">
+  <properties/>
+  <testcase name="rejectsOversizedResponseBodyInTransportAndBoundedReader" classname="com.ccmra.adblockpro.data.NativeHttpFetcherTest" time="0.002"/>
+  <testcase name="repositoryCachesRuleCatalogAndChecksUpdateNativelyWithoutSu" classname="com.ccmra.adblockpro.data.NativeHttpFetcherTest" time="0.024"/>
+  <testcase name="comparesUpdateJsonForHasUpdateUpToDateLocalNewerAndMalformedJson" classname="com.ccmra.adblockpro.data.NativeHttpFetcherTest" time="0.0"/>
+  <testcase name="fallsBackToMirrorWhenPrimarySourceFailsOrReturnsInvalidBody" classname="com.ccmra.adblockpro.data.NativeHttpFetcherTest" time="0.001"/>
+  <testcase name="nativeNoticesRespectsDisableFlagFiltersVersionExpiryAndCachesForTenMinutes" classname="com.ccmra.adblockpro.data.NativeHttpFetcherTest" time="0.004"/>
+  <testcase name="rejectsNonHttpsUrlsWithoutInvokingTransport" classname="com.ccmra.adblockpro.data.NativeHttpFetcherTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -177,6 +177,31 @@ class AppRepository(
         ActionResult(true, msg) to updated
     }
 
+    /** Zero-su read of live 4-hop connectivity self-check (`POST /api/v1/self-check`), with UDS fallback. */
+    suspend fun runSelfCheck(): Pair<SelfCheckResult?, String?> = withContext(io) {
+        val resp = appControl.request("POST", "/api/v1/self-check", "{}")
+        if (resp.ok) {
+            val parsed = AppDataParsers.parseSelfCheckResult(resp.body)
+            if (parsed != null) return@withContext parsed to null
+            return@withContext null to "自检返回格式无效"
+        }
+        if (resp.transportUnavailable) {
+            val fallback = Shell.run(
+                "$CURL $CURL_ARGS -X POST -H 'Content-Type: application/json' -d '{}' $API/self_check",
+                12_000L,
+                maxOutput = 32_768,
+            )
+            if (fallback.ok) {
+                val parsed = AppDataParsers.parseSelfCheckResult(fallback.stdout)
+                if (parsed != null) return@withContext parsed to null
+                return@withContext null to "自检返回格式无效"
+            }
+            return@withContext null to AppDataParsers.friendlyError(fallback.error.ifBlank { "链路自检失败" })
+        }
+        val detail = resp.error.ifBlank { "链路自检失败（HTTP ${resp.statusCode}）" }
+        null to AppDataParsers.friendlyError(detail)
+    }
+
     /** Resolves whether the module snapshot bundles a newer companion APK without spawning `su`. */
     fun resolveBundledCompanionUpdate(context: Context, module: ModuleStatus?): BundledCompanionUpdate? {
         if (module == null) return null

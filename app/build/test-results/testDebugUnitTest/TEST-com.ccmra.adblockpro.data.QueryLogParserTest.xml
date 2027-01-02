@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.data.QueryLogParserTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.002">
+  <properties/>
+  <testcase name="marks dns rewrite reasons as rewritten without treating them as blocked" classname="com.ccmra.adblockpro.data.QueryLogParserTest" time="0.0"/>
+  <testcase name="parses blocked, allowed, and sni query log entries with metadata" classname="com.ccmra.adblockpro.data.QueryLogParserTest" time="0.001"/>
+  <testcase name="falls back to rules array when top-level rule is absent and handles escapes" classname="com.ccmra.adblockpro.data.QueryLogParserTest" time="0.0"/>
+  <testcase name="handles invalid filterId, overflow, float, and non-string metadata safely" classname="com.ccmra.adblockpro.data.QueryLogParserTest" time="0.0"/>
+  <testcase name="prefers top-level filterId over rules array" classname="com.ccmra.adblockpro.data.QueryLogParserTest" time="0.0"/>
+  <testcase name="handles empty data and rejects malformed json safely" classname="com.ccmra.adblockpro.data.QueryLogParserTest" time="0.0"/>
+  <testcase name="treats whitelist reason as not blocked and skips entries without domain" classname="com.ccmra.adblockpro.data.QueryLogParserTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

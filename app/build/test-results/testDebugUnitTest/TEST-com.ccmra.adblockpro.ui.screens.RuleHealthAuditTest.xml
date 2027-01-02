@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.ui.screens.RuleHealthAuditTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.004">
+  <properties/>
+  <testcase name="suppresses zero-hit hint when weekly total hits are below threshold" classname="com.ccmra.adblockpro.ui.screens.RuleHealthAuditTest" time="0.001"/>
+  <testcase name="ignores pending_remove subscriptions when counting blocklists and health findings" classname="com.ccmra.adblockpro.ui.screens.RuleHealthAuditTest" time="0.002"/>
+  <testcase name="warns when five or more block subscriptions are enabled simultaneously" classname="com.ccmra.adblockpro.ui.screens.RuleHealthAuditTest" time="0.0"/>
+  <testcase name="flags broken, high-overlap and weekly zero-hit blocklists in priority order" classname="com.ccmra.adblockpro.ui.screens.RuleHealthAuditTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

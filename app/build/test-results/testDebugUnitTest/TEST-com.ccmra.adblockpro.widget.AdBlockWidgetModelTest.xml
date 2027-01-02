@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:55" hostname="DESKTOP-K90V6HQ" time="0.002">
+  <properties/>
+  <testcase name="filtering paused shows state and opens app" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.001"/>
+  <testcase name="trusted wifi pause shows wifi state and opens app" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.0"/>
+  <testcase name="active state shows protection and pauses takeover" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.0"/>
+  <testcase name="takeover off shows paused and toggles takeover" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.0"/>
+  <testcase name="unavailable states show unavailable and open app" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.0"/>
+  <testcase name="watchdog trip shows fuse state and opens app" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.0"/>
+  <testcase name="vpn and proxy bypass states open app instead of forcing takeover" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.0"/>
+  <testcase name="bypass errors show matching state and open app" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.0"/>
+  <testcase name="counts use thousands separators and never show percent" classname="com.ccmra.adblockpro.widget.AdBlockWidgetModelTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
