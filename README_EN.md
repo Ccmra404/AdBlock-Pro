@@ -26,18 +26,18 @@ An open-source local DNS filtering module for rooted Android. Built on the light
 
 ## Features
 
-- **Local DNS ad blocking** — lightweight **AdBlockPro DNS** core with a compact Arena rule engine, compatible with mainstream AdGuard DNS rule formats (native `$denyallow=`, `$dnstype=`, `$important`, RFC 9460 HTTPS/SVCB blocking and DDR canary blocking); optional **HTTPDNS fast fallback** and **IPv6 smart dual-stack**; filtering and system DNS takeover are controlled separately.
+- **Local DNS ad blocking** — lightweight **AdBlockPro DNS** core with a compact Arena rule engine, compatible with mainstream AdGuard DNS rule formats (`$denyallow=`, `$dnstype=`, `$important`, `$badfilter`, safe `$dnsrewrite`, RFC 9460 HTTPS/SVCB blocking, and DDR canary blocking); supports **domain-scoped Split-DNS routing** (`[/domain/]upstream` / `[//]upstream`), optional **HTTPDNS fast fallback**, **GKI native IPv6 TPROXY / Smart Dual-Stack**, persistent warm cache (`warm-cache.bin`), optional `fastest_addr` TCP-443 selection with DNS Rebind protection, optional **zero-MitM NFQUEUE TLS/QUIC SNI blocking**, and end-to-end **connectivity self-check**; filtering and system DNS takeover are controlled separately.
 - **[Per-app DNS takeover (TPROXY)](docs/application-filtering.md)** — on Android 12+, include or exclude apps with precise client-UID attribution to reduce compatibility side effects.
 - **[VPN / TUN automatic bypass](docs/vpn-compatibility.md)** — pause and restore DNS takeover as needed, with watchdog self-healing and temp-root / soft-reboot compatibility.
 - **[Domain observation, live query stream & top blocked ranking](docs/shared-app-rules.md)** — inspect live per-UID DNS queries, weekly Top-20 blocked domains with local SDK hints, and multi-type (`A` / `AAAA` / `HTTPS`) rule checks tracing real subscription sources (with optional SNI observation).
 - **[Optional AI-assisted classification](docs/ai-domain-analysis.md)** — assess domain purposes and false positives with manual confirmation.
 - **[Community shared rules](docs/shared-app-rules.md)** — browse and sync maintainer-reviewed rules, or submit a candidate.
 
-Also includes a **native Jetpack Compose companion app (v0.2.5)** with Material 3 / Miuix dual themes, authenticated loopback core control, one-tap install/upgrade (while keeping the full module WebUI bundled), unified rule subscriptions (online-refreshable catalog, custom HTTPS sources and URL editing), daily updates, personal allow/block list import/export (including hosts / AdAway formats), in-app redacted feedback without GitHub login, trusted Wi-Fi auto-pause, upstream DNS settings, block and cache policies, configuration backup and restore, and operation logs.
+Also includes a **native Jetpack Compose companion app (v0.2.5)** with HyperOS 4 Squircle geometry, liquid-glass floating bottom bar, Material 3 / Miuix dual themes, authenticated loopback core control, visual Split-DNS rule builder, direct connectivity self-check, one-tap install/upgrade (while keeping the bundled module WebUI as a lightweight basic control plane), unified rule subscriptions (online-refreshable catalog, custom HTTPS sources and URL editing), daily updates, personal allow/block list import/export (including hosts / AdAway formats), two-way `FB-*` redacted feedback tracking, trusted Wi-Fi auto-pause, upstream DNS settings, block and cache policies, configuration backup and restore, and operation logs.
 
 ## App preview
 
-The native **AdBlock Pro Companion (v0.2.5)** defaults to Material 3 with a minimal-monochrome palette and supports switching to **Miuix**, light/dark/system themes, multiple accents (including Monet dynamic color) and global font scaling, while keeping the full module WebUI available in parallel. Screenshots below are real-device native app captures on KernelSU (Chinese UI). Click an image to enlarge it.
+The native **AdBlock Pro Companion (v0.2.5)** features HyperOS 4 Squircle geometry and a liquid-glass floating bottom bar, with instant switching between **Miuix** and Material 3, light/dark/system themes, multiple accents (including Monet dynamic color), tablet dual-column layouts, and global font scaling, while keeping the lightweight module WebUI available in parallel. Screenshots below are KernelSU native app captures (Chinese UI; captures will be refreshed with the next release). Click an image to enlarge it.
 
 <table>
 <tr>
@@ -95,7 +95,7 @@ Observe DNS requests for 5–30 seconds → optionally analyze selected domains 
 
 ## Installation
 
-**Requirements:** rooted Android ARM64, KernelSU / Magisk / APatch, suitable BusyBox and IPv4 iptables. The v0.15.9 AdBlockPro DNS core, native Compose companion app (v0.2.5) and WebUI were verified on KernelSU (Android 17 / ARM64); Magisk, APatch and broader device/proxy combinations still need wider testing.
+**Requirements:** rooted Android ARM64, KernelSU / Magisk / APatch, suitable BusyBox and IPv4 iptables. The v0.15.9 AdBlockPro DNS core, native Compose companion app (v0.2.5), and WebUI—plus recent `main` updates including GKI native IPv6 TPROXY, Split-DNS routing & builder, `sockdiag` dual-stack UID resolution, and connectivity self-check—were verified on KernelSU (Android 17 / ARM64); Magisk, APatch and broader device/proxy combinations still need wider testing.
 
 1. Download the official ARM64 module ZIP and matching SHA-256 file from [Releases](https://github.com/Ccmra404/AdBlock-Pro/releases/latest). A maintainer-provided [OpenList mirror](https://pan.112589.xyz/本地文件/AdBlock-Pro) is also available; verify the checksum. Do not install GitHub's automatically generated source archive. Automated Debug ZIP publishing is currently paused.
 2. Install with your root manager and reboot.
@@ -129,7 +129,7 @@ The module WebUI is the everyday control surface. Advanced DNS settings live in 
 
 The module redirects plaintext IPv4 TCP/UDP port 53 within its takeover scope to the local **AdBlockPro DNS** core (`abp-dns`). Matching requests are blocked; others go to the configured upstream DNS. Optional per-app TPROXY uses client-UID attribution for precise scope control. The native companion app connects directly to the core over an authenticated loopback endpoint (falling back to `su`), while the bundled WebUI communicates over a local Unix socket.
 
-IPv6 DNS takeover is disabled by default (configurable as Smart Dual-Stack or Block in Block & cache policy). Private DNS (DoT), app-level DoH/HTTPDNS, direct IP access, explicit proxies, cached content and ads on the same domain as desired content may bypass DNS filtering. This is not a full-traffic proxy.
+IPv6 DNS takeover is disabled by default (configurable as Smart Dual-Stack — using GKI native IPv6 TPROXY when `ip6table_nat` is absent — or Block in Block & cache policy). Private DNS (DoT), app-level DoH/HTTPDNS, direct IP access, explicit proxies, cached content and ads on the same domain as desired content may bypass pure DNS filtering (optional zero-MitM TLS/QUIC SNI blocking and `fastest_addr` + DNS Rebind protection help close direct-IP encrypted bypasses within strict non-MitM bounds). This is not a full-traffic proxy.
 
 ## Documentation
 
