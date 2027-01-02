@@ -657,6 +657,10 @@ fun DnsUpstreamModal(
 
     var confirmSave by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
+    var showSplitBuilder by remember { mutableStateOf(false) }
+    var splitUnqualified by remember { mutableStateOf(false) }
+    var splitDomains by remember { mutableStateOf("") }
+    var splitTarget by remember { mutableStateOf("") }
 
     fun applyConfig(cfg: DnsUpstreamConfig) {
         upstreamText = cfg.upstreamDns.joinToString("\n")
@@ -934,8 +938,15 @@ fun DnsUpstreamModal(
                             message = "已填入草稿，测试并保存后生效。"
                         },
                     )
+                    FilterPillButton(
+                        label = if (showSplitBuilder) "收起分流向导" else "+ 添加域名分流",
+                        selected = showSplitBuilder,
+                        enabled = editable,
+                        onClick = { if (editable) showSplitBuilder = !showSplitBuilder },
+                    )
                 }
 
+                val splitRuleCount = AppDataParsers.countSplitDnsRules(upstreamText)
                 Text("上游 DNS（每行一个地址）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
                 DualTextField(
                     value = upstreamText,
@@ -947,10 +958,83 @@ fun DnsUpstreamModal(
                     readOnly = !editable,
                 )
                 Text(
-                    "支持按域名分流：[/corp.lan/]192.168.1.1 或 [//]192.168.1.1（需保留至少一个默认上游）",
+                    if (splitRuleCount > 0) {
+                        "已含 $splitRuleCount 条域名分流规则 · 需保留至少一个不限域名的默认上游"
+                    } else {
+                        "支持按域名分流：[/corp.lan/]192.168.1.1 或 [//]192.168.1.1（需保留至少一个默认上游）"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.onCanvasSecondary,
                 )
+                if (showSplitBuilder) {
+                    DualCard(insidePadding = PaddingValues(12.dp)) {
+                        Text(
+                            text = "域名分流向导",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.onCanvas,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterPillButton(
+                                label = "指定域名后缀",
+                                selected = !splitUnqualified,
+                                enabled = editable,
+                                onClick = { if (editable) splitUnqualified = false },
+                            )
+                            FilterPillButton(
+                                label = "仅无点短域名 [//]",
+                                selected = splitUnqualified,
+                                enabled = editable,
+                                onClick = { if (editable) splitUnqualified = true },
+                            )
+                        }
+                        if (!splitUnqualified) {
+                            Spacer(Modifier.height(8.dp))
+                            DualTextField(
+                                value = splitDomains,
+                                onValueChange = { splitDomains = it },
+                                placeholder = "匹配域名（可用逗号或 / 分隔，如 corp.lan, home.arpa）",
+                                singleLine = true,
+                                readOnly = !editable,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        DualTextField(
+                            value = splitTarget,
+                            onValueChange = { splitTarget = it },
+                            placeholder = "目标 DNS（如 192.168.1.1 或 https://dns.corp.lan/dns-query）",
+                            singleLine = true,
+                            readOnly = !editable,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DualTonalButton(
+                            text = "插入分流规则到草稿",
+                            enabled = editable,
+                            onClick = {
+                                val (updated, err) = AppDataParsers.appendSplitDnsRule(
+                                    existingText = upstreamText,
+                                    domainsInput = splitDomains,
+                                    targetServer = splitTarget,
+                                    unqualifiedOnly = splitUnqualified,
+                                )
+                                if (err != null || updated == null) {
+                                    error = err
+                                } else {
+                                    upstreamText = updated
+                                    splitDomains = ""
+                                    splitTarget = ""
+                                    testResults = emptyList()
+                                    error = null
+                                    message = "已插入分流规则到草稿，测试并保存后生效。"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
 
                 Text("引导 DNS（解析加密 DNS 域名，填 IP）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
                 DualTextField(
