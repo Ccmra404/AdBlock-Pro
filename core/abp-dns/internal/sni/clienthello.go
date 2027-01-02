@@ -8,6 +8,7 @@ package sni
 
 import (
 	"encoding/binary"
+	"net/netip"
 	"strings"
 )
 
@@ -83,6 +84,55 @@ func ExtractClientHelloDetail(pkt []byte) (sni string, proto Proto, ipv6 bool, o
 		}
 	}
 	return "", ProtoUnknown, ipv6, false
+}
+
+// extractPacketTuple returns the L4 protocol name ("tcp" or "udp") and 4-tuple
+// endpoints from a non-fragmented IPv4 or IPv6 packet for sockdiag fallback.
+func extractPacketTuple(pkt []byte) (proto string, src, dst netip.AddrPort, ok bool) {
+	if len(pkt) < 1 {
+		return "", netip.AddrPort{}, netip.AddrPort{}, false
+	}
+	var ipProto byte
+	var l4 []byte
+	var srcIP, dstIP netip.Addr
+	switch pkt[0] >> 4 {
+	case 4:
+		if len(pkt) < ipv4MinHeaderLen {
+			return "", netip.AddrPort{}, netip.AddrPort{}, false
+		}
+		ihl := int(pkt[0]&0x0f) * 4
+		if ihl < ipv4MinHeaderLen || len(pkt) < ihl+4 {
+			return "", netip.AddrPort{}, netip.AddrPort{}, false
+		}
+		if binary.BigEndian.Uint16(pkt[6:8])&0x1fff != 0 {
+			return "", netip.AddrPort{}, netip.AddrPort{}, false
+		}
+		ipProto = pkt[9]
+		srcIP = netip.AddrFrom4([4]byte(pkt[12:16]))
+		dstIP = netip.AddrFrom4([4]byte(pkt[16:20]))
+		l4 = pkt[ihl:]
+	case 6:
+		if len(pkt) < ipv6HeaderLen+4 {
+			return "", netip.AddrPort{}, netip.AddrPort{}, false
+		}
+		ipProto = pkt[6]
+		srcIP = netip.AddrFrom16([16]byte(pkt[8:24]))
+		dstIP = netip.AddrFrom16([16]byte(pkt[24:40]))
+		l4 = pkt[ipv6HeaderLen:]
+	default:
+		return "", netip.AddrPort{}, netip.AddrPort{}, false
+	}
+	switch ipProto {
+	case ipProtoTCP:
+		proto = "tcp"
+	case ipProtoUDP:
+		proto = "udp"
+	default:
+		return "", netip.AddrPort{}, netip.AddrPort{}, false
+	}
+	src = netip.AddrPortFrom(srcIP, binary.BigEndian.Uint16(l4[0:2]))
+	dst = netip.AddrPortFrom(dstIP, binary.BigEndian.Uint16(l4[2:4]))
+	return proto, src, dst, true
 }
 
 // tcpPayload returns the TCP payload of an IPv4 or IPv6 packet. The packet may

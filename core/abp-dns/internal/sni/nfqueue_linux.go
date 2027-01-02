@@ -14,10 +14,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/sockdiag"
 )
 
 const (
@@ -363,12 +366,38 @@ func (o *Observer) handleDatagram(fd int, data []byte, queue uint16) {
 	}
 }
 
+// lookupSocketUID resolves owning socket UID via INET_DIAG when NFQUEUE
+// omits NFQA_UID (observed on Android GKI 6.12 kernels). Hooked in tests.
+var lookupSocketUID = sockdiag.ClientUID
+
+func resolvePacketUID(pkt nfPacket) int {
+	if pkt.HasUID && pkt.UID > 0 {
+		return int(pkt.UID)
+	}
+	proto, src, dst, ok := extractPacketTuple(pkt.Payload)
+	if !ok {
+		return int(pkt.UID)
+	}
+	if uid, _, found := lookupSocketUID(proto, src, dst); found && uid > 0 {
+		return int(uid)
+	}
+	// Android apps commonly send IPv4 traffic over dual-stack AF_INET6 sockets.
+	if src.Addr().Is4() && dst.Addr().Is4() {
+		src6 := netip.AddrPortFrom(netip.AddrFrom16(src.Addr().As16()), src.Port())
+		dst6 := netip.AddrPortFrom(netip.AddrFrom16(dst.Addr().As16()), dst.Port())
+		if uid, _, found := lookupSocketUID(proto, src6, dst6); found && uid > 0 {
+			return int(uid)
+		}
+	}
+	return int(pkt.UID)
+}
+
 func (o *Observer) handlePacket(fd int, queue uint16, pkt nfPacket) {
 	if o.decide == nil {
 		// Observe-only invariant: accept first, inspect second.
 		_ = sendNFVerdict(fd, queue, pkt.ID, nfAccept)
 		if domain, found := ExtractSNIFromIPPacket(pkt.Payload); found && o.onSNI != nil {
-			o.onSNI(domain, int(pkt.UID))
+			o.onSNI(domain, resolvePacketUID(pkt))
 		}
 		return
 	}
@@ -379,7 +408,7 @@ func (o *Observer) handlePacket(fd int, queue uint16, pkt nfPacket) {
 		return
 	}
 	o.inspected.Add(1)
-	if o.decide(domain, int(pkt.UID), proto, isIPv6) {
+	if o.decide(domain, resolvePacketUID(pkt), proto, isIPv6) {
 		if proto == ProtoQUIC {
 			o.blockedQUIC.Add(1)
 		} else {

@@ -3,6 +3,7 @@ package sni
 import (
 	"bytes"
 	"encoding/binary"
+	"net/netip"
 	"testing"
 )
 
@@ -229,5 +230,31 @@ func TestExtractSNITruncatedTCPPayload(t *testing.T) {
 	binary.BigEndian.PutUint16(packet[2:4], uint16(len(packet)+100))
 	if got, ok := ExtractSNIFromIPPacket(packet); !ok || got != "cut.example" {
 		t.Fatalf("ExtractSNI = %q, %v; want cut.example, true", got, ok)
+	}
+}
+
+func TestExtractPacketTuple(t *testing.T) {
+	tcp := wrapTCP(buildClientHello("tuple.example", true, 0x0303))
+	binary.BigEndian.PutUint16(tcp[0:2], 51234)
+	binary.BigEndian.PutUint16(tcp[2:4], 443)
+
+	v4 := buildIPv4Packet(tcp)
+	proto, src, dst, ok := extractPacketTuple(v4)
+	if !ok || proto != "tcp" || src != netip.MustParseAddrPort("10.0.0.1:51234") || dst != netip.MustParseAddrPort("93.184.216.34:443") {
+		t.Fatalf("v4 tuple = (%q, %v, %v, %v)", proto, src, dst, ok)
+	}
+
+	v6 := buildIPv6Packet(tcp)
+	v6[6] = ipProtoUDP
+	proto, src, dst, ok = extractPacketTuple(v6)
+	if !ok || proto != "udp" || src.Port() != 51234 || dst.Port() != 443 || !src.Addr().Is6() {
+		t.Fatalf("v6 tuple = (%q, %v, %v, %v)", proto, src, dst, ok)
+	}
+
+	// Non-zero IPv4 fragment offset must not expose transport ports.
+	frag := append([]byte(nil), v4...)
+	binary.BigEndian.PutUint16(frag[6:8], 1)
+	if _, _, _, ok := extractPacketTuple(frag); ok {
+		t.Fatal("accepted fragmented IPv4 packet")
 	}
 }
