@@ -1027,7 +1027,7 @@ object AppDataParsers {
     }
 
     fun loopbackDnsTestTargets(config: DnsUpstreamConfig): List<String> =
-        (config.upstreamDns + config.fallbackDns)
+        (config.upstreamDns + config.fallbackDns + config.bootstrapDns)
             .asSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -1146,10 +1146,56 @@ object AppDataParsers {
     }
 
     private fun isIpLiteral(host: String): Boolean {
-        if (host.contains(':')) return true
+        if (host.contains(':')) {
+            return host.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+        }
         val parts = host.split('.')
         if (parts.size != 4) return false
         return parts.all { p -> p.isNotEmpty() && p.all { it.isDigit() } && (p.toIntOrNull() ?: -1) in 0..255 }
+    }
+
+    private fun isValidSplitDomainSpec(spec: String): Boolean {
+        if (spec.isEmpty()) return true
+        return spec.split('/').all { rawDomain ->
+            val domain = rawDomain.trim().lowercase().removePrefix("*.").trimEnd('.')
+            domain.isNotEmpty() &&
+                domain.length <= 253 &&
+                domain.split('.').all { label -> SPLIT_DNS_DOMAIN_LABEL.matches(label) }
+        }
+    }
+
+    private fun isValidUpstreamEntry(server: String): Boolean {
+        val trimmed = server.trim()
+        if (!trimmed.startsWith("[/")) return isValidUserDnsEndpoint(trimmed)
+        val closeIdx = trimmed.indexOf("/]", startIndex = 2)
+        if (closeIdx < 2) return false
+        val spec = trimmed.substring(2, closeIdx)
+        val target = trimmed.substring(closeIdx + 2)
+        return isValidSplitDomainSpec(spec) && isValidUserDnsEndpoint(target)
+    }
+
+    fun validateDnsDraft(config: DnsUpstreamConfig): String? {
+        if (config.upstreamDns.isEmpty()) return "至少填写一个上游 DNS"
+        if (config.upstreamDns.size > 8 || config.bootstrapDns.size > 8 || config.fallbackDns.size > 8) {
+            return "每组最多填写 8 个 DNS 地址"
+        }
+        val badUpstream = config.upstreamDns.firstOrNull { !isValidUpstreamEntry(it) }
+        if (badUpstream != null) return "上游 DNS 地址无效：$badUpstream"
+        if (config.upstreamDns.none { !it.trim().startsWith("[/") }) {
+            return "至少保留一个不限域名的默认上游 DNS"
+        }
+        val badBootstrap = config.bootstrapDns.firstOrNull { raw ->
+            val s = raw.trim()
+            val parsed = parseHostPortLiteral(s)
+            s.startsWith("[/") || s.contains("://") || !isValidUserDnsEndpoint(s) || parsed == null || !isIpLiteral(parsed.first)
+        }
+        if (badBootstrap != null) return "引导 DNS 请填写合法 IP 地址：$badBootstrap"
+        val badFallback = config.fallbackDns.firstOrNull { raw ->
+            val s = raw.trim()
+            s.startsWith("[/") || !isValidUserDnsEndpoint(s)
+        }
+        if (badFallback != null) return "备用 DNS 地址无效或暂不支持分流：$badFallback"
+        return null
     }
 
     fun appendSplitDnsRule(

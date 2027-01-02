@@ -681,6 +681,7 @@ fun DnsUpstreamModal(
         scope.launch {
             loading = true
             error = null
+            message = null
             testResults = emptyList()
             try {
                 val (loaded, err) = repository.loadDnsUpstreamInfo()
@@ -953,7 +954,11 @@ fun DnsUpstreamModal(
                 Text("上游 DNS（每行一个地址）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
                 DualTextField(
                     value = upstreamText,
-                    onValueChange = { upstreamText = it },
+                    onValueChange = {
+                        upstreamText = it
+                        testResults = emptyList()
+                        message = null
+                    },
                     placeholder = "如 223.5.5.5 或 https://dns.alidns.com/dns-query",
                     singleLine = false,
                     minLines = 2,
@@ -1042,7 +1047,11 @@ fun DnsUpstreamModal(
                 Text("引导 DNS（解析加密 DNS 域名，填 IP）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
                 DualTextField(
                     value = bootstrapText,
-                    onValueChange = { bootstrapText = it },
+                    onValueChange = {
+                        bootstrapText = it
+                        testResults = emptyList()
+                        message = null
+                    },
                     placeholder = "如 223.5.5.5",
                     singleLine = false,
                     minLines = 2,
@@ -1053,7 +1062,11 @@ fun DnsUpstreamModal(
                 Text("备用 DNS（可选，留空表示不启用）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
                 DualTextField(
                     value = fallbackText,
-                    onValueChange = { fallbackText = it },
+                    onValueChange = {
+                        fallbackText = it
+                        testResults = emptyList()
+                        message = null
+                    },
                     placeholder = "可选，上游失败时回退",
                     singleLine = false,
                     minLines = 1,
@@ -1085,7 +1098,13 @@ fun DnsUpstreamModal(
                                 label = label,
                                 selected = idx == modeIdx,
                                 enabled = editable,
-                                onClick = { if (editable) modeIdx = idx },
+                                onClick = {
+                                    if (editable && modeIdx != idx) {
+                                        modeIdx = idx
+                                        testResults = emptyList()
+                                        message = null
+                                    }
+                                },
                             )
                         }
                     }

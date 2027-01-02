@@ -192,7 +192,7 @@ class AppRepository(
         }
         if (resp.transportUnavailable) {
             val fallback = Shell.run(
-                "$CURL $CURL_ARGS --max-time 10 -X POST -H 'Content-Type: application/json' -d '{}' $API/self_check",
+                "$CURL $CURL_ARGS --max-time 10 -X POST -H 'Content-Type: application/json' -d '{}' $API/self-check",
                 12_000L,
                 maxOutput = 32_768,
             )
@@ -1099,7 +1099,9 @@ class AppRepository(
 
     suspend fun testDnsUpstream(config: DnsUpstreamConfig, revision: String): Pair<List<DnsTestRow>, String?> =
         withContext(io) {
-            if (config.upstreamDns.isEmpty()) return@withContext emptyList<DnsTestRow>() to "至少填写一个上游 DNS"
+            AppDataParsers.validateDnsDraft(config)?.let {
+                return@withContext emptyList<DnsTestRow>() to it
+            }
             val loopbackBody = AppDataParsers.encodeLoopbackDnsTestJson(config)
             if (loopbackBody.length <= 24_000) {
                 val loopback = appControl.request(
