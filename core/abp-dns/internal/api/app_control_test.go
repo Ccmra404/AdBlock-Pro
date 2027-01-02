@@ -769,7 +769,7 @@ func TestAppListenerDNSInfoAndTestUpstream(t *testing.T) {
 
 	status, raw = env.appRequest(http.MethodPost, "/api/v1/test_upstream_dns", testUpstreamRequest{
 		Upstream:  []string{"223.5.5.5"},
-		Bootstrap: []string{"119.29.29.29"},
+		Bootstrap: &[]string{"119.29.29.29"},
 	}, resp.Token)
 	if status != http.StatusOK {
 		t.Fatalf("POST /api/v1/test_upstream_dns = %d (%s)", status, raw)

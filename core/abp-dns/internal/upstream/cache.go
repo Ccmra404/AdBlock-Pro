@@ -175,24 +175,35 @@ func (c *Cache) lookupWithPrefetch(q dns.Question, grace time.Duration) (*dns.Ms
 // Put stores a copy of msg if it carries a usable TTL. The boolean result
 // reports whether the response was cached.
 func (c *Cache) Put(q dns.Question, msg *dns.Msg) bool {
+	stored, _ := c.putWithGen(q, msg, 0, false)
+	return stored
+}
+
+// PutIfGeneration stores msg only if c.generation still matches expectedGen,
+// preventing pre-network-switch answers from entering the new generation.
+func (c *Cache) PutIfGeneration(q dns.Question, msg *dns.Msg, expectedGen uint64) (stored, genChanged bool) {
+	return c.putWithGen(q, msg, expectedGen, true)
+}
+
+func (c *Cache) putWithGen(q dns.Question, msg *dns.Msg, expectedGen uint64, checkGen bool) (bool, bool) {
 	if c == nil || msg == nil {
-		return false
+		return false, false
 	}
 	// Error responses are transient: caching them (or replaying them stale)
 	// would extend an upstream outage past its real duration.
 	if !optimisticEligible(msg) {
-		return false
+		return false, false
 	}
 	ttl := responseTTL(msg)
 	if ttl == 0 {
-		return false
+		return false, false
 	}
 	cacheFor := time.Duration(ttl) * time.Second
 	if c.maxTTL > 0 && cacheFor > c.maxTTL {
 		cacheFor = c.maxTTL
 	}
 	if cacheFor <= 0 {
-		return false
+		return false, false
 	}
 
 	key := keyFromQuestion(q)
@@ -214,11 +225,14 @@ func (c *Cache) Put(q dns.Question, msg *dns.Msg) bool {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if checkGen && c.generation != expectedGen {
+		return false, true
+	}
 	entry.gen = c.generation
 	if el, ok := c.items[key]; ok {
 		el.Value = entry
 		c.order.MoveToFront(el)
-		return true
+		return true, false
 	}
 	el := c.order.PushFront(entry)
 	c.items[key] = el
@@ -230,7 +244,7 @@ func (c *Cache) Put(q dns.Question, msg *dns.Msg) bool {
 		c.order.Remove(last)
 		delete(c.items, last.Value.(*cacheEntry).key)
 	}
-	return true
+	return true, false
 }
 
 // Delete removes the cached entry for q, if any.
@@ -269,6 +283,16 @@ func (c *Cache) BumpGeneration() {
 	c.mu.Lock()
 	c.generation++
 	c.mu.Unlock()
+}
+
+// Generation returns the current cache generation token.
+func (c *Cache) Generation() uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
 }
 
 // Len reports the number of cached entries.

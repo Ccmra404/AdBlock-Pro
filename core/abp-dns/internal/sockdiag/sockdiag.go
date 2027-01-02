@@ -105,19 +105,98 @@ func buildSockDiagRequest(protocol uint8, src netip.AddrPort) []byte {
 
 // matchClientSocket reports whether r is the socket that sent a query from src
 // to dst. Connected sockets carry dst as their remote endpoint. Unconnected
-// UDP sockets report state TCP_CLOSE with a zero remote endpoint, so only the
-// local endpoint can be verified for them.
+// UDP sockets report state TCP_CLOSE with a zero remote endpoint (and may keep
+// a wildcard local address 0.0.0.0 / :: when using sendto() without bind).
 func matchClientSocket(r SockDiagResult, protocol uint8, src, dst netip.AddrPort) bool {
-	if r.Src != src {
+	if r.Src.Port() != src.Port() {
 		return false
 	}
-	if r.Dst == dst {
-		return true
+	if r.Src == src {
+		if r.Dst == dst {
+			return true
+		}
+		return protocol == ipProtoUDP && r.State == tcpStateClose && r.Dst.Addr().IsUnspecified() && r.Dst.Port() == 0
 	}
 	if protocol != ipProtoUDP || r.State != tcpStateClose {
 		return false
 	}
-	return r.Dst.Addr().IsUnspecified() && r.Dst.Port() == 0
+	return r.Src.Addr().IsUnspecified() && r.Src.Addr().Is4() == src.Addr().Is4() &&
+		r.Dst.Addr().IsUnspecified() && r.Dst.Port() == 0
+}
+
+func dualStackAddrPort(ap netip.AddrPort) (netip.AddrPort, bool) {
+	if !ap.Addr().Is4() {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(netip.AddrFrom16(ap.Addr().As16()), ap.Port()), true
+}
+
+func lookupClientUIDOnce(lookupFn func(uint8, netip.AddrPort) ([]SockDiagResult, error), protocol uint8, src, dst netip.AddrPort) (uint32, uint32, bool) {
+	results, err := lookupFn(protocol, src)
+	if err == nil {
+		for _, r := range results {
+			if matchClientSocket(r, protocol, src, dst) {
+				return r.UID, r.Mark, true
+			}
+		}
+	}
+	// Unconnected sendto() UDP sockets stay bound to 0.0.0.0 / ::, which
+	// idiag_src filtering skips when queried with the routed interface IP.
+	if protocol == ipProtoUDP && !src.Addr().IsUnspecified() {
+		wild := netip.IPv6Unspecified()
+		if src.Addr().Is4() {
+			wild = netip.IPv4Unspecified()
+		}
+		results, err := lookupFn(ipProtoUDP, netip.AddrPortFrom(wild, src.Port()))
+		if err == nil {
+			for _, r := range results {
+				if matchClientSocket(r, ipProtoUDP, src, dst) {
+					return r.UID, r.Mark, true
+				}
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func lookupClientUIDWithLookup(lookupFn func(uint8, netip.AddrPort) ([]SockDiagResult, error), protocol uint8, src, dst netip.AddrPort) (uid, mark uint32, ok bool) {
+	if uid, mark, ok := lookupClientUIDOnce(lookupFn, protocol, src, dst); ok {
+		return uid, mark, true
+	}
+	// Android apps commonly send IPv4 traffic over dual-stack AF_INET6 sockets.
+	if src6, okSrc := dualStackAddrPort(src); okSrc {
+		if dst6, okDst := dualStackAddrPort(dst); okDst {
+			return lookupClientUIDOnce(lookupFn, protocol, src6, dst6)
+		}
+	}
+	return 0, 0, false
+}
+
+func lookupTCPPeerUIDWithLookup(lookupFn func(uint8, netip.AddrPort) ([]SockDiagResult, error), localAP, peerAP netip.AddrPort) (uint32, error) {
+	results, err := lookupFn(ipProtoTCP, peerAP)
+	if err == nil {
+		if uid, matched := matchTCPPeer(results, peerAP, localAP); matched {
+			return uid, nil
+		}
+	}
+	if peer6, okPeer := dualStackAddrPort(peerAP); okPeer {
+		if local6, okLocal := dualStackAddrPort(localAP); okLocal {
+			results6, err6 := lookupFn(ipProtoTCP, peer6)
+			if err6 != nil {
+				if err != nil {
+					return 0, fmt.Errorf("sockdiag: lookup TCP peer: %w", err)
+				}
+				return 0, fmt.Errorf("sockdiag: lookup TCP peer (dual-stack): %w", err6)
+			}
+			if uid, matched := matchTCPPeer(results6, peer6, local6); matched {
+				return uid, nil
+			}
+		}
+	}
+	if err != nil {
+		return 0, fmt.Errorf("sockdiag: lookup TCP peer: %w", err)
+	}
+	return 0, fmt.Errorf("sockdiag: no TCP socket matched peer %s -> %s", peerAP, localAP)
 }
 
 // writeSockDiagRequest encodes a netlink SOCK_DIAG_BY_FAMILY dump message

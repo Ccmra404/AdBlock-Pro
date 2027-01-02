@@ -959,7 +959,10 @@ logs_found=0
   case "$mangle_rules" in ''|*[!0-9]*) mangle_rules=0 ;; esac
   printf 'module_nat_chain_rules=%s\nmodule_mangle_chain_rules=%s\n' "$nat_rules" "$mangle_rules"
   module_ip_rules=$("$BB" ip rule show 2>/dev/null | "$BB" awk '/lookup 236([ \t]|$)|fwmark 0x10000000([ \t\/]|$)/ { n++ } END { print n+0 }')
+  module_ip6_rules=$("$BB" ip -6 rule show 2>/dev/null | "$BB" awk '/lookup 236([ \t]|$)|fwmark 0x10000000([ \t\/]|$)/ { n++ } END { print n+0 }')
   case "$module_ip_rules" in ''|*[!0-9]*) module_ip_rules=0 ;; esac
+  case "$module_ip6_rules" in ''|*[!0-9]*) module_ip6_rules=0 ;; esac
+  module_ip_rules=$((module_ip_rules + module_ip6_rules))
   printf 'module_ip_rules=%s\n' "$module_ip_rules"
   vpn_lines=$("$BB" ip -o link show 2>/dev/null | "$BB" awk '{ split($2, a, ":"); name = a[1]; if (name ~ /^(tun|ppp|wg|tap)/) printf "vpn_interface name=%s state=%s\n", name, ($0 ~ /state UP/ ? "UP" : "DOWN") }')
   printf 'vpn_interface_count=%s\n' "$(printf '%s\n' "$vpn_lines" | "$BB" awk 'NF { n++ } END { print n+0 }')"
@@ -998,6 +1001,7 @@ logs_found=0
   wifi_pause_active=no
   [ ! -r "$AGH/run/wifi-pause" ] || wifi_pause_active=yes
   tproxy_table_236_route=unavailable
+  tproxy_table_236_route6=unavailable
   if command -v ip >/dev/null 2>&1; then
     if route236=$("$BB" timeout 2 ip -4 route show table 236 2>/dev/null); then
       case "$route236" in
@@ -1005,9 +1009,15 @@ logs_found=0
         *) tproxy_table_236_route=absent ;;
       esac
     fi
+    if route236_6=$("$BB" timeout 2 ip -6 route show table 236 2>/dev/null); then
+      case "$route236_6" in
+        *'local ::/0 '*|*'local default '*) tproxy_table_236_route6=present ;;
+        *) tproxy_table_236_route6=absent ;;
+      esac
+    fi
   fi
-  printf 'vpn_compat_setting=%s\nvpn_compat_state=%s\nwifi_pause_active=%s\ntproxy_table_236_route=%s\n' \
-    "$vpn_compat_setting" "$vpn_compat_state" "$wifi_pause_active" "$tproxy_table_236_route"
+  printf 'vpn_compat_setting=%s\nvpn_compat_state=%s\nwifi_pause_active=%s\ntproxy_table_236_route=%s\ntproxy_table_236_route6=%s\n' \
+    "$vpn_compat_setting" "$vpn_compat_state" "$wifi_pause_active" "$tproxy_table_236_route" "$tproxy_table_236_route6"
 
   printf '\n### 时区、策略与统计\n'
   printf 'system_timezone=%s\n' "$(prop persist.sys.timezone)"

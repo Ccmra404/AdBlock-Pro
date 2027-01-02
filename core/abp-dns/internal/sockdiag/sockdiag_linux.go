@@ -125,16 +125,7 @@ func ClientUID(proto string, src, dst netip.AddrPort) (uid, mark uint32, ok bool
 	if proto == "tcp" {
 		protocol = ipProtoTCP
 	}
-	results, err := Lookup(protocol, src)
-	if err != nil {
-		return 0, 0, false
-	}
-	for _, r := range results {
-		if matchClientSocket(r, protocol, src, dst) {
-			return r.UID, r.Mark, true
-		}
-	}
-	return 0, 0, false
+	return lookupClientUIDWithLookup(Lookup, protocol, src, dst)
 }
 
 // LookupTCPPeerUID returns the owner UID of the TCP peer that is connected to
@@ -151,13 +142,5 @@ func LookupTCPPeerUID(local, remote *net.TCPAddr) (uint32, error) {
 	if !ok {
 		return 0, errors.New("sockdiag: invalid remote TCP address")
 	}
-	results, err := Lookup(ipProtoTCP, peerAP)
-	if err != nil {
-		return 0, fmt.Errorf("sockdiag: lookup TCP peer: %w", err)
-	}
-	uid, matched := matchTCPPeer(results, peerAP, localAP)
-	if !matched {
-		return 0, fmt.Errorf("sockdiag: no TCP socket matched peer %s -> %s", peerAP, localAP)
-	}
-	return uid, nil
+	return lookupTCPPeerUIDWithLookup(Lookup, localAP, peerAP)
 }

@@ -286,3 +286,72 @@ func TestParseSockDiagRespSeqMismatch(t *testing.T) {
 		t.Fatalf("mismatched seq err = %v, want unexpected netlink seq", err)
 	}
 }
+
+func TestMatchAndLookupDualStackAndUnboundUDP(t *testing.T) {
+	src4 := netip.MustParseAddrPort("192.168.1.5:41001")
+	dst4 := netip.MustParseAddrPort("223.5.5.5:53")
+	wild4 := netip.MustParseAddrPort("0.0.0.0:41001")
+	src6, _ := dualStackAddrPort(src4)
+	dst6, _ := dualStackAddrPort(dst4)
+	wild6 := netip.MustParseAddrPort("[::]:41001")
+
+	// 1. Unbound sendto() IPv4 UDP socket matches routed packet tuple.
+	uid, _, ok := lookupClientUIDWithLookup(func(proto uint8, q netip.AddrPort) ([]SockDiagResult, error) {
+		if proto == ipProtoUDP && q == wild4 {
+			return []SockDiagResult{{
+				Family: afInet, State: tcpStateClose, UID: 10201,
+				Src: wild4, Dst: netip.MustParseAddrPort("0.0.0.0:0"),
+			}}, nil
+		}
+		return nil, nil
+	}, ipProtoUDP, src4, dst4)
+	if !ok || uid != 10201 {
+		t.Fatalf("unbound IPv4 UDP lookup = (%d, %v), want (10201, true)", uid, ok)
+	}
+
+	// 2. Bound/connected dual-stack AF_INET6 socket matches IPv4 DNS query.
+	uid, _, ok = lookupClientUIDWithLookup(func(proto uint8, q netip.AddrPort) ([]SockDiagResult, error) {
+		if proto == ipProtoUDP && q == src6 {
+			return []SockDiagResult{{
+				Family: afInet6, State: tcpStateEstablished, UID: 10202,
+				Src: src6, Dst: dst6,
+			}}, nil
+		}
+		return nil, nil
+	}, ipProtoUDP, src4, dst4)
+	if !ok || uid != 10202 {
+		t.Fatalf("dual-stack bound lookup = (%d, %v), want (10202, true)", uid, ok)
+	}
+
+	// 3. Unbound dual-stack AF_INET6 sendto() UDP socket matches IPv4 packet.
+	uid, _, ok = lookupClientUIDWithLookup(func(proto uint8, q netip.AddrPort) ([]SockDiagResult, error) {
+		if proto == ipProtoUDP && q == wild6 {
+			return []SockDiagResult{{
+				Family: afInet6, State: tcpStateClose, UID: 10203,
+				Src: wild6, Dst: netip.MustParseAddrPort("[::]:0"),
+			}}, nil
+		}
+		return nil, nil
+	}, ipProtoUDP, src4, dst4)
+	if !ok || uid != 10203 {
+		t.Fatalf("dual-stack unbound UDP lookup = (%d, %v), want (10203, true)", uid, ok)
+	}
+
+	// 4. LookupTCPPeerUID falls back to ::ffff:127.0.0.1 for AF_INET6 loopback clients.
+	local4 := netip.MustParseAddrPort("127.0.0.1:3000")
+	peer4 := netip.MustParseAddrPort("127.0.0.1:51234")
+	local6, _ := dualStackAddrPort(local4)
+	peer6, _ := dualStackAddrPort(peer4)
+	peerUID, err := lookupTCPPeerUIDWithLookup(func(proto uint8, q netip.AddrPort) ([]SockDiagResult, error) {
+		if proto == ipProtoTCP && q == peer6 {
+			return []SockDiagResult{{
+				Family: afInet6, State: tcpStateEstablished, UID: 10204,
+				Src: peer6, Dst: local6,
+			}}, nil
+		}
+		return nil, nil
+	}, local4, peer4)
+	if err != nil || peerUID != 10204 {
+		t.Fatalf("dual-stack TCP peer lookup = (%d, %v), want (10204, nil)", peerUID, err)
+	}
+}

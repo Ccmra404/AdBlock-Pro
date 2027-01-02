@@ -2618,3 +2618,55 @@ func TestSplitDNSRoutingPrecedenceAndIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestExchangeDoesNotCacheAcrossResetNetwork(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+	var hits atomic.Int32
+	srv := startUDP(t, &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		n := hits.Add(1)
+		if n == 1 {
+			close(entered)
+			<-release
+			return answerA(req, "198.51.100.1", 60)
+		}
+		return answerA(req, "203.0.113.2", 60)
+	}})
+	c, err := New(Config{
+		Servers:   []string{srv},
+		CacheSize: 64,
+		Timeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	done := make(chan string, 1)
+	go func() {
+		resp, err := c.Exchange(context.Background(), query("epoch.example", dns.TypeA))
+		if err != nil {
+			done <- err.Error()
+			return
+		}
+		done <- firstA(t, resp)
+	}()
+
+	<-entered
+	c.ResetNetwork()
+	releaseOnce.Do(func() { close(release) })
+	if got := <-done; got != "198.51.100.1" {
+		t.Fatalf("in-flight answer = %s, want 198.51.100.1", got)
+	}
+
+	// Next query must not hit the pre-ResetNetwork answer from cache.
+	resp2, err := c.Exchange(context.Background(), query("epoch.example", dns.TypeA))
+	if err != nil {
+		t.Fatalf("post-reset Exchange: %v", err)
+	}
+	if got := firstA(t, resp2); got != "203.0.113.2" {
+		t.Fatalf("post-reset answer = %s, want 203.0.113.2", got)
+	}
+}

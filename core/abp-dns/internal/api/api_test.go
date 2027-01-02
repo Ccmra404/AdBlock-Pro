@@ -455,6 +455,31 @@ func TestTestUpstreamDNS(t *testing.T) {
 	if got := dnsTestResultKey("[/corp.lan/]https://dns.example/a/]b"); got != "[/corp.lan/]https://dns.example:443/a/]b" {
 		t.Fatalf("dnsTestResultKey with /] in path = %q", got)
 	}
+
+	// Clearing bootstrap_dns to [] in a test request must not fall back to the
+	// stored bootstrap list (otherwise a broken saved bootstrap traps validation).
+	if err := env.store.SetDNS(config.DNS{
+		ListenUDP:    ":5591",
+		Upstream:     []string{"223.5.5.5"},
+		Bootstrap:    []string{"192.0.2.1"},
+		UpstreamMode: config.ModeLoadBalance,
+	}); err != nil {
+		t.Fatalf("SetDNS broken bootstrap: %v", err)
+	}
+	if got := env.api.resolveTestBootstrap(nil, false); len(got) != 1 || got[0] != "192.0.2.1" {
+		t.Fatalf("omitted bootstrap fell back = %v, want [192.0.2.1]", got)
+	}
+	if got := env.api.resolveTestBootstrap([]string{}, true); len(got) != 0 {
+		t.Fatalf("explicit empty bootstrap fell back to %v, want []", got)
+	}
+	emptyBoot := []string{}
+	status, raw = env.json(http.MethodPost, "/control/test_upstream_dns", testUpstreamRequest{
+		Upstream:  []string{good},
+		Bootstrap: &emptyBoot,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("explicit empty bootstrap test status = %d: %s", status, raw)
+	}
 }
 
 // fakeSubscriptions is an in-process subscription host used by the API tests.

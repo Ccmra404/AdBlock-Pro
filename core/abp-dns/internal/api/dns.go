@@ -107,8 +107,8 @@ func normalizeDNSReq(req *dnsSettingsJSON) {
 }
 
 type testUpstreamRequest struct {
-	Upstream  []string `json:"upstream_dns"`
-	Bootstrap []string `json:"bootstrap_dns"`
+	Upstream  []string  `json:"upstream_dns"`
+	Bootstrap *[]string `json:"bootstrap_dns"`
 }
 
 func (s *Server) handleTestUpstream(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +126,11 @@ func (s *Server) handleTestUpstream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "too many upstream DNS addresses")
 		return
 	}
-	bootstrap := uniqueStrings(req.Bootstrap)
+	explicitBootstrap := req.Bootstrap != nil
+	var bootstrap []string
+	if explicitBootstrap {
+		bootstrap = uniqueStrings(*req.Bootstrap)
+	}
 	if len(bootstrap) > 16 {
 		writeError(w, http.StatusBadRequest, "too many bootstrap DNS addresses")
 		return
@@ -138,7 +142,7 @@ func (s *Server) handleTestUpstream(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		results = s.opts.TestDNS(ctx, servers)
 	} else {
-		results = s.probeUpstreams(servers, bootstrap)
+		results = s.probeUpstreamsOpt(servers, bootstrap, explicitBootstrap)
 	}
 	// AdGuard Home clients look results up by the normalized key as well.
 	for _, server := range servers {
@@ -154,6 +158,10 @@ func (s *Server) handleTestUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) probeUpstreams(servers, bootstrap []string) map[string]string {
+	return s.probeUpstreamsOpt(servers, bootstrap, false)
+}
+
+func (s *Server) probeUpstreamsOpt(servers, bootstrap []string, explicitBootstrap bool) map[string]string {
 	results := make(map[string]string, len(servers))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -162,7 +170,7 @@ func (s *Server) probeUpstreams(servers, bootstrap []string) map[string]string {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := s.probeUpstream(server, bootstrap)
+			err := s.probeUpstream(server, bootstrap, explicitBootstrap)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -176,15 +184,20 @@ func (s *Server) probeUpstreams(servers, bootstrap []string) map[string]string {
 	return results
 }
 
-func (s *Server) probeUpstream(server string, bootstrap []string) error {
+func (s *Server) resolveTestBootstrap(bootstrap []string, explicitBootstrap bool) []string {
+	if !explicitBootstrap && len(bootstrap) == 0 && s.opts.Store != nil {
+		return s.opts.Store.Snapshot().DNS.Bootstrap
+	}
+	return bootstrap
+}
+
+func (s *Server) probeUpstream(server string, bootstrap []string, explicitBootstrap bool) error {
 	if _, _, target, isScoped, err := upstream.ParseDomainSpec(server); err != nil {
 		return err
 	} else if isScoped {
 		server = target
 	}
-	if len(bootstrap) == 0 && s.opts.Store != nil {
-		bootstrap = s.opts.Store.Snapshot().DNS.Bootstrap
-	}
+	bootstrap = s.resolveTestBootstrap(bootstrap, explicitBootstrap)
 	client, err := upstream.New(upstream.Config{
 		Servers:   []string{server},
 		Bootstrap: bootstrap,
