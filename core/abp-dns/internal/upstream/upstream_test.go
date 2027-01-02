@@ -2585,4 +2585,14 @@ func TestSplitDNSRoutingPrecedenceAndIsolation(t *testing.T) {
 	if fallbackHits.Load() != 0 {
 		t.Fatalf("scoped split-DNS query leaked to fallback (%d hits)", fallbackHits.Load())
 	}
+
+	// healNetwork must also clear unhealthy penalties on scopedEndpoints.
+	c.scopedEndpoints[0].markUnhealthy(time.Now())
+	if !c.scopedEndpoints[0].health(time.Now()).Penalized {
+		t.Fatal("expected scoped endpoint to be penalized")
+	}
+	c.healNetwork()
+	if c.scopedEndpoints[0].health(time.Now()).Penalized {
+		t.Fatal("healNetwork failed to clear penalty on scoped endpoint")
+	}
 }

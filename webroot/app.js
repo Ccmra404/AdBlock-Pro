@@ -4792,7 +4792,7 @@ function navigate(next) {
     if (breadcrumb) breadcrumb.textContent = pages[next];
     syncStatusView();
     if (next === 'home') syncNoticeBell();
-    if (next === 'manage') { applyTheme(); syncUpdateCheckView(); }
+    if (next === 'manage') { applyTheme(); syncUpdateCheckView(); renderDiagnostics(); }
     if (next === 'lists') syncListsView();
     if (next === 'logs' && logsDomDirty()) renderLogList();
     if (next === 'rules') updateSourcesView();
