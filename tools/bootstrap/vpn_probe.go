@@ -43,19 +43,21 @@ type vpnProbeDeps struct {
 	stat            func(string) (os.FileInfo, error)
 	routeShow       func(ctx context.Context, family int, dev string) (string, error)
 	tproxyRouteOK   func(ctx context.Context) bool
+	tproxyRoute6OK  func(ctx context.Context) bool
 	proxyConflict   func() proxyConflictResult
 	netproxy        func(controller string) (string, error)
 }
 
 func defaultVPNProbeDeps() vpnProbeDeps {
 	return vpnProbeDeps{
-		readDir:       os.ReadDir,
-		readFile:      os.ReadFile,
-		stat:          os.Stat,
-		routeShow:     runIPRouteShowDev,
-		tproxyRouteOK: checkTProxyTable236LocalRoute,
-		proxyConflict: probeProxyConflict,
-		netproxy:      probeNetProxyStatus,
+		readDir:        os.ReadDir,
+		readFile:       os.ReadFile,
+		stat:           os.Stat,
+		routeShow:      runIPRouteShowDev,
+		tproxyRouteOK:  checkTProxyTable236LocalRoute,
+		tproxyRoute6OK: checkTProxyTable236LocalRoute6,
+		proxyConflict:  probeProxyConflict,
+		netproxy:       probeNetProxyStatus,
 	}
 }
 
@@ -165,7 +167,8 @@ func probeVPN(ctx context.Context, spec vpnProbeSpec, deps vpnProbeDeps) vpnProb
 				Conflict: conflict.Kind,
 			}
 		}
-		if ownTakeover == "present" && conflict.V4TProxyPresent && deps.tproxyRouteOK != nil && !deps.tproxyRouteOK(ctx) {
+		if ownTakeover == "present" && ((conflict.V4TProxyPresent && deps.tproxyRouteOK != nil && !deps.tproxyRouteOK(ctx)) ||
+			(conflict.V6TProxyPresent && deps.tproxyRoute6OK != nil && !deps.tproxyRoute6OK(ctx))) {
 			ownTakeover = "absent"
 		}
 	}
@@ -390,17 +393,29 @@ func runIPRouteShowDev(ctx context.Context, family int, dev string) (string, err
 	return string(out), nil
 }
 
-// checkTProxyTable236LocalRoute returns false only when `ip -4 route show
+func checkTProxyTable236LocalRoute(ctx context.Context) bool {
+	return checkTProxyTable236LocalRouteFamily(ctx, false)
+}
+
+func checkTProxyTable236LocalRoute6(ctx context.Context) bool {
+	return checkTProxyTable236LocalRouteFamily(ctx, true)
+}
+
+// checkTProxyTable236LocalRouteFamily returns false only when `ip -4|-6 route show
 // table 236` runs cleanly without the local loopback route; errors fail open
 // as true so a missing/timed-out ip call never triggers spurious healing.
-func checkTProxyTable236LocalRoute(ctx context.Context) bool {
+func checkTProxyTable236LocalRouteFamily(ctx context.Context, v6 bool) bool {
 	ipPath, err := exec.LookPath("ip")
 	if err != nil || ipPath == "" {
 		return true
 	}
+	familyFlag := "-4"
+	if v6 {
+		familyFlag = "-6"
+	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, ipPath, "-4", "route", "show", "table", reconcileTProxyTable)
+	cmd := exec.CommandContext(cmdCtx, ipPath, familyFlag, "route", "show", "table", reconcileTProxyTable)
 	cmd.WaitDelay = 200 * time.Millisecond
 	out, err := cmd.Output()
 	if err != nil {
@@ -412,7 +427,7 @@ func checkTProxyTable236LocalRoute(ctx context.Context) bool {
 func parseTProxyTable236LocalRoute(out string) bool {
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "local" && (fields[1] == "0.0.0.0/0" || fields[1] == "default") {
+		if len(fields) >= 2 && fields[0] == "local" && (fields[1] == "0.0.0.0/0" || fields[1] == "::/0" || fields[1] == "default") {
 			return true
 		}
 	}

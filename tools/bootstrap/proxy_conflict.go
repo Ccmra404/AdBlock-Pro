@@ -82,6 +82,7 @@ type proxyConflictResult struct {
 	Chain           string `json:"chain,omitempty"`
 	OwnTakeover     string `json:"own_takeover,omitempty"`
 	V4TProxyPresent bool   `json:"-"`
+	V6TProxyPresent bool   `json:"-"`
 }
 
 func probeProxyConflict() proxyConflictResult {
@@ -147,6 +148,7 @@ func detectProxyConflictParallel(
 	v4NatErr := false
 	ownPresent := false
 	v4TProxyPresent := false
+	v6TProxyPresent := false
 	if len(backends) > 0 {
 		seenOK := false
 		for i, b := range backends {
@@ -167,6 +169,8 @@ func detectProxyConflictParallel(
 					ownPresent = true
 					v4TProxyPresent = true
 				}
+			} else if b.family == "v6" && hasBuiltinChainJump(dump, "PREROUTING", "ADGUARD_TPROXY_DNS6") {
+				v6TProxyPresent = true
 			}
 			if chain, ok := findReachableRule(dump, ownMangleChains, nil, isTProxyRule); ok {
 				return proxyConflictResult{
@@ -209,6 +213,7 @@ func detectProxyConflictParallel(
 		} else if ownPresent {
 			base.OwnTakeover = "present"
 			base.V4TProxyPresent = v4TProxyPresent
+			base.V6TProxyPresent = v6TProxyPresent
 		} else if v4MangleOK && v4NatOK && !v4MangleErr && !v4NatErr {
 			base.OwnTakeover = "absent"
 		}
