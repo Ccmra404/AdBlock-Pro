@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -86,6 +87,7 @@ import com.ccmra.adblockpro.ui.theme.LocalFloatingBottomInset
 import com.ccmra.adblockpro.ui.theme.LocalUiStyle
 import com.ccmra.adblockpro.ui.theme.ModalPresentation
 import com.ccmra.adblockpro.ui.theme.StatusPill
+import com.ccmra.adblockpro.ui.theme.SquircleShape
 import com.ccmra.adblockpro.ui.theme.m3HorizontalJoinedShape
 import com.ccmra.adblockpro.ui.theme.springClickable
 import java.text.NumberFormat
@@ -117,6 +119,8 @@ fun HomeScreen(
     onInspectUidInQueryLog: (Int) -> Unit = {},
     onEnsureInstalledApps: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
+    supportsSelfCheck: Boolean = false,
+    onRunSelfCheck: () -> Unit = {},
     onRunDiagnose: () -> Unit,
     onNavigateTab: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
@@ -682,7 +686,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.Top,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        QuickActionsBlock(busyAction, onNavigateTab, onRunDiagnose)
+                        QuickActionsBlock(busyAction, supportsSelfCheck, onNavigateTab, onRunSelfCheck, onRunDiagnose)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         ServiceStatusBlock(snapshot, onRefresh)
@@ -690,7 +694,7 @@ fun HomeScreen(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    QuickActionsBlock(busyAction, onNavigateTab, onRunDiagnose)
+                    QuickActionsBlock(busyAction, supportsSelfCheck, onNavigateTab, onRunSelfCheck, onRunDiagnose)
                     ServiceStatusBlock(snapshot, onRefresh)
                 }
             }
@@ -989,29 +993,42 @@ fun HomeScreen(
 @Composable
 private fun QuickActionsBlock(
     busyAction: String?,
+    supportsSelfCheck: Boolean,
     onNavigateTab: (MainTab) -> Unit,
+    onRunSelfCheck: () -> Unit,
     onRunDiagnose: () -> Unit,
 ) {
     DualSectionTitle("快捷操作")
     DualGroupedSection(
-        items = listOf(
-            {
+        items = buildList {
+            add {
                 DualArrowRow(
                     title = "规则订阅",
                     summary = "管理来源与更新",
                     icon = Icons.Rounded.Tune,
                     onClick = { onNavigateTab(MainTab.RULES) },
                 )
-            },
-            {
+            }
+            add {
                 DualArrowRow(
                     title = "域名观察",
                     summary = "选择应用并记录请求",
                     icon = Icons.Rounded.Language,
                     onClick = { onNavigateTab(MainTab.LISTS) },
                 )
-            },
-            {
+            }
+            if (supportsSelfCheck) {
+                add {
+                    DualArrowRow(
+                        title = "链路自检",
+                        summary = "秒级实测本地与上游连通性",
+                        icon = Icons.Rounded.VerifiedUser,
+                        enabled = busyAction == null,
+                        onClick = onRunSelfCheck,
+                    )
+                }
+            }
+            add {
                 DualArrowRow(
                     title = "环境诊断",
                     summary = "检查 DNS 与接管",
@@ -1019,8 +1036,8 @@ private fun QuickActionsBlock(
                     enabled = busyAction == null,
                     onClick = onRunDiagnose,
                 )
-            },
-        ),
+            }
+        },
     )
 }
 
@@ -1080,7 +1097,7 @@ private fun HeroMetaChip(
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val useNeutralChip = isMiuix && tone == HeroStateTone.ACTIVE
-    val chipShape = if (isMiuix) RoundedCornerShape(10.dp) else CircleShape
+    val chipShape = if (isMiuix) SquircleShape(10.dp) else CircleShape
     Box(
         modifier = Modifier
             .clip(chipShape)
@@ -1106,7 +1123,7 @@ private fun HeroActionPill(
     onClick: () -> Unit,
 ) {
     val tokens = LocalAppTokens.current
-    val pillShape = if (LocalUiStyle.current == UiStyle.MIUIX) RoundedCornerShape(10.dp) else CircleShape
+    val pillShape = if (LocalUiStyle.current == UiStyle.MIUIX) SquircleShape(10.dp) else CircleShape
     Surface(
         modifier = Modifier
             .clip(pillShape)

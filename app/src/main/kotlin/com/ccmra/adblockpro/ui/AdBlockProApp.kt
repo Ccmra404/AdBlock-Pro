@@ -99,6 +99,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
@@ -164,6 +165,7 @@ import com.ccmra.adblockpro.ui.theme.ModalPresenceEffect
 import com.ccmra.adblockpro.ui.theme.ModalPresenceState
 import com.ccmra.adblockpro.ui.theme.ModalPresentation
 import com.ccmra.adblockpro.ui.theme.PulsingStatusDot
+import com.ccmra.adblockpro.ui.theme.SquircleShape
 import com.ccmra.adblockpro.ui.theme.StatusPill
 import com.ccmra.adblockpro.ui.theme.springClickable
 import kotlinx.coroutines.Job
@@ -741,6 +743,8 @@ fun AdBlockProApp(
                             }
                         },
                         onShowMessage = ::showMessage,
+                        supportsSelfCheck = snapshot?.core?.hasCapability("self_check") == true,
+                        onRunSelfCheck = ::startSelfCheck,
                         onRunDiagnose = ::startDiagnose,
                         onNavigateTab = { currentTab = it },
                         modifier = Modifier.fillMaxSize(),
@@ -1727,6 +1731,21 @@ fun AdBlockProApp(
                             renderTabContent(Modifier.fillMaxSize(), false)
                         }
                         if (!hideBottomBar) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(100.dp + navBarBottom)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                tokens.canvas.copy(alpha = 0.68f),
+                                                tokens.canvas.copy(alpha = 0.94f),
+                                            ),
+                                        ),
+                                    ),
+                            )
                             MiuixFloatingBottomBar(
                                 currentTab = currentTab,
                                 unreadFeedbackReplies = unreadFeedbackReplies,
@@ -1882,16 +1901,27 @@ private fun MiuixFloatingBottomBar(
 ) {
     val tokens = LocalAppTokens.current
     val isDark = LocalIsDarkTheme.current
-    val activePillBg = if (isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.055f)
-    val borderColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
+    val activePillBg = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.92f)
+    val activePillBorder = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (isDark) 0.22f else 0.95f),
+            if (isDark) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.06f),
+        ),
+    )
+    val outerRim = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (isDark) 0.24f else 0.85f),
+            if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.08f),
+        ),
+    )
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .height(62.dp),
         shape = CircleShape,
         color = tokens.navBar,
-        border = BorderStroke(0.75.dp, borderColor),
-        shadowElevation = if (isDark) 6.dp else 5.dp,
+        border = BorderStroke(0.85.dp, outerRim),
+        shadowElevation = if (isDark) 8.dp else 10.dp,
         tonalElevation = 0.dp,
     ) {
         val tabs = MainTab.entries
@@ -1907,14 +1937,17 @@ private fun MiuixFloatingBottomBar(
                 .padding(horizontal = 5.dp, vertical = 5.dp),
         ) {
             // Pure GPU draw-phase translation: zero recomposition and zero relayout while sliding.
-            Box(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth(1f / tabs.size)
                     .fillMaxHeight()
-                    .graphicsLayer { translationX = size.width * animatedIndexState.value }
-                    .clip(CircleShape)
-                    .background(activePillBg),
-            )
+                    .graphicsLayer { translationX = size.width * animatedIndexState.value },
+                shape = CircleShape,
+                color = activePillBg,
+                border = BorderStroke(0.6.dp, activePillBorder),
+                shadowElevation = if (isDark) 0.dp else 2.dp,
+                tonalElevation = 0.dp,
+            ) {}
             Row(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2009,8 +2042,17 @@ private fun AppTopBar(
                     ) {
                         Surface(
                             modifier = Modifier.size(36.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = SquircleShape(12.dp),
                             color = tokens.card,
+                            border = BorderStroke(
+                                0.75.dp,
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = if (isDark) 0.22f else 0.9f),
+                                        if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.07f),
+                                    ),
+                                ),
+                            ),
                             shadowElevation = if (isDark) 0.dp else 1.5.dp,
                             tonalElevation = 0.dp,
                         ) {
