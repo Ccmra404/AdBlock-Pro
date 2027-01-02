@@ -789,3 +789,27 @@ test('diag-export.sh redacts column-1 secrets and quoted multi-word values', t =
   assert.ok(!res.stdout.includes('col1secret999'), 'col-1 token must be redacted');
   assert.ok(!res.stdout.includes('My Home WiFi'), 'col-1 quoted SSID must be redacted');
 });
+
+test('diag-export.sh --summary counts app-exclusions.txt, filters netd ip rules, and tails safe history/bin.log.bak', t => {
+  const f = trixture(t);
+  writeFileSync(path.join(f.dir, 'state', 'app-exclusions.txt'), '# comment\n0:com.game.one\n0:com.game.two\n0:com.game.three\n0:com.game.four\n');
+  writeFileSync(path.join(f.dir, 'state', 'vpn-compat'), 'on\n');
+  writeFileSync(path.join(f.dir, 'state', 'vpn-compat-state'), 'vpn\n');
+  writeFileSync(path.join(f.dir, 'bin.log.bak'), '2026-12-12 09:55:00 prev restart blocked qname=' + SAMPLES.qname + ' rule="custom.secret" list=999999\n');
+  writeFileSync(path.join(f.dir, 'history.log'), [
+    '2026-12-12 09:50:00 [警告] custom sub https://secret.example/sub.txt?token=xyz failed',
+    '2026-12-12 09:51:00 [恢复] DNS 核心已完成自动恢复（本轮 1/3）。',
+    '',
+  ].join('\n'));
+  const res = f.run(['--summary']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /per_app_excluded_count=4\b/);
+  assert.match(res.stdout, /vpn_compat_setting=on\b/);
+  assert.match(res.stdout, /vpn_compat_state=vpn\b/);
+  assert.match(res.stdout, /wifi_pause_active=no\b/);
+  assert.ok(res.stdout.includes('===== bin.log.bak (last 15 lines) ====='));
+  assert.ok(!res.stdout.includes(SAMPLES.qname));
+  assert.ok(!res.stdout.includes('custom.secret'));
+  assert.ok(res.stdout.includes('DNS 核心已完成自动恢复'));
+  assert.ok(!res.stdout.includes('secret.example'));
+});

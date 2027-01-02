@@ -649,8 +649,8 @@ function redact_rule_field(line,   rpos, val_start, close_pos, tail, p1, p2, cut
 # bin.log tail for --summary: same 30-line / 240-char cap as summary_log_tail,
 # plus fail-closed redaction of rule="..." unless the list ID is verified public.
 summary_bin_log_tail() {
-  bin_file=$1 summary_lines=$2
-  printf '\n===== bin.log (last %s lines) =====\n' "$summary_lines"
+  bin_file=$1 summary_lines=$2 summary_label=${3:-bin.log}
+  printf '\n===== %s (last %s lines) =====\n' "$summary_label" "$summary_lines"
   if [ -r "$bin_file" ]; then
     "$BB" tail -n "$summary_lines" "$bin_file" 2>/dev/null | "$BB" awk -v cfg="$AGH/abp-dns.json" -v pubfile="$pub_allowlist" "$LIST_SOURCE_AWK"'
       BEGIN { load_list_sources(cfg, pubfile, src_map) }
@@ -958,7 +958,7 @@ logs_found=0
   case "$nat_rules" in ''|*[!0-9]*) nat_rules=0 ;; esac
   case "$mangle_rules" in ''|*[!0-9]*) mangle_rules=0 ;; esac
   printf 'module_nat_chain_rules=%s\nmodule_mangle_chain_rules=%s\n' "$nat_rules" "$mangle_rules"
-  module_ip_rules=$("$BB" ip rule show 2>/dev/null | "$BB" awk '/fwmark 0x1|lookup 236/ { n++ } END { print n+0 }')
+  module_ip_rules=$("$BB" ip rule show 2>/dev/null | "$BB" awk '/lookup 236([ \t]|$)|fwmark 0x10000000([ \t\/]|$)/ { n++ } END { print n+0 }')
   case "$module_ip_rules" in ''|*[!0-9]*) module_ip_rules=0 ;; esac
   printf 'module_ip_rules=%s\n' "$module_ip_rules"
   vpn_lines=$("$BB" ip -o link show 2>/dev/null | "$BB" awk '{ split($2, a, ":"); name = a[1]; if (name ~ /^(tun|ppp|wg|tap)/) printf "vpn_interface name=%s state=%s\n", name, ($0 ~ /state UP/ ? "UP" : "DOWN") }')
@@ -976,9 +976,38 @@ logs_found=0
         "$tun_name" "$(hex_or_unknown "$tun_link_flags")" "$(hex_or_unknown "$tun_flags_raw")"
     done
   fi
-  excluded=$("$BB" awk -F= '$1 == "per_app_exclude_uids" { value = $2; gsub(/["[:space:]]/, "", value); if (value != "") { n = split(value, a, ","); print n } }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  excluded=''
+  if [ -r "$STATE/app-exclusions.txt" ]; then
+    excluded=$("$BB" awk '!/^[[:space:]]*(#|$)/ { n++ } END { print n+0 }' "$STATE/app-exclusions.txt" 2>/dev/null)
+  fi
+  if [ -z "$excluded" ] || [ "$excluded" = 0 ]; then
+    excluded=$("$BB" awk -F= '$1 == "per_app_exclude_uids" { value = $2; gsub(/["[:space:]]/, "", value); if (value != "") { n = split(value, a, ","); print n } }' "$SETTINGS" 2>/dev/null | "$BB" tail -n 1)
+  fi
   case "$excluded" in ''|*[!0-9]*) excluded=0 ;; esac
   printf 'per_app_excluded_count=%s\n' "$excluded"
+  vpn_compat_setting=unknown
+  if [ -r "$STATE/vpn-compat" ]; then
+    vpn_compat_raw=$(cat "$STATE/vpn-compat" 2>/dev/null | "$BB" tr -d '[:space:]')
+    case "$vpn_compat_raw" in on|off) vpn_compat_setting=$vpn_compat_raw ;; esac
+  fi
+  vpn_compat_state=none
+  if [ -r "$STATE/vpn-compat-state" ]; then
+    vpn_state_raw=$(cat "$STATE/vpn-compat-state" 2>/dev/null | "$BB" tr -d '[:space:]')
+    case "$vpn_state_raw" in none|vpn|netproxy_tun|netproxy_ebpf|resume_wait|unknown|error) vpn_compat_state=$vpn_state_raw ;; *) vpn_compat_state=unknown ;; esac
+  fi
+  wifi_pause_active=no
+  [ ! -r "$AGH/run/wifi-pause" ] || wifi_pause_active=yes
+  tproxy_table_236_route=unavailable
+  if command -v ip >/dev/null 2>&1; then
+    if route236=$("$BB" timeout 2 ip -4 route show table 236 2>/dev/null); then
+      case "$route236" in
+        *'local 0.0.0.0/0 '*) tproxy_table_236_route=present ;;
+        *) tproxy_table_236_route=absent ;;
+      esac
+    fi
+  fi
+  printf 'vpn_compat_setting=%s\nvpn_compat_state=%s\nwifi_pause_active=%s\ntproxy_table_236_route=%s\n' \
+    "$vpn_compat_setting" "$vpn_compat_state" "$wifi_pause_active" "$tproxy_table_236_route"
 
   printf '\n### 时区、策略与统计\n'
   printf 'system_timezone=%s\n' "$(prop persist.sys.timezone)"
@@ -1239,6 +1268,14 @@ logs_found=0
   printf '## 日志尾部（脱敏，单行 ≤240 字符）\n'
   summary_log_tail service.log "$AGH/service.log" "$SUMMARY_SERVICE_LINES"
   summary_bin_log_tail "$AGH/bin.log" "$SUMMARY_BIN_LINES"
+  [ ! -r "$AGH/bin.log.bak" ] || summary_bin_log_tail "$AGH/bin.log.bak" 15 bin.log.bak
+  if [ -r "$AGH/history.log" ]; then
+    hist_tail=$("$BB" grep -E '\[恢复\]|\[警告\]|接管|暂停|重启|熔断' "$AGH/history.log" 2>/dev/null |
+      "$BB" grep -Ev 'https?://' | "$BB" tail -n 15 | "$BB" awk '{ print substr($0, 1, 240) }')
+    if [ -n "$hist_tail" ]; then
+      printf '\n===== history.log (transitions, last 15 lines) =====\n%s\n' "$hist_tail"
+    fi
+  fi
   summary_bin_blocked_top "$AGH/bin.log"
   [ ! -r "$AGH/debug.log" ] || summary_log_tail debug.log "$AGH/debug.log" "$SUMMARY_DEBUG_LINES"
 

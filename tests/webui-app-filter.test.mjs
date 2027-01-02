@@ -25,7 +25,7 @@ function harness() {
   });
   vm.runInContext(source, context);
   return { context, pending, catalogue, handlers, panel, results, actionTrigger,
-    ...vm.runInContext('({state, managePage, loadAppFilter, setAppFilter, resetAppFilter, monitorJob, appFilterEntries, appFilterMarkup, appFilterResultsMarkup, loadApplications})', context) };
+    ...vm.runInContext('({state, managePage, loadAppFilter, setAppFilter, resetAppFilter, monitorJob, appFilterEntries, appFilterMarkup, appFilterResultsMarkup, loadApplications, findInstalledAppByPackageInput})', context) };
 }
 async function load(h, text = '') {
   h.state.appFilterOpen = true;
@@ -205,4 +205,13 @@ for (const code of [0, 1]) test(`factory reset completion ${code} ${code === 0 ?
   assert.equal(h.state.appFilterOpen, true);
   assert.deepEqual(Array.from(h.state.appFilterExcluded), code === 0 ? [] : ['0:com.example.old']);
   assert.equal(h.state.appFilterLoaded, true); assert.equal(h.pending.length, 0);
+});
+
+test('personal whitelist guard matches installed package names and redirects to app exclusions', async () => {
+  const h = harness();
+  h.state.apps = [{ label: '王者荣耀', packageName: 'com.tencent.tmgp.sgame' }];
+  assert.equal(h.findInstalledAppByPackageInput('COM.TENCENT.TMGP.SGAME.')?.packageName, 'com.tencent.tmgp.sgame');
+  assert.equal(h.findInstalledAppByPackageInput('qq.com'), null);
+  assert.match(source, /包名需添加到分应用排除/);
+  assert.match(source, /findInstalledAppByPackageInput/);
 });

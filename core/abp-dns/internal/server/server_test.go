@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -1308,5 +1309,32 @@ func TestAdGuardDNSRewriteAndBadFilterEndToEnd(t *testing.T) {
 	}
 	if rND := query("a.empty.example.", dns.TypeA); rND.Rcode != dns.RcodeSuccess || !rND.Authoritative || len(rND.Answer) != 0 {
 		t.Fatalf("$dnsrewrite=NOERROR response = %+v", rND)
+	}
+}
+
+func TestServerUpstreamErrorRateLimitedWarnOmitsDomain(t *testing.T) {
+	var warnings []string
+	srv, err := New(Config{
+		Timeout: 100 * time.Millisecond,
+		OnWarn: func(msg string) {
+			warnings = append(warnings, msg)
+		},
+	})
+	if err != nil {
+		t.Fatalf("New() error: %v", err)
+	}
+	srv.noteUpstreamError(context.DeadlineExceeded)
+	srv.noteUpstreamError(errors.New("dial tcp 223.5.5.5:443: connection refused for secret.example"))
+	if len(warnings) != 1 {
+		t.Fatalf("expected 1 rate-limited warning, got %d (%v)", len(warnings), warnings)
+	}
+	if !strings.Contains(warnings[0], "cause=deadline_exceeded") {
+		t.Fatalf("unexpected warning content: %q", warnings[0])
+	}
+	if strings.Contains(warnings[0], "secret.example") {
+		t.Fatalf("warning leaked domain: %q", warnings[0])
+	}
+	if got := srv.suppressedUpstreamErrs.Load(); got != 1 {
+		t.Fatalf("suppressed count = %d, want 1", got)
 	}
 }

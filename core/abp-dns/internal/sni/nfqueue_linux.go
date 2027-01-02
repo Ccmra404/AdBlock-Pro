@@ -226,20 +226,7 @@ func openNFQueue(queue uint16, handle func(fd int, data []byte, queue uint16)) (
 		return -1, fmt.Errorf("sni: set receive timeout: %w", err)
 	}
 
-	// PF_BIND is deprecated/no-op on modern kernels (Linux 3.8+ / 6.x may return EOPNOTSUPP).
-	requests := []nfRequest{
-		{name: "pf_bind_v4", msg: nfQueueConfigCommand(queue, nfAFInet, nfqnlCfgCmdPfBind), tolerate: []syscall.Errno{
-			syscall.EOPNOTSUPP,
-		}},
-		{name: "pf_bind_v6", msg: nfQueueConfigCommand(queue, nfAFInet6, nfqnlCfgCmdPfBind), tolerate: []syscall.Errno{
-			syscall.EAFNOSUPPORT, syscall.EPROTONOSUPPORT, syscall.ENOENT, syscall.EOPNOTSUPP,
-		}},
-		{name: "bind", msg: nfQueueConfigCommand(queue, nfAFUnspec, nfqnlCfgCmdBind)},
-		{name: "copy_params", msg: nfQueueConfigParams(queue, nfCopyRange, nfqnlCopyPacket)},
-		{name: "flags", msg: nfQueueConfigFlags(queue, nfqaCfgFUIDGID|nfqaCfgFFailOpen, nfqaCfgFUIDGID|nfqaCfgFFailOpen), tolerate: []syscall.Errno{
-			syscall.EOPNOTSUPP,
-		}},
-	}
+	requests := nfQueueConfigRequests(queue)
 	pending := make(map[uint32]*nfRequest, len(requests))
 	for i := range requests {
 		req := &requests[i]
@@ -330,6 +317,27 @@ func nfTolerates(errors []syscall.Errno, errno syscall.Errno) bool {
 		}
 	}
 	return false
+}
+
+// nfQueueConfigRequests separates fail-open from UID/GID reporting so older
+// kernels that reject NFQA_CFG_F_UID_GID with EOPNOTSUPP still apply FAIL_OPEN.
+func nfQueueConfigRequests(queue uint16) []nfRequest {
+	return []nfRequest{
+		{name: "pf_bind_v4", msg: nfQueueConfigCommand(queue, nfAFInet, nfqnlCfgCmdPfBind), tolerate: []syscall.Errno{
+			syscall.EOPNOTSUPP,
+		}},
+		{name: "pf_bind_v6", msg: nfQueueConfigCommand(queue, nfAFInet6, nfqnlCfgCmdPfBind), tolerate: []syscall.Errno{
+			syscall.EAFNOSUPPORT, syscall.EPROTONOSUPPORT, syscall.ENOENT, syscall.EOPNOTSUPP,
+		}},
+		{name: "bind", msg: nfQueueConfigCommand(queue, nfAFUnspec, nfqnlCfgCmdBind)},
+		{name: "copy_params", msg: nfQueueConfigParams(queue, nfCopyRange, nfqnlCopyPacket)},
+		{name: "flags_fail_open", msg: nfQueueConfigFlags(queue, nfqaCfgFFailOpen, nfqaCfgFFailOpen), tolerate: []syscall.Errno{
+			syscall.EOPNOTSUPP,
+		}},
+		{name: "flags_uid_gid", msg: nfQueueConfigFlags(queue, nfqaCfgFUIDGID, nfqaCfgFUIDGID), tolerate: []syscall.Errno{
+			syscall.EOPNOTSUPP,
+		}},
+	}
 }
 
 // handleDatagram handles queued packets in either observe-only mode (accept
