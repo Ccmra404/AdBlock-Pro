@@ -225,11 +225,17 @@ func TestParseRuleMessage(t *testing.T) {
 		t.Fatalf("rule = %+v, want %+v", got, spec)
 	}
 
-	// IPv6 rules and messages without a port range are not ours.
+	// IPv6 rules are recognised with Family=afInet6; unknown families and
+	// messages without a port range are ignored.
 	ipv6 := spec.message(rtmNewRule, 0, 2)
 	ipv6[nlmsgHdrLen] = afInet6
-	if _, ok := parseRuleMessage(ipv6); ok {
-		t.Fatal("IPv6 rule was recognised")
+	if got6, ok := parseRuleMessage(ipv6); !ok || got6.Family != afInet6 {
+		t.Fatalf("IPv6 rule = %+v, %v; want Family=%d", got6, ok, afInet6)
+	}
+	otherFamily := spec.message(rtmNewRule, 0, 2)
+	otherFamily[nlmsgHdrLen] = 0
+	if _, ok := parseRuleMessage(otherFamily); ok {
+		t.Fatal("unsupported rule family was recognised")
 	}
 	// A legacy rule may carry its table in the header byte instead of FRA_TABLE.
 	headerTable := spec.message(rtmNewRule, 0, 4)
