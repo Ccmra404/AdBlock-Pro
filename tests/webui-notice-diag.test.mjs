@@ -59,7 +59,7 @@ function harness({ ksu = null, page = 'home' } = {}) {
   });
   vm.runInContext(source, context);
   const api = vm.runInContext(
-    '({ state, COMMAND, parseNoticeList, noticeKindLabel, noticeBellMarkup, syncNoticeBell, noticeModalMarkup, openNoticeModal, closeNoticeModal, renderNoticeModal, maybeAutoOpenNotice, openNoticeFromBell, handleNoticeBackdrop, loadNotices, dismissNotice, acknowledgeNotice, followNotice, feedbackKindValid, feedbackTextValid, feedbackCommand, feedbackMarkup, feedbackFormMarkup, feedbackReceiptMarkup, openFeedbackSheet, closeFeedbackSheet, renderFeedbackSheet, toggleFeedbackPreview, resetFeedbackForm, submitFeedbackForm, loadFeedbackPreview, exportFeedbackBundle, copyFeedbackReceipt, diagnosticsMarkup, managePage, homePage, noticeRequestId })',
+    '({ state, COMMAND, parseNoticeList, noticeKindLabel, noticeBellMarkup, syncNoticeBell, noticeModalMarkup, openNoticeModal, closeNoticeModal, renderNoticeModal, maybeAutoOpenNotice, openNoticeFromBell, handleNoticeBackdrop, loadNotices, dismissNotice, acknowledgeNotice, followNotice, feedbackKindValid, feedbackTextValid, feedbackCommand, feedbackMarkup, feedbackFormMarkup, feedbackReceiptMarkup, openFeedbackSheet, closeFeedbackSheet, renderFeedbackSheet, toggleFeedbackPreview, resetFeedbackForm, submitFeedbackForm, loadFeedbackPreview, exportFeedbackBundle, copyFeedbackReceipt, diagnosticsMarkup, runSelfCheck, selfCheckResultMarkup, managePage, homePage, noticeRequestId })',
     context);
   if (page) api.state.page = page;
   return { ...api, context, pending, toastNode, noticeDialog, noticeBell, noticeDot, diagHost, feedbackPreview, feedbackSheet };
@@ -531,6 +531,45 @@ test('the notice channel and the in-app feedback form are wired through Root she
   assert.doesNotMatch(source, /fetch\(|XMLHttpRequest/, 'the page never fetches notices or feedback itself');
   assert.match(source, /`\$\{COMMAND\} --notice \$\{force \? 'refresh' : 'list'\}`/);
   assert.match(source, /--feedback \$\{mode\}/);
+  assert.match(webuiJob, /self-check\)/);
+  assert.match(webuiJob, /\/control\/self_check/);
+});
+
+test('diagnosticsMarkup exposes live self-check and renders 4-hop connectivity verdicts without percentages', async () => {
+  const h = harness({ page: 'manage' });
+  assert.match(h.diagnosticsMarkup(), /data-action="self-check"/);
+
+  const runPromise = h.runSelfCheck();
+  assert.equal(h.state.selfCheckBusy, true);
+  assert.match(h.diagHost.innerHTML, /正在探测本地监听/);
+  assert.equal(h.pending.length, 1);
+  assert.match(h.pending[0].command, /webui-job\.sh self-check$/);
+
+  h.pending[0].resolve({
+    errno: 0,
+    stdout: JSON.stringify({
+      ok: true,
+      verdict: 'degraded_with_fallback',
+      local_dns: { ok: true, latency_ms: 4 },
+      bootstrap: { '223.5.5.5': 'ok' },
+      upstream: { 'https://dns.alidns.com/dns-query': 'timeout' },
+      fallback: { '119.29.29.29': 'ok' },
+      bootstrap_ok: 1,
+      bootstrap_total: 1,
+      upstream_ok: 0,
+      upstream_total: 1,
+      fallback_ok: 1,
+      fallback_total: 1,
+    }),
+  });
+  await runPromise;
+
+  assert.equal(h.state.selfCheckBusy, false);
+  assert.match(h.diagHost.innerHTML, /主上游异常，备用可用/);
+  assert.match(h.diagHost.innerHTML, /正常 · 4 ms/);
+  assert.match(h.diagHost.innerHTML, /0\/1 可用/);
+  assert.match(h.diagHost.innerHTML, /dns\.alidns\.com\/dns-query \(timeout\)/);
+  assert.doesNotMatch(h.diagHost.innerHTML, /%/);
 });
 
 test('no webroot asset performs direct network requests', () => {

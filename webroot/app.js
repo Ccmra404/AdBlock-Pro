@@ -231,6 +231,7 @@ async function installCompanionApp() {
 }
 Object.assign(state, { trustedWifiOpen: false, trustedWifiLoaded: false, trustedWifiLoading: false, trustedWifiBusy: false, trustedWifiList: [], trustedWifiCurrent: '', trustedWifiError: '', trustedWifiInput: '' });
 Object.assign(state, { domainCheckInput: '', domainCheck: null });
+Object.assign(state, { selfCheckBusy: false, selfCheckResult: null, selfCheckError: '' });
 const FEEDBACK_TICKETS_KEY = 'abp-feedback-tickets';
 function loadFeedbackTickets() {
   try {
@@ -2482,6 +2483,55 @@ async function copyFeedbackReceipt() {
   try { await copyText(state.feedbackReceiptId); toast('反馈编号已复制'); }
   catch (error) { toast(error.message || '复制失败'); }
 }
+function selfCheckVerdictMeta(verdict) {
+  switch (verdict) {
+    case 'ok': return { label: '链路正常', tone: 'green' };
+    case 'bootstrap_blocked': return { label: '引导 DNS 不可达', tone: 'bad' };
+    case 'degraded_with_fallback': return { label: '主上游异常，备用可用', tone: 'warn' };
+    case 'upstream_failed': return { label: '上游全部不可达', tone: 'bad' };
+    case 'local_listener_failed': return { label: '本地监听无响应', tone: 'bad' };
+    default: return { label: '状态未知', tone: 'warn' };
+  }
+}
+function selfCheckResultMarkup() {
+  if (!state.selfCheckBusy && !state.selfCheckResult && !state.selfCheckError) return '';
+  if (state.selfCheckBusy) return '<div class="self-check-card"><p class="field-help" role="status">正在探测本地监听、引导 DNS 与加密上游…</p></div>';
+  if (state.selfCheckError) return `<div class="self-check-card"><p class="notice warn" role="alert">${esc(state.selfCheckError)}</p></div>`;
+  const r = state.selfCheckResult;
+  const meta = selfCheckVerdictMeta(r.verdict);
+  const failedOf = map => Object.entries(map && typeof map === 'object' ? map : {})
+    .filter(([, v]) => String(v || '').toLowerCase() !== 'ok')
+    .slice(0, 3)
+    .map(([srv, err]) => `${srv} (${err})`)
+    .join(' · ');
+  const hops = [
+    ['本地监听', r.local_dns?.ok ? `正常 · ${fmt(r.local_dns.latency_ms || 0)} ms` : (r.local_dns?.error || '无响应'), Boolean(r.local_dns?.ok)],
+    ['引导 DNS', r.bootstrap_total ? `${r.bootstrap_ok || 0}/${r.bootstrap_total} 可用` : '未配置', !r.bootstrap_total || (r.bootstrap_ok || 0) > 0, failedOf(r.bootstrap)],
+    ['主上游', r.upstream_total ? `${r.upstream_ok || 0}/${r.upstream_total} 可用` : '未配置', !r.upstream_total || (r.upstream_ok || 0) > 0, failedOf(r.upstream)],
+    ['备用上游', r.fallback_total ? `${r.fallback_ok || 0}/${r.fallback_total} 可用` : '未配置', !r.fallback_total || (r.fallback_ok || 0) > 0, failedOf(r.fallback)],
+  ];
+  return `<div class="self-check-card"><div class="self-check-head"><strong>最近链路自检</strong>${tag(meta.label, meta.tone)}</div><div class="self-check-rows">${hops.map(([name, val, good, detail]) => `<div class="self-check-row"><span>${name}</span><strong class="${good ? 'status-good' : 'status-bad'}">${esc(val)}</strong></div>${detail ? `<p class="field-help self-check-err">${esc(detail)}</p>` : ''}`).join('')}</div></div>`;
+}
+async function runSelfCheck() {
+  if (state.selfCheckBusy) return;
+  state.selfCheckBusy = true;
+  state.selfCheckError = '';
+  renderDiagnostics();
+  try {
+    const result = await exec(`${JOB} self-check`);
+    if (Number(result.errno) !== 0) throw new Error(textOf(result) || '链路自检失败');
+    const parsed = JSON.parse(String(result.stdout || '').trim() || '{}');
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.verdict !== 'string') throw new Error('自检返回格式无效');
+    state.selfCheckResult = parsed;
+    toast(selfCheckVerdictMeta(parsed.verdict).label);
+  } catch (e) {
+    state.selfCheckError = e?.message || '链路自检失败';
+    toast(state.selfCheckError);
+  } finally {
+    state.selfCheckBusy = false;
+    renderDiagnostics();
+  }
+}
 function diagnosticsMarkup() {
   const unread = unreadFeedbackCount();
   const feedbackSub = unread > 0 ? `收到 ${unread} 条开发者新回复，点击查看` : '反馈漏拦、误杀或断网问题，自动附带脱敏日志';
@@ -2489,9 +2539,10 @@ function diagnosticsMarkup() {
   return `<section>
     <h2 class="section-title group-title">诊断与反馈</h2>
     <div class="action-list m3-group">
+      ${actionRow('shield', '链路自检', state.selfCheckBusy ? '正在探测本地监听与上游…' : '秒级实测本地监听、引导与上游连通性', 'data-action="self-check"')}
       ${actionRow('activity', '运行诊断', '检查 DNS 服务和当前接管', 'data-action="diagnose"')}
       ${actionRow('send', '问题反馈', feedbackSub, 'data-action="feedback-open" aria-haspopup="dialog"', false, feedbackEnd)}
-    </div></section>`;
+    </div>${selfCheckResultMarkup()}</section>`;
 }
 function renderDiagnostics() {
   const host = $('#diag-section');
@@ -4970,6 +5021,7 @@ document.addEventListener('click', async event => {
       break;
     case 'open-support-link': try { await openExternalUrl(SUPPORT_URL, '支持项目链接'); } catch (e) { toast(e.message); } break;
     case 'check-module-update': void checkModuleUpdate(); break;
+    case 'self-check': void runSelfCheck(); break;
     case 'diagnose': startDiagnosis().catch(e => toast(e.message)); break;
     case 'observe-start': startObservation().catch(e => toast(e.message)); break;
     case 'observe-retry': {

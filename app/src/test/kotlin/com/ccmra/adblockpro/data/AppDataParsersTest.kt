@@ -614,4 +614,35 @@ class AppDataParsersTest {
         assertEquals("user", st.replies[1].role)
         assertEquals("多谢", st.replies[1].body)
     }
+
+    @Test
+    fun parsesSelfCheckVerdictsAndHops() {
+        val raw = """{
+            "ok": true,
+            "verdict": "degraded_with_fallback",
+            "local_dns": {"ok": true, "latency_ms": 3},
+            "bootstrap": {"223.5.5.5": "ok"},
+            "upstream": {"https://dns.alidns.com/dns-query": "timeout"},
+            "fallback": {"119.29.29.29": "ok"},
+            "bootstrap_ok": 1,
+            "bootstrap_total": 1,
+            "upstream_ok": 0,
+            "upstream_total": 1,
+            "fallback_ok": 1,
+            "fallback_total": 1
+        }""".trimIndent()
+        val sc = AppDataParsers.parseSelfCheckResult(raw)
+        assertNotNull(sc)
+        assertTrue(sc!!.ok)
+        assertEquals("degraded_with_fallback", sc.verdict)
+        assertEquals("主上游异常，备用可用", sc.verdictTitle)
+        assertTrue(sc.localDns.ok)
+        assertEquals(3L, sc.localDns.latencyMs)
+        assertEquals(mapOf("https://dns.alidns.com/dns-query" to "timeout"), sc.upstream)
+        assertEquals(1, sc.fallbackOk)
+        assertFalse(sc.verdictTitle.contains("%"))
+
+        assertEquals(null, AppDataParsers.parseSelfCheckResult("{}"))
+        assertEquals(null, AppDataParsers.parseSelfCheckResult("not-json"))
+    }
 }

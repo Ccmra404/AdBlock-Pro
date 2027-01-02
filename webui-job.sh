@@ -37,6 +37,13 @@ prune_jobs() {
 }
 
 case "$1" in
+ self-check)
+  sock=${ABP_CONTROL_SOCK:-$AGH/run/abp-dns.sock}
+  curl=$(abp_find_curl 2>/dev/null) || { echo '[!] DNS 自检工具不可用。' >&2; exit 1; }
+  [ -S "$sock" ] || { echo '[!] DNS 核心控制套接字未就绪，请先启动核心。' >&2; exit 1; }
+  exec "$curl" --unix-socket "$sock" --noproxy '*' --silent --show-error --fail --connect-timeout 3 --max-time 10 \
+    -H 'Content-Type: application/json' -X POST --data-binary '{}' http://localhost/control/self_check
+  ;;
  dns-info|dns-test)
   dns_helper="$AGH/bin/adblock-bootstrap"
   [ -x "$dns_helper" ] || { echo '[!] DNS 管理组件不可用。' >&2; exit 1; }

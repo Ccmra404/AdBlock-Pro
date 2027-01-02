@@ -272,6 +272,10 @@ fun AdBlockProApp(
     var activeNoticeIndex by remember { mutableIntStateOf(0) }
     var diagnoseRunning by remember { mutableStateOf(false) }
     var diagnoseOutput by remember { mutableStateOf<String?>(null) }
+    var selfCheckRunning by remember { mutableStateOf(false) }
+    var selfCheckResult by remember { mutableStateOf<com.ccmra.adblockpro.data.SelfCheckResult?>(null) }
+    var selfCheckError by remember { mutableStateOf<String?>(null) }
+    var selfCheckDialogOpen by remember { mutableStateOf(false) }
     var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var availableRemoteVersion by remember { mutableStateOf(UiPreferencesStore.readCachedRemoteVersion(context)) }
     val bundledCompanionUpdate = remember(snapshot?.module, context) {
@@ -302,6 +306,7 @@ fun AdBlockProApp(
             !showSpotlightNotice &&
             !showNoticeHistory &&
             diagnoseOutput == null &&
+            !selfCheckDialogOpen &&
             updateCheckResult == null &&
             pendingAiConfirm == null,
     ) {
@@ -544,6 +549,25 @@ fun AdBlockProApp(
             }
             if (!res.ok) showMessage(res.message)
             refreshOverview()
+        }
+    }
+
+    fun startSelfCheck() {
+        if (selfCheckRunning || busyAction != null) return
+        selfCheckDialogOpen = true
+        selfCheckRunning = true
+        selfCheckError = null
+        scope.launch {
+            val (res, err) = try {
+                repository.runSelfCheck()
+            } finally {
+                selfCheckRunning = false
+            }
+            if (res != null) {
+                selfCheckResult = res
+            } else {
+                selfCheckError = err ?: "链路自检失败"
+            }
         }
     }
 
@@ -1033,6 +1057,7 @@ fun AdBlockProApp(
                         availableRemoteVersion = availableRemoteVersion,
                         bundledCompanionUpdate = bundledCompanionUpdate,
                         unreadFeedbackReplies = unreadFeedbackReplies,
+                        supportsSelfCheck = snapshot?.core?.hasCapability("self_check") == true,
                         isWide = isWide,
                         onChangeStyle = { style ->
                             onUpdatePrefs(prefs.copy(style = style, accent = prefs.accent.coerceFor(style)))
@@ -1070,6 +1095,7 @@ fun AdBlockProApp(
                         onSaveDnsPolicy = { updated, baseline ->
                             runAction("dns_policy") { repository.saveDnsPolicy(updated, baseline) }
                         },
+                        onRunSelfCheck = ::startSelfCheck,
                         onRunDiagnose = ::startDiagnose,
                         onRestartCore = { runAction("restart") { repository.restartCore() } },
                         onEmergencyDisableTakeover = { runAction("emergency_off") { repository.setTakeover(false) } },
@@ -1327,6 +1353,79 @@ fun AdBlockProApp(
                             .heightIn(max = 320.dp)
                             .verticalScroll(rememberScrollState()),
                     )
+                }
+            }
+        }
+
+        if (selfCheckDialogOpen) {
+            DualConfirmDialog(
+                title = if (selfCheckRunning) "链路自检（探测中…）" else (selfCheckResult?.verdictTitle ?: "链路自检"),
+                onDismiss = { if (!selfCheckRunning) selfCheckDialogOpen = false },
+                confirmText = "重新自检",
+                onConfirm = { startSelfCheck() },
+                dismissText = "关闭",
+                confirmEnabled = !selfCheckRunning,
+                dismissable = !selfCheckRunning,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (selfCheckRunning) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text("正在探测本地监听、引导 DNS 与加密上游…", style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                        }
+                    } else if (selfCheckError != null) {
+                        Text(selfCheckError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = tokens.red)
+                    } else {
+                        selfCheckResult?.let { sc ->
+                            val hops = listOf(
+                                Triple(
+                                    "本地监听",
+                                    if (sc.localDns.ok) "正常 (${sc.localDns.latencyMs} ms)" else sc.localDns.error.ifBlank { "无响应" },
+                                    sc.localDns.ok,
+                                ),
+                                Triple(
+                                    "引导 DNS",
+                                    if (sc.bootstrapTotal > 0) "${sc.bootstrapOk}/${sc.bootstrapTotal} 可用" else "未配置",
+                                    sc.bootstrapTotal == 0 || sc.bootstrapOk > 0,
+                                ),
+                                Triple(
+                                    "主上游",
+                                    if (sc.upstreamTotal > 0) "${sc.upstreamOk}/${sc.upstreamTotal} 可用" else "未配置",
+                                    sc.upstreamTotal == 0 || sc.upstreamOk > 0,
+                                ),
+                                Triple(
+                                    "备用上游",
+                                    if (sc.fallbackTotal > 0) "${sc.fallbackOk}/${sc.fallbackTotal} 可用" else "未配置",
+                                    sc.fallbackTotal == 0 || sc.fallbackOk > 0,
+                                ),
+                            )
+                            hops.forEach { (label, stateText, good) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.bodySmall, color = tokens.onCanvasSecondary)
+                                    Text(stateText, style = MaterialTheme.typography.bodySmall, color = if (good) tokens.green else tokens.red)
+                                }
+                            }
+                            val failures = (sc.bootstrap.entries + sc.upstream.entries + sc.fallback.entries)
+                                .filter { !it.value.equals("ok", ignoreCase = true) }
+                                .take(4)
+                            if (failures.isNotEmpty()) {
+                                Text(
+                                    failures.joinToString("\n") { "${it.key}: ${it.value}" },
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                    ),
+                                    color = tokens.onCanvasSecondary,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

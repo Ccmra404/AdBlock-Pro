@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -93,6 +94,7 @@ fun SettingsScreen(
     availableRemoteVersion: String = "",
     bundledCompanionUpdate: BundledCompanionUpdate? = null,
     unreadFeedbackReplies: Int = 0,
+    supportsSelfCheck: Boolean = false,
     isWide: Boolean = false,
     onChangeStyle: (UiStyle) -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
@@ -105,6 +107,7 @@ fun SettingsScreen(
     onToggleStatusNotification: (Boolean) -> Unit,
     onOpenDnsPolicy: () -> Unit,
     onSaveDnsPolicy: (DnsPolicyInfo, DnsPolicyInfo) -> Unit,
+    onRunSelfCheck: () -> Unit = {},
     onRunDiagnose: () -> Unit,
     onRestartCore: () -> Unit,
     onEmergencyDisableTakeover: () -> Unit,
@@ -322,8 +325,19 @@ fun SettingsScreen(
         Column(modifier = Modifier.fillMaxWidth()) {
             DualSectionTitle("诊断与反馈")
             DualGroupedSection(
-                items = listOf(
-                    {
+                items = buildList {
+                    if (supportsSelfCheck) {
+                        add {
+                            DualArrowRow(
+                                title = "链路自检",
+                                summary = "秒级实测本地监听、引导与上游连通性",
+                                icon = Icons.Rounded.VerifiedUser,
+                                enabled = idle,
+                                onClick = onRunSelfCheck,
+                            )
+                        }
+                    }
+                    add {
                         DualArrowRow(
                             title = "运行诊断",
                             summary = "检查 DNS 服务和当前接管",
@@ -331,8 +345,8 @@ fun SettingsScreen(
                             enabled = idle,
                             onClick = onRunDiagnose,
                         )
-                    },
-                    {
+                    }
+                    add {
                         DualArrowRow(
                             title = "问题反馈",
                             summary = if (unreadFeedbackReplies > 0) {
@@ -344,8 +358,8 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Feedback,
                             onClick = { onOpenWebTool(WebToolSection.FEEDBACK) },
                         )
-                    },
-                ),
+                    }
+                },
             )
         }
     }

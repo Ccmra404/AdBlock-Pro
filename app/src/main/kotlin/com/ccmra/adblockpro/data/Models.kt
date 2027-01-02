@@ -38,6 +38,39 @@ data class CoreStatus(
         get() = rssBytes / (1024.0 * 1024.0)
 }
 
+/** Local loopback DNS probe entry inside `POST /api/v1/self-check`. */
+data class SelfCheckLocalDns(
+    val ok: Boolean = false,
+    val latencyMs: Long = 0L,
+    val error: String = "",
+)
+
+/** Live 4-hop connectivity self-check returned by `POST /api/v1/self-check`. */
+data class SelfCheckResult(
+    val ok: Boolean = false,
+    val verdict: String = "unknown",
+    val localDns: SelfCheckLocalDns = SelfCheckLocalDns(),
+    val bootstrap: Map<String, String> = emptyMap(),
+    val upstream: Map<String, String> = emptyMap(),
+    val fallback: Map<String, String> = emptyMap(),
+    val bootstrapOk: Int = 0,
+    val bootstrapTotal: Int = 0,
+    val upstreamOk: Int = 0,
+    val upstreamTotal: Int = 0,
+    val fallbackOk: Int = 0,
+    val fallbackTotal: Int = 0,
+) {
+    val verdictTitle: String
+        get() = when (verdict) {
+            "ok" -> "DNS 链路正常"
+            "bootstrap_blocked" -> "引导 DNS 不可达"
+            "degraded_with_fallback" -> "主上游异常，备用可用"
+            "upstream_failed" -> "上游 DNS 全部不可达"
+            "local_listener_failed" -> "本地 DNS 监听无响应"
+            else -> "无法确认链路状态"
+        }
+}
+
 /** One entry from `GET /api/v1/stats` (`top_blocked_domains` / `top_queried_domains`). */
 data class TopDomainStat(
     val domain: String,
