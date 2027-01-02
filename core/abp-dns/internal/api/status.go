@@ -33,6 +33,7 @@ var apiCapabilities = []string{
 	"badfilter",
 	"dnsrewrite",
 	"sni_block",
+	"self_check",
 }
 
 func currentCapabilities() []string {

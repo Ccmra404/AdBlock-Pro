@@ -105,6 +105,8 @@ type Options struct {
 	UpdateTPROXYExcludeUIDs func(uids []uint32) error
 	// TestDNS overrides the upstream probing implementation (tests only).
 	TestDNS func(ctx context.Context, servers []string) map[string]string
+	// SelfCheckLocal overrides the local listener UDP probe (tests only).
+	SelfCheckLocal func(ctx context.Context) error
 	// TestTimeout bounds one upstream probe. Defaults to 3s.
 	TestTimeout time.Duration
 	// ProbeName is the name resolved when testing upstreams. Defaults to
@@ -236,6 +238,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /control/dns_info", s.handleDNSInfo)
 	mux.HandleFunc("POST /control/dns_config", s.handleDNSConfig)
 	mux.HandleFunc("POST /control/test_upstream_dns", s.handleTestUpstream)
+	mux.HandleFunc("POST /control/self_check", s.handleSelfCheck)
 
 	mux.HandleFunc("GET /control/filtering/status", s.handleFilteringStatus)
 	mux.HandleFunc("POST /control/filtering/config", s.handleFilteringConfig)
@@ -265,6 +268,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("GET /api/v1/dns_info", s.handleDNSInfo)
 	mux.HandleFunc("POST /api/v1/test_upstream_dns", s.handleTestUpstream)
+	mux.HandleFunc("POST /api/v1/self-check", s.handleSelfCheck)
 	mux.HandleFunc("GET /api/v1/querylog", s.handleQueryLog)
 	mux.HandleFunc("GET /api/v1/querylog_config", s.handleQueryLogConfigGet)
 	mux.HandleFunc("POST /api/v1/querylog_config", s.handleQueryLogConfigPost)
