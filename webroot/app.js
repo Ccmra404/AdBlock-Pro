@@ -1936,6 +1936,11 @@ async function clearDNSCache() {
 // and its handler were removed here. `bindhosts.sh --reset-stats` stays
 // available for CLI use.
 function validAppFilterKey(key) { return typeof key === 'string' && key.length <= 265 && /^(0|[1-9][0-9]{0,4}):[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(key) && Number(key.split(':')[0]) <= 21473; }
+function findInstalledAppByPackageInput(rawInput, apps = state.apps) {
+  const pkg = String(rawInput || '').trim().replace(/^\.+|\.+$/g, '').toLowerCase();
+  if (!pkg || !Array.isArray(apps)) return null;
+  return apps.find(app => String(app?.packageName || '').toLowerCase() === pkg) || null;
+}
 let appFilterCache = null;
 function appFilterEntries() {
   // Catalogue reloads and exclusion changes replace their arrays, invalidating this cache.
@@ -5521,6 +5526,26 @@ document.addEventListener('submit', async event => {
     finally { if (submit) submit.disabled = false; }
   } else if (form.matches('.domain-form')) {
     event.preventDefault(); const kind = form.dataset.kind, domain = new FormData(form).get('domain')?.toString().trim();
+    if (kind === 'whitelist' && domain) {
+      const cleanPkg = domain.replace(/^\.+|\.+$/g, '');
+      if (/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*){2,}$/.test(cleanPkg) && (!Array.isArray(state.apps) || !state.apps.length) && typeof loadApplications === 'function') {
+        await loadApplications().catch(() => {});
+      }
+      const matchedApp = findInstalledAppByPackageInput(cleanPkg);
+      if (matchedApp) {
+        confirm('包名需添加到分应用排除', `「${matchedApp.label || matchedApp.packageName}」（${matchedApp.packageName}）是已安装应用包名，写入域名放行名单不会生效。是否转到「分应用排除」并搜索该应用？`, '前往分应用排除', () => {
+          closeOtherSettingsPanels('appFilterOpen');
+          state.page = 'manage';
+          state.appFilterOpen = true;
+          state.appFilterQuery = matchedApp.packageName;
+          state.appFilterPage = 0;
+          pageFragments.delete('manage');
+          render(true);
+          void Promise.allSettled([loadAppFilter(), loadApplications()]);
+        });
+        return;
+      }
+    }
     try { await savePersonalDomain(`add-${kind}`, domain, kind); form.reset(); } catch (e) { toast(e.message); }
   } else if (form.id === 'domain-form') {
     event.preventDefault(); await checkDomain(new FormData(form).get('domain'));

@@ -208,6 +208,9 @@ type Server struct {
 	// gcBusy/gcPending serialize and coalesce post-hot-swap memory releases.
 	gcBusy    atomic.Bool
 	gcPending atomic.Int32
+
+	lastUpstreamWarnUnix   atomic.Int64
+	suppressedUpstreamErrs atomic.Int64
 }
 
 // New validates cfg and returns a server. Call Start or ListenAndServe to
@@ -785,6 +788,7 @@ func (s *Server) handle(req *dns.Msg, client, local net.Addr) *dns.Msg {
 		cancel()
 		switch {
 		case err != nil || upstreamResp == nil:
+			s.noteUpstreamError(err)
 			resp = new(dns.Msg)
 			resp.SetRcode(req, dns.RcodeServerFailure)
 		default:
@@ -834,6 +838,57 @@ func hasARecord(msg *dns.Msg) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) noteUpstreamError(err error) {
+	now := time.Now().Unix()
+	prev := s.lastUpstreamWarnUnix.Load()
+	if prev != 0 && now-prev < 10 {
+		s.suppressedUpstreamErrs.Add(1)
+		return
+	}
+	if !s.lastUpstreamWarnUnix.CompareAndSwap(prev, now) {
+		s.suppressedUpstreamErrs.Add(1)
+		return
+	}
+	suppressed := s.suppressedUpstreamErrs.Swap(0)
+	msg := fmt.Sprintf("upstream lookup SERVFAIL: cause=%s suppressed=%d", classifyUpstreamError(err), suppressed)
+	if s.cfg.OnWarn != nil {
+		s.cfg.OnWarn(msg)
+		return
+	}
+	log.Print(msg)
+}
+
+func classifyUpstreamError(err error) string {
+	if err == nil {
+		return "nil_response"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline_exceeded"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "timeout"
+	}
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "connection refused"):
+		return "conn_refused"
+	case strings.Contains(lower, "connection reset"):
+		return "conn_reset"
+	case strings.Contains(lower, "network is unreachable"), strings.Contains(lower, "no route to host"):
+		return "network_unreachable"
+	case strings.Contains(lower, "tls"), strings.Contains(lower, "certificate"), strings.Contains(lower, "x509"):
+		return "tls"
+	case strings.Contains(lower, "eof"):
+		return "eof"
+	default:
+		return "lookup_failed"
+	}
 }
 
 const defaultRewriteTTL uint32 = 60
