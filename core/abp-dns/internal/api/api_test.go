@@ -445,6 +445,9 @@ func TestTestUpstreamDNS(t *testing.T) {
 	if status, _ := env.json(http.MethodPost, "/control/test_upstream_dns", testUpstreamRequest{}); status != http.StatusBadRequest {
 		t.Fatalf("empty upstream test status = %d", status)
 	}
+	if got := dnsTestResultKey("[/corp.lan/]https://dns.example/a/]b"); got != "[/corp.lan/]https://dns.example:443/a/]b" {
+		t.Fatalf("dnsTestResultKey with /] in path = %q", got)
+	}
 }
 
 // fakeSubscriptions is an in-process subscription host used by the API tests.

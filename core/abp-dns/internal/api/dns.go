@@ -222,8 +222,10 @@ func dnsTestResultKey(server string) string {
 	target := trimmed
 	if _, _, parsedTarget, isScoped, err := upstream.ParseDomainSpec(trimmed); err == nil && isScoped {
 		target = parsedTarget
-		if idx := strings.LastIndex(trimmed, "/]"); idx >= 0 {
-			prefix = trimmed[:idx+2]
+		if strings.HasPrefix(trimmed, "[//]") {
+			prefix = "[//]"
+		} else if end := strings.Index(trimmed[2:], "/]"); end > 0 {
+			prefix = trimmed[:2+end+2]
 		}
 	}
 	if _, err := netip.ParseAddr(target); err == nil {

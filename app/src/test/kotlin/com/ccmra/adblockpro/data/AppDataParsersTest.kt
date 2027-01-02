@@ -675,5 +675,12 @@ class AppDataParsersTest {
         assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "", "192.168.1.1", false).second)
         assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "-bad.lan", "192.168.1.1", false).second)
         assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "corp.lan", "   ", false).second)
+        assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "corp.lan", "127.0.0.1:53", false).second)
+        assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "corp.lan", "udp://192.168.1.1", false).second)
+        assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "corp.lan", "[fd00::1]", false).second)
+        assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "corp.lan", "dns.corp.lan", false).second)
+
+        val eightLines = (1..8).joinToString("\n") { "223.5.5.$it" }
+        assertNotNull(AppDataParsers.appendSplitDnsRule(eightLines, "corp.lan", "192.168.1.1", false).second)
     }
 }

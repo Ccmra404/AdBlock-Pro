@@ -636,6 +636,7 @@ fun DnsUpstreamModal(
     repository: AppRepository,
     cacheEntries: Int,
     upstreamHealth: List<UpstreamEndpointHealth> = emptyList(),
+    supportsSplitDns: Boolean = true,
     onModuleChanged: () -> Unit,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -938,12 +939,14 @@ fun DnsUpstreamModal(
                             message = "已填入草稿，测试并保存后生效。"
                         },
                     )
-                    FilterPillButton(
-                        label = if (showSplitBuilder) "收起分流向导" else "+ 添加域名分流",
-                        selected = showSplitBuilder,
-                        enabled = editable,
-                        onClick = { if (editable) showSplitBuilder = !showSplitBuilder },
-                    )
+                    if (supportsSplitDns) {
+                        FilterPillButton(
+                            label = if (showSplitBuilder) "收起分流向导" else "+ 添加域名分流",
+                            selected = showSplitBuilder,
+                            enabled = editable,
+                            onClick = { if (editable) showSplitBuilder = !showSplitBuilder },
+                        )
+                    }
                 }
 
                 val splitRuleCount = AppDataParsers.countSplitDnsRules(upstreamText)
@@ -958,15 +961,15 @@ fun DnsUpstreamModal(
                     readOnly = !editable,
                 )
                 Text(
-                    if (splitRuleCount > 0) {
-                        "已含 $splitRuleCount 条域名分流规则 · 需保留至少一个不限域名的默认上游"
-                    } else {
-                        "支持按域名分流：[/corp.lan/]192.168.1.1 或 [//]192.168.1.1（需保留至少一个默认上游）"
+                    when {
+                        !supportsSplitDns -> "支持 IP（可带端口）或 https:// / tls:// 加密上游地址"
+                        splitRuleCount > 0 -> "已含 $splitRuleCount 条域名分流规则 · 需保留至少一个不限域名的默认上游"
+                        else -> "支持按域名分流：[/corp.lan/]192.168.1.1 或 [//]192.168.1.1（需保留至少一个默认上游）"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.onCanvasSecondary,
                 )
-                if (showSplitBuilder) {
+                if (supportsSplitDns && showSplitBuilder) {
                     DualCard(insidePadding = PaddingValues(12.dp)) {
                         Text(
                             text = "域名分流向导",

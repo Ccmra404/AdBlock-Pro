@@ -125,17 +125,8 @@ func (c *UDPConn) Reply(src, dst netip.AddrPort, b []byte) error {
 		if err := unix.SetsockoptInt(fd, unix.SOL_IPV6, unix.IPV6_TRANSPARENT, 1); err != nil {
 			return fmt.Errorf("tproxy: reply6 IPV6_TRANSPARENT: %w", err)
 		}
-		var dstZone, srcZone uint32
-		if z := dst.Addr().Zone(); z != "" {
-			if n, err := strconv.ParseUint(z, 10, 32); err == nil {
-				dstZone = uint32(n)
-			}
-		}
-		if z := src.Addr().Zone(); z != "" {
-			if n, err := strconv.ParseUint(z, 10, 32); err == nil {
-				srcZone = uint32(n)
-			}
-		}
+		dstZone := resolveZoneID(dst.Addr().Zone())
+		srcZone := resolveZoneID(src.Addr().Zone())
 		if err := unix.Bind(fd, &unix.SockaddrInet6{Port: int(dst.Port()), ZoneId: dstZone, Addr: dst.Addr().As16()}); err != nil {
 			return fmt.Errorf("tproxy: reply6 bind %s: %w", dst, err)
 		}
@@ -145,4 +136,17 @@ func (c *UDPConn) Reply(src, dst netip.AddrPort, b []byte) error {
 		return nil
 	}
 	return fmt.Errorf("tproxy: reply requires matching address families (%s -> %s)", src.Addr(), dst.Addr())
+}
+
+func resolveZoneID(z string) uint32 {
+	if z == "" {
+		return 0
+	}
+	if n, err := strconv.ParseUint(z, 10, 32); err == nil {
+		return uint32(n)
+	}
+	if ifi, err := net.InterfaceByName(z); err == nil && ifi.Index > 0 {
+		return uint32(ifi.Index)
+	}
+	return 0
 }

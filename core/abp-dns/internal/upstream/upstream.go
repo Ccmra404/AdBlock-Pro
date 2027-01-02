@@ -793,6 +793,10 @@ func (c *Client) healNetwork() {
 		ep.resetConnections()
 		ep.markHealthy()
 	}
+	for _, ep := range c.scopedEndpoints {
+		ep.resetConnections()
+		ep.markHealthy()
+	}
 	for _, ep := range c.fallbacks {
 		ep.resetConnections()
 		ep.markHealthy()

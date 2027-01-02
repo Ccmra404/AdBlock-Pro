@@ -1089,7 +1089,7 @@ watch() {
     esac
     if [ "$wifi_result" = 3 ]; then
       apply_redirect wifi
-    elif [ "$compat_mode" = off ] && [ "$wifi_result" = 1 ] && [ "$("$BB" sh "$FIREWALL" status 2>/dev/null)" = absent ]; then
+    elif [ "$compat_mode" = off ] && [ "$wifi_result" = 1 ] && main_takeover_absent; then
       if load_dns_settings && [ "${enable_iptables:-true}" = true ]; then
         apply_redirect heal || true
       fi

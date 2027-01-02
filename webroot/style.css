@@ -325,7 +325,8 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .tag{display:inline-flex;align-items:center;border-radius:999px;background:var(--surface-high);color:var(--sub);padding:var(--space-1) var(--space-2);font-size:.6875rem;line-height:1.4;white-space:nowrap;font-weight:600}
 .tag.green{color:var(--on-green-container);background:var(--green-container)}
 .tag.accent{color:var(--on-primary-container);background:var(--primary-container)}
-.tag.yellow{color:var(--amber);background:var(--warning-container)}
+.tag.yellow,.tag.warn{color:var(--amber);background:var(--warning-container)}
+.tag.red,.tag.bad{color:var(--on-error-container);background:var(--error-container)}
 .tag.device-tag{background:transparent;padding:0 var(--space-1);color:var(--muted);gap:6px;font-weight:500}
 .tag.device-tag.connected{background:transparent;color:var(--ink)}
 

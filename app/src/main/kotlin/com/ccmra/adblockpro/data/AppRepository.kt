@@ -179,7 +179,12 @@ class AppRepository(
 
     /** Zero-su read of live 4-hop connectivity self-check (`POST /api/v1/self-check`), with UDS fallback. */
     suspend fun runSelfCheck(): Pair<SelfCheckResult?, String?> = withContext(io) {
-        val resp = appControl.request("POST", "/api/v1/self-check", "{}")
+        val resp = appControl.request(
+            method = "POST",
+            path = "/api/v1/self-check",
+            body = "{}",
+            readTimeoutOverrideMs = 10_000,
+        )
         if (resp.ok) {
             val parsed = AppDataParsers.parseSelfCheckResult(resp.body)
             if (parsed != null) return@withContext parsed to null
@@ -187,7 +192,7 @@ class AppRepository(
         }
         if (resp.transportUnavailable) {
             val fallback = Shell.run(
-                "$CURL $CURL_ARGS -X POST -H 'Content-Type: application/json' -d '{}' $API/self_check",
+                "$CURL $CURL_ARGS --max-time 10 -X POST -H 'Content-Type: application/json' -d '{}' $API/self_check",
                 12_000L,
                 maxOutput = 32_768,
             )

@@ -462,7 +462,7 @@ internal fun computeSquircleGeometry(width: Float, height: Float, radiusPx: Floa
  * HyperOS 4 G2-continuous superellipse (squircle) corner geometry: starts curving
  * smoothly 25% earlier than a circular arc while keeping a fuller corner crown.
  */
-class SquircleShape(val cornerRadius: Dp) : Shape {
+data class SquircleShape(val cornerRadius: Dp) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val w = size.width
         val h = size.height

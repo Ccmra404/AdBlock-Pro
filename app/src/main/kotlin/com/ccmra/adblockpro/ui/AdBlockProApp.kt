@@ -558,6 +558,7 @@ fun AdBlockProApp(
         if (selfCheckRunning || busyAction != null) return
         selfCheckDialogOpen = true
         selfCheckRunning = true
+        selfCheckResult = null
         selfCheckError = null
         scope.launch {
             val (res, err) = try {
@@ -1569,6 +1570,7 @@ fun AdBlockProApp(
                 repository = repository,
                 cacheEntries = snapshot?.core?.cacheEntries ?: snapshot?.module?.dnsCacheEntries ?: 0,
                 upstreamHealth = snapshot?.core?.upstreamHealth.orEmpty(),
+                supportsSplitDns = snapshot?.core?.hasCapability("split_dns") == true,
                 onModuleChanged = ::refreshOverview,
                 onShowMessage = ::showMessage,
                 onDismiss = { activeWebTool = null },

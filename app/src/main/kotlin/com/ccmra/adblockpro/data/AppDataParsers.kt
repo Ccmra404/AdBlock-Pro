@@ -1074,6 +1074,75 @@ object AppDataParsers {
     fun countSplitDnsRules(upstreamText: String): Int =
         upstreamText.lineSequence().map { it.trim() }.count { it.startsWith("[/") }
 
+    fun isValidUserDnsEndpoint(server: String): Boolean {
+        if (server.isEmpty() || server.length > 2048 || server.any { it.isWhitespace() || it == '\u0000' }) {
+            return false
+        }
+        val (host, portStr, hasScheme) = if (server.contains("://")) {
+            val uri = try {
+                java.net.URI(server)
+            } catch (_: Exception) {
+                return false
+            }
+            if (uri.userInfo != null || uri.fragment != null || uri.isOpaque) return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            if (scheme != "https" && scheme != "tls") return false
+            if (scheme == "tls" && (!uri.path.isNullOrEmpty() || uri.query != null)) return false
+            val h = uri.host?.removeSurrounding("[", "]") ?: return false
+            if (h.isEmpty()) return false
+            val p = when {
+                uri.port > 0 -> uri.port.toString()
+                scheme == "https" -> "443"
+                else -> "853"
+            }
+            Triple(h, p, true)
+        } else {
+            val parsed = parseHostPortLiteral(server) ?: return false
+            Triple(parsed.first, parsed.second, false)
+        }
+        val port = portStr.toIntOrNull() ?: return false
+        if (port !in 1..65535) return false
+        if (host.contains('%')) return false
+        if (isIpLiteral(host)) {
+            val addr = try {
+                java.net.InetAddress.getByName(host)
+            } catch (_: Exception) {
+                return false
+            }
+            return !(addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isMulticastAddress)
+        }
+        if (!hasScheme || host.length > 253 || !host.contains('.')) return false
+        val labels = host.split('.')
+        return labels.all { label -> SPLIT_DNS_DOMAIN_LABEL.matches(label.lowercase()) }
+    }
+
+    private fun parseHostPortLiteral(raw: String): Pair<String, String>? {
+        if (raw.startsWith("[")) {
+            val close = raw.indexOf(']')
+            if (close <= 1) return null
+            val host = raw.substring(1, close)
+            val rest = raw.substring(close + 1)
+            if (!rest.startsWith(":") || rest.length < 2) return null
+            return host to rest.substring(1)
+        }
+        val colonCount = raw.count { it == ':' }
+        return when {
+            colonCount == 0 -> raw to "53"
+            colonCount == 1 -> {
+                val idx = raw.indexOf(':')
+                raw.substring(0, idx) to raw.substring(idx + 1)
+            }
+            else -> raw to "53"
+        }
+    }
+
+    private fun isIpLiteral(host: String): Boolean {
+        if (host.contains(':')) return true
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        return parts.all { p -> p.isNotEmpty() && p.all { it.isDigit() } && (p.toIntOrNull() ?: -1) in 0..255 }
+    }
+
     fun appendSplitDnsRule(
         existingText: String,
         domainsInput: String,
@@ -1081,8 +1150,8 @@ object AppDataParsers {
         unqualifiedOnly: Boolean,
     ): Pair<String?, String?> {
         val server = targetServer.trim()
-        if (server.isEmpty() || server.any { it.isWhitespace() }) {
-            return null to "请填写目标 DNS 地址，且不能包含空格。"
+        if (!isValidUserDnsEndpoint(server)) {
+            return null to "目标 DNS 需为合法的 IP（可带端口）或 https:// / tls:// 地址，且不能指向回环地址。"
         }
         val rule = if (unqualifiedOnly) {
             "[//]$server"
@@ -1107,6 +1176,9 @@ object AppDataParsers {
         }
         val lines = existingText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
         if (!lines.contains(rule)) {
+            if (lines.size >= 8) {
+                return null to "上游 DNS 最多配置 8 条地址。"
+            }
             lines.add(rule)
         }
         return lines.joinToString("\n") to null

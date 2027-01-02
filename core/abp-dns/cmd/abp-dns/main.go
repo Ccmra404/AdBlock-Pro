@@ -365,16 +365,16 @@ func run(args []string) error {
 		blocked := false
 		var blockRule, blockListID string
 		switch {
+		case rw.Matched && (rw.Rcode != dns.RcodeSuccess || rw.NoData) && res.Verdict != rules.VerdictAllow:
+			blocked = true
+			blockRule = rw.Rule
+			blockListID = rw.ListID
 		case rw.Matched && rw.OverridesBlock(res):
 			blocked = false
 		case res.Verdict == rules.VerdictBlock:
 			blocked = true
 			blockRule = res.Rule
 			blockListID = res.ListID
-		case rw.Matched && rw.Rcode != dns.RcodeSuccess && res.Verdict != rules.VerdictAllow:
-			blocked = true
-			blockRule = rw.Rule
-			blockListID = rw.ListID
 		}
 		if !blocked {
 			if sniObserver.Running() {
@@ -864,6 +864,12 @@ func clientUIDLookup(enabled bool) func(client, local net.Addr) (uint32, bool) {
 		dst, err := netip.ParseAddrPort(local.String())
 		if err != nil {
 			return 0, false
+		}
+		if src.Addr().Zone() != "" {
+			src = netip.AddrPortFrom(src.Addr().WithZone(""), src.Port())
+		}
+		if dst.Addr().Zone() != "" {
+			dst = netip.AddrPortFrom(dst.Addr().WithZone(""), dst.Port())
 		}
 		proto := "udp"
 		if strings.HasPrefix(client.Network(), "tcp") {
