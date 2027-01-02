@@ -1109,7 +1109,10 @@ class AppRepository(
                     readTimeoutOverrideMs = 15_000,
                 )
                 if (loopback.ok) {
-                    val rows = AppDataParsers.parseLoopbackDnsTestResults(loopback.body, config.upstreamDns)
+                    val rows = AppDataParsers.parseLoopbackDnsTestResults(
+                        loopback.body,
+                        AppDataParsers.loopbackDnsTestTargets(config),
+                    )
                     if (rows.isNotEmpty()) return@withContext rows to null
                 } else if (!loopback.transportUnavailable && loopback.statusCode != 404) {
                     return@withContext emptyList<DnsTestRow>() to AppDataParsers.friendlyError(

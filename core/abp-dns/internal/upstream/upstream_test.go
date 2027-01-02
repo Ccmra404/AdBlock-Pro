@@ -2408,8 +2408,15 @@ func TestDoHResetNetworkRotatesActiveHTTP2Client(t *testing.T) {
 func TestFallbackRecoversWhenPrimaryBlackholesBoundedContext(t *testing.T) {
 	// Blackhole primary never replies; before reserving fallback deadline budget,
 	// primary consumed 100% of ctx's timeout and fallback was never attempted.
+	releaseBlackhole := make(chan struct{})
+	defer close(releaseBlackhole)
+	cancelProbeEntered := make(chan struct{})
+	var cancelProbeOnce sync.Once
 	blackhole := &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
-		time.Sleep(2 * time.Second)
+		if len(req.Question) > 0 && req.Question[0].Name == "canceled.example." {
+			cancelProbeOnce.Do(func() { close(cancelProbeEntered) })
+		}
+		<-releaseBlackhole
 		return nil
 	}}
 	var fallbackHits atomic.Int32
@@ -2446,7 +2453,7 @@ func TestFallbackRecoversWhenPrimaryBlackholesBoundedContext(t *testing.T) {
 	beforeHits := fallbackHits.Load()
 	cancelCtx, cancelNow := context.WithCancel(context.Background())
 	go func() {
-		time.Sleep(80 * time.Millisecond)
+		<-cancelProbeEntered
 		cancelNow()
 	}()
 	if _, err := c.Exchange(cancelCtx, query("canceled.example", dns.TypeA)); !errors.Is(err, context.Canceled) {
@@ -2594,5 +2601,20 @@ func TestSplitDNSRoutingPrecedenceAndIsolation(t *testing.T) {
 	c.healNetwork()
 	if c.scopedEndpoints[0].health(time.Now()).Penalized {
 		t.Fatal("healNetwork failed to clear penalty on scoped endpoint")
+	}
+
+	describeCases := []struct {
+		name string
+		want string
+	}{
+		{"example.com", string(ModeLoadBalance) + " " + defaultSrv},
+		{"git.corp.lan", string(ModeLoadBalance) + " [/corp.lan/]" + corpSrv},
+		{"api.dev.corp.lan", string(ModeLoadBalance) + " [/dev.corp.lan/]" + subCorpSrv},
+		{"nas", string(ModeLoadBalance) + " [//]" + unqualifiedSrv},
+	}
+	for _, tc := range describeCases {
+		if got := c.DescribeForQuery(query(tc.name, dns.TypeA)); got != tc.want {
+			t.Fatalf("DescribeForQuery(%s) = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

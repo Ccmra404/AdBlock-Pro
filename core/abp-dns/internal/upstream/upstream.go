@@ -715,10 +715,13 @@ func (c *Client) query(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
 	if cancelPrimary != nil {
 		cancelPrimary()
 	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err == nil && resp != nil && !isRetryableRcode(resp) {
 		return resp, nil
 	}
-	if !allowFallback || ctx.Err() != nil {
+	if !allowFallback {
 		if err == nil && resp != nil {
 			return resp, nil
 		}
@@ -1205,20 +1208,43 @@ func (c *Client) raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Ms
 	return nil, fmt.Errorf("upstream: all servers failed: %w", lastErr)
 }
 
+func describeEndpoints(mode Mode, eps []*endpoint) string {
+	if len(eps) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(eps))
+	for _, ep := range eps {
+		parts = append(parts, ep.raw)
+	}
+	return string(mode) + " " + strings.Join(parts, ",")
+}
+
 // Describe returns a short human-readable summary of the configured
-// upstreams (mode and server addresses). It is used for query log reporting.
+// upstreams (mode and server addresses). It is used for diagnostics and fallback reporting.
 func (c *Client) Describe() string {
 	if c == nil || (len(c.servers) == 0 && len(c.scopedEndpoints) == 0) {
 		return ""
 	}
-	parts := make([]string, 0, len(c.servers)+len(c.scopedEndpoints))
-	for _, ep := range c.servers {
-		parts = append(parts, ep.raw)
+	if len(c.scopedEndpoints) == 0 {
+		return describeEndpoints(c.mode, c.servers)
 	}
-	for _, ep := range c.scopedEndpoints {
-		parts = append(parts, ep.raw)
+	all := make([]*endpoint, 0, len(c.servers)+len(c.scopedEndpoints))
+	all = append(all, c.servers...)
+	all = append(all, c.scopedEndpoints...)
+	return describeEndpoints(c.mode, all)
+}
+
+// DescribeForQuery returns the mode and upstream endpoints matching req so
+// QueryLog entries attribute split-DNS domains without dumping unrelated routes.
+func (c *Client) DescribeForQuery(req *dns.Msg) string {
+	if c == nil {
+		return ""
 	}
-	return string(c.mode) + " " + strings.Join(parts, ",")
+	if len(c.domainRoutes) == 0 && len(c.unqualifiedServers) == 0 {
+		return c.Describe()
+	}
+	eps, _ := c.routeQuery(req)
+	return describeEndpoints(c.mode, eps)
 }
 
 // ClearCache drops all cached responses.
