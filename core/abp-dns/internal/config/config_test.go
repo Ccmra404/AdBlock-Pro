@@ -1258,3 +1258,58 @@ func TestPersonalFilterFileUsesPersonalPriorityBand(t *testing.T) {
 		t.Fatalf("shared $badfilter neutralized personal block: %+v", got)
 	}
 }
+
+func TestSetDNSAndReloadRefreshDefaultFetcher(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "abp-dns.json")
+	cfg := Default()
+	cfg.CacheDir = filepath.Join(dir, "cache")
+	cfg.DNS.Bootstrap = []string{"223.5.5.5"}
+	if err := Save(path, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialFetcher := store.fetcher
+
+	if err := store.SetDNS(DNS{
+		ListenUDP:    ":5591",
+		Upstream:     []string{"119.29.29.29"},
+		Bootstrap:    []string{"119.29.29.29"},
+		UpstreamMode: ModeLoadBalance,
+	}); err != nil {
+		t.Fatalf("SetDNS: %v", err)
+	}
+	if store.fetcher == initialFetcher {
+		t.Fatal("SetDNS with changed Bootstrap did not rebuild default fetcher")
+	}
+
+	afterSetDNS := store.fetcher
+	diskCfg := store.Snapshot()
+	diskCfg.DNS.Bootstrap = []string{"223.6.6.6"}
+	if err := Save(path, &diskCfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if store.fetcher == afterSetDNS {
+		t.Fatal("Reload with changed Bootstrap did not rebuild default fetcher")
+	}
+
+	ff := &fakeFetcher{}
+	store.SetFetcher(ff)
+	if err := store.SetDNS(DNS{
+		ListenUDP:    ":5591",
+		Upstream:     []string{"223.5.5.5"},
+		Bootstrap:    []string{"223.5.5.5"},
+		UpstreamMode: ModeLoadBalance,
+	}); err != nil {
+		t.Fatalf("SetDNS with custom fetcher: %v", err)
+	}
+	if store.fetcher != ff {
+		t.Fatal("SetDNS overwrote custom test fetcher")
+	}
+}

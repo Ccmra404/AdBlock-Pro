@@ -2310,15 +2310,21 @@ set_ipv6_dns() {
     chmod 600 "$ipv6_tmp" && mv -f "$ipv6_tmp" "$AGH/settings.conf" ||
     { rm -f "$ipv6_tmp"; echo '[!] Cannot save the IPv6 DNS setting.' >&2; return 1; }
 
-  # redirect mode needs abp-dns listening on [::1]:$redir_port. Restart the
-  # core only when it is already running without an IPv6 UDP listener.
-  if [ "$mode" = redirect ]; then
-    pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
-    if is_our_process "$pid" && [ -x "$AGH/scripts/tool.sh" ]; then
-      port_hex=$(printf '%04X' "${redir_port:-5591}" 2>/dev/null)
+  # redirect mode needs abp-dns listening on [::1]:$redir_port (plus
+  # [::1]:$tproxy_port when TPROXY is active). Restart whenever switching between
+  # block/off (-tproxy-listen6 off) and redirect changes needed IPv6 sockets.
+  pid=''; [ ! -r "$AGH/bin/agh.pid" ] || pid=$(cat "$AGH/bin/agh.pid")
+  if is_our_process "$pid" && [ -x "$AGH/scripts/tool.sh" ]; then
+    port_hex=$(printf '%04X' "${redir_port:-5591}" 2>/dev/null)
+    tproxy_hex=$(printf '%04X' "${tproxy_port:-5592}" 2>/dev/null)
+    if [ "$mode" = redirect ]; then
       if [ ! -r /proc/net/udp6 ] || ! "$BB" awk -v p=":$port_hex\$" 'NR > 1 && $2 ~ p && $4 == "07" { f=1 } END { exit !f }' /proc/net/udp6 2>/dev/null; then
         need_restart=1
+      elif [ -r "/proc/$pid/cmdline" ] && "$BB" tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | "$BB" grep -Fq -- '-tproxy-listen6 off'; then
+        need_restart=1
       fi
+    elif [ -r /proc/net/udp6 ] && "$BB" awk -v p=":$tproxy_hex\$" 'NR > 1 && $2 ~ p && $4 == "07" { f=1 } END { exit !f }' /proc/net/udp6 2>/dev/null; then
+      need_restart=1
     fi
   fi
   if [ "$need_restart" = 1 ]; then

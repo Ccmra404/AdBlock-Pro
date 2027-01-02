@@ -254,6 +254,7 @@ test('--summary carries the v2 whitelist block, redacted, within the 24 KB budge
     'selinux_mode=', 'abp_dns_ls_lZ=', 'agh_dir_writable=', 'agh_dir_available_kb=',
     'uds_control_socket=absent', 'http_control_listener=yes', 'private_dns_mode=',
     'module_nat_chain_rules=', 'module_mangle_chain_rules=', 'module_ip_rules=',
+    'tproxy_table_236_route=', 'tproxy_table_236_route6=',
     'vpn_interface_count=', 'per_app_excluded_count=3',
     'system_timezone=', 'stats_week=2026-W50', 'stats_queries=2276',
     'upstream_protocols doh=1 dot=1 quic=1', 'tproxy_mode=tproxy',

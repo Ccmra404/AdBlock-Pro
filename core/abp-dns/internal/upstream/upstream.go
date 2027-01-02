@@ -526,13 +526,17 @@ func (c *Client) exchangeCoalesced(ctx context.Context, req *dns.Msg) (*dns.Msg,
 		c.inflight[key] = call
 		c.inflightMu.Unlock()
 
+		var startGen uint64
+		if c.cache != nil {
+			startGen = c.cache.Generation()
+		}
 		resp, err := c.query(ctx, req)
 		if err != nil {
 			c.recordFailure()
 		} else {
 			c.recordSuccess()
 			if c.cache != nil {
-				if !c.cache.Put(req.Question[0], resp) && !isRetryableRcode(resp) {
+				if stored, genChanged := c.cache.PutIfGeneration(req.Question[0], resp, startGen); !genChanged && !stored && !isRetryableRcode(resp) {
 					c.cache.Delete(req.Question[0])
 				}
 			}
@@ -646,6 +650,7 @@ func (c *Client) runRefresh(req *dns.Msg) {
 	}()
 	ctx, cancel := context.WithTimeout(c.bgCtx, refreshTimeout)
 	defer cancel()
+	startGen := c.cache.Generation()
 	resp, err := c.query(ctx, req)
 	if err != nil || resp == nil {
 		c.recordFailure()
@@ -655,7 +660,7 @@ func (c *Client) runRefresh(req *dns.Msg) {
 	if c.closed.Load() {
 		return
 	}
-	if !c.cache.Put(q, resp) {
+	if stored, genChanged := c.cache.PutIfGeneration(q, resp, startGen); !genChanged && !stored {
 		// The refreshed answer is not cacheable (for example NXDOMAIN
 		// without SOA); stop serving the outdated stale entry.
 		c.cache.Delete(q)

@@ -99,6 +99,11 @@ if [ "$tproxy_mode" = tproxy ]; then
   if ip_out=$("$BB" timeout 2 ip rule show 2>/dev/null) || ip_out=$("$BB" timeout 2 "$BB" ip rule show 2>/dev/null); then
     tproxy_rules=$(printf '%s\n' "$ip_out" | "$BB" awk '/lookup 236/ { n++ } END { print n+0 }')
     case "$tproxy_rules" in ''|*[!0-9]*) tproxy_rules=unknown ;; esac
+    if [ "$tproxy_rules" != unknown ] && ip6_out=$("$BB" timeout 2 ip -6 rule show 2>/dev/null); then
+      tproxy_rules6=$(printf '%s\n' "$ip6_out" | "$BB" awk '/lookup 236/ { n++ } END { print n+0 }')
+      case "$tproxy_rules6" in ''|*[!0-9]*) tproxy_rules6=0 ;; esac
+      tproxy_rules=$((tproxy_rules + tproxy_rules6))
+    fi
   fi
 fi
 ipv4=$("$BB" timeout 4 "$BB" sh "$AGH_DIR/scripts/iptables.sh" diagnose-ipv4 2>/dev/null) || ipv4=''

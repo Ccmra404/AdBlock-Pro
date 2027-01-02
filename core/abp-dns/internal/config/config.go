@@ -533,7 +533,8 @@ type Store struct {
 	// engine was compiling, so the stale disk snapshot is never applied.
 	rev      uint64
 	onEngine func(*rules.Engine)
-	fetcher  SubscriptionFetcher
+	fetcher       SubscriptionFetcher
+	customFetcher bool
 }
 
 // Open loads path (or creates the default configuration when it is missing),
@@ -594,7 +595,27 @@ func (s *Store) SetFetcher(f SubscriptionFetcher) {
 	}
 	s.mu.Lock()
 	s.fetcher = f
+	s.customFetcher = true
 	s.mu.Unlock()
+}
+
+func equalBootstrapServers(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) syncFetcherBootstrapLocked(prevBootstrap []string) {
+	if s.customFetcher || equalBootstrapServers(prevBootstrap, s.cfg.DNS.Bootstrap) {
+		return
+	}
+	s.fetcher = fetcher.New(fetcher.Options{Bootstrap: s.cfg.DNS.Bootstrap})
 }
 
 // Snapshot returns a deep copy of the current configuration.
@@ -644,9 +665,11 @@ func (s *Store) Update(fn func(*Config) error) error {
 	if err := Save(s.path, &next); err != nil {
 		return err
 	}
+	prevBootstrap := s.cfg.DNS.Bootstrap
 	s.cfg = next
 	s.engine = engine
 	s.rules = count
+	s.syncFetcherBootstrapLocked(prevBootstrap)
 	s.rev++
 	if s.onEngine != nil {
 		s.onEngine(engine)
@@ -719,9 +742,11 @@ func (s *Store) Reload() (int, error) {
 		s.mu.Unlock()
 		return current, nil
 	}
+	prevBootstrap := s.cfg.DNS.Bootstrap
 	s.cfg = cfg
 	s.engine = engine
 	s.rules = count
+	s.syncFetcherBootstrapLocked(prevBootstrap)
 	s.rev++
 	if s.onEngine != nil {
 		s.onEngine(engine)
