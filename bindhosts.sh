@@ -2102,6 +2102,46 @@ diagnose() {
   if [ -f "$AGH/scripts/network-diagnostics.sh" ]; then
     "$BB" sh "$AGH/scripts/network-diagnostics.sh" || echo '[提醒] 网络诊断未完成，不能据此确认网络状态。'
   else echo '[提醒] 网络诊断组件缺失，请完整更新模块。'; fi
+  if [ "$running" = 1 ]; then
+    sc_json=$(native_api_post /self-check '{}' 10 2>/dev/null) || sc_json=''
+    if [ -n "$sc_json" ]; then
+      printf '%s\n' "$sc_json" | "$BB" awk '
+        function field_str(key,   pat, seg) {
+          pat = "\"" key "\"[[:space:]]*:[[:space:]]*\"[^\"]*\""
+          if (!match(buf, pat)) return ""
+          seg = substr(buf, RSTART, RLENGTH)
+          sub(/^[^:]*:[[:space:]]*"/, "", seg); sub(/"$/, "", seg); return seg
+        }
+        function field_num(key,   pat, seg) {
+          pat = "\"" key "\"[[:space:]]*:[[:space:]]*[0-9]+"
+          if (!match(buf, pat)) return 0
+          seg = substr(buf, RSTART, RLENGTH)
+          sub(/^[^:]*:[[:space:]]*/, "", seg); return seg + 0
+        }
+        { buf = buf $0 }
+        END {
+          v = field_str("verdict")
+          if (v == "") exit
+          ms = field_num("latency_ms")
+          bok = field_num("bootstrap_ok"); btot = field_num("bootstrap_total")
+          uok = field_num("upstream_ok"); utot = field_num("upstream_total")
+          fok = field_num("fallback_ok"); ftot = field_num("fallback_total")
+          printf "diag_self_check=%s\n", v
+          if (v == "ok") {
+            printf "[连通自检] 本地监听 (%d ms)、引导 DNS (%d/%d)、主上游 (%d/%d) 全部正常。\n", ms, bok, btot, uok, utot
+          } else if (v == "bootstrap_blocked") {
+            printf "[连通自检] 本地监听正常，但引导 DNS 超时或被拦截 (%d/%d)，当前网络可能阻断 53 端口；建议补充纯 IP 上游或启用明文兜底。\n", bok, btot
+          } else if (v == "degraded_with_fallback") {
+            printf "[连通自检] 主上游异常 (%d/%d)，备用上游可用 (%d/%d)，建议检查主 DoH/DoT 节点。\n", uok, utot, fok, ftot
+          } else if (v == "upstream_failed") {
+            printf "[连通自检] 本地与引导 DNS 正常，但上游 DNS 全部不可达 (%d/%d)，请检查网络/代理或切换上游。\n", uok, utot
+          } else if (v == "local_listener_failed") {
+            printf "[连通自检] 本地 DNS 监听无响应，请查看核心日志或重启核心。\n"
+          }
+        }
+      ' 2>/dev/null || true
+    fi
+  fi
   printf 'diag_root_family=%s\ndiag_busybox=%s\n' "$(abp_root_family)" "$BB"
   printf 'diag_dns_core_running=%s\ndiag_dns_health=%s\n' "$running" "$health"
   # Only during explicit diagnosis; no additional overhead in 30s status polls.

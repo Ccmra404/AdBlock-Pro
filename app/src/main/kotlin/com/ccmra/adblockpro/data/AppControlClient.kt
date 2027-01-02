@@ -572,6 +572,7 @@ private val POST_ROUTES = setOf(
     "/api/v1/filtering",
     "/api/v1/filtering/set_app_rules",
     "/api/v1/test_upstream_dns",
+    "/api/v1/self-check",
     "/api/v1/querylog_config",
     "/api/v1/querylog/clear",
     "/api/v1/cache/clear",
