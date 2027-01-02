@@ -1036,11 +1036,10 @@ status() {
   per_app_dns_setting=$(printf '%s' "${per_app_dns_mode:-redirect}" | "$BB" tr -d '[:space:]"')
   case "$per_app_dns_setting" in tproxy|redirect) ;; *) per_app_dns_setting=redirect ;; esac
   tproxy_supported=0
-  tun_present=0; [ -e "${ABP_DEV_TUN:-/dev/net/tun}" ] && tun_present=1
   # The netlink probe mutates the policy rule table, so cache the result until
-  # the core binary or /dev/net/tun changes instead of probing on every refresh.
+  # the core binary changes instead of probing on every refresh.
   cap_cache="$STATE/tproxy-capability"
-  cap_key="$core_id:$tun_present"
+  cap_key="$core_id"
   cap_cached=0
   if [ -n "$core_id" ] && [ -r "$cap_cache" ]; then
     {
@@ -1053,7 +1052,7 @@ status() {
   fi
   if [ "$cap_cached" != 1 ]; then
     tproxy_supported=0
-    if [ "$tun_present" = 1 ] && [ -x "$AGH/bin/abp-dns" ] &&
+    if [ -x "$AGH/bin/abp-dns" ] &&
       "$AGH/bin/abp-dns" -probe-netlink-rule >/dev/null 2>&1; then tproxy_supported=1; fi
     if [ -n "$core_id" ]; then
       printf '%s\n%s\n' "$cap_key" "$tproxy_supported" > "$cap_cache.tmp.$$" 2>/dev/null &&
@@ -2141,7 +2140,7 @@ set_per_app_tproxy() {
   local mode=$1 dns_mode tproxy_supported=0 tproxy_tmp
   case "$mode" in on|off) ;; *) echo '[!] Expected on or off.' >&2; return 1 ;; esac
   [ -r "$AGH/settings.conf" ] || { echo '[!] Runtime settings are missing.' >&2; return 1; }
-  [ -e "${ABP_DEV_TUN:-/dev/net/tun}" ] && [ -x "$AGH/bin/abp-dns" ] &&
+  [ -x "$AGH/bin/abp-dns" ] &&
     "$AGH/bin/abp-dns" -probe-netlink-rule >/dev/null 2>&1 && tproxy_supported=1
   if [ "$mode" = on ] && [ "$tproxy_supported" != 1 ]; then
     # Refuse to persist a mode the kernel cannot honour; the switch is also

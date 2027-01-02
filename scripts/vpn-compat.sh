@@ -1017,7 +1017,7 @@ apply_redirect() {
       return 1 ;;
   esac
   core_ready || { describe_safely error; return 1; }
-  "$BB" sh "$FIREWALL" enable || {
+  ABP_RESTORING_REDIRECT=1 "$BB" sh "$FIREWALL" enable || {
     "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true
     write_atomic "$STATE_FILE" error || true
     log_transition '恢复 DNS 重定向失败；核心保持运行，等待后续重试。'
@@ -1028,6 +1028,7 @@ apply_redirect() {
   # only when resuming after a VPN/Wi-Fi/network transition or manual recovery.
   [ "${1:-}" = start ] || silent_cache_clear
   sync_sni_block
+  [ "${1:-}" = scope ] || sync_tproxy_exclusions || true
   clear_pause "${1:-auto}"
   describe_safely active
 }
@@ -1061,7 +1062,7 @@ start_guard() {
 }
 
 watch() {
-  local detected previous count pause_reason wifi_result wifi_previous
+  local detected previous count pause_reason wifi_result wifi_previous compat_mode
   [ "$(read_switch "$STATE_DIR/dns-takeover")" = on ] || {
     previous=$(current_state)
     wifi_previous=$(wifi_state)
@@ -1077,7 +1078,8 @@ watch() {
   # Trusted Wi-Fi keeps takeover paused while VPN/proxy reasons are tracked
   # independently. Never resume here just because the proxy is absent.
   [ "$wifi_result" != 0 ] || return 0
-  if [ "$(read_switch "$STATE_DIR/vpn-compat")" != on ]; then
+  compat_mode=$(read_switch "$STATE_DIR/vpn-compat")
+  if [ "$compat_mode" != on ]; then
     case "$(current_state)" in
       none) ;;
       *)
@@ -1085,7 +1087,13 @@ watch() {
         return
         ;;
     esac
-    [ "$wifi_result" != 3 ] || apply_redirect wifi
+    if [ "$wifi_result" = 3 ]; then
+      apply_redirect wifi
+    elif [ "$compat_mode" = off ] && [ "$wifi_result" = 1 ] && [ "$("$BB" sh "$FIREWALL" status 2>/dev/null)" = absent ]; then
+      if load_dns_settings && [ "${enable_iptables:-true}" = true ]; then
+        apply_redirect heal || true
+      fi
+    fi
     return
   fi
   detect_proxy; detected=$?
@@ -1200,8 +1208,10 @@ set_takeover() {
       2) set_pause unknown || return 1; write_atomic "$STATE_DIR/dns-takeover" on || return 1; describe_safely unknown; echo '[+] DNS takeover preference saved; redirection is paused until proxy state is readable.'; return 0 ;;
     esac
   fi
-  "$BB" sh "$FIREWALL" enable || { "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true; describe_safely error; return 1; }
+  ABP_RESTORING_REDIRECT=1 "$BB" sh "$FIREWALL" enable || { "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true; describe_safely error; return 1; }
   write_atomic "$STATE_DIR/dns-takeover" on || { "$BB" sh "$FIREWALL" disable >/dev/null 2>&1 || true; write_atomic "$STATE_DIR/dns-takeover" "$previous" || true; return 1; }
+  sync_sni_block
+  sync_tproxy_exclusions || true
   clear_pause manual
   ensure_watchdog
   describe_safely active

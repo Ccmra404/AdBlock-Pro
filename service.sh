@@ -946,6 +946,7 @@ fi
   recovery_warning=0
   last_net_sig=''
   last_net_pid=''
+  takeover_heal_ticks=0
   while [ -d "$MODDIR" ]; do
     sleep 5 9>&-
     [ -d "$MODDIR" ] || break
@@ -999,7 +1000,14 @@ fi
          [ "$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null 9>&-)" = off ] ||
          [ -f "$AGH/run/wifi-pause" ] ||
          { [ -r "$AGH/settings.conf" ] && "$BB" grep -Eq '^trusted_wifi_ssids="?[^"[:space:]]' "$AGH/settings.conf" 9>&-; }; then
+        takeover_heal_ticks=0
         "$BB" sh "$AGH/scripts/vpn-compat.sh" watch >/dev/null 2>&1 9>&- || true
+      elif [ "$(cat /data/adb/bindhosts_personal/dns-takeover 2>/dev/null 9>&-)" = on ]; then
+        takeover_heal_ticks=$((takeover_heal_ticks + 1))
+        if [ "$takeover_heal_ticks" -ge 6 ]; then
+          takeover_heal_ticks=0
+          "$BB" sh "$AGH/scripts/vpn-compat.sh" watch >/dev/null 2>&1 9>&- || true
+        fi
       fi
       # A short-lived successful launch must not reset a crash-loop budget.
       recovery_stable=$((recovery_stable + 1))
@@ -1019,6 +1027,7 @@ fi
     fi
     recovery_stable=0
     auto_update_ticks=0
+    takeover_heal_ticks=0
     last_net_sig=''
     last_net_pid=''
     # Saved takeover=off cannot prove that a previous redirect was removed.

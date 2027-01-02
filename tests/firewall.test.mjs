@@ -637,12 +637,12 @@ test('per-app TPROXY capability no longer depends on ip rule dport support', t =
   assert(chain.includes('-i lo -p tcp --dport 53 -j TPROXY --on-ip 127.0.0.1 --on-port 5592 --tproxy-mark 0x10000000/0x10000000'));
 });
 
-test('per-app TPROXY falls back to REDIRECT when the fail-open TUN is missing', t => {
+test('per-app TPROXY stays enabled even without /dev/net/tun', t => {
   const f = fixture(t);
   const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ABP_DEV_TUN: '/nonexistent/tun' });
   assert.equal(r.status, 0, r.stderr);
   const state = f.read();
-  assert.equal(state['nat:OUTPUT'].filter(x => x === jump).length, 1);
-  assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
-  assert.deepEqual(state['mangle:PREROUTING'], []);
+  assert.deepEqual(state['nat:OUTPUT'], []);
+  assert.equal(state['nat:ADGUARD_REDIRECT_DNS'], undefined);
+  assert.deepEqual(state['mangle:PREROUTING'], ['-j ADGUARD_TPROXY_DNS']);
 });

@@ -892,3 +892,19 @@ test('custom TUN route check tolerates single-family ip failure and distinguishe
   });
   assert.equal(f2.run('detect').stdout.trim(), 'active');
 });
+
+test('apply_redirect and set_takeover resync SNI block, TPROXY exclusions, and bypass stale pause during restore', () => {
+  const src = readFileSync(fileURLToPath(helper), 'utf8');
+  const applySlice = src.slice(src.indexOf('apply_redirect() {'), src.indexOf('\nstart_guard() {'));
+  assert.match(applySlice, /ABP_RESTORING_REDIRECT=1 "\$BB" sh "\$FIREWALL" enable/);
+  assert.match(applySlice, /sync_sni_block/);
+  assert.match(applySlice, /sync_tproxy_exclusions/);
+
+  const takeoverSlice = src.slice(src.indexOf('set_takeover() {'), src.indexOf('\n# Scope changes'));
+  assert.match(takeoverSlice, /ABP_RESTORING_REDIRECT=1 "\$BB" sh "\$FIREWALL" enable/);
+  assert.match(takeoverSlice, /sync_sni_block/);
+  assert.match(takeoverSlice, /sync_tproxy_exclusions/);
+
+  const watchSlice = src.slice(src.indexOf('watch() {'), src.indexOf('\nset_mode() {'));
+  assert.match(watchSlice, /apply_redirect heal/);
+});

@@ -60,10 +60,19 @@ const ipMock = [
   "const stateFile = process.env.IP_TEST_STATE;",
   "const logFile = process.env.IP_TEST_LOG;",
   "const data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));",
-  "const args = process.argv.slice(2);",
+  "let args = process.argv.slice(2);",
   "fs.appendFileSync(logFile, args.join(' ') + '\\n');",
+  "if (args[0] === '-4' || args[0] === '-6') args = args.slice(1);",
   "const save = () => fs.writeFileSync(stateFile, JSON.stringify(data));",
   "const value = flag => args[args.indexOf(flag) + 1];",
+  "if (args[0] === 'route' && args[1] === 'show') {",
+  "  const table = args.includes('table') ? value('table') : '';",
+  "  for (const r of data.routes) {",
+  "    const norm = r.replace(/^route (?:replace|add) /, '');",
+  "    if (!table || table === 'all' || r.includes('table ' + table)) console.log(norm);",
+  "  }",
+  "  process.exit(0);",
+  "}",
   "if (args[0] === 'rule' && args[1] === 'add') {",
   "  if (process.env.FAIL_IP_RULE === '1') process.exit(1);",
   "  data.rules.push({ priority: value('priority'), args: args.join(' ') });",
@@ -232,7 +241,6 @@ test('default mode still uses nat REDIRECT', t => {
 for (const [name, env] of [
   ['the netlink probe rejects dport rules', { ABP_DNS_BIN: 'binary' }],
   ['the TPROXY target is missing', { FAIL_TPROXY: '1' }],
-  ['/dev/net/tun is absent', { ABP_DEV_TUN: '/nonexistent/tun' }],
 ]) {
   test('falls back to nat REDIRECT when ' + name, t => {
     const f = fixture(t);
@@ -258,6 +266,24 @@ test('a route that cannot be installed rolls the takeover back instead of black-
   assert.deepEqual(state['nat:OUTPUT'], []);
   assert.equal(state['mangle:ADGUARD_TPROXY_DNS'], undefined);
   assert.deepEqual(f.ipState().routes, []);
+});
+
+test('per-app TPROXY works without /dev/net/tun and detects missing table 236 route or CLAT-only IPv4 defaults', t => {
+  const f = fixture(t);
+  const r = f.run('enable', { TEST_PER_APP_TPROXY: 'on', ABP_DEV_TUN: '/nonexistent/tun' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(f.read()['mangle:PREROUTING'], ['-j ADGUARD_TPROXY_DNS']);
+  assert.equal(f.run('status').status, 0);
+
+  // If an external VPN wipes table 236 while leaving the mangle jump, status must not claim active takeover.
+  writeFileSync(path.join(f.dir, 'ip.json'), JSON.stringify({ ...f.ipState(), routes: [] }));
+  assert.equal(f.run('status').status, 1);
+
+  // CLAT-only default routes (v4-*/clat*) must not count as a native IPv4 default route.
+  writeFileSync(path.join(f.dir, 'ip.json'), JSON.stringify({ rules: [], routes: ['default dev v4-rmnet_data0 proto static'] }));
+  const fwClat = f.run('enable', { TEST_ENABLE_IPV6_DNS: 'true', TEST_BLOCK_IPV6_DNS: 'false' });
+  assert.equal(fwClat.status, 0, fwClat.stderr);
+  assert.deepEqual(f.read()['ip6:filter:OUTPUT'], []);
 });
 
 // tool.sh: in `tproxy` mode the resolver must receive -tproxy-listen only when
