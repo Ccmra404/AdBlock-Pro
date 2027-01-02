@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.ccmra.adblockpro.web.RootShellCancellationTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.332">
-  <properties/>
-  <testcase name="an ordinary command still returns its exit code and stderr" classname="com.ccmra.adblockpro.web.RootShellCancellationTest" time="0.05"/>
-  <testcase name="an interrupted run kills the child and returns without waiting for the timeout" classname="com.ccmra.adblockpro.web.RootShellCancellationTest" time="0.016"/>
-  <testcase name="a command that outlives its timeout is killed and reported as timed out" classname="com.ccmra.adblockpro.web.RootShellCancellationTest" time="0.265"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

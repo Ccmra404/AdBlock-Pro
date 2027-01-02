@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.ccmra.adblockpro.web.BundledWebAssetsTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2027-01-02T08:20:54" hostname="DESKTOP-K90V6HQ" time="0.002">
-  <properties/>
-  <testcase name="a missing or empty asset maps to null" classname="com.ccmra.adblockpro.web.BundledWebAssetsTest" time="0.001"/>
-  <testcase name="refuses unsafe paths before touching the asset opener" classname="com.ccmra.adblockpro.web.BundledWebAssetsTest" time="0.0"/>
-  <testcase name="reads only validated bundled asset paths" classname="com.ccmra.adblockpro.web.BundledWebAssetsTest" time="0.001"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>
