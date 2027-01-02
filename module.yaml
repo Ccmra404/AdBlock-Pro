@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: bindhosts_personal
 name: AdBlock Pro
-summary: Local DNS ad blocking for rooted Android with the lightweight, self-developed AdBlockPro DNS core, per-app TPROXY takeover, trusted Wi-Fi auto-pause, VPN/TUN compatibility, domain observation and optional AI-assisted analysis.
+summary: Local ARM64 DNS ad blocker with AdBlockPro DNS core, per-app TPROXY, optional zero-MitM SNI, VPN bypass, and dual App/WebUI.
 description: docs/kernelsu-listing.md
 license: GPL-3.0-only
 homepage: https://github.com/Ccmra404/AdBlock-Pro

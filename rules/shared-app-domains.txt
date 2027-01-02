@@ -1,9 +1,11 @@
 # AdBlock Pro maintainer-reviewed app ad domains & micro-patches
-# revision: 2026122901
+# revision: 2027010201
 # Public domain list. Plain domains sync on all versions; "# @allow" / "# @badfilter"
 # directives apply on v0.15.9+ while remaining comment-safe for older clients.
 # @badfilter wxs.qq.com
 # @allow apd-pcdnwxlogin.teg.tencent-cloud.net
+# @allow dns.weixin.qq.cn
+# @allow dns.weixin.qq.com
 # @allow dns.weixin.qq.com.cn
 # @allow wximg.wxs.qq.com
 ad-open2.fancydsp.com

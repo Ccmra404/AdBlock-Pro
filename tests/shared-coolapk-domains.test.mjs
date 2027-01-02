@@ -20,7 +20,14 @@ test('shared snapshot covers observed Coolapk ad endpoints without blocking app 
   for (const domain of ['coolapk.com', 'api.coolapk.com', 'api2.coolapk.com', 'avatar.coolapk.com', 'image.coolapk.com', 'youku.com', 'wxs.qq.com', 'wximg.wxs.qq.com']) {
     assert.ok(!domains.includes(domain), `App/content domain must remain available: ${domain}`);
   }
-  for (const directive of ['# @badfilter wxs.qq.com', '# @allow wximg.wxs.qq.com', '# @allow apd-pcdnwxlogin.teg.tencent-cloud.net', '# @allow dns.weixin.qq.com.cn']) {
+  for (const directive of [
+    '# @badfilter wxs.qq.com',
+    '# @allow wximg.wxs.qq.com',
+    '# @allow apd-pcdnwxlogin.teg.tencent-cloud.net',
+    '# @allow dns.weixin.qq.cn',
+    '# @allow dns.weixin.qq.com',
+    '# @allow dns.weixin.qq.com.cn',
+  ]) {
     assert.ok(text.includes(directive), `Missing reviewed false-positive micro-patch: ${directive}`);
   }
 });
