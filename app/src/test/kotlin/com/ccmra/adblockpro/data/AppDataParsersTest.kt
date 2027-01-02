@@ -645,4 +645,35 @@ class AppDataParsersTest {
         assertEquals(null, AppDataParsers.parseSelfCheckResult("{}"))
         assertEquals(null, AppDataParsers.parseSelfCheckResult("not-json"))
     }
+
+    @Test
+    fun buildsAndCountsSplitDnsDraftRules() {
+        val (scoped, err1) = AppDataParsers.appendSplitDnsRule(
+            existingText = "223.5.5.5",
+            domainsInput = "*.Corp.LAN, home.arpa., corp.lan",
+            targetServer = "192.168.1.1",
+            unqualifiedOnly = false,
+        )
+        assertEquals(null, err1)
+        assertEquals("223.5.5.5\n[/corp.lan/home.arpa/]192.168.1.1", scoped)
+
+        val (unq, err2) = AppDataParsers.appendSplitDnsRule(
+            existingText = scoped!!,
+            domainsInput = "",
+            targetServer = "192.168.1.1:5353",
+            unqualifiedOnly = true,
+        )
+        assertEquals(null, err2)
+        assertEquals("223.5.5.5\n[/corp.lan/home.arpa/]192.168.1.1\n[//]192.168.1.1:5353", unq)
+        assertEquals(2, AppDataParsers.countSplitDnsRules(unq!!))
+
+        // Duplicate entry does not append a duplicate line.
+        val (dedup, errDup) = AppDataParsers.appendSplitDnsRule(unq, "", "192.168.1.1:5353", true)
+        assertEquals(null, errDup)
+        assertEquals(unq, dedup)
+
+        assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "", "192.168.1.1", false).second)
+        assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "-bad.lan", "192.168.1.1", false).second)
+        assertNotNull(AppDataParsers.appendSplitDnsRule("223.5.5.5", "corp.lan", "   ", false).second)
+    }
 }

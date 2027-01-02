@@ -1069,6 +1069,49 @@ object AppDataParsers {
         append('}')
     }
 
+    private val SPLIT_DNS_DOMAIN_LABEL = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+    fun countSplitDnsRules(upstreamText: String): Int =
+        upstreamText.lineSequence().map { it.trim() }.count { it.startsWith("[/") }
+
+    fun appendSplitDnsRule(
+        existingText: String,
+        domainsInput: String,
+        targetServer: String,
+        unqualifiedOnly: Boolean,
+    ): Pair<String?, String?> {
+        val server = targetServer.trim()
+        if (server.isEmpty() || server.any { it.isWhitespace() }) {
+            return null to "请填写目标 DNS 地址，且不能包含空格。"
+        }
+        val rule = if (unqualifiedOnly) {
+            "[//]$server"
+        } else {
+            val tokens = domainsInput
+                .split(',', '，', '/', ' ', '\t', '\n', '\r')
+                .asSequence()
+                .map { it.trim().lowercase().removePrefix("*.").trimEnd('.') }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
+            if (tokens.isEmpty()) {
+                return null to "请填写至少一个域名后缀（如 corp.lan）。"
+            }
+            val invalid = tokens.firstOrNull { d ->
+                d.length > 253 || d.split('.').any { label -> !SPLIT_DNS_DOMAIN_LABEL.matches(label) }
+            }
+            if (invalid != null) {
+                return null to "域名格式无效：$invalid"
+            }
+            "[/${tokens.joinToString("/")}/]$server"
+        }
+        val lines = existingText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        if (!lines.contains(rule)) {
+            lines.add(rule)
+        }
+        return lines.joinToString("\n") to null
+    }
+
     fun parseAiConfig(raw: String): AiConfigState? {
         val src = raw.trim()
         if (src.isEmpty() || !src.startsWith("{")) return null
