@@ -151,7 +151,7 @@ ipv4_redirect_status() {
   if [ "$count" -ne 0 ]; then
     # A mangle TPROXY jump without its local route table drops or misses traffic.
     if command -v ip >/dev/null 2>&1; then
-      ip -4 route show table "$TPROXY_TABLE" 2>/dev/null | "$BB" grep -q '^local 0\.0\.0\.0/0 ' || return 1
+      ip -4 route show table "$TPROXY_TABLE" 2>/dev/null | "$BB" grep -Eq '^local (0\.0\.0\.0/0|default) ' || return 1
     fi
     return 0
   fi

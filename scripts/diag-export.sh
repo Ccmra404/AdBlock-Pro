@@ -1001,7 +1001,7 @@ logs_found=0
   if command -v ip >/dev/null 2>&1; then
     if route236=$("$BB" timeout 2 ip -4 route show table 236 2>/dev/null); then
       case "$route236" in
-        *'local 0.0.0.0/0 '*) tproxy_table_236_route=present ;;
+        *'local 0.0.0.0/0 '*|*'local default '*) tproxy_table_236_route=present ;;
         *) tproxy_table_236_route=absent ;;
       esac
     fi

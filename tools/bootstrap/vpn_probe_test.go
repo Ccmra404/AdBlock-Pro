@@ -328,6 +328,18 @@ func TestOwnTakeoverDetectionAndReportFlag(t *testing.T) {
 			t.Fatalf("got %+v, want absent with own_takeover=absent", res)
 		}
 	})
+
+	t.Run("parseTProxyTable236LocalRoute accepts iproute2 default and 0.0.0.0/0 formats", func(t *testing.T) {
+		if !parseTProxyTable236LocalRoute("local default dev lo scope host src 127.0.0.1 \n") {
+			t.Fatal("expected Android iproute2 'local default' format to match")
+		}
+		if !parseTProxyTable236LocalRoute("local 0.0.0.0/0 dev lo src 127.0.0.1\n") {
+			t.Fatal("expected 'local 0.0.0.0/0' format to match")
+		}
+		if parseTProxyTable236LocalRoute("") || parseTProxyTable236LocalRoute("unicast default dev rmnet_data0\n") {
+			t.Fatal("unexpected match for missing/non-local route")
+		}
+	})
 }
 
 type fakeExecFileInfo struct{ os.FileInfo }

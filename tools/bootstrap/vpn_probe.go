@@ -406,9 +406,13 @@ func checkTProxyTable236LocalRoute(ctx context.Context) bool {
 	if err != nil {
 		return true
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	return parseTProxyTable236LocalRoute(string(out))
+}
+
+func parseTProxyTable236LocalRoute(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "local" && fields[1] == "0.0.0.0/0" {
+		if len(fields) >= 2 && fields[0] == "local" && (fields[1] == "0.0.0.0/0" || fields[1] == "default") {
 			return true
 		}
 	}
