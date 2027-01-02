@@ -2491,3 +2491,98 @@ func TestLoadBalanceThirdPeerRecoversWhenHedgedPairBlackholes(t *testing.T) {
 		t.Fatalf("A = %s, want 203.0.113.33", got)
 	}
 }
+
+func TestParseDomainSpec(t *testing.T) {
+	domains, unqualified, server, scoped, err := ParseDomainSpec("[/Corp.LAN/*.internal.home./]192.168.1.1")
+	if err != nil || !scoped || unqualified || server != "192.168.1.1" {
+		t.Fatalf("unexpected parse: domains=%v unqualified=%v server=%q scoped=%v err=%v", domains, unqualified, server, scoped, err)
+	}
+	if len(domains) != 2 || domains[0] != "corp.lan" || domains[1] != "internal.home" {
+		t.Fatalf("domains = %v, want [corp.lan internal.home]", domains)
+	}
+
+	_, unqualified, server, scoped, err = ParseDomainSpec("[//]192.168.1.1:5353")
+	if err != nil || !scoped || !unqualified || server != "192.168.1.1:5353" {
+		t.Fatalf("unqualified parse failed: unqualified=%v server=%q scoped=%v err=%v", unqualified, server, scoped, err)
+	}
+
+	for _, plain := range []string{"1.1.1.1", "[2400:3200::1]:53", "https://dns.alidns.com/dns-query"} {
+		_, _, gotServer, isScoped, err := ParseDomainSpec(plain)
+		if err != nil || isScoped || gotServer != plain {
+			t.Fatalf("plain %q parsed wrong: server=%q scoped=%v err=%v", plain, gotServer, isScoped, err)
+		}
+	}
+
+	for _, bad := range []string{"[/]1.1.1.1", "[/corp.lan/]", "[/-bad/]1.1.1.1", "[//]", "[/corp//lan/]1.1.1.1"} {
+		if _, _, _, _, err := ParseDomainSpec(bad); err == nil {
+			t.Errorf("expected error for invalid spec %q", bad)
+		}
+	}
+}
+
+func TestSplitDNSRoutingPrecedenceAndIsolation(t *testing.T) {
+	defaultSrv := startUDP(t, &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		return answerA(req, "1.1.1.1", 60)
+	}})
+	corpSrv := startUDP(t, &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		return answerA(req, "10.0.0.10", 60)
+	}})
+	subCorpSrv := startUDP(t, &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		return answerA(req, "10.20.0.20", 60)
+	}})
+	unqualifiedSrv := startUDP(t, &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		return answerA(req, "192.168.1.50", 60)
+	}})
+	var fallbackHits atomic.Int64
+	fallbackSrv := startUDP(t, &mockHandler{fn: func(req *dns.Msg) *dns.Msg {
+		fallbackHits.Add(1)
+		return answerA(req, "8.8.8.8", 60)
+	}})
+
+	if _, err := New(Config{
+		Servers: []string{"[/corp.lan/]" + corpSrv},
+	}); err == nil {
+		t.Fatal("expected error when no unscoped default server is configured")
+	}
+
+	c, err := New(Config{
+		Mode:      ModeLoadBalance,
+		Servers:   []string{defaultSrv, "[/corp.lan/]" + corpSrv, "[/dev.corp.lan/]" + subCorpSrv, "[//]" + unqualifiedSrv, "[/dead.internal/]127.0.0.1:1"},
+		Fallback:  []string{fallbackSrv},
+		Timeout:   200 * time.Millisecond,
+		CacheSize: -1,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"example.com", "1.1.1.1"},
+		{"notcorp.lan", "1.1.1.1"},
+		{"git.corp.lan", "10.0.0.10"},
+		{"corp.lan", "10.0.0.10"},
+		{"api.dev.corp.lan", "10.20.0.20"},
+		{"nas", "192.168.1.50"},
+	}
+	for _, tc := range cases {
+		resp, err := c.Exchange(context.Background(), query(tc.name, dns.TypeA))
+		if err != nil {
+			t.Fatalf("Exchange(%s): %v", tc.name, err)
+		}
+		if got := firstA(t, resp); got != tc.want {
+			t.Fatalf("Exchange(%s) = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+
+	// Failing scoped upstream must never leak internal query to public fallback.
+	if _, err := c.Exchange(context.Background(), query("secret.dead.internal", dns.TypeA)); err == nil {
+		t.Fatal("expected error from dead scoped upstream")
+	}
+	if fallbackHits.Load() != 0 {
+		t.Fatalf("scoped split-DNS query leaked to fallback (%d hits)", fallbackHits.Load())
+	}
+}

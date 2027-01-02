@@ -119,18 +119,31 @@ func (f *dnsFixture) count(route string) int {
 }
 
 func TestDNSAddressValidation(t *testing.T) {
-	for _, address := range []string{"223.5.5.5", "8.8.8.8:5353", "2400:3200::1", "[2400:3200::1]:53", "https://dns.alidns.com/dns-query", "https://doh.pub/dns-query", "tls://dns.alidns.com"} {
+	for _, address := range []string{"223.5.5.5", "8.8.8.8:5353", "2400:3200::1", "[2400:3200::1]:53", "https://dns.alidns.com/dns-query", "https://doh.pub/dns-query", "tls://dns.alidns.com", "[/private/]1.1.1.1", "[/corp.lan/dev.internal/]https://dns.alidns.com/dns-query", "[//]223.5.5.5"} {
 		if !validDNSServer(address, false) {
 			t.Errorf("rejected valid address %q", address)
 		}
 	}
-	for _, address := range []string{"127.0.0.1:5591", "127.0.0.1:1053", "::1", "[::ffff:127.0.0.1]:53", "0.0.0.0", "224.0.0.1", "http://resolver.example/dns-query", "https://user:secret@resolver.example/dns-query", "file:///tmp/x", "1.1.1.1;id", "1.1.1.1\n8.8.8.8", "https://resolver.example/#fragment", "tls://resolver.example/path", "[/private/]1.1.1.1", "https://.example/dns-query", "1.1.1.1:0", "1.1.1.1:99999"} {
+	for _, address := range []string{"127.0.0.1:5591", "127.0.0.1:1053", "::1", "[::ffff:127.0.0.1]:53", "0.0.0.0", "224.0.0.1", "http://resolver.example/dns-query", "https://user:secret@resolver.example/dns-query", "file:///tmp/x", "1.1.1.1;id", "1.1.1.1\n8.8.8.8", "https://resolver.example/#fragment", "tls://resolver.example/path", "[/]1.1.1.1", "[/-bad/]1.1.1.1", "[/private/]", "[/private/]127.0.0.1:53", "https://.example/dns-query", "1.1.1.1:0", "1.1.1.1:99999"} {
 		if validDNSServer(address, false) {
 			t.Errorf("accepted unsafe/unsupported address %q", address)
 		}
 	}
 	if validDNSServer("https://dns.alidns.com/dns-query", true) {
 		t.Fatal("bootstrap accepted hostname-based resolver")
+	}
+	if validDNSServer("[/private/]1.1.1.1", true) {
+		t.Fatal("bootstrap accepted domain-scoped resolver")
+	}
+	onlyScoped := dnsDefaults()
+	onlyScoped.Upstream = []string{"[/private/]1.1.1.1"}
+	if validateDNS(onlyScoped) == nil {
+		t.Fatal("accepted upstream list without an unscoped default server")
+	}
+	scopedFallback := dnsDefaults()
+	scopedFallback.Fallback = []string{"[/private/]1.1.1.1"}
+	if validateDNS(scopedFallback) == nil {
+		t.Fatal("accepted domain-scoped server in fallback")
 	}
 }
 func TestDNSPayloadIsStrictAndBounded(t *testing.T) {

@@ -34,6 +34,7 @@ var apiCapabilities = []string{
 	"dnsrewrite",
 	"sni_block",
 	"self_check",
+	"split_dns",
 }
 
 func currentCapabilities() []string {

@@ -177,6 +177,11 @@ func (s *Server) probeUpstreams(servers, bootstrap []string) map[string]string {
 }
 
 func (s *Server) probeUpstream(server string, bootstrap []string) error {
+	if _, _, target, isScoped, err := upstream.ParseDomainSpec(server); err != nil {
+		return err
+	} else if isScoped {
+		server = target
+	}
 	if len(bootstrap) == 0 && s.opts.Store != nil {
 		bootstrap = s.opts.Store.Snapshot().DNS.Bootstrap
 	}
@@ -212,12 +217,21 @@ func (s *Server) probeUpstream(server string, bootstrap []string) error {
 // bare IP addresses include the implicit :53 port and DoH/DoT URLs include
 // their default ports.
 func dnsTestResultKey(server string) string {
-	if _, err := netip.ParseAddr(server); err == nil {
-		return net.JoinHostPort(server, "53")
+	trimmed := strings.TrimSpace(server)
+	prefix := ""
+	target := trimmed
+	if _, _, parsedTarget, isScoped, err := upstream.ParseDomainSpec(trimmed); err == nil && isScoped {
+		target = parsedTarget
+		if idx := strings.LastIndex(trimmed, "/]"); idx >= 0 {
+			prefix = trimmed[:idx+2]
+		}
 	}
-	u, err := url.Parse(server)
+	if _, err := netip.ParseAddr(target); err == nil {
+		return prefix + net.JoinHostPort(target, "53")
+	}
+	u, err := url.Parse(target)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "tls") {
-		return server
+		return trimmed
 	}
 	if u.Port() == "" {
 		port := "443"
@@ -226,7 +240,7 @@ func dnsTestResultKey(server string) string {
 		}
 		u.Host = net.JoinHostPort(u.Hostname(), port)
 	}
-	return u.String()
+	return prefix + u.String()
 }
 
 func uniqueStrings(values []string) []string {
