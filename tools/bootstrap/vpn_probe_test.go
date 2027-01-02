@@ -312,6 +312,22 @@ func TestOwnTakeoverDetectionAndReportFlag(t *testing.T) {
 			t.Fatalf("got %+v, want kind=none own_takeover empty on partial v4 error", res)
 		}
 	})
+
+	t.Run("v4 tproxy jump with missing table 236 route downgrades own_takeover to absent", func(t *testing.T) {
+		sys := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(sys, "wlan0"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		res := probeVPN(context.Background(), vpnProbeSpec{SysClassNet: sys, ReportTakeover: true}, vpnProbeDeps{
+			readDir:       os.ReadDir,
+			readFile:      os.ReadFile,
+			proxyConflict: func() proxyConflictResult { return proxyConflictResult{Kind: conflictNone, OwnTakeover: "present", V4TProxyPresent: true} },
+			tproxyRouteOK: func(context.Context) bool { return false },
+		})
+		if res.Status != "absent" || res.OwnTakeover != "absent" {
+			t.Fatalf("got %+v, want absent with own_takeover=absent", res)
+		}
+	})
 }
 
 type fakeExecFileInfo struct{ os.FileInfo }

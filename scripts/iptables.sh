@@ -146,7 +146,13 @@ ipv4_redirect_status() {
   count=$(count_chain_jumps "$iptables_w" nat ADGUARD_REDIRECT_DNS) || return 2
   [ "$count" -eq 0 ] || return 0
   count=$(count_chain_jumps "$iptables_w" mangle "$TPROXY_CHAIN" PREROUTING 2>/dev/null) || count=0
-  [ "$count" -eq 0 ] || return 0
+  if [ "$count" -ne 0 ]; then
+    # A mangle TPROXY jump without its local route table drops or misses traffic.
+    if command -v ip >/dev/null 2>&1; then
+      ip -4 route show table "$TPROXY_TABLE" 2>/dev/null | "$BB" grep -q '^local 0\.0\.0\.0/0 ' || return 1
+    fi
+    return 0
+  fi
   return 1
 }
 
@@ -348,7 +354,6 @@ enable_iptables_chain() {
 # a chain or a policy rule behind.
 tproxy_capable() {
   command -v ip >/dev/null 2>&1 || return 1
-  [ -e "$DEV_NET_TUN" ] || return 1
   # Clear any leftover probe chain from an interrupted check first.
   $iptables_w -t mangle -F "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1 || true
   $iptables_w -t mangle -X "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1 || true
@@ -895,14 +900,19 @@ ipv6_listener_ready() {
     END { exit !found }' "$PROC_DIR/net/udp6"
 }
 
-# A default IPv4 route proves the device keeps an IPv4 resolver path, so
-# dropping IPv6 port 53 cannot cut the only way to resolve names.
+# A native default IPv4 route proves the device keeps an IPv4 resolver path,
+# so dropping IPv6 port 53 cannot cut the only way to resolve names. Ignore
+# 464XLAT/CLAT synthetic defaults (v4-*/clat*) because DNS still runs over IPv6.
 ipv4_default_route_present() {
   command -v ip >/dev/null 2>&1 || return 1
-  ip -4 route show table all 2>/dev/null | "$BB" grep -Eq '^[[:space:]]*default[[:space:]]'
+  ip -4 route show table all 2>/dev/null | "$BB" awk '
+    /^[[:space:]]*default[[:space:]]/ && !(/[[:space:]]dev[[:space:]]+(v4-|clat)/) { found = 1; exit }
+    END { exit !found }
+  '
 }
 
 vpn_proxy_active() {
+  [ "${ABP_RESTORING_REDIRECT:-0}" != 1 ] || return 1
   [ "$(cat "$STATE_DIR/vpn-compat" 2>/dev/null)" != off ] || return 1
   case "$(cat "$STATE_DIR/vpn-compat-state" 2>/dev/null)" in
     vpn|netproxy_tun|netproxy_ebpf) return 0 ;;

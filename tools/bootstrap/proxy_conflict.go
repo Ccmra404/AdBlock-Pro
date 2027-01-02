@@ -74,11 +74,12 @@ type netfilterBackend struct {
 }
 
 type proxyConflictResult struct {
-	Kind        string `json:"kind"`
-	Backend     string `json:"backend,omitempty"`
-	Family      string `json:"family,omitempty"`
-	Chain       string `json:"chain,omitempty"`
-	OwnTakeover string `json:"own_takeover,omitempty"`
+	Kind            string `json:"kind"`
+	Backend         string `json:"backend,omitempty"`
+	Family          string `json:"family,omitempty"`
+	Chain           string `json:"chain,omitempty"`
+	OwnTakeover     string `json:"own_takeover,omitempty"`
+	V4TProxyPresent bool   `json:"-"`
 }
 
 func probeProxyConflict() proxyConflictResult {
@@ -143,6 +144,7 @@ func detectProxyConflictParallel(
 	v4MangleErr := false
 	v4NatErr := false
 	ownPresent := false
+	v4TProxyPresent := false
 	if len(backends) > 0 {
 		seenOK := false
 		for i, b := range backends {
@@ -159,8 +161,9 @@ func detectProxyConflictParallel(
 			dump := string(mangleRes[i].out)
 			if b.family == "v4" {
 				v4MangleOK = true
-				if !ownPresent && hasBuiltinChainJump(dump, "PREROUTING", "ADGUARD_TPROXY_DNS") {
+				if hasBuiltinChainJump(dump, "PREROUTING", "ADGUARD_TPROXY_DNS") {
 					ownPresent = true
+					v4TProxyPresent = true
 				}
 			}
 			if chain, ok := findReachableRule(dump, ownMangleChains, nil, isTProxyRule); ok {
@@ -203,6 +206,7 @@ func detectProxyConflictParallel(
 			base = proxyConflictResult{Kind: conflictUnknown}
 		} else if ownPresent {
 			base.OwnTakeover = "present"
+			base.V4TProxyPresent = v4TProxyPresent
 		} else if v4MangleOK && v4NatOK && !v4MangleErr && !v4NatErr {
 			base.OwnTakeover = "absent"
 		}

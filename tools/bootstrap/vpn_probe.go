@@ -38,12 +38,13 @@ type vpnProbeResult struct {
 }
 
 type vpnProbeDeps struct {
-	readDir       func(string) ([]os.DirEntry, error)
-	readFile      func(string) ([]byte, error)
-	stat          func(string) (os.FileInfo, error)
-	routeShow     func(ctx context.Context, family int, dev string) (string, error)
-	proxyConflict func() proxyConflictResult
-	netproxy      func(controller string) (string, error)
+	readDir         func(string) ([]os.DirEntry, error)
+	readFile        func(string) ([]byte, error)
+	stat            func(string) (os.FileInfo, error)
+	routeShow       func(ctx context.Context, family int, dev string) (string, error)
+	tproxyRouteOK   func(ctx context.Context) bool
+	proxyConflict   func() proxyConflictResult
+	netproxy        func(controller string) (string, error)
 }
 
 func defaultVPNProbeDeps() vpnProbeDeps {
@@ -52,6 +53,7 @@ func defaultVPNProbeDeps() vpnProbeDeps {
 		readFile:      os.ReadFile,
 		stat:          os.Stat,
 		routeShow:     runIPRouteShowDev,
+		tproxyRouteOK: checkTProxyTable236LocalRoute,
 		proxyConflict: probeProxyConflict,
 		netproxy:      probeNetProxyStatus,
 	}
@@ -162,6 +164,9 @@ func probeVPN(ctx context.Context, spec vpnProbeSpec, deps vpnProbeDeps) vpnProb
 				Reason:   "vpn",
 				Conflict: conflict.Kind,
 			}
+		}
+		if ownTakeover == "present" && conflict.V4TProxyPresent && deps.tproxyRouteOK != nil && !deps.tproxyRouteOK(ctx) {
+			ownTakeover = "absent"
 		}
 	}
 
@@ -383,4 +388,29 @@ func runIPRouteShowDev(ctx context.Context, family int, dev string) (string, err
 		return "", err
 	}
 	return string(out), nil
+}
+
+// checkTProxyTable236LocalRoute returns false only when `ip -4 route show
+// table 236` runs cleanly without the local loopback route; errors fail open
+// as true so a missing/timed-out ip call never triggers spurious healing.
+func checkTProxyTable236LocalRoute(ctx context.Context) bool {
+	ipPath, err := exec.LookPath("ip")
+	if err != nil || ipPath == "" {
+		return true
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, ipPath, "-4", "route", "show", "table", reconcileTProxyTable)
+	cmd.WaitDelay = 200 * time.Millisecond
+	out, err := cmd.Output()
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "local" && fields[1] == "0.0.0.0/0" {
+			return true
+		}
+	}
+	return false
 }

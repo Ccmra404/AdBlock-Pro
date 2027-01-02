@@ -264,19 +264,6 @@ func run(args []string) error {
 
 	cfg := store.Snapshot()
 
-	// Per-app mode holds an unread TUN device for fail-open: when this process
-	// exits the kernel removes the interface (and any route through it), so a
-	// crashed resolver cannot keep policy-routed DNS pointed at a dead socket.
-	var tun *tproxy.TUN
-	if perAppMode {
-		tun, err = tproxy.OpenTUN("")
-		if err != nil {
-			log.Printf("per-app mode: empty TUN unavailable: %v", err)
-		} else {
-			log.Printf("per-app mode: empty TUN %q held for fail-open", tun.Name())
-		}
-	}
-
 	client, err := newUpstreamClient(cfg.DNS, bypassMark)
 	if err != nil {
 		return err
@@ -735,8 +722,8 @@ func run(args []string) error {
 		saveCacheSnapshot()
 		_ = cur.Close()
 	}
-	// Remove the rules before the fail-open TUN disappears, so a partially
-	// removed rule set can never point at a device that no longer exists.
+	// Remove per-app policy rules on shutdown; table 236 routes to lo, so no
+	// dummy TUN interface needs to be allocated or torn down.
 	if *tproxyListen != "" {
 		ruleMu.Lock()
 		var ruleErr error
@@ -751,9 +738,6 @@ func run(args []string) error {
 		if ruleErr != nil {
 			log.Printf("per-app tproxy: policy rule removal failed: %v", ruleErr)
 		}
-	}
-	if tun != nil {
-		_ = tun.Close()
 	}
 	return errors.Join(apiErr, dnsErr, sniErr, sniBlockErr)
 }
