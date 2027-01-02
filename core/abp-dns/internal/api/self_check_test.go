@@ -98,4 +98,26 @@ func TestSelfCheckVerdicts(t *testing.T) {
 	if localDown.OK || localDown.Verdict != "local_listener_failed" {
 		t.Fatalf("local_listener_failed verdict = %+v", localDown)
 	}
+
+	scopedEnv := newTestEnv(t, func(o *Options) {
+		o.SelfCheckLocal = func(context.Context) error { return nil }
+		o.TestDNS = func(_ context.Context, servers []string) map[string]string {
+			out := make(map[string]string, len(servers))
+			for _, s := range servers {
+				out[s] = "OK"
+			}
+			return out
+		}
+	})
+	if err := scopedEnv.store.SetDNS(config.DNS{
+		ListenUDP:    "127.0.0.1:5591",
+		Upstream:     []string{"223.5.5.5", "[/corp.lan/]192.168.1.1"},
+		UpstreamMode: config.ModeLoadBalance,
+	}); err != nil {
+		t.Fatalf("SetDNS scoped: %v", err)
+	}
+	scopedRes := runSelfCheckReq(t, scopedEnv, "/api/v1/self-check")
+	if !scopedRes.OK || scopedRes.UpstreamTotal != 1 || scopedRes.UpstreamOK != 1 {
+		t.Fatalf("scoped self-check = %+v, want UpstreamTotal=1", scopedRes)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 	"github.com/miekg/dns"
 )
 
@@ -36,7 +37,7 @@ func (s *Server) handleSelfCheck(w http.ResponseWriter, r *http.Request) {
 	cfg := s.opts.Store.Snapshot()
 	host, port := splitHostPort(cfg.DNS.ListenUDP, 53)
 	bootstrap := uniqueStrings(cfg.DNS.Bootstrap)
-	upstreamServers := uniqueStrings(cfg.DNS.Upstream)
+	upstreamServers := uniqueDefaultUpstreams(cfg.DNS.Upstream)
 	fallbackServers := uniqueStrings(cfg.DNS.Fallback)
 
 	var (
@@ -145,6 +146,17 @@ func (s *Server) probeLocalListener(ctx context.Context, host string, port int) 
 		return localDNSProbeResult{OK: false, LatencyMS: ms, Error: "empty response"}
 	}
 	return localDNSProbeResult{OK: true, LatencyMS: ms}
+}
+
+func uniqueDefaultUpstreams(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range uniqueStrings(values) {
+		if _, _, _, isScoped, err := upstream.ParseDomainSpec(value); err == nil && isScoped {
+			continue
+		}
+		out = append(out, value)
+	}
+	return out
 }
 
 func countProbeOK(servers []string, results map[string]string) int {

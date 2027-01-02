@@ -162,17 +162,37 @@ func validateDNS(c dnsSettings) error {
 		if len(servers) > 8 {
 			return errors.New("每组最多填写 8 个 DNS 地址")
 		}
+		defaultUpstreams := 0
 		for _, server := range servers {
-			if !validDNSServer(server, kind == 1) {
+			if !validDNSServerForGroup(server, kind == 0, kind == 1) {
 				return errors.New("DNS 地址格式不支持或会指向模块自身；高级规则请直接编辑 abp-dns.json")
 			}
+			if kind == 0 {
+				if _, _, scoped, ok := splitDomainSpec(server); ok && !scoped {
+					defaultUpstreams++
+				}
+			}
+		}
+		if kind == 0 && defaultUpstreams == 0 {
+			return errors.New("至少保留一个不限域名的默认上游 DNS")
 		}
 	}
 	return nil
 }
 func validDNSServer(server string, bootstrap bool) bool {
+	return validDNSServerForGroup(server, !bootstrap, bootstrap)
+}
+func validDNSServerForGroup(server string, allowScoped, bootstrap bool) bool {
 	if len(server) == 0 || len(server) > 2048 || strings.ContainsAny(server, " \t\r\n\x00") {
 		return false
+	}
+	if _, endpoint, scoped, ok := splitDomainSpec(server); !ok {
+		return false
+	} else if scoped {
+		if !allowScoped || bootstrap {
+			return false
+		}
+		server = endpoint
 	}
 	host, port := server, "53"
 	if strings.Contains(server, "://") {
@@ -280,14 +300,59 @@ func (m dnsManager) info() (dnsInfo, error) {
 	return current, err
 }
 
+func splitDomainSpec(raw string) (prefix, endpoint string, isScoped, ok bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "[/") {
+		return "", trimmed, false, true
+	}
+	if strings.HasPrefix(trimmed, "[//]") {
+		ep := strings.TrimSpace(trimmed[4:])
+		return "[//]", ep, true, ep != ""
+	}
+	end := strings.Index(trimmed[2:], "/]")
+	if end <= 0 {
+		return "", "", true, false
+	}
+	spec := trimmed[2 : 2+end]
+	ep := strings.TrimSpace(trimmed[2+end+2:])
+	if ep == "" {
+		return "", "", true, false
+	}
+	for _, part := range strings.Split(spec, "/") {
+		d := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(part), "*."), "."))
+		if d == "" || len(d) > 253 {
+			return "", "", true, false
+		}
+		for _, label := range strings.Split(d, ".") {
+			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+				return "", "", true, false
+			}
+			for i := 0; i < len(label); i++ {
+				c := label[i]
+				if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+					return "", "", true, false
+				}
+			}
+		}
+	}
+	return trimmed[:2+end+2], ep, true, true
+}
+
 // AdGuard Home returns upstream.Address() keys, including protocol default ports.
 func dnsTestResultKey(server string) string {
-	if _, err := netip.ParseAddr(server); err == nil {
-		return net.JoinHostPort(server, "53")
-	}
-	u, err := url.Parse(server)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "tls") {
+	prefix, target, isScoped, ok := splitDomainSpec(server)
+	if !ok {
 		return server
+	}
+	if !isScoped {
+		prefix = ""
+	}
+	if _, err := netip.ParseAddr(target); err == nil {
+		return prefix + net.JoinHostPort(target, "53")
+	}
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "tls") {
+		return prefix + target
 	}
 	if u.Port() == "" {
 		port := "443"
@@ -296,7 +361,7 @@ func dnsTestResultKey(server string) string {
 		}
 		u.Host = net.JoinHostPort(u.Hostname(), port)
 	}
-	return u.String()
+	return prefix + u.String()
 }
 
 func (m dnsManager) test(c dnsSettings) ([]dnsTestRow, error) {

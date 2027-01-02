@@ -421,9 +421,10 @@ func startTestDNS(t *testing.T) string {
 func TestTestUpstreamDNS(t *testing.T) {
 	env := newTestEnv(t, nil)
 	good := startTestDNS(t)
+	scopedGood := "[/corp.lan/]" + good
 	dead := "127.0.0.1:1"
 	status, raw := env.json(http.MethodPost, "/control/test_upstream_dns", testUpstreamRequest{
-		Upstream: []string{good, dead},
+		Upstream: []string{good, scopedGood, dead},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("test_upstream = %d: %s", status, raw)
@@ -434,6 +435,9 @@ func TestTestUpstreamDNS(t *testing.T) {
 	}
 	if results[good] != "OK" {
 		t.Fatalf("good result = %q", results[good])
+	}
+	if results[scopedGood] != "OK" {
+		t.Fatalf("scoped good result = %q", results[scopedGood])
 	}
 	if results[dead] == "OK" || results[dead] == "" {
 		t.Fatalf("dead result = %q", results[dead])

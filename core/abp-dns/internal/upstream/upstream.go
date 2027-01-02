@@ -102,9 +102,12 @@ type Config struct {
 
 // Client is a concurrency-safe DNS upstream client.
 type Client struct {
-	mode       Mode
-	servers    []*endpoint
-	fallbacks  []*endpoint
+	mode               Mode
+	servers            []*endpoint
+	domainRoutes       []domainRoute
+	unqualifiedServers []*endpoint
+	scopedEndpoints    []*endpoint
+	fallbacks          []*endpoint
 	timeout    time.Duration
 	hedgeDelay time.Duration
 	cache      *Cache
@@ -147,6 +150,11 @@ type Client struct {
 	// so cold starts and network switches send one upstream query instead of N.
 	inflightMu sync.Mutex
 	inflight   map[cacheKey]*inflightCall
+}
+
+type domainRoute struct {
+	domain    string
+	endpoints []*endpoint
 }
 
 type inflightCall struct {
@@ -277,12 +285,45 @@ func New(cfg Config) (*Client, error) {
 		cfg.resolver.SetSocketMark(cfg.SocketMark)
 	}
 	c.resolver = cfg.resolver
+	routeMap := make(map[string][]*endpoint)
 	for _, raw := range cfg.Servers {
-		ep, err := newEndpoint(raw, cfg, timeout)
+		domains, unqualifiedOnly, target, isScoped, parseErr := ParseDomainSpec(raw)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		ep, err := newEndpoint(target, cfg, timeout)
 		if err != nil {
 			return nil, err
 		}
-		c.servers = append(c.servers, ep)
+		ep.raw = strings.TrimSpace(raw)
+		if !isScoped {
+			c.servers = append(c.servers, ep)
+			continue
+		}
+		c.scopedEndpoints = append(c.scopedEndpoints, ep)
+		if unqualifiedOnly {
+			c.unqualifiedServers = append(c.unqualifiedServers, ep)
+			continue
+		}
+		for _, domain := range domains {
+			routeMap[domain] = append(routeMap[domain], ep)
+		}
+	}
+	if len(c.servers) == 0 {
+		return nil, errors.New("upstream: at least one unscoped default server is required")
+	}
+	if len(routeMap) > 0 {
+		c.domainRoutes = make([]domainRoute, 0, len(routeMap))
+		for domain, eps := range routeMap {
+			c.domainRoutes = append(c.domainRoutes, domainRoute{domain: domain, endpoints: eps})
+		}
+		// Sort longest domain first so the first match during lookup is the longest suffix match.
+		sort.Slice(c.domainRoutes, func(i, j int) bool {
+			if len(c.domainRoutes[i].domain) != len(c.domainRoutes[j].domain) {
+				return len(c.domainRoutes[i].domain) > len(c.domainRoutes[j].domain)
+			}
+			return c.domainRoutes[i].domain < c.domainRoutes[j].domain
+		})
 	}
 	for _, raw := range cfg.Fallback {
 		ep, err := newEndpoint(raw, cfg, timeout)
@@ -317,11 +358,74 @@ func effectiveMaxTTL(d time.Duration) time.Duration {
 	return d
 }
 
+// ParseDomainSpec parses an AdGuard-style domain-scoped upstream specification:
+// `[/dom1/dom2/]server` or `[//]server` (single-label unqualified hostnames).
+// Unscoped servers (including bracketed IPv6 literals) return isScoped=false.
+func ParseDomainSpec(raw string) (domains []string, unqualifiedOnly bool, server string, isScoped bool, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "[/") {
+		return nil, false, trimmed, false, nil
+	}
+	if strings.HasPrefix(trimmed, "[//]") {
+		server = strings.TrimSpace(trimmed[len("[//]"):])
+		if server == "" {
+			return nil, false, "", true, fmt.Errorf("upstream: empty server in unqualified domain rule %q", raw)
+		}
+		return nil, true, server, true, nil
+	}
+	end := strings.Index(trimmed[2:], "/]")
+	if end <= 0 {
+		return nil, false, "", true, fmt.Errorf("upstream: invalid domain-scoped rule %q", raw)
+	}
+	spec := trimmed[2 : 2+end]
+	server = strings.TrimSpace(trimmed[2+end+2:])
+	if server == "" {
+		return nil, false, "", true, fmt.Errorf("upstream: empty server in domain-scoped rule %q", raw)
+	}
+	parts := strings.Split(spec, "/")
+	seen := make(map[string]struct{}, len(parts))
+	domains = make([]string, 0, len(parts))
+	for _, part := range parts {
+		norm, ok := normalizeScopedDomain(part)
+		if !ok {
+			return nil, false, "", true, fmt.Errorf("upstream: invalid domain %q in rule %q", part, raw)
+		}
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		domains = append(domains, norm)
+	}
+	return domains, false, server, true, nil
+}
+
+func normalizeScopedDomain(raw string) (string, bool) {
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(raw), "*."), "."))
+	if d == "" || len(d) > 253 {
+		return "", false
+	}
+	for _, label := range strings.Split(d, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return "", false
+			}
+		}
+	}
+	return d, true
+}
+
 // needsBootstrap reports whether any endpoint carries a host name, which only
 // DoT and DoH may do. Plain UDP/TCP upstreams are validated as literal IPs.
 func needsBootstrap(groups ...[]string) bool {
 	for _, group := range groups {
 		for _, raw := range group {
+			if _, _, target, isScoped, err := ParseDomainSpec(raw); err == nil && isScoped {
+				raw = target
+			}
 			lower := strings.ToLower(strings.TrimSpace(raw))
 			if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "tls://") {
 				return true
@@ -577,22 +681,44 @@ func (c *Client) recordSuccess() {
 	c.refreshMu.Unlock()
 }
 
+func (c *Client) routeQuery(req *dns.Msg) ([]*endpoint, bool) {
+	if (len(c.domainRoutes) == 0 && len(c.unqualifiedServers) == 0) || req == nil || len(req.Question) == 0 {
+		return c.servers, false
+	}
+	qname := strings.ToLower(strings.TrimSuffix(req.Question[0].Name, "."))
+	if qname == "" {
+		return c.servers, false
+	}
+	for _, route := range c.domainRoutes {
+		if qname == route.domain || (len(qname) > len(route.domain) && strings.HasSuffix(qname, route.domain) && qname[len(qname)-len(route.domain)-1] == '.') {
+			return route.endpoints, true
+		}
+	}
+	if !strings.Contains(qname, ".") && len(c.unqualifiedServers) > 0 {
+		return c.unqualifiedServers, true
+	}
+	return c.servers, false
+}
+
 func (c *Client) query(ctx context.Context, req *dns.Msg) (*dns.Msg, error) {
+	endpoints, scoped := c.routeQuery(req)
+	// Scoped split-DNS queries must not fall back to public fallbacks to avoid leaking internal names.
+	allowFallback := !scoped && len(c.fallbacks) > 0
 	primaryCtx := ctx
 	var cancelPrimary context.CancelFunc
-	if len(c.fallbacks) > 0 {
+	if allowFallback {
 		if budget, ok := splitDeadlineBudget(ctx); ok {
 			primaryCtx, cancelPrimary = context.WithTimeout(ctx, budget)
 		}
 	}
-	resp, err := c.queryEndpoints(primaryCtx, c.servers, req)
+	resp, err := c.queryEndpoints(primaryCtx, endpoints, req)
 	if cancelPrimary != nil {
 		cancelPrimary()
 	}
 	if err == nil && resp != nil && !isRetryableRcode(resp) {
 		return resp, nil
 	}
-	if len(c.fallbacks) == 0 || ctx.Err() != nil {
+	if !allowFallback || ctx.Err() != nil {
 		if err == nil && resp != nil {
 			return resp, nil
 		}
@@ -743,14 +869,17 @@ func (c *Client) exchangeEndpoint(ctx context.Context, ep *endpoint, req *dns.Ms
 }
 
 // Health returns a point-in-time health and latency snapshot for every primary
-// upstream server in configuration order.
+// and domain-scoped upstream server in configuration order.
 func (c *Client) Health() []EndpointHealth {
-	if c == nil || len(c.servers) == 0 {
+	if c == nil || (len(c.servers) == 0 && len(c.scopedEndpoints) == 0) {
 		return nil
 	}
 	now := c.currentTime()
-	out := make([]EndpointHealth, 0, len(c.servers))
+	out := make([]EndpointHealth, 0, len(c.servers)+len(c.scopedEndpoints))
 	for _, ep := range c.servers {
+		out = append(out, ep.health(now))
+	}
+	for _, ep := range c.scopedEndpoints {
 		out = append(out, ep.health(now))
 	}
 	return out
@@ -1075,11 +1204,14 @@ func (c *Client) raceEndpoints(ctx context.Context, eps []*endpoint, req *dns.Ms
 // Describe returns a short human-readable summary of the configured
 // upstreams (mode and server addresses). It is used for query log reporting.
 func (c *Client) Describe() string {
-	if c == nil || len(c.servers) == 0 {
+	if c == nil || (len(c.servers) == 0 && len(c.scopedEndpoints) == 0) {
 		return ""
 	}
-	parts := make([]string, 0, len(c.servers))
+	parts := make([]string, 0, len(c.servers)+len(c.scopedEndpoints))
 	for _, ep := range c.servers {
+		parts = append(parts, ep.raw)
+	}
+	for _, ep := range c.scopedEndpoints {
 		parts = append(parts, ep.raw)
 	}
 	return string(c.mode) + " " + strings.Join(parts, ",")
@@ -1110,6 +1242,9 @@ func (c *Client) ResetNetwork() {
 		c.rttCache.Clear()
 	}
 	for _, ep := range c.servers {
+		ep.resetStats()
+	}
+	for _, ep := range c.scopedEndpoints {
 		ep.resetStats()
 	}
 	for _, ep := range c.fallbacks {
@@ -1170,6 +1305,9 @@ func (c *Client) Close() error {
 		}
 		c.bgWG.Wait()
 		for _, ep := range c.servers {
+			ep.closeConnections()
+		}
+		for _, ep := range c.scopedEndpoints {
 			ep.closeConnections()
 		}
 		for _, ep := range c.fallbacks {

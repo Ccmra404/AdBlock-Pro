@@ -405,7 +405,7 @@ func TestStoreUpdateFailureKeepsState(t *testing.T) {
 
 func TestValidateDNS(t *testing.T) {
 	valid := DNS{
-		Upstream:     []string{"223.5.5.5:53", "https://dns.example/dns-query"},
+		Upstream:     []string{"223.5.5.5:53", "https://dns.example/dns-query", "[/corp.lan/dev.internal/]192.168.1.1", "[//]192.168.1.1:5353"},
 		Bootstrap:    []string{"223.5.5.5"},
 		Fallback:     []string{"tls://dns.example:853"},
 		UpstreamMode: ModeParallel,
@@ -416,15 +416,20 @@ func TestValidateDNS(t *testing.T) {
 		t.Fatalf("valid DNS rejected: %v", err)
 	}
 	for name, d := range map[string]DNS{
-		"no upstream":     {Upstream: []string{}},
-		"bad mode":        {Upstream: []string{"223.5.5.5:53"}, UpstreamMode: "round_robin"},
-		"bad block":       {Upstream: []string{"223.5.5.5:53"}, BlockMode: "drop"},
-		"bad aaaa policy": {Upstream: []string{"223.5.5.5:53"}, AAAAPolicy: "suppress_blocked"},
-		"loopback":        {Upstream: []string{"127.0.0.1:53"}},
-		"self port":       {Upstream: []string{"0.0.0.0:53"}},
-		"bad port":        {Upstream: []string{"223.5.5.5:99999"}},
-		"bad scheme":      {Upstream: []string{"http://dns.example/dns-query"}},
-		"bootstrap https": {Upstream: []string{"223.5.5.5"}, Bootstrap: []string{"https://dns.example/dns-query"}},
+		"no upstream":            {Upstream: []string{}},
+		"only scoped upstream":   {Upstream: []string{"[/corp.lan/]192.168.1.1"}},
+		"scoped in bootstrap":    {Upstream: []string{"223.5.5.5"}, Bootstrap: []string{"[/corp.lan/]192.168.1.1"}},
+		"scoped in fallback":     {Upstream: []string{"223.5.5.5"}, Fallback: []string{"[/corp.lan/]192.168.1.1"}},
+		"invalid scoped spec":    {Upstream: []string{"223.5.5.5", "[/]192.168.1.1"}},
+		"scoped loopback target": {Upstream: []string{"223.5.5.5", "[/corp.lan/]127.0.0.1:53"}},
+		"bad mode":               {Upstream: []string{"223.5.5.5:53"}, UpstreamMode: "round_robin"},
+		"bad block":              {Upstream: []string{"223.5.5.5:53"}, BlockMode: "drop"},
+		"bad aaaa policy":        {Upstream: []string{"223.5.5.5:53"}, AAAAPolicy: "suppress_blocked"},
+		"loopback":               {Upstream: []string{"127.0.0.1:53"}},
+		"self port":              {Upstream: []string{"0.0.0.0:53"}},
+		"bad port":               {Upstream: []string{"223.5.5.5:99999"}},
+		"bad scheme":             {Upstream: []string{"http://dns.example/dns-query"}},
+		"bootstrap https":        {Upstream: []string{"223.5.5.5"}, Bootstrap: []string{"https://dns.example/dns-query"}},
 	} {
 		if err := ValidateDNS(d); err == nil {
 			t.Errorf("%s accepted", name)

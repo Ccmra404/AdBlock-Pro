@@ -27,6 +27,7 @@ import (
 
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/fetcher"
 	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/rules"
+	"github.com/Ccmra404/AdBlock-Pro/core/abp-dns/internal/upstream"
 )
 
 // Version is the schema version of the JSON configuration file.
@@ -389,18 +390,39 @@ func ValidateDNS(d DNS) error {
 		if len(servers) > 8 {
 			return errors.New("config: at most 8 DNS addresses per group")
 		}
+		defaultUpstreams := 0
 		for _, server := range servers {
-			if !validDNSServer(server, kind == 1) {
+			if !validDNSServerForGroup(server, kind == 0, kind == 1) {
 				return fmt.Errorf("config: unsupported DNS address %q", server)
 			}
+			if kind == 0 {
+				if _, _, _, isScoped, err := upstream.ParseDomainSpec(server); err == nil && !isScoped {
+					defaultUpstreams++
+				}
+			}
+		}
+		if kind == 0 && defaultUpstreams == 0 {
+			return errors.New("config: at least one default (unscoped) upstream DNS is required")
 		}
 	}
 	return nil
 }
 
 func validDNSServer(server string, bootstrap bool) bool {
+	return validDNSServerForGroup(server, !bootstrap, bootstrap)
+}
+
+func validDNSServerForGroup(server string, allowScoped, bootstrap bool) bool {
 	if len(server) == 0 || len(server) > 2048 || strings.ContainsAny(server, " \t\r\n\x00") {
 		return false
+	}
+	if _, _, endpoint, isScoped, err := upstream.ParseDomainSpec(server); err != nil {
+		return false
+	} else if isScoped {
+		if !allowScoped || bootstrap {
+			return false
+		}
+		server = endpoint
 	}
 	host, port := server, "53"
 	if strings.Contains(server, "://") {

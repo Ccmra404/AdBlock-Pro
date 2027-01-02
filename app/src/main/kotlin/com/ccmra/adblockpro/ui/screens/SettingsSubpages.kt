@@ -946,6 +946,11 @@ fun DnsUpstreamModal(
                     maxLines = 4,
                     readOnly = !editable,
                 )
+                Text(
+                    "支持按域名分流：[/corp.lan/]192.168.1.1 或 [//]192.168.1.1（需保留至少一个默认上游）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.onCanvasSecondary,
+                )
 
                 Text("引导 DNS（解析加密 DNS 域名，填 IP）", style = MaterialTheme.typography.labelMedium, color = tokens.onCanvasSecondary)
                 DualTextField(
