@@ -26,18 +26,18 @@
 
 ## 主要功能
 
-- **本地 DNS 广告过滤**：轻量化自研 **AdBlockPro DNS** 核心（紧凑 Arena 规则引擎），兼容主流 AdGuard DNS 规则格式（原生支持 `$denyallow=`、`$dnstype=`、`$important`、HTTPS/SVCB 阻断与 DDR Canary 拦截）；支持可选 **HTTPDNS 快速回退**与 **IPv6 智能双栈**，广告过滤与系统 DNS 接管可独立控制。
+- **本地 DNS 广告过滤**：轻量化自研 **AdBlockPro DNS** 核心（紧凑 Arena 规则引擎），兼容主流 AdGuard DNS 规则格式（原生支持 `$denyallow=`、`$dnstype=`、`$important`、`$badfilter`、安全 `$dnsrewrite`、HTTPS/SVCB 阻断与 DDR Canary 拦截）；支持 **Split-DNS 域名分流路由**（`[/域名/]上游` / `[//]上游`）、可选 **HTTPDNS 快速回退**、**GKI 原生 IPv6 TPROXY / 智能双栈**、可选 **零 MitM SNI/QUIC 防绕过** 与 **端到端链路自检**，广告过滤与系统 DNS 接管可独立控制。
 - **[分应用 DNS 接管（TPROXY）](docs/application-filtering.md)**：Android 12+ 可按应用精确接管或排除，减少误拦截对正常应用的影响。
 - **[VPN / TUN 智能避让](docs/vpn-compatibility.md)**：按需暂停与恢复 DNS 接管，支持看门狗自愈与临时 Root / 软重启兼容，减少代理冲突。
 - **[应用域名观察、实时查询流与拦截排行](docs/shared-app-rules.md#短时应用观察)**：观察候选域名与实时 DNS 查询流，提供本周拦截排行与本地 SDK 预标注，支持按 `A` / `AAAA` / `HTTPS` 等记录类型追踪命中规则与真实订阅来源（可选 SNI 观察）。
 - **[AI 辅助识别](docs/ai-domain-analysis.md)**（可选）：辅助判断域名用途与误杀排查，由用户确认是否拦截或放行。
 - **[社区共享规则](docs/shared-app-rules.md)**：浏览与同步经维护者审核的规则，也可主动提交候选。
 
-此外配套提供 **Jetpack Compose 纯原生双主题伴侣 App**（Material 3 / 澎湃 Miuix 双风格、Loopback 认证直连、一键安装/升级，同时完整保留模块 WebUI）、统一规则订阅（内置推荐目录在线刷新、自定义 HTTPS 链接与链接编辑）、每日更新、个人黑白名单导入导出（支持 hosts / AdAway 格式）、应用内脱敏问题反馈、信任 Wi-Fi 自动暂停、上游 DNS 设置、拦截与缓存策略、配置备份与恢复以及运行日志。
+此外配套提供 **Jetpack Compose 纯原生伴侣 App（v0.2.5）**（澎湃 OS 4 超椭圆 `SquircleShape` 与液态玻璃底栏、Material 3 / 澎湃 Miuix 双风格、Loopback 认证直连、可视化域名分流向导、一键安装/升级，同时保持模块 WebUI 为轻量基础控制面）、统一规则订阅（内置推荐目录在线刷新、自定义 HTTPS 链接与链接编辑）、每日更新、个人黑白名单导入导出（支持 hosts / AdAway 格式）、`FB-*` 双向跟踪脱敏问题反馈、信任 Wi-Fi 自动暂停、上游 DNS 设置、端到端链路自检、配置备份与恢复以及运行日志。
 
 ## 界面预览
 
-配套 **原生伴侣 App（v0.2.5）** 默认采用极简黑白主题与 Material 3 风格，支持一键切换 **澎湃 Miuix** 风格、浅色/深色/跟随系统、多套主题色（含莫奈取色）与全局多档字号，同时模块仍完整保留 WebUI 双轨可用。下图为 KernelSU 真机原生 App 实拍截图；点击可查看原图。
+配套 **原生伴侣 App（v0.2.5）** 已采用澎湃 OS 4 超椭圆与液态玻璃设计语言，支持一键切换 **澎湃 Miuix** / Material 3、浅色/深色/跟随系统、多套主题色（含莫奈取色）与全局多档字号，模块同时保留轻量化 WebUI 控制面可用。下列配图待新一轮真机实拍更新，目前暂为稍早版本原生 App 截图（点击可查看原图）。
 
 <table>
 <tr>
@@ -88,7 +88,7 @@
 
 </details>
 
-> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心并自动迁移旧版受支持字段；v0.15.9（伴侣 App v0.2.5）新增 `abp-dns` DoH HTTP/2 连接轮换健康检查、`warm-cache.bin` 热缓存持久化与冷启动保留、SmartDNS 风格 `fastest_addr` 多 IP TCP-443 测速择优及 DNS Rebind 防护、AdGuard `$badfilter` / `$dnsrewrite` 与微修补层 v2（`@allow` / `@badfilter`）、以及可选零 MitM NFQUEUE QUIC+TLS SNI 拦截；并上线问题反馈 `FB-*` 回执与「我的记录」双向回复跟踪、WebUI 限时观察多选批量放行、个人名单来源应用过滤与三波双端 M3/Miuix UI 及平板双栏布局优化。近期真机验证已在 KernelSU 平板（Android 17 / ARM64）完成，Magisk / APatch 及更多机型与代理组合仍需进一步实测反馈。
+> **版本与验证**：v0.15.1 起使用自研 AdBlockPro DNS 核心并自动迁移旧版受支持字段；v0.15.9（伴侣 App v0.2.5）上线了 DoH HTTP/2 连接轮换、热缓存持久化（`warm-cache.bin`）、`fastest_addr` + DNS Rebind 防护、`$badfilter`/`$dnsrewrite`、可选零 MitM NFQUEUE QUIC+TLS SNI 防绕过、`FB-*` 双向问题反馈回执及平板双栏布局；此后 `main` 主线继续落地了 **GKI 原生 IPv6 TPROXY**、**AdGuard 风格 Split-DNS 域名分流（含伴侣 App 向导）**、**端到端链路自检**、**澎湃 OS 4 视觉与双栈/未绑定 UDP `sockdiag` 增强**。近期真机验证已在 KernelSU（Android 17 / ARM64）手机与平板完成，Magisk / APatch 及更多机型与代理组合仍需进一步实测反馈。
 
 <details>
 <summary>规则来源、导入与备份说明</summary>
@@ -144,7 +144,7 @@ Get-FileHash -Algorithm SHA256 .\AdBlock-Pro-v0.15.9-arm64.zip
 
 - **工作路径**：模块在接管范围内将设备 **IPv4 明文 TCP/UDP 53** 查询重定向到本地 **AdBlockPro DNS**（`abp-dns`），命中拦截、未命中放行至上游 DNS；可选分应用 DNS 接管（TPROXY）按真实客户端 UID 精确控制范围。
 - **控制面**：原生伴侣 App 优先通过本机 Loopback 认证接口直连核心（自动回退 `su`），WebUI 通过本机 Unix Socket 控制 `abp-dns`；核心配置与规则缓存在模块私有目录。
-- **限制**：不是全流量代理，IPv6 DNS 默认不接管（可在「拦截与缓存策略」按需切换智能双栈或强制阻断）；**私人 DNS（DoT）、应用内 DoH/HTTPDNS、IP 直连、显式代理、已缓存内容及与正文同域的广告**可能绕过。
+- **限制**：不是全流量代理，IPv6 DNS 默认关闭（可在「拦截与缓存策略」按需切换智能双栈/GKI IPv6 TPROXY 或强制阻断）；**私人 DNS（DoT）、应用内 DoH/HTTPDNS、IP 直连、显式代理、已缓存内容及与正文同域的广告**可能绕过（可选零 MitM SNI 阻断与基于 `abp-dns` 的明文+SNI 防护已在边界内尽量降低加密直连绕过）。
 
 ## 文档导航
 
