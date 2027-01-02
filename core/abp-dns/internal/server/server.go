@@ -131,6 +131,9 @@ type Config struct {
 	// address (Linux only), accepting TPROXY-redirected DNS traffic. An empty
 	// value disables it. Enabling it also forces PerAppMode.
 	TPROXYListen string
+	// TPROXYListen6 optionally binds a best-effort IPv6 transparent UDP/TCP
+	// listener (such as [::1]:5592) for GKI kernels lacking ip6table_nat.
+	TPROXYListen6 string
 	// BlockDoHCanary answers NXDOMAIN for use-application-dns.net and the
 	// iCloud Private Relay masks.
 	BlockDoHCanary bool
@@ -195,9 +198,12 @@ type Server struct {
 
 	// tproxyUDP receives transparent UDP packets and tproxyTCPServer serves the
 	// transparent TCP listener. Both stay nil unless TPROXYListen is set.
-	tproxyUDP       *tproxy.UDPConn
-	tproxyTCPServer *dns.Server
-	tproxyTCPLn     net.Listener
+	tproxyUDP        *tproxy.UDPConn
+	tproxyTCPServer  *dns.Server
+	tproxyTCPLn      net.Listener
+	tproxy6UDP       *tproxy.UDPConn
+	tproxy6TCPServer *dns.Server
+	tproxy6TCPLn     net.Listener
 
 	started      atomic.Bool
 	done         chan struct{}
@@ -380,34 +386,48 @@ func (s *Server) Start() error {
 			cancel()
 			return err
 		}
+		s.startTPROXY6()
 	}
 	return nil
 }
 
-// startTPROXY binds the transparent UDP and TCP listeners. The UDP socket
-// recovers the original destination of every packet from IP_ORIGDSTADDR; the
-// accepted TCP connection carries it in LocalAddr.
-func (s *Server) startTPROXY() error {
-	if _, _, err := net.SplitHostPort(s.cfg.TPROXYListen); err != nil {
-		return fmt.Errorf("server: tproxy listen address %q: %w", s.cfg.TPROXYListen, err)
+// TPROXY6Active reports whether the optional IPv6 transparent listeners bound.
+func (s *Server) TPROXY6Active() bool {
+	return s != nil && s.tproxy6UDP != nil && s.tproxy6TCPLn != nil
+}
+
+func (s *Server) bindTPROXY(addr string) (*tproxy.UDPConn, *dns.Server, net.Listener, error) {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return nil, nil, nil, fmt.Errorf("server: tproxy listen address %q: %w", addr, err)
 	}
-	udpConn, err := tproxy.ListenUDP(s.cfg.TPROXYListen)
+	udpConn, err := tproxy.ListenUDP(addr)
 	if err != nil {
-		return fmt.Errorf("server: listen tproxy udp %s: %w", s.cfg.TPROXYListen, err)
+		return nil, nil, nil, fmt.Errorf("server: listen tproxy udp %s: %w", addr, err)
 	}
-	// The TCP listener shares the UDP port, including an ephemeral one.
-	tcpAddr := s.cfg.TPROXYListen
+	tcpAddr := addr
 	if local := udpConn.LocalAddr(); local != nil {
 		tcpAddr = local.String()
 	}
 	tcpLn, err := tproxy.ListenTCP(tcpAddr)
 	if err != nil {
 		_ = udpConn.Close()
-		return fmt.Errorf("server: listen tproxy tcp %s: %w", tcpAddr, err)
+		return nil, nil, nil, fmt.Errorf("server: listen tproxy tcp %s: %w", tcpAddr, err)
+	}
+	tcpSrv := &dns.Server{Listener: tcpLn, Net: "tcp", Handler: s}
+	return udpConn, tcpSrv, tcpLn, nil
+}
+
+// startTPROXY binds the transparent UDP and TCP listeners. The UDP socket
+// recovers the original destination of every packet from IP_ORIGDSTADDR; the
+// accepted TCP connection carries it in LocalAddr.
+func (s *Server) startTPROXY() error {
+	udpConn, tcpSrv, tcpLn, err := s.bindTPROXY(s.cfg.TPROXYListen)
+	if err != nil {
+		return err
 	}
 	s.tproxyUDP = udpConn
 	s.tproxyTCPLn = tcpLn
-	s.tproxyTCPServer = &dns.Server{Listener: tcpLn, Net: "tcp", Handler: s}
+	s.tproxyTCPServer = tcpSrv
 
 	s.wg.Add(2)
 	go func() {
@@ -421,6 +441,36 @@ func (s *Server) startTPROXY() error {
 		s.serveTPROXYUDP(udpConn)
 	}()
 	return nil
+}
+
+func (s *Server) startTPROXY6() {
+	if s.cfg.TPROXYListen6 == "" {
+		return
+	}
+	udpConn, tcpSrv, tcpLn, err := s.bindTPROXY(s.cfg.TPROXYListen6)
+	if err != nil {
+		warn := s.cfg.OnWarn
+		if warn == nil {
+			warn = func(msg string) { log.Print(msg) }
+		}
+		warn(fmt.Sprintf("ipv6 tproxy listener %s unavailable: %v", s.cfg.TPROXYListen6, err))
+		return
+	}
+	s.tproxy6UDP = udpConn
+	s.tproxy6TCPLn = tcpLn
+	s.tproxy6TCPServer = tcpSrv
+
+	s.wg.Add(2)
+	go func() {
+		defer s.wg.Done()
+		if err := s.tproxy6TCPServer.ActivateAndServe(); err != nil && !isClosedError(err) {
+			s.reportError(fmt.Errorf("server: ipv6 tproxy tcp serve: %w", err))
+		}
+	}()
+	go func() {
+		defer s.wg.Done()
+		s.serveTPROXYUDP(udpConn)
+	}()
 }
 
 // maxTPROXYUDPInflight caps concurrent TPROXY UDP query goroutines so an
@@ -552,7 +602,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		close(s.done)
 		var mu sync.Mutex
 		var wg sync.WaitGroup
-		for _, srv := range []*dns.Server{s.udpServer, s.tcpServer, s.udp6Server, s.tcp6Server, s.tproxyTCPServer} {
+		for _, srv := range []*dns.Server{s.udpServer, s.tcpServer, s.udp6Server, s.tcp6Server, s.tproxyTCPServer, s.tproxy6TCPServer} {
 			if srv == nil {
 				continue
 			}
@@ -580,7 +630,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		if s.tproxyUDP != nil {
 			_ = s.tproxyUDP.Close()
 		}
-		for _, ln := range []net.Listener{s.tcpLn, s.tcp6Ln, s.tproxyTCPLn} {
+		if s.tproxy6UDP != nil {
+			_ = s.tproxy6UDP.Close()
+		}
+		for _, ln := range []net.Listener{s.tcpLn, s.tcp6Ln, s.tproxyTCPLn, s.tproxy6TCPLn} {
 			if ln != nil {
 				_ = ln.Close()
 			}

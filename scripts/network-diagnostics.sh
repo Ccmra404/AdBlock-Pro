@@ -155,6 +155,7 @@ printf '%s\n' "$ipv6" | "$BB" awk -F= '
     filter=value("diag_ipv6_filter_table", "^(readable|unsupported|unknown)$")
     redirect=value("diag_ipv6_redirect", "^(present|absent|unsupported|unknown)$")
     block=value("diag_ipv6_block", "^(present|absent|unsupported|unknown)$")
+    tproxy=value("diag_ipv6_tproxy", "^(present|absent|unsupported|unknown)$")
     print "diag_ipv6_mode=" mode
     print "diag_ipv6_nat_table=" nat
     print "diag_ipv6_redirect=" redirect
@@ -163,11 +164,15 @@ printf '%s\n' "$ipv6" | "$BB" awk -F= '
     mode_text=mode=="disabled" ? "未启用" : mode=="redirect" ? "重定向" : mode=="block" ? "拒绝 DNS" : "无法确认"
     print "[IPv6] 配置：" mode_text "；NAT 表：" label(nat) "；重定向跳转：" label(redirect) "。"
     print "[IPv6] filter 表：" label(filter) "；DNS 拒绝跳转：" label(block) "。"
-    if (mode=="disabled" && (redirect=="present" || block=="present"))
+    if (tproxy=="present")
+      print "[IPv6] 分应用 TPROXY 接管跳转：" label(tproxy) "。"
+    if (mode=="disabled" && (redirect=="present" || block=="present" || tproxy=="present"))
       print "[提醒] IPv6 接管未启用，但仍发现本模块 IPv6 跳转，需检查残留规则。"
-    if (mode=="redirect" && redirect=="unsupported")
+    if (mode=="redirect" && redirect=="unsupported" && tproxy=="present")
+      print "[IPv6] IPv6 NAT 不可用，已由分应用 TPROXY 接管。"
+    else if (mode=="redirect" && redirect=="unsupported")
       print "[提醒] 已配置 IPv6 重定向，但 IPv6 NAT 表明确不可用。"
-    else if (mode=="redirect" && redirect=="absent")
+    else if (mode=="redirect" && redirect=="absent" && tproxy!="present")
       print "[提醒] 已配置 IPv6 重定向，但未发现本模块跳转。"
   }'
 

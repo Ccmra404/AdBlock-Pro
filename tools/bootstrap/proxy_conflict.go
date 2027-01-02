@@ -28,6 +28,7 @@ var (
 	}
 	ownMangleChains = map[string]bool{
 		"ADGUARD_TPROXY_DNS":   true,
+		"ADGUARD_TPROXY_DNS6":  true,
 		"ADGUARD_TPROXY_PROBE": true,
 	}
 	ownNatChains = map[string]bool{
@@ -44,6 +45,7 @@ var (
 	}
 	nftReservedChains = map[string]bool{
 		"ADGUARD_TPROXY_DNS":    true,
+		"ADGUARD_TPROXY_DNS6":   true,
 		"ADGUARD_REDIRECT_DNS":  true,
 		"ADGUARD_REDIRECT_DNS6": true,
 		"ADGUARD_HOTSPOT_DNS":   true,

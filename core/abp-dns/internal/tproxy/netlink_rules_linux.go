@@ -68,18 +68,26 @@ func nextSequence() uint32 {
 	return netlinkSequence.Add(1)
 }
 
-// ruleSpec is one policy rule: a UID range, one IP protocol and the DNS port.
+// ruleSpec is one policy rule: address family, a UID range, one IP protocol and the DNS port.
 type ruleSpec struct {
+	Family uint8
 	Config RuleConfig
 	Proto  uint8
 	UID    UIDRange
 	DPort  uint16
 }
 
+func (s ruleSpec) ruleFamily() uint8 {
+	if s.Family == 0 {
+		return afInet
+	}
+	return s.Family
+}
+
 // message encodes spec as an RTM_NEWRULE / RTM_DELRULE request.
 func (s ruleSpec) message(typ, flags uint16, seq uint32) []byte {
 	body := make([]byte, fibRuleHdrLen)
-	body[0] = afInet
+	body[0] = s.ruleFamily()
 	body[7] = frActToTbl
 
 	body = appendAttr(body, fraTable, binary.NativeEndian.AppendUint32(nil, s.Config.Table))
@@ -115,31 +123,35 @@ func appendAttr(buf []byte, typ uint16, data []byte) []byte {
 	return buf
 }
 
-// dumpRuleRequest asks the kernel for every IPv4 policy rule.
+// dumpRuleRequest asks the kernel for policy rules of the given address family.
 func dumpRuleRequest(seq uint32) []byte {
+	return dumpRuleRequestFamily(seq, afInet)
+}
+
+func dumpRuleRequestFamily(seq uint32, family uint8) []byte {
 	msg := make([]byte, nlmsgHdrLen+fibRuleHdrLen)
 	binary.NativeEndian.PutUint32(msg[0:], uint32(len(msg)))
 	binary.NativeEndian.PutUint16(msg[4:], rtmGetRule)
 	binary.NativeEndian.PutUint16(msg[6:], nlmsgRequest|nlmsgDump)
 	binary.NativeEndian.PutUint32(msg[8:], seq)
-	msg[nlmsgHdrLen] = afInet
+	msg[nlmsgHdrLen] = family
 	return msg
 }
 
-// parseRuleMessage decodes one RTM_NEWRULE reply. ok is false for non-IPv4
-// messages and for rules that do not carry the attributes we install.
+// parseRuleMessage decodes one RTM_NEWRULE reply. ok is false for unsupported
+// address families and for rules that do not carry the attributes we install.
 func parseRuleMessage(msg []byte) (ruleSpec, bool) {
 	if len(msg) < nlmsgHdrLen+fibRuleHdrLen {
 		return ruleSpec{}, false
 	}
 	body := msg[nlmsgHdrLen:]
-	if body[0] != afInet {
+	if body[0] != afInet && body[0] != unix.AF_INET6 {
 		return ruleSpec{}, false
 	}
 	var (
 		// The one-byte header table covers legacy rules that omit FRA_TABLE;
 		// FRA_TABLE overrides it when present.
-		spec                         = ruleSpec{Config: RuleConfig{Table: uint32(body[4])}}
+		spec                         = ruleSpec{Family: body[0], Config: RuleConfig{Table: uint32(body[4])}}
 		haveUID, haveProto, havePort bool
 	)
 	for attrs := body[fibRuleHdrLen:]; len(attrs) >= 4; {
@@ -318,11 +330,20 @@ func transact(conn ruleConn, spec ruleSpec, typ, flags uint16) error {
 	return checkAck(msgs)
 }
 
-// InstallRules adds one rule per (UID range, UDP/TCP) pair. The DNS port is
+// InstallRules adds one IPv4 rule per (UID range, UDP/TCP) pair. The DNS port is
 // matched with FRA_DPORT_RANGE, which older iproute2 cannot express.
 // Pre-existing identical rules (EEXIST) are accepted so a restart after a
 // crash converges instead of failing forever.
 func InstallRules(cfg RuleConfig, ranges []UIDRange) error {
+	return installRulesFamily(cfg, ranges, afInet)
+}
+
+// InstallRules6 adds IPv6 policy rules matching InstallRules for GKI IPv6 TPROXY.
+func InstallRules6(cfg RuleConfig, ranges []UIDRange) error {
+	return installRulesFamily(cfg, ranges, unix.AF_INET6)
+}
+
+func installRulesFamily(cfg RuleConfig, ranges []UIDRange, family uint8) error {
 	conn, err := dialRules()
 	if err != nil {
 		return err
@@ -331,22 +352,31 @@ func InstallRules(cfg RuleConfig, ranges []UIDRange) error {
 	var errs []error
 	for _, uidRange := range ranges {
 		for _, proto := range []uint8{ipProtoUDP, ipProtoTCP} {
-			spec := ruleSpec{Config: cfg, Proto: proto, UID: uidRange, DPort: dnsPort}
+			spec := ruleSpec{Family: family, Config: cfg, Proto: proto, UID: uidRange, DPort: dnsPort}
 			err := transact(conn, spec, rtmNewRule, nlmsgRequest|nlmsgAck|nlmsgCreate|nlmsgExcl)
 			if errno, ok := ruleErrno(err); ok && errno == unix.EEXIST {
 				continue
 			}
 			if err != nil {
-				errs = append(errs, fmt.Errorf("add rule uid %d-%d proto %d: %w", uidRange.Start, uidRange.End, proto, err))
+				errs = append(errs, fmt.Errorf("add rule family %d uid %d-%d proto %d: %w", family, uidRange.Start, uidRange.End, proto, err))
 			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// RemoveRules deletes the rules InstallRules would have added. Rules that are
+// RemoveRules deletes the IPv4 rules InstallRules would have added. Rules that are
 // already gone (ENOENT) are ignored so shutdown is idempotent.
 func RemoveRules(cfg RuleConfig, ranges []UIDRange) error {
+	return removeRulesFamily(cfg, ranges, afInet)
+}
+
+// RemoveRules6 deletes the IPv6 rules InstallRules6 would have added.
+func RemoveRules6(cfg RuleConfig, ranges []UIDRange) error {
+	return removeRulesFamily(cfg, ranges, unix.AF_INET6)
+}
+
+func removeRulesFamily(cfg RuleConfig, ranges []UIDRange, family uint8) error {
 	conn, err := dialRules()
 	if err != nil {
 		return err
@@ -355,13 +385,13 @@ func RemoveRules(cfg RuleConfig, ranges []UIDRange) error {
 	var errs []error
 	for _, uidRange := range ranges {
 		for _, proto := range []uint8{ipProtoUDP, ipProtoTCP} {
-			spec := ruleSpec{Config: cfg, Proto: proto, UID: uidRange, DPort: dnsPort}
+			spec := ruleSpec{Family: family, Config: cfg, Proto: proto, UID: uidRange, DPort: dnsPort}
 			err := transact(conn, spec, rtmDelRule, nlmsgRequest|nlmsgAck)
 			if errno, ok := ruleErrno(err); ok && (errno == unix.ENOENT || errno == unix.ESRCH) {
 				continue
 			}
 			if err != nil {
-				errs = append(errs, fmt.Errorf("delete rule uid %d-%d proto %d: %w", uidRange.Start, uidRange.End, proto, err))
+				errs = append(errs, fmt.Errorf("delete rule family %d uid %d-%d proto %d: %w", family, uidRange.Start, uidRange.End, proto, err))
 			}
 		}
 	}
@@ -371,13 +401,22 @@ func RemoveRules(cfg RuleConfig, ranges []UIDRange) error {
 // CleanupPriority deletes every IPv4 rule with the given priority. It is used
 // at startup to clear rules a crashed previous instance left behind.
 func CleanupPriority(priority uint32) error {
+	return cleanupPriorityFamily(priority, afInet)
+}
+
+// CleanupPriority6 deletes every IPv6 rule with the given priority.
+func CleanupPriority6(priority uint32) error {
+	return cleanupPriorityFamily(priority, unix.AF_INET6)
+}
+
+func cleanupPriorityFamily(priority uint32, family uint8) error {
 	conn, err := dialRules()
 	if err != nil {
 		return err
 	}
 	defer conn.close()
 
-	msgs, err := conn.exchange(dumpRuleRequest(nextSequence()), true)
+	msgs, err := conn.exchange(dumpRuleRequestFamily(nextSequence(), family), true)
 	if err != nil {
 		return err
 	}
@@ -395,7 +434,7 @@ func CleanupPriority(priority uint32) error {
 			}
 		case rtmNewRule:
 			spec, ok := parseRuleMessage(msg)
-			if !ok || spec.Config.Priority != priority {
+			if !ok || spec.ruleFamily() != family || spec.Config.Priority != priority {
 				continue
 			}
 			err := transact(conn, spec, rtmDelRule, nlmsgRequest|nlmsgAck)
@@ -403,19 +442,26 @@ func CleanupPriority(priority uint32) error {
 				continue
 			}
 			if err != nil {
-				errs = append(errs, fmt.Errorf("cleanup rule uid %d-%d proto %d: %w", spec.UID.Start, spec.UID.End, spec.Proto, err))
+				errs = append(errs, fmt.Errorf("cleanup rule family %d uid %d-%d proto %d: %w", family, spec.UID.Start, spec.UID.End, spec.Proto, err))
 			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// ProbeRule adds and immediately deletes one inert rule. It proves that the
-// kernel accepts FRA_UID_RANGE and FRA_DPORT_RANGE even when the bundled
-// iproute2 cannot express them. Exposed as `abp-dns -probe-netlink-rule` so
-// scripts and real-device tests can check support without changing DNS.
+// ProbeRule adds and immediately deletes one inert IPv4 rule.
 func ProbeRule() error {
+	return probeRuleFamily(afInet)
+}
+
+// ProbeRule6 adds and immediately deletes one inert IPv6 rule.
+func ProbeRule6() error {
+	return probeRuleFamily(unix.AF_INET6)
+}
+
+func probeRuleFamily(family uint8) error {
 	spec := ruleSpec{
+		Family: family,
 		Config: RuleConfig{Priority: probePriority, Table: DefaultRouteTable, BypassMark: DefaultBypassMark},
 		Proto:  ipProtoUDP,
 		UID:    UIDRange{Start: DefaultMinUID, End: DefaultMinUID},

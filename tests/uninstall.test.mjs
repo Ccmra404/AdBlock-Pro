@@ -81,7 +81,15 @@ esac
 case "$*" in
   *"-L OUTPUT"*) [ "$IP6_PROBE_FAILURE" != 1 ] || exit 1; exit 0 ;;
   *"-L PREROUTING"*) exit 2 ;;
-  *"-S PREROUTING"*) [ "$family" = IP4 ] || exit 2; echo '-P PREROUTING ACCEPT'; exit 0 ;;
+  *"-S PREROUTING"*)
+    if [ "$family" = IP4 ]; then
+      echo '-P PREROUTING ACCEPT'
+    else
+      [ -z "$IP6_QUERY_RESULT" ] || exit "$IP6_QUERY_RESULT"
+      echo '-P PREROUTING ACCEPT'
+      [ "$IP6_TPROXY_JUMP" != 1 ] || echo '-A PREROUTING -j ADGUARD_TPROXY_DNS6'
+    fi
+    exit 0 ;;
   *"-D PREROUTING"*) exit 1 ;;
   *"-S OUTPUT"*)
     if [ "$family" = IP4 ]; then
@@ -128,7 +136,7 @@ exit 2
 
 for (const options of [
   { STOP_RESULT: '1' }, { IP4_JUMP: '1' }, { IP4_QUERY_RESULT: '1' }, { IP4_QUERY_RESULT: '2' },
-  { IP6_JUMP: '1' }, { IP6_QUERY_RESULT: '1' }, { IP6_QUERY_RESULT: '2' },
+  { IP6_JUMP: '1' }, { IP6_TPROXY_JUMP: '1' }, { IP6_QUERY_RESULT: '1' }, { IP6_QUERY_RESULT: '2' },
   { IP6_QUERY_RESULT: '1', IP6_PROBE_FAILURE: '1' },
   { BUSYBOX_FLOCK_FAIL: '1' },
   { EMPTY_SNAPSHOT: '1' }, { INVALID_SNAPSHOT: '1' },

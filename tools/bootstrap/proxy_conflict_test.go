@@ -51,7 +51,9 @@ func TestDetectProxyConflictRules(t *testing.T) {
 			if len(args) >= 4 && args[3] == "mangle" {
 				return []byte(
 					"-A PREROUTING -j ADGUARD_TPROXY_DNS\n" +
+						"-A PREROUTING -j ADGUARD_TPROXY_DNS6\n" +
 						"-A ADGUARD_TPROXY_DNS -p udp --dport 53 -j TPROXY --on-port 5591\n" +
+						"-A ADGUARD_TPROXY_DNS6 -p udp --dport 53 -j TPROXY --on-ip ::1 --on-port 5592\n" +
 						"-A BOX_ORPHAN -p udp -j TPROXY --on-port 1536\n" +
 						"-A OUTPUT -m comment --comment \"-j TPROXY \\\"quoted\\\"\" -j RETURN\n",
 				), nil

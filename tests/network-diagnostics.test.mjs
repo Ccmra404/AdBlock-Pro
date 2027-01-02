@@ -176,6 +176,26 @@ test('missing, malformed or duplicated IPv6 results cannot become disabled/absen
 test('disabled IPv6 preference does not hide a residual module jump', t => {
   const f = fixture(t); f.ipv6(ipv6Snapshot.replace('diag_ipv6_redirect=absent', 'diag_ipv6_redirect=present'));
   assert.match(f.run().text, /未启用，但仍发现本模块 IPv6 跳转/);
+
+  f.ipv6(ipv6Snapshot + 'diag_ipv6_mangle_table=readable\ndiag_ipv6_tproxy=present\n');
+  assert.match(f.run().text, /未启用，但仍发现本模块 IPv6 跳转/);
+});
+
+test('GKI IPv6 TPROXY active suppresses missing-NAT warning', t => {
+  const f = fixture(t);
+  f.ipv6([
+    'diag_ipv6_mode=redirect',
+    'diag_ipv6_nat_table=unsupported',
+    'diag_ipv6_redirect=unsupported',
+    'diag_ipv6_filter_table=readable',
+    'diag_ipv6_block=absent',
+    'diag_ipv6_mangle_table=readable',
+    'diag_ipv6_tproxy=present',
+    '',
+  ].join('\n'));
+  const res = f.run();
+  assert.match(res.text, /\[IPv6\] IPv6 NAT 不可用，已由分应用 TPROXY 接管。/);
+  assert.doesNotMatch(res.text, /已配置 IPv6 重定向，但 IPv6 NAT 表明确不可用/);
 });
 
 test('IPv4 backend and hit counters flag zero-hit redirects and non-first OUTPUT jumps', t => {

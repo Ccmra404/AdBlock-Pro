@@ -35,9 +35,11 @@ HOTSPOT_CHAIN=ADGUARD_HOTSPOT_DNS
 per_app_tproxy=${per_app_tproxy:-off}
 DEV_NET_TUN=${ABP_DEV_TUN:-/dev/net/tun}
 TPROXY_CHAIN=ADGUARD_TPROXY_DNS
+TPROXY_CHAIN6=ADGUARD_TPROXY_DNS6
 # Dedicated probe chain keeps a capability test from failing when
 # ADGUARD_TPROXY_DNS already exists across a soft reboot.
 TPROXY_PROBE_CHAIN=ADGUARD_TPROXY_PROBE
+TPROXY_PROBE_CHAIN6=ADGUARD_TPROXY_PROBE6
 TPROXY_TABLE=236
 # High bit outside Android netd's low 20 fwmark bits (0x000FFFFF, where 0x20000
 # is protectedFromVpn) and distinct from abp-dns DefaultBypassMark (0x20000000).
@@ -225,11 +227,11 @@ ipv4_chain_counters_diagnostic() {
 }
 
 ipv6_table_diagnostic() {
-  local table=$1 chain=$2 field=$3 count table_state=unknown jump_state=unknown
+  local table=$1 chain=$2 field=$3 builtin=${4:-OUTPUT} count table_state=unknown jump_state=unknown
   check_ipv6_table_support "$table"
   case "$?" in
     0)
-      if count=$(count_chain_jumps "$ip6tables_w" "$table" "$chain"); then
+      if count=$(count_chain_jumps "$ip6tables_w" "$table" "$chain" "$builtin"); then
         table_state=readable; jump_state=absent
         [ "$count" -eq 0 ] || jump_state=present
       fi ;;
@@ -249,6 +251,10 @@ redirect_status() {
   done
   for chain in "$SNI_NFQ_CHAIN" "$SNI_BLOCK_CHAIN"; do
     count=$(count_chain_jumps "$iptables_w" mangle "$chain" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
+  done
+  count=$(count_chain_jumps "$ip6tables_w" mangle "$TPROXY_CHAIN6" PREROUTING 2>/dev/null) && [ "$count" -gt 0 ] && present=1
+  for chain in "$SNI_NFQ_CHAIN" "$SNI_BLOCK_CHAIN"; do
+    count=$(count_chain_jumps "$ip6tables_w" mangle "$chain" OUTPUT 2>/dev/null) && [ "$count" -gt 0 ] && present=1
   done
   for table in nat filter; do
     check_ipv6_table_support "$table"
@@ -352,30 +358,55 @@ enable_iptables_chain() {
 # 0: the kernel and tools support per-app TPROXY, 1: fall back to REDIRECT.
 # Every probe cleans up after itself so a failed capability check never leaves
 # a chain or a policy rule behind.
-tproxy_capable() {
+tproxy_capable_family() {
+  local command=$1 probe_chain=$2 on_ip=$3 netlink_flag=$4
   command -v ip >/dev/null 2>&1 || return 1
-  # Clear any leftover probe chain from an interrupted check first.
-  $iptables_w -t mangle -F "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1 || true
-  $iptables_w -t mangle -X "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1 || true
-  # The mangle table must know the TPROXY target.
-  if ! $iptables_w -t mangle -N "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1; then
+  $command -t mangle -F "$probe_chain" >/dev/null 2>&1 || true
+  $command -t mangle -X "$probe_chain" >/dev/null 2>&1 || true
+  if ! $command -t mangle -N "$probe_chain" >/dev/null 2>&1; then
     return 1
   fi
-  if ! $iptables_w -t mangle -A "$TPROXY_PROBE_CHAIN" -p udp --dport 53 \
-      -j TPROXY --on-ip 127.0.0.1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" >/dev/null 2>&1; then
-    $iptables_w -t mangle -F "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1
-    $iptables_w -t mangle -X "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1
+  if ! $command -t mangle -A "$probe_chain" -p udp --dport 53 \
+      -j TPROXY --on-ip "$on_ip" --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" >/dev/null 2>&1; then
+    $command -t mangle -F "$probe_chain" >/dev/null 2>&1
+    $command -t mangle -X "$probe_chain" >/dev/null 2>&1
     return 1
   fi
-  $iptables_w -t mangle -F "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1
-  $iptables_w -t mangle -X "$TPROXY_PROBE_CHAIN" >/dev/null 2>&1
+  $command -t mangle -F "$probe_chain" >/dev/null 2>&1
+  $command -t mangle -X "$probe_chain" >/dev/null 2>&1
   # uidrange + dport policy rules carry locally generated queries. Android's
   # iproute2 cannot add them, so the core adds them over NETLINK_ROUTE; probe
-  # that path through the installed binary. Without the binary the rules will
-  # simply be absent and DNS falls through to the system table (fail-open).
+  # that path through the installed binary.
   if [ -x "$ABP_DNS_BIN" ]; then
-    "$ABP_DNS_BIN" -probe-netlink-rule >/dev/null 2>&1 || return 1
+    "$ABP_DNS_BIN" "$netlink_flag" >/dev/null 2>&1 || return 1
   fi
+  return 0
+}
+
+tproxy_capable() {
+  tproxy_capable_family "$iptables_w" "$TPROXY_PROBE_CHAIN" 127.0.0.1 -probe-netlink-rule
+}
+
+tproxy6_capable() {
+  command -v ip6tables >/dev/null 2>&1 || return 1
+  check_ipv6_table_support mangle
+  [ "$?" -eq 0 ] || return 1
+  tproxy_capable_family "$ip6tables_w" "$TPROXY_PROBE_CHAIN6" ::1 -probe-netlink-rule6
+}
+
+enable_per_app_tproxy6() {
+  disable_per_app_tproxy6 >/dev/null 2>&1
+  if ! $ip6tables_w -t mangle -N "$TPROXY_CHAIN6"; then
+    disable_per_app_tproxy6; return 1
+  fi
+  if ! $ip6tables_w -t mangle -A "$TPROXY_CHAIN6" -i lo -p udp --dport 53 -j TPROXY --on-ip ::1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
+     ! $ip6tables_w -t mangle -A "$TPROXY_CHAIN6" -i lo -p tcp --dport 53 -j TPROXY --on-ip ::1 --on-port "${tproxy_port:-5592}" --tproxy-mark "$TPROXY_MARK/$TPROXY_MARK" ||
+     ! $ip6tables_w -t mangle -I PREROUTING -j "$TPROXY_CHAIN6"; then
+    disable_per_app_tproxy6; return 1
+  fi
+  ip -6 route replace local ::/0 dev lo table "$TPROXY_TABLE" || {
+    disable_per_app_tproxy6; return 1; }
+  log "Applied IPv6 per-app TPROXY DNS takeover" "已启用 IPv6 分应用 TPROXY DNS 接管"
   return 0
 }
 
@@ -598,6 +629,21 @@ disable_per_app_tproxy() {
   fi
   if $iptables_w -t mangle -L "$TPROXY_CHAIN" >/dev/null 2>&1; then
     disable_iptables_chain "$iptables_w" "$TPROXY_CHAIN" mangle PREROUTING || return 1
+  fi
+  return 0
+}
+
+disable_per_app_tproxy6() {
+  if command -v ip >/dev/null 2>&1; then
+    ip -6 route del local ::/0 dev lo table "$TPROXY_TABLE" >/dev/null 2>&1
+  fi
+  command -v ip6tables >/dev/null 2>&1 || return 0
+  check_ipv6_table_support mangle
+  case "$?" in 1) return 0 ;; esac
+  if $ip6tables_w -t mangle -L "$TPROXY_CHAIN6" >/dev/null 2>&1; then
+    disable_iptables_chain "$ip6tables_w" "$TPROXY_CHAIN6" mangle PREROUTING || return 1
+  elif $ip6tables_w -t mangle -S PREROUTING >/dev/null 2>&1; then
+    remove_chain_jumps "$ip6tables_w" mangle "$TPROXY_CHAIN6" PREROUTING || return 1
   fi
   return 0
 }
@@ -856,6 +902,18 @@ enable_ipv6_iptables() {
   check_ipv6_nat_support
   case "$?" in
   1)
+    # GKI kernels lack ip6table_nat; use native IPv6 TPROXY when active.
+    if [ "$per_app_tproxy" = on ] && tproxy6_capable; then
+      if ! ipv6_listener_ready "${tproxy_port:-5592}"; then
+        disable_per_app_tproxy6 >/dev/null 2>&1
+        log "IPv6 TPROXY listener is not ready; IPv6 DNS TPROXY skipped" \
+          "IPv6 TPROXY 监听尚未就绪，已跳过 IPv6 DNS TPROXY"
+        return 0
+      fi
+      enable_per_app_tproxy6
+      return $?
+    fi
+    disable_per_app_tproxy6 >/dev/null 2>&1
     # The nat table cannot redirect. Blocking is only safe on a dual-stack
     # device; on an IPv6-only network dropping port 53 removes every resolver.
     if ! ipv4_default_route_present; then
@@ -873,6 +931,7 @@ enable_ipv6_iptables() {
   *) return 1 ;;
   esac
 
+  disable_per_app_tproxy6 >/dev/null 2>&1
   if ! ipv6_listener_ready; then
     # Never point IPv6 DNS at a socket nobody listens on; also drop a stale jump.
     disable_ipv6_iptables >/dev/null 2>&1
@@ -888,12 +947,12 @@ enable_ipv6_iptables() {
 }
 
 # A stale or absent IPv6 listener would make the redirect a black hole, so the
-# redirect is installed only when the core really listens on $redir_port.
+# redirect is installed only when the core really listens on the target port.
 ipv6_listener_ready() {
-  local port_hex
-  case "$redir_port" in ''|*[!0-9]*) return 1 ;; esac
-  [ ${#redir_port} -le 5 ] || return 1
-  port_hex=$(printf '%04X' "$redir_port")
+  local port=${1:-$redir_port} port_hex
+  case "$port" in ''|*[!0-9]*) return 1 ;; esac
+  [ ${#port} -le 5 ] || return 1
+  port_hex=$(printf '%04X' "$port")
   [ -r "$PROC_DIR/net/udp6" ] || return 1
   "$BB" awk -v port="$port_hex" '
     NR > 1 { split($2, address, ":"); if (address[length(address)] == port && $4 == "07") found = 1 }
@@ -1074,13 +1133,16 @@ disable_hotspot_dns() {
 }
 
 disable_ipv6_iptables() {
+  local rc=0
+  disable_per_app_tproxy6 || rc=1
   # Only an explicitly unsupported table can be skipped, not a query error.
   check_ipv6_nat_support
-  case "$?" in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  case "$?" in 0) ;; 1) return "$rc" ;; *) return 1 ;; esac
   if bootstrap_net_reconcile ipv6-redirect-off; then
-    return 0
+    return "$rc"
   fi
-  disable_iptables_chain "$ip6tables_w" "ADGUARD_REDIRECT_DNS6"
+  disable_iptables_chain "$ip6tables_w" "ADGUARD_REDIRECT_DNS6" || rc=1
+  return "$rc"
 }
 
 # If an opt-in IPv6 mode cannot be installed, tear down partial redirection
@@ -1119,6 +1181,7 @@ diagnose-ipv6)
   printf 'diag_ipv6_mode=%s\n' "$mode"
   ipv6_table_diagnostic nat ADGUARD_REDIRECT_DNS6 redirect
   ipv6_table_diagnostic filter ADGUARD_BLOCK_DNS block
+  ipv6_table_diagnostic mangle "$TPROXY_CHAIN6" tproxy PREROUTING
   ;;
 status|status-ipv4)
   if [ "$1" = status-ipv4 ]; then

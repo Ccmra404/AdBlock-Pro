@@ -9,15 +9,20 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 	"unsafe"
 )
 
 const (
-	// Both constants are IPPROTO_IP/IP_ORIGDSTADDR from linux/in.h.
-	cmsgLevelIP        = 0
-	cmsgTypeOrigDst    = 20
-	sockaddrInFamily   = 2
-	cmsgSockaddrInSize = 16
+	// IPv4 IPPROTO_IP/IP_ORIGDSTADDR and IPv6 IPPROTO_IPV6/IPV6_ORIGDSTADDR.
+	cmsgLevelIP         = 0
+	cmsgTypeOrigDst     = 20
+	sockaddrInFamily    = 2
+	cmsgSockaddrInSize  = 16
+	cmsgLevelIPv6       = 41
+	cmsgTypeOrigDst6    = 74
+	sockaddrIn6Family   = 10
+	cmsgSockaddrIn6Size = 28
 )
 
 // UDPConn is a transparent UDP socket that receives packets addressed to an
@@ -78,6 +83,9 @@ func parseOrigDstAddr(oob []byte) (netip.AddrPort, error) {
 		if level == cmsgLevelIP && typ == cmsgTypeOrigDst {
 			return parseSockaddrIn(oob[headerLen:msgLen])
 		}
+		if level == cmsgLevelIPv6 && typ == cmsgTypeOrigDst6 {
+			return parseSockaddrIn6(oob[headerLen:msgLen])
+		}
 		pad := (msgLen + word - 1) &^ (word - 1)
 		if pad > len(oob) {
 			break
@@ -98,6 +106,24 @@ func parseSockaddrIn(data []byte) (netip.AddrPort, error) {
 	addr, ok := netip.AddrFromSlice(data[4:8])
 	if !ok {
 		return netip.AddrPort{}, errors.New("tproxy: bad IPv4 address")
+	}
+	return netip.AddrPortFrom(addr, port), nil
+}
+
+func parseSockaddrIn6(data []byte) (netip.AddrPort, error) {
+	if len(data) < cmsgSockaddrIn6Size {
+		return netip.AddrPort{}, fmt.Errorf("tproxy: short sockaddr_in6 (%d bytes)", len(data))
+	}
+	if family := binary.LittleEndian.Uint16(data[0:]); family != sockaddrIn6Family {
+		return netip.AddrPort{}, fmt.Errorf("tproxy: unexpected sockaddr6 family %d", family)
+	}
+	port := binary.BigEndian.Uint16(data[2:])
+	var raw [16]byte
+	copy(raw[:], data[8:24])
+	addr := netip.AddrFrom16(raw)
+	scopeID := binary.LittleEndian.Uint32(data[24:28])
+	if scopeID != 0 && addr.IsLinkLocalUnicast() {
+		addr = addr.WithZone(strconv.FormatUint(uint64(scopeID), 10))
 	}
 	return netip.AddrPortFrom(addr, port), nil
 }
