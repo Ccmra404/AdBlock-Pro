@@ -502,7 +502,7 @@ private fun lightAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteTok
         onRedContainer = Color(0xFF7B1515),
         divider = if (miuix) Color(0x0D000000) else Color(0x10000000),
         iconWell = if (miuix && accent != AccentPalette.MONO) accentContainer.copy(alpha = 0.80f) else Color(0xFFF1F2F5),
-        navBar = if (miuix) Color.White.copy(alpha = 0.98f) else when (accent) {
+        navBar = if (miuix) Color(0xFFFAFBFD).copy(alpha = 0.86f) else when (accent) {
             AccentPalette.BLUE -> Color(0xFFE6ECF6)
             AccentPalette.PURPLE -> Color(0xFFECE8F4)
             else -> Color(0xFFE9EDE3)
@@ -577,7 +577,7 @@ private fun darkAppTokens(accent: AccentPalette, style: UiStyle): AppPaletteToke
         onRedContainer = Color(0xFFF9DEDC),
         divider = Color(0x12FFFFFF),
         iconWell = if (miuix && accent != AccentPalette.MONO) accentContainer.copy(alpha = 0.72f) else Color(0xFF28282D),
-        navBar = if (miuix) Color(0xFF222226).copy(alpha = 0.98f) else when (accent) {
+        navBar = if (miuix) Color(0xFF1F2026).copy(alpha = 0.84f) else when (accent) {
             AccentPalette.BLUE -> Color(0xFF161A21)
             AccentPalette.PURPLE -> Color(0xFF1A1820)
             else -> Color(0xFF181B16)

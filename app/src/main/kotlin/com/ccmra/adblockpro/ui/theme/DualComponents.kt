@@ -99,8 +99,10 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
@@ -118,9 +120,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -448,6 +452,46 @@ fun HeroShieldWatermark(
     }
 }
 
+internal fun computeSquircleGeometry(width: Float, height: Float, radiusPx: Float): Pair<Float, Float> {
+    if (width <= 0f || height <= 0f || radiusPx <= 0f) return 0f to 0f
+    val ext = (radiusPx * 1.25f).coerceAtMost(minOf(width, height) * 0.5f)
+    return if (ext <= 0.5f) (0f to 0f) else (ext to (ext * 0.26f))
+}
+
+/**
+ * HyperOS 4 G2-continuous superellipse (squircle) corner geometry: starts curving
+ * smoothly 25% earlier than a circular arc while keeping a fuller corner crown.
+ */
+class SquircleShape(val cornerRadius: Dp) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return Outline.Generic(Path())
+        val rPx = with(density) { cornerRadius.toPx() }.coerceAtLeast(0f)
+        val (ext, handle) = computeSquircleGeometry(w, h, rPx)
+        if (ext <= 0f) {
+            return Outline.Rectangle(androidx.compose.ui.geometry.Rect(0f, 0f, w, h))
+        }
+        val path = Path().apply {
+            moveTo(ext, 0f)
+            lineTo(w - ext, 0f)
+            cubicTo(w - handle, 0f, w, handle, w, ext)
+            lineTo(w, h - ext)
+            cubicTo(w, h - handle, w - handle, h, w - ext, h)
+            lineTo(ext, h)
+            cubicTo(handle, h, 0f, h - handle, 0f, h - ext)
+            lineTo(0f, ext)
+            cubicTo(0f, handle, handle, 0f, ext, 0f)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+@Composable
+fun dualSurfaceShape(cornerRadius: Dp): Shape =
+    if (LocalUiStyle.current == UiStyle.MIUIX) SquircleShape(cornerRadius) else RoundedCornerShape(cornerRadius)
+
 /**
  * Luminous sheen card used by the Home Hero, Rules Summary, and Domain Observation Hero.
  * Recreates the exact radial highlight + diagonal sheen gradient of the original WebUI.
@@ -493,7 +537,7 @@ fun DualSheenCard(
         }
         Surface(
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(30.dp),
+            shape = SquircleShape(30.dp),
             color = animatedBg,
             contentColor = tokens.onCanvas,
             border = subtleBorder,
@@ -682,34 +726,22 @@ fun DualCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalUiStyle.current
-    if (style == UiStyle.MIUIX && shape == null && borderColor == Color.Transparent) {
-        MiuixCard(
-            modifier = modifier.fillMaxWidth(),
-            cornerRadius = cornerRadius,
-            insideMargin = insidePadding,
-            colors = MiuixCardDefaults.defaultColors(
-                color = containerColor,
-                contentColor = LocalAppTokens.current.onCanvas,
-            ),
+    val resolvedShape = shape ?: dualSurfaceShape(cornerRadius)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = resolvedShape,
+        color = containerColor,
+        contentColor = LocalAppTokens.current.onCanvas,
+        border = if (borderColor == Color.Transparent) null else BorderStroke(if (style == UiStyle.MIUIX) 0.75.dp else 1.dp, borderColor),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(insidePadding),
             content = content,
         )
-    } else {
-        Surface(
-            modifier = modifier.fillMaxWidth(),
-            shape = shape ?: RoundedCornerShape(cornerRadius),
-            color = containerColor,
-            contentColor = LocalAppTokens.current.onCanvas,
-            border = if (borderColor == Color.Transparent) null else BorderStroke(if (style == UiStyle.MIUIX) 0.75.dp else 1.dp, borderColor),
-            shadowElevation = 0.dp,
-            tonalElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(insidePadding),
-                content = content,
-            )
-        }
     }
 }
 
@@ -741,7 +773,7 @@ fun DualIconWell(
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(dualSurfaceShape(12.dp))
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
@@ -1054,8 +1086,8 @@ fun DualSegmentedTabs(
     val tokens = LocalAppTokens.current
     val isMiuix = LocalUiStyle.current == UiStyle.MIUIX
     val isDark = LocalIsDarkTheme.current
-    val outerShape = if (isMiuix) RoundedCornerShape(14.dp) else CircleShape
-    val innerShape = if (isMiuix) RoundedCornerShape(11.dp) else CircleShape
+    val outerShape = if (isMiuix) SquircleShape(14.dp) else CircleShape
+    val innerShape = if (isMiuix) SquircleShape(11.dp) else CircleShape
     val activeBg = when {
         !isMiuix -> tokens.accentContainer
         isDark -> Color(0xFF3A3C44)
@@ -1155,9 +1187,9 @@ fun DualPrimaryButton(
             modifier = modifier
                 .heightIn(min = 44.dp)
                 .semantics { role = Role.Button }
-                .clip(RoundedCornerShape(14.dp))
+                .clip(SquircleShape(14.dp))
                 .springClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
-            shape = RoundedCornerShape(14.dp),
+            shape = SquircleShape(14.dp),
             color = bg,
             border = if (!enabled && isDark) BorderStroke(0.75.dp, Color.White.copy(alpha = 0.08f)) else null,
             shadowElevation = 0.dp,
@@ -1234,9 +1266,9 @@ fun DualTonalButton(
                 modifier = modifier
                     .heightIn(min = 44.dp)
                     .semantics { role = Role.Button }
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(SquircleShape(14.dp))
                     .springClickable(enabled = enabled, pressedScale = 0.96f, onClick = onClick),
-                shape = RoundedCornerShape(14.dp),
+                shape = SquircleShape(14.dp),
                 color = if (enabled) baseBg else baseBg.copy(alpha = 0.5f),
                 border = null,
                 shadowElevation = 0.dp,

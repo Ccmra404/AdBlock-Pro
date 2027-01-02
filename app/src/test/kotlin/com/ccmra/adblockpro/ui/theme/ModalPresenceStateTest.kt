@@ -1,5 +1,6 @@
 package com.ccmra.adblockpro.ui.theme
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,5 +27,19 @@ class ModalPresenceStateTest {
 
         state.release()
         assertFalse("extra release must not underflow the counter", state.isOpen)
+    }
+
+    @Test
+    fun `squircle geometry clamps tiny and empty bounds cleanly`() {
+        val (extNormal, handleNormal) = computeSquircleGeometry(300f, 120f, 48f)
+        assertEquals(60f, extNormal, 0.01f)
+        assertEquals(15.6f, handleNormal, 0.01f)
+
+        val (extTiny, _) = computeSquircleGeometry(4f, 4f, 48f)
+        assertEquals(2f, extTiny, 0.01f)
+
+        val (extEmpty, handleEmpty) = computeSquircleGeometry(0f, 100f, 48f)
+        assertEquals(0f, extEmpty, 0.01f)
+        assertEquals(0f, handleEmpty, 0.01f)
     }
 }
